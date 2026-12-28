@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import type { ScrollRestore } from "../viewerMemory";
+import type { ViewerZoom } from "../zoom/useViewerZoom";
 import type { DocumentViewHandle } from "./documentMenus";
-import { usePublishViewerControl, type ViewerPagerHandle } from "./viewerControls";
+import { usePublishViewerControl, type ViewerPagerHandle, type ViewerZoomHandle } from "./viewerControls";
 
 // The page field of a paged document (PDF, Word, slides): which page is being
 // read, and a jump to a page's top. The document stays one continuous scroll,
@@ -157,9 +157,8 @@ export function usePublishDocumentPager({
 }
 
 /**
- * Hands a PDF's, Word document's or deck's own rows up to the tab's bar:
- * Whole page, Whole slide in a deck (the zoom's fit to the page, which then
- * shows the page that was being read from its top, and shows it again from
+ * Hands a PDF's, Word document's or deck's zoom and own rows up to the tab's
+ * bar: Fit width, Whole page (Whole slide in a deck, which then shows the page that was being read from its top, and shows it again from
  * its top when the pane is resized), and a PDF's and Word document's copies.
  */
 export function usePublishDocumentRows({
@@ -169,17 +168,23 @@ export function usePublishDocumentRows({
   unit = "page",
   copyText,
   copyMarkdown,
+  side,
+  enabled,
 }: {
+  /** The document is on screen, so its zoom works. */
+  enabled: boolean;
+  /** Its first page and the pane are measured. */
   ready: boolean;
-  zoom: { zoom: number; wholePage: boolean; fitPage: () => void; apply: (action: "reset") => void; stopScrollRestore: ScrollRestore };
+  zoom: ViewerZoom;
   pager: { page: number; go: (page: number) => void };
-  unit?: DocumentViewHandle["unit"];
+  unit?: ViewerPagerHandle["unit"];
   copyText?: () => Promise<string>;
   copyMarkdown?: () => Promise<string>;
+  side?: DocumentViewHandle["side"];
 }): void {
   const pagerRef = useRef(pager);
   pagerRef.current = pager;
-  const { zoom: level, wholePage, fitPage, apply, stopScrollRestore } = zoom;
+  const { zoom: level, wholePage, fitsWidth, fitTo, apply, focus, stopScrollRestore } = zoom;
 
   // Whole page follows the pane: a resize changes its level and every page's
   // size, but not the scroll, which would leave the view part way down the
@@ -201,19 +206,23 @@ export function usePublishDocumentRows({
     requestAnimationFrame(() => pagerRef.current.go(page));
   }, [ready, wholePage, level, pager.page, stopScrollRestore]);
 
-  const toggleWholePage = useCallback(() => {
-    if (wholePage) {
-      apply("reset");
-      return;
-    }
+  const showWholePage = useCallback(() => {
+    if (wholePage) return;
     const page = pagerRef.current.page;
-    fitPage();
+    fitTo("page");
     // After the render that sizes the pages to the new zoom.
     if (page > 0) requestAnimationFrame(() => pagerRef.current.go(page));
-  }, [wholePage, fitPage, apply]);
+  }, [wholePage, fitTo]);
+  const zoomHandle = useMemo<ViewerZoomHandle | undefined>(() => {
+    if (!enabled) return undefined;
+    const fits: ViewerZoomHandle["fits"] = [{ id: "width", label: "Fit width", on: fitsWidth, run: () => fitTo("width") }];
+    if (ready) fits.push({ id: "page", label: unit === "slide" ? "Whole slide" : "Whole page", on: wholePage, run: showWholePage });
+    return { level, apply, focus, fits };
+  }, [enabled, ready, unit, level, apply, focus, fitsWidth, wholePage, fitTo, showWholePage]);
+  usePublishViewerControl("zoom", zoomHandle);
   const handle = useMemo<DocumentViewHandle | undefined>(
-    () => (ready ? { unit, wholePage, toggleWholePage, copyText, copyMarkdown } : undefined),
-    [ready, unit, wholePage, toggleWholePage, copyText, copyMarkdown],
+    () => (ready ? { copyText, copyMarkdown, side } : undefined),
+    [ready, copyText, copyMarkdown, side],
   );
   usePublishViewerControl("document", handle);
 }

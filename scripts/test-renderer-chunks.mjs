@@ -192,8 +192,8 @@ const featureOnlyPackages = [
     pattern: /\/node_modules\/(?:rehype-raw|rehype-sanitize|parse5)\//,
   },
   {
-    label: "Excel preview parsing",
-    pattern: /\/node_modules\/(?:read-excel-file|worker-f|saxen|fflate)\//,
+    label: "Office file reading",
+    pattern: /\/node_modules\/(?:jszip|pako)\//,
   },
   {
     label: "React Flow (run graphs, looms, whiteboards)",
@@ -276,7 +276,7 @@ const staticBrotliBytes = staticChunks.reduce(
 
 console.log("PASS renderer chunk graph has no generic vendor chunk or circular imports");
 console.log(`PASS React is owned only by ${reactOwners[0].fileName}`);
-console.log("PASS Mermaid, QR code, Markdown, Excel preview and React Flow packages remain outside the static closure");
+console.log("PASS Mermaid, QR code, Markdown, office file and React Flow packages remain outside the static closure");
 console.log("PASS closed dialogs and pickers remain outside the startup closure");
 console.log(
   `PASS static renderer JS closure ${staticRawBytes.toLocaleString()} raw / ${staticGzipBytes.toLocaleString()} gzip / ${staticBrotliBytes.toLocaleString()} Brotli (${staticChunks.length} chunks, ${STATIC_RAW_BUDGET_BYTES.toLocaleString()}-byte raw budget)`,

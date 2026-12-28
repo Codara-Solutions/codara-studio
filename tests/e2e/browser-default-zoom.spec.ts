@@ -4,6 +4,7 @@ import { createServer, type Server } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pickZoom } from "./viewer-bar-kit";
 
 // The browser's zoom settings (Settings, Browser, Zoom; DESIGN.md "Browser
 // default zoom"). With Default zoom at 110% a new browser tab opens at 110%,
@@ -101,15 +102,10 @@ async function showTab(page: Page, tabId: string): Promise<void> {
   await expect(page.locator(`[role="tab"][data-tab-id="${tabId}"]`)).toHaveAttribute("aria-selected", "true");
 }
 
-async function zoomIn(page: Page, tabId: string, level: string, row: "Zoom in" | "Zoom out" = "Zoom in"): Promise<void> {
+async function zoomIn(page: Page, tabId: string, level: string, step: "Zoom in" | "Zoom out" = "Zoom in"): Promise<void> {
   const toolbar = page.locator(`[data-tab-content="${tabId}"]`).getByTestId("preview-toolbar");
-  const menu = page.getByRole("menu", { name: "View" });
-  await toolbar.locator(".viewer-bar__view").click();
-  await expect(menu).toBeVisible();
-  await menu.getByRole("menuitem", { name: row }).click();
+  await toolbar.getByRole("button", { name: step }).click();
   await expect(chipOf(page, tabId)).toHaveText(level);
-  await page.keyboard.press("Escape");
-  await expect(menu).toHaveCount(0);
 }
 
 async function openBrowserSettings(page: Page) {
@@ -257,7 +253,7 @@ test("a browser tab opens at the default zoom, resets to it, and a zoom can belo
     // A reset goes back to the default, not to 100%.
     await zoomIn(page, a, "125%");
     await expect.poll(() => guestZoom(app, "Page /a")).toBe(1.25);
-    await chipOf(page, a).click();
+    await pickZoom(page, "110%");
     await expect(chipOf(page, a)).toHaveText("110%");
     await expect.poll(() => guestZoom(app, "Page /a")).toBe(1.1);
     // Ctrl+0 too, from the address bar.
@@ -337,7 +333,7 @@ test("a browser tab opens at the default zoom, resets to it, and a zoom can belo
     // A reset on the site forgets its level: the next tab there opens at the default.
     await showTab(page, e);
     await expect(chipOf(page, e)).toHaveText("125%");
-    await chipOf(page, e).click();
+    await pickZoom(page, "110%");
     await expect(chipOf(page, e)).toHaveText("110%");
     const g = await openBrowserTab(app, page, `${siteOne}/g`, "Page /g");
     await expect(chipOf(page, g)).toHaveText("110%");

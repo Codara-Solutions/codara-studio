@@ -8,4 +8,10 @@ import { markdownSanitizeSchema } from "./pipeline";
 
 type RehypePlugins = NonNullable<Options["rehypePlugins"]>;
 
-export const markdownRehypePlugins: RehypePlugins = [rehypeRaw, [rehypeSanitize, markdownSanitizeSchema], rehypeHighlightShared];
+// `afterSanitize` runs between the sanitizer and the highlighter: the preview
+// adds its source-line marks there, which the sanitizer would strip.
+export function markdownRehypePipeline(afterSanitize: RehypePlugins = []): RehypePlugins {
+  return [rehypeRaw, [rehypeSanitize, markdownSanitizeSchema], ...afterSanitize, rehypeHighlightShared];
+}
+
+export const markdownRehypePlugins: RehypePlugins = markdownRehypePipeline();

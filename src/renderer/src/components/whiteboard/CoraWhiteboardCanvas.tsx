@@ -481,21 +481,23 @@ export default function CoraWhiteboardCanvas(props: Props) {
 // component, so a zoom re-renders it and not the whole canvas.
 function PublishBoardZoom({ rootRef }: { rootRef: React.RefObject<HTMLDivElement | null> }) {
   const level = useStore((state) => Math.round(state.transform[2] * 100) / 100);
-  const { zoomIn, zoomOut, fitView } = useReactFlow();
+  const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow();
   const handle = useMemo<ViewerZoomHandle>(
     () => ({
       level,
       apply: (action) => {
         if (action === "in") void zoomIn({ duration: 150 });
         else if (action === "out") void zoomOut({ duration: 150 });
-        else void fitView({ padding: 0.18, duration: 300 });
+        else if (typeof action === "number") void zoomTo(action, { duration: 150 });
+        else void fitView({ padding: 0.18, maxZoom: 1, duration: 300 });
       },
+      fits: [{ id: "width", label: "Fit", on: false, run: () => void fitView({ padding: 0.18, maxZoom: 1, duration: 300 }) }],
       focus: () => {
         const root = rootRef.current;
         if (root && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
       },
     }),
-    [level, zoomIn, zoomOut, fitView, rootRef],
+    [level, zoomIn, zoomOut, zoomTo, fitView, rootRef],
   );
   usePublishViewerControl("zoom", handle);
   return null;
@@ -556,7 +558,7 @@ function WhiteboardCanvasInner({
         zoom: (action) => {
           if (action === "in") void zoomIn({ duration: 150 });
           else if (action === "out") void zoomOut({ duration: 150 });
-          else void fitView({ padding: 0.18, duration: 300 });
+          else void fitView({ padding: 0.18, maxZoom: 1, duration: 300 });
         },
       }),
     [zoomIn, zoomOut, fitView],

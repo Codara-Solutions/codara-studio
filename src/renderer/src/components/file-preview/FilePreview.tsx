@@ -1,9 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import type { PreviewKind } from "./previewKind";
 import { pathToFileUrl } from "../../lib/pathToFileUrl";
 import { isRemotePath } from "@shared/remote";
 import { useFileTabBar } from "../viewer-bar/fileTabBar";
 import { typeAndSize } from "../viewer-bar/mediaMenus";
+import FileNotice from "./FileNotice";
 import MediaPreview from "./MediaPreview";
 
 // Heavy pdf.js / docx-preview chunks stay out of the eager bundle — same
@@ -19,13 +20,11 @@ const ImagePreview = lazy(() => import("./ImagePreview"));
 interface Props {
   path: string;
   kind: PreviewKind;
-  toolbarAction?: ReactNode;
-  forceLocalToolbar?: boolean;
-  // Whiteboard-only (kind === "whiteboard"): the .coraboard surface is an
-  // editable board, so it reports dirty/saved state up to the hosting editor
-  // tab (dirty dot in the strip, git refresh on save).
-  onWhiteboardDirtyChange?: (dirty: boolean) => void;
-  onWhiteboardSaved?: (path: string) => void;
+  // A board, a Word document and a workbook can be edited here, so they report their
+  // dirty/saved state up to the hosting editor tab (dirty dot in the strip,
+  // git refresh on save).
+  onDirtyChange?: (dirty: boolean) => void;
+  onSaved?: (path: string) => void;
   // HTML-only: the page at phone, tablet and desktop widths, while set.
   htmlResponsive?: { onClose: () => void };
 }
@@ -37,20 +36,28 @@ interface Props {
 export default function FilePreview({
   path,
   kind,
-  toolbarAction,
-  forceLocalToolbar,
-  onWhiteboardDirtyChange,
-  onWhiteboardSaved,
+  onDirtyChange,
+  onSaved,
   htmlResponsive,
 }: Props) {
   const [stat, setStat] = useState<{ size: number; mtimeMs: number } | null>(null);
   const [missing, setMissing] = useState(false);
+  // A Word file or a workbook with edits that are not saved.
+  const [edited, setEdited] = useState(false);
+  const reportEdited = (dirty: boolean) => {
+    setEdited(dirty);
+    onDirtyChange?.(dirty);
+  };
+  // A save puts back a file that was gone, before its edits stop counting.
+  const reportSaved = (saved: string) => {
+    setMissing(false);
+    onSaved?.(saved);
+  };
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   // In a file tab, an image, a player and a board draw the tab's bar and
-  // View menu, which holds full screen: no floating button over them.
+  // View menu.
   const tab = useFileTabBar();
-  const floatingAction = tab ? null : toolbarAction;
 
   // Blob fallback: pull bytes over IPC and objectURL them when the direct
   // file:// load errors out (and eagerly for remote files, which have no
@@ -72,6 +79,7 @@ export default function FilePreview({
     let cancelled = false;
     setStat(null);
     setMissing(false);
+    setEdited(false);
     setBlobUrl(null);
     setLoadFailed(false);
 
@@ -138,7 +146,6 @@ export default function FilePreview({
   if (kind === "whiteboard") {
     return (
       <div style={{ ...hostStyle, overflow: "hidden" }}>
-        {floatingAction && <FloatingPreviewAction>{floatingAction}</FloatingPreviewAction>}
         <Suspense
           fallback={
             <div style={{ margin: "auto", color: "var(--muted)", fontSize: 12 }}>
@@ -148,15 +155,16 @@ export default function FilePreview({
         >
           <WhiteboardFilePreview
             path={path}
-            onDirtyChange={onWhiteboardDirtyChange}
-            onSaved={onWhiteboardSaved}
+            onDirtyChange={onDirtyChange}
+            onSaved={onSaved}
           />
         </Suspense>
       </div>
     );
   }
 
-  if (missing) {
+  // Unsaved edits stay on screen too; their save says the file is gone.
+  if (missing && !edited) {
     return (
       <div style={hostStyle}>
         <div style={{ margin: "auto", textAlign: "center", color: "var(--muted)", fontSize: 12 }}>
@@ -231,9 +239,7 @@ export default function FilePreview({
     return (
       <div style={{ ...hostStyle, overflow: "hidden" }}>
         {loadFailed ? (
-          <span style={{ margin: "auto", color: "var(--muted)", fontSize: 12 }}>
-            This {kind === "svg" ? "SVG" : "image"} could not be rendered.
-          </span>
+          <FileNotice path={path} size={stat?.size} title="This picture can't be shown" detail="The file may be damaged." />
         ) : (
           <Suspense fallback={null}>
             <ImagePreview
@@ -246,9 +252,8 @@ export default function FilePreview({
                 if (!blobUrl) activateBlobFallback();
                 else setLoadFailed(true);
               }}
-              toolbarAction={toolbarAction}
-              forceLocalToolbar={forceLocalToolbar}
               tab={kind === "image" ? tab : null}
+              published={kind === "svg"}
               facts={typeAndSize(path, stat?.size)}
             />
           </Suspense>
@@ -273,6 +278,8 @@ export default function FilePreview({
             key={path}
             path={path}
             mtimeMs={stat?.mtimeMs ?? 0}
+            onDirtyChange={reportEdited}
+            onSaved={reportSaved}
           />
         </Suspense>
       </div>
@@ -311,7 +318,8 @@ export default function FilePreview({
             </div>
           }
         >
-          <SpreadsheetPreview key={path} path={path} sqlite={kind === "sqlite"} mtimeMs={stat?.mtimeMs ?? 0} />
+          <SpreadsheetPreview key={path} path={path} sqlite={kind === "sqlite"} mtimeMs={stat?.mtimeMs ?? 0}
+            onDirtyChange={reportEdited} onSaved={reportSaved} />
         </Suspense>
       </div>
     );
@@ -320,7 +328,6 @@ export default function FilePreview({
   // video or audio
   return (
     <div style={hostStyle}>
-      {floatingAction && <FloatingPreviewAction>{floatingAction}</FloatingPreviewAction>}
       <MediaPreview
         key={path}
         kind={kind === "video" ? "video" : "audio"}
@@ -345,23 +352,3 @@ const hostStyle: React.CSSProperties = {
   position: "relative",
   background: "var(--bg)",
 };
-
-function FloatingPreviewAction({ children }: { children: ReactNode }) {
-  return (
-    <div
-      style={{
-        position: "absolute",
-        top: 8,
-        right: 10,
-        zIndex: 3,
-        display: "flex",
-        padding: 2,
-        borderRadius: 9,
-        background: "var(--panel)",
-        boxShadow: "var(--lift-hi), 0 5px 18px rgba(0,0,0,0.16)",
-      }}
-    >
-      {children}
-    </div>
-  );
-}

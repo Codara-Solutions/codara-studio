@@ -2685,13 +2685,17 @@ export const FS_READ_TEXT_LIMIT_BYTES = 5 * 1024 * 1024;
 // Office files), so a mis-click on a giant file cannot balloon main's memory.
 export const FS_READ_BYTES_LIMIT_BYTES = 300 * 1024 * 1024;
 
+// How a text file is stored. The editor hands it back on save, so a file keeps
+// its encoding; "damaged" is UTF-8 with broken bytes, which opens read-only.
+export type TextEncoding = "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" | "windows-1252" | "damaged";
+
 export type FsReadResult =
-  | { kind: "text"; path: string; content: string; size: number; mtimeMs: number }
+  | { kind: "text"; path: string; content: string; size: number; mtimeMs: number; encoding?: TextEncoding }
   | { kind: "binary"; path: string; size: number }
   | { kind: "toolarge"; path: string; size: number; limit: number };
 
 // Discriminated result for `fs:writeText`. When the caller passes
-// `expectedMtimeMs` (autosave does; manual Ctrl+S does not), the main process
+// `expectedMtimeMs` (every save but "Keep my edits" does), the main process
 // stats the file first and refuses to write over content that changed on disk
 // since the buffer was loaded — surfacing a conflict instead of clobbering
 // e.g. an agent's edit or a checkpoint restore.
@@ -2700,6 +2704,8 @@ export interface FsWriteOk {
   path: string;
   size: number;
   mtimeMs: number;
+  /** What it was saved as: UTF-8 when the asked encoding could not hold the text. */
+  encoding?: TextEncoding;
 }
 
 export interface FsWriteConflict {

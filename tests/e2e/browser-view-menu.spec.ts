@@ -4,6 +4,7 @@ import { createServer, type Server } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pickZoom } from "./viewer-bar-kit";
 
 // The browser pane's bar and View menu (DESIGN.md, "Viewer bar and View
 // menu"): the address bar and its tools stay, More became View, full screen
@@ -185,15 +186,13 @@ test("a zoom step taken before the tab's zoom has loaded is kept, not lost", asy
     const chip = toolbar.getByTestId("viewer-zoom-level");
     const menu = page.getByRole("menu", { name: "View" });
     await expect(chip).toHaveText("100%");
-    await toolbar.locator(".viewer-bar__view").click();
-    await menu.getByRole("menuitem", { name: "Zoom in" }).click();
+    await toolbar.getByRole("button", { name: "Zoom in" }).click();
     expect(await guestZoom(app, TITLE)).toBe(1);
     // Once the zoom is there, the step runs: the click was not lost.
     await expect(async () => {
       await app.evaluate(() => (globalThis as unknown as { __zoomChunk: { release: () => void } }).__zoomChunk.release());
     }).toPass({ timeout: 10_000 });
     await expect(chip).toHaveText("110%");
-    await expect(menu.getByRole("menuitem", { name: "Zoom 110%, reset" })).toBeVisible();
     await expect.poll(() => guestZoom(app, TITLE)).toBe(1.1);
   } finally {
     await fixture.close();
@@ -219,10 +218,6 @@ test("the browser pane's bar and View menu: every old action is a row that works
     await expect(heldChip).toHaveText("100%");
     expect(await guestZoom(app, "Held page")).toBeNull();
     const barBefore = [(await heldView.boundingBox())!.x, (await heldTabsChip.boundingBox())!.x];
-    await heldView.click();
-    await expect(menu.getByRole("menuitem", { name: "Zoom 100%, reset" })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(menu).toHaveCount(0);
     fixture.release();
     await expect.poll(() => guestZoom(app, "Held page"), { timeout: 20_000 }).toBe(1);
     await expect(heldChip).toHaveText("100%");
@@ -261,14 +256,13 @@ test("the browser pane's bar and View menu: every old action is a row that works
       }
     });
     const zoomStep = async (name: string, level: string) => {
-      await menu.getByRole("menuitem", { name }).click();
+      await toolbar.getByRole("button", { name }).click();
       try {
         await expect(chip).toHaveText(level);
       } catch (error) {
         const state = await page.evaluate(() => ({
           pointer: (window as unknown as { __pointerLog: string[] }).__pointerLog,
           focus: document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName ?? null,
-          menuLevel: document.querySelector(".view-menu__level")?.textContent ?? "no menu",
         }));
         const pageZoom = await guestZoom(app, TITLE);
         throw new Error(
@@ -278,15 +272,13 @@ test("the browser pane's bar and View menu: every old action is a row that works
     };
 
     // The bar: the tools stay with their words, More and the full screen
-    // button are gone, the chip shows 100% and View has its word.
-    for (const word of ["Point", "Comment", "Record", "View"]) {
+    // button are gone, the level shows 100%.
+    for (const word of ["Point", "Comment", "Record"]) {
       await expect(toolbar.locator(".bp-tool__label", { hasText: word })).toBeVisible();
     }
     await expect(toolbar.locator(".bp-tool__label", { hasText: "More" })).toHaveCount(0);
     await expect(toolbar.getByTestId("preview-fullscreen")).toHaveCount(0);
     await expect(chip).toHaveText("100%");
-    // A browser tab has no file to go back to: a click resets to 100%.
-    await expect(chip).toHaveAttribute("title", "Zoom. Ctrl + wheel, Ctrl + and Ctrl −. Click to reset to 100%");
     // Order on the bar: Record, the chip, View, then the tabs chip.
     const xs: number[] = [];
     for (const part of [toolbar.getByTestId("preview-record"), chip, view, toolbar.getByTestId("preview-tabs-chip")]) {
@@ -297,7 +289,6 @@ test("the browser pane's bar and View menu: every old action is a row that works
     // The menu, in the order every View menu follows.
     await openMenu();
     expect(await menu.locator('[role="group"]').evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")))).toEqual([
-      "Zoom",
       "View",
       "Share",
       "Tools",
@@ -307,9 +298,6 @@ test("the browser pane's bar and View menu: every old action is a row that works
         .locator('[role="menuitem"], [role="menuitemcheckbox"]')
         .evaluateAll((els) => els.map((el) => el.getAttribute("aria-label") ?? el.textContent ?? "")),
     ).toEqual([
-      "Zoom out",
-      "Zoom 100%, reset",
-      "Zoom in",
       "Phone, tablet and desktop",
       "Full screen",
       "Copy tab id for an agent",
@@ -341,7 +329,6 @@ test("the browser pane's bar and View menu: every old action is a row that works
         };
       }),
     ).toEqual({ mono: true, ellipsis: true, inside: true });
-    await expect(menu.getByRole("menuitem", { name: "Zoom 100%, reset" })).toHaveAttribute("title", "Zoom level. Click to reset to 100%");
     // Solid over the page, whatever the glass setting.
     expect(await menu.evaluate((el) => getComputedStyle(el).backdropFilter)).toBe("none");
 
@@ -353,44 +340,31 @@ test("the browser pane's bar and View menu: every old action is a row that works
     // A mouse open from there draws no keyboard focus ring on the first row.
     const ringed = () => menu.evaluate((el) => el.querySelectorAll(":focus-visible").length);
     await view.click();
-    await expect(menu.getByRole("menuitem", { name: "Zoom out" })).toBeFocused();
+    await expect(menu.getByRole("menuitemcheckbox", { name: "Phone, tablet and desktop" })).toBeFocused();
     expect(await ringed()).toBe(0);
     await page.keyboard.press("Escape");
     await expect(view).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole("menuitem", { name: "Zoom out" })).toBeFocused();
+    await expect(menu.getByRole("menuitemcheckbox", { name: "Phone, tablet and desktop" })).toBeFocused();
     // A keyboard open keeps it.
     expect(await ringed()).toBe(1);
-    for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowDown");
-    await expect(menu.getByRole("menuitemcheckbox", { name: "Phone, tablet and desktop" })).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect(row("Full screen")).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(view).toBeFocused();
 
-    // Zoom: the steps stay open, the page zooms (not the window), and the
-    // page has focus once the menu closes, so the next key zooms it too.
-    await openMenu();
+    // Zoom: the page zooms (not the window) and keeps focus, so the next key
+    // zooms it too.
     await zoomStep("Zoom in", "110%");
     await zoomStep("Zoom in", "125%");
-    await expect(menu.getByRole("menuitem", { name: "Zoom 125%, reset" })).toBeVisible();
     await expect.poll(() => guestZoom(app, TITLE)).toBe(1.25);
     await zoomStep("Zoom out", "110%");
-    await page.keyboard.press("Escape");
-    await expect(menu).toHaveCount(0);
     await expect.poll(webviewFocused).toBe(true);
-    // The chip resets, and the page keeps focus.
-    await chip.click();
+    await pickZoom(page, "100%");
     await expect(chip).toHaveText("100%");
     await expect.poll(() => guestZoom(app, TITLE)).toBe(1);
     await expect.poll(webviewFocused).toBe(true);
-    // The level in the menu resets too.
-    await openMenu();
-    await zoomStep("Zoom in", "110%");
-    await menu.getByRole("menuitem", { name: "Zoom 110%, reset" }).click();
-    await expect(chip).toHaveText("100%");
-    await page.keyboard.press("Escape");
 
     // Phone, tablet and desktop, and the colour scheme that comes with it.
     await openMenu();
@@ -520,7 +494,7 @@ test("the browser pane's bar and View menu: every old action is a row that works
     await narrow(480);
     await expect(toolbar.locator(".bp-tool__label").first()).toBeHidden();
     await expect(view).toBeVisible();
-    expect((await view.boundingBox())!.width).toBeGreaterThan(30);
+    expect((await view.boundingBox())!.width).toBeGreaterThan(20);
     await expect(chip).toBeVisible();
     await expect(toolbar.getByTestId("preview-tabs-chip")).toBeVisible();
     await openMenu();
@@ -533,10 +507,8 @@ test("the browser pane's bar and View menu: every old action is a row that works
 
     // A crashed page keeps the chip and the zoom row at the tab's level; a
     // click resets the level the page takes once it is back.
-    await openMenu();
     await zoomStep("Zoom in", "110%");
     await zoomStep("Zoom in", "125%");
-    await page.keyboard.press("Escape");
     await expect.poll(() => guestZoom(app, TITLE)).toBe(1.25);
     const onGuest = (action: "crash" | "reload") =>
       app.evaluate(
@@ -551,10 +523,7 @@ test("the browser pane's bar and View menu: every old action is a row that works
     expect(await onGuest("crash")).toBe(true);
     await expect(pane.getByText("Preview renderer exited", { exact: false })).toBeVisible();
     await expect(chip).toHaveText("125%");
-    await openMenu();
-    await expect(menu.getByRole("menuitem", { name: "Zoom 125%, reset" })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await chip.click();
+    await pickZoom(page, "100%");
     await expect(chip).toHaveText("100%");
     expect(await onGuest("reload")).toBe(true);
     await expect.poll(() => guestZoom(app, TITLE), { timeout: 20_000 }).toBe(1);

@@ -2,7 +2,6 @@ import { MARKDOWN_STYLES, READER_BACKGROUNDS, type MarkdownStyle, type ReaderBac
 import { DevToolsIcon, ExternalLinkIcon, ReloadIcon } from "../icons";
 import { DevicesIcon } from "../Preview/capture/icons";
 import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
-import { zoomPercent } from "../zoom/zoom-math";
 import { ctrl, type Chord } from "../../shortcuts/chord";
 import { FolderIcon, GoToLineIcon, LinkIcon, OutlineIcon, RichTextIcon, SearchIcon, WrapIcon } from "./icons";
 import { ESCAPE, type MenuItemRow, type ViewMenuSpec } from "./menuModel";
@@ -17,7 +16,7 @@ import type { ViewerZoomHandle } from "./viewerControls";
 // Markdown tab Copy as rich text. An HTML preview adds Phone, tablet and
 // desktop, the browser pane's sizes view on the file.
 
-export type FileMenuKind = "markdown" | "html" | "code" | "notebook";
+export type FileMenuKind = "markdown" | "html" | "svg" | "code" | "notebook";
 
 /** The editor's keys for full screen and Go to line (its keymap in EditorPane). */
 const EDITOR_FULLSCREEN_CHORD: Chord = { ctrl: false, meta: false, alt: false, shift: false, key: "F11" };
@@ -38,6 +37,8 @@ export interface FileMenuInput {
   wrap: { on: boolean; chord?: Chord } | null;
   /** The Markdown preview's outline beside the text: null where it is not offered. */
   outline?: boolean | null;
+  /** A JSON file laid out to read: null where it is not offered. */
+  formatted?: boolean | null;
   readingStyle?: { value: MarkdownStyle; set: (style: MarkdownStyle) => void };
   background?: BackgroundChoice;
   /** An HTML preview at phone, tablet and desktop widths (the browser's sizes view): null where it is not offered. */
@@ -56,6 +57,7 @@ export interface FileMenuInput {
     toggleFullscreen: () => void;
     toggleWrap: () => void;
     toggleOutline: () => void;
+    toggleFormatted?: () => void;
     toggleResponsive: () => void;
     copySource: () => void;
     copyRichText: () => void;
@@ -139,6 +141,9 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
       onSelect: run.toggleWrap,
     });
   }
+  if (input.formatted != null && run.toggleFormatted) {
+    view.push({ id: "formatted", icon: <OutlineIcon />, label: "Formatted", title: "Lay the JSON out to read. The file stays as it is", checked: input.formatted, onSelect: run.toggleFormatted });
+  }
   const reading = input.readingStyle;
   if (kind === "markdown" && input.preview && reading) {
     const labels = { handbook: "Handbook", reader: "Reader", technical: "Technical" };
@@ -197,9 +202,9 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
   // The file manager cannot show a file on an SSH host.
   if (!input.remote) share.push({ id: "reveal", icon: <FolderIcon />, label: revealLabel(input.platform), onSelect: run.reveal });
 
-  // A remote page has no preview to search: it shows a notice, not the page.
+  // A picture has no text to search, and a remote page shows a notice, not the page.
   const tools: MenuItemRow[] =
-    kind === "html" && input.preview && input.remote
+    kind === "svg" && input.preview || kind === "html" && input.preview && input.remote
       ? []
       : [{ id: "find", icon: <SearchIcon />, label: "Find", chord: input.findChord, onSelect: run.find }];
   if (editor) {
@@ -214,15 +219,7 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
 
   const zoom = input.preview || editor ? input.zoom : null;
   return {
-    zoom: zoom
-      ? {
-          text: zoomPercent(zoom.level),
-          onZoomOut: () => zoom.apply("out"),
-          onZoomIn: () => zoom.apply("in"),
-          onReset: () => zoom.apply("reset"),
-          focus: zoom.focus,
-        }
-      : null,
+    zoom,
     view,
     share,
     tools,

@@ -148,6 +148,7 @@ import type {
   FsFileContent,
   FsReadResult,
   FsWriteResult,
+  TextEncoding,
   GitBranchList,
   GitCommitDetailResult,
   GitCommitMessageResult,
@@ -711,15 +712,18 @@ const api = {
       ipcRenderer.invoke("fs:sqlitePreview", path, table),
     readFileBytes: (path: string): Promise<Uint8Array> =>
       ipcRenderer.invoke("fs:readFileBytes", path),
-    // Editor save. `expectedMtimeMs` (autosave) makes the write conditional:
+    // Editor save. `expectedMtimeMs` makes the write conditional:
     // the main process refuses with kind:"conflict" if the file on disk
-    // changed since the buffer loaded. Omitted (manual save) = always write.
+    // changed since the buffer loaded. Omitted ("Keep my edits") = always write.
     writeText: (
       path: string,
       content: string,
-      opts?: { expectedMtimeMs?: number },
+      opts?: { expectedMtimeMs?: number; encoding?: TextEncoding },
     ): Promise<FsWriteResult> =>
-      ipcRenderer.invoke("fs:writeText", { path, content, expectedMtimeMs: opts?.expectedMtimeMs }),
+      ipcRenderer.invoke("fs:writeText", { path, content, ...opts }),
+    // The same save for a previewer that edits a binary file (Word, Excel).
+    writeBytes: (path: string, bytes: Uint8Array, opts?: { expectedMtimeMs?: number }): Promise<FsWriteResult> =>
+      ipcRenderer.invoke("fs:writeBytes", { path, bytes, ...opts }),
     renameFile: (input: RenameFileInput): Promise<FsEntry> =>
       ipcRenderer.invoke("fs:renameFile", input),
     deleteFile: (path: string): Promise<void> => ipcRenderer.invoke("fs:deleteFile", path),

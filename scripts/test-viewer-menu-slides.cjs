@@ -1,4 +1,4 @@
-// A slides tab's own rows: Slide strip and Whole slide in View, the Present
+// A slides tab's own rows: the Present
 // section with From the start on F5, and Copy text in Share. Also the pure
 // parts behind them: how big a slide is drawn at the width fit and at Whole
 // slide, which key moves where in the strip and in the show, the deck's text
@@ -57,9 +57,9 @@ function slides(over = {}) {
   return { strip: false, toggleStrip: noop, presentFromStart: noop, text: () => "", ...over };
 }
 
-/** What the deck's rows hook hands up: the zoom's Whole page, as a slide. */
-function doc(over = {}) {
-  return { unit: "slide", wholePage: false, toggleWholePage: noop, ...over };
+/** What the deck's rows hook hands up: nothing a PDF has. */
+function doc() {
+  return {};
 }
 
 function input(M, over) {
@@ -75,13 +75,12 @@ function input(M, over) {
 
 /** Each section drawn: its id, its heading and its rows' words. */
 function drawn(M, spec) {
-  return M.menuSections(spec).map((s) => (s.id === "zoom" ? ["zoom"] : [s.id, s.title, s.rows.map((r) => r.label)]));
+  return M.menuSections(spec).map((s) => [s.id, s.title, s.rows.map((r) => r.label)]);
 }
 
 test("a slides deck adds its rows in the fixed section order: View, Present, Share", (M) => {
   assert.deepEqual(drawn(M, M.documentViewMenu(input(M, { slides: slides(), document: doc() }))), [
-    ["zoom"],
-    ["view", "View", ["Slide strip", "Whole slide", "Full screen"]],
+    ["view", "View", ["Full screen"]],
     ["extra", "Present", ["From the start"]],
     ["share", "Share", ["Copy text", "Copy path", "Reveal in File Manager"]],
     ["tools", "Tools", ["Find"]],
@@ -96,39 +95,6 @@ test("without a deck (PDF, Word, a deck still loading) the menu has no slide row
     assert.ok(!M.menuSections(spec).flatMap((s) => (s.rows ?? []).map((r) => r.label)).includes("Whole slide"));
     assert.deepEqual(spec.share.map((r) => r.id), ["copy-path", "reveal"]);
   }
-});
-
-test("Slide strip is a toggle that shows its state, stays open and has no keys", (M) => {
-  const off = M.documentViewMenu(input(M, { slides: slides(), document: doc() })).view[0];
-  assert.equal(off.id, "slide-strip");
-  assert.equal(off.checked, false);
-  const on = M.documentViewMenu(input(M, { slides: slides({ strip: true }), document: doc() })).view[0];
-  assert.equal(on.checked, true);
-  assert.equal(on.keepOpen, true);
-  assert.equal(on.chord, undefined);
-  // Each by itself.
-  assert.deepEqual(
-    M.documentViewMenu(input(M, { slides: slides(), document: doc({ wholePage: true }) })).view.slice(0, 2).map((r) => r.checked),
-    [false, true],
-  );
-});
-
-test("Whole slide is the Whole page row with a slide's name and icon: a toggle, as in a PDF", (M) => {
-  const off = M.documentViewMenu(input(M, { slides: slides(), document: doc() })).view[1];
-  assert.equal(off.id, "whole-slide");
-  assert.equal(off.checked, false);
-  const on = M.documentViewMenu(input(M, { slides: slides(), document: doc({ wholePage: true }) })).view[1];
-  assert.equal(on.checked, true);
-  // Exactly the PDF's row but for its words and icon: same toggle, no keys,
-  // and it closes the menu as Whole page does.
-  const page = M.documentViewMenu(input(M, { document: doc({ unit: "page", wholePage: true }) })).view[0];
-  assert.equal(page.label, "Whole page");
-  for (const key of ["checked", "keepOpen", "chord"]) assert.equal(on[key], page[key], key);
-  assert.equal(on.keepOpen, undefined);
-  assert.equal(on.chord, undefined);
-  // No Fit anywhere.
-  const labels = M.menuSections(M.documentViewMenu(input(M, { slides: slides(), document: doc() }))).flatMap((s) => (s.rows ?? []).map((r) => r.label));
-  assert.ok(!labels.some((label) => /fit/i.test(label)));
 });
 
 test("From the start shows F5, said as its shortcut, and F5 is bound with no modifier", (M) => {
@@ -162,7 +128,6 @@ test("each slide row runs its own action; Copy text goes through the tab's copy"
   const ran = [];
   const copied = [];
   const handle = slides({
-    toggleStrip: () => ran.push("strip"),
     presentFromStart: () => ran.push("present"),
     text: () => "Slide 1\nTitle",
   });
@@ -170,14 +135,12 @@ test("each slide row runs its own action; Copy text goes through the tab's copy"
   const spec = M.documentViewMenu({
     ...base,
     slides: handle,
-    document: doc({ toggleWholePage: () => ran.push("whole") }),
+    document: doc(),
     run: { ...base.run, copy: (text) => copied.push(text) },
   });
-  spec.view[0].onSelect();
-  spec.view[1].onSelect();
   spec.extra.rows[0].onSelect();
   spec.share[0].onSelect();
-  assert.deepEqual(ran, ["strip", "whole", "present"]);
+  assert.deepEqual(ran, ["present"]);
   // The tab's copy writes the clipboard and says Copied: the menu adds no second one.
   assert.deepEqual(copied, ["Slide 1\nTitle"]);
 });
@@ -196,7 +159,7 @@ test("a deck with no text keeps the clipboard and says No text to copy, as a PDF
   assert.deepEqual(said, ["No text to copy"]);
 });
 
-test("a slide's width fit is the zoom's 100%, and Whole slide is a zoom from it", (M) => {
+test("the width fit scales a slide to the pane, and Whole slide is a share of it", (M) => {
   const slide = { width: 1280, height: 720 };
   const pad = { x: 24, y: 16 };
   // Wide and short pane: the width alone would make the slide taller than

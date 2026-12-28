@@ -185,7 +185,7 @@ async function exerciseNotebook(page, openFile) {
   assert.equal(first.nbformat, 4);
   assert.ok(first.cells[0].id);
   assert.deepEqual(first.cells[0].outputs, []);
-  await page.locator(".jp-toolbar").getByText("Markdown").click();
+  await page.getByRole("button", { name: "Text", exact: true }).click();
   const note = page.getByRole("textbox", { name: "Edit cell 2" });
   await note.focus();
   await page.keyboard.insertText("# Res");
@@ -323,10 +323,10 @@ async function exerciseWriting(page, openFile) {
   const table = checked + "\r\n## Next\r\n\r\n- [ ] Plan\r\n- [ ] Write\r\n\r\n| Title | Status |\r\n| --- | --- |\r\n| Outline  | Final  |\r\n";
   await save(table);
   await page.keyboard.press("Shift+Tab");
-  await page.getByRole("button", { name: "Bold", exact: true }).click();
+  await page.getByRole("toolbar", { name: "Format text" }).getByRole("button", { name: "Bold", exact: true }).click();
   await save(table.replace("Outline", "**Outline**"));
   await expect(editor.locator(".md-cell .md-strong")).toHaveText("Outline");
-  await page.getByRole("button", { name: "Bold", exact: true }).click();
+  await page.getByRole("toolbar", { name: "Format text" }).getByRole("button", { name: "Bold", exact: true }).click();
   await save(table);
   await mode("Preview");
   await mode("Edit");

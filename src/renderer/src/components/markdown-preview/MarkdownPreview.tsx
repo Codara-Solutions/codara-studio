@@ -12,12 +12,67 @@ import FindBar from "../find/FindBar";
 import { useDomFind } from "../find/useDomFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
 import { usePublishViewerControl } from "../viewer-bar/viewerControls";
-import { markdownRemarkPlugins } from "./pipeline";
-import { markdownRehypePlugins } from "./pipeline-rehype";
+import { headingSlug, isRtl, setTask } from "../../lib/markdown-text";
+import { scrollPreviewTo } from "../editor-cm/place";
+import { EDITOR_REVEAL_EVENT } from "../editor-cm/reveal";
+import { CheckIcon, CopyIcon } from "../Preview/toolbar/icons";
+import { openDocumentLink, takeWantedHeading } from "./links";
+import { documentRemarkPlugins } from "./pipeline";
+import { markdownRehypePipeline } from "./pipeline-rehype";
 import "./markdown.css";
 
 // Plugins and the sanitizer schema live in ./pipeline, shared with Copy as rich
 // text (richText.tsx) so the copy renders like this preview.
+
+interface HastNode {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  position?: { start: { line: number }; end: { line: number } };
+  children?: HastNode[];
+}
+
+// Marks each rendered element with the source lines it came from, so switching
+// between Preview and Edit can keep the reader's place. Runs after the
+// sanitizer, which keeps positions but would drop data attributes it does not
+// know.
+// It also names the source line of each tick box, and gives a block that reads
+// the other way than the one around it its own direction.
+function rehypeSourceLines() {
+  return (tree: HastNode) => {
+    const walk = (node: HastNode, rtl: boolean) => {
+      if (node.type === "element" && node.position) {
+        node.properties = { ...node.properties, dataLine: node.position.start.line, dataLineEnd: node.position.end.line };
+      }
+      if (/^(?:h[1-6]|p|ul|ol|li|blockquote|table|td|th|dd)$/.test(node.tagName ?? "")) {
+        const letters = firstLetters(node);
+        if (letters && isRtl(letters) !== rtl) {
+          rtl = !rtl;
+          node.properties = { ...node.properties, dir: rtl ? "rtl" : "ltr" };
+        }
+        if (node.tagName === "li" && [node.properties?.className].flat().includes("task-list-item")) {
+          const box = [...(node.children ?? []), ...(node.children ?? []).flatMap((child) => (child.tagName === "p" ? child.children ?? [] : []))]
+            .find((child) => child.tagName === "input");
+          if (box) box.properties = { ...box.properties, dataTask: node.position?.start.line };
+        }
+      }
+      node.children?.forEach((child) => walk(child, rtl));
+    };
+    walk(tree, false);
+  };
+}
+
+function firstLetters(node: HastNode): string {
+  if (node.type === "text") return /\p{L}/u.test(node.value ?? "") ? node.value! : "";
+  for (const child of node.children ?? []) {
+    const letters = firstLetters(child);
+    if (letters) return letters;
+  }
+  return "";
+}
+
+const previewRehypePlugins = markdownRehypePipeline([rehypeSourceLines]);
 
 // VS Code-parity markdown preview for the editor pane. Wired through
 // react-markdown so we get tables, task lists, strikethrough, autolinks
@@ -36,6 +91,13 @@ interface Props {
   outline?: boolean;
   readingStyle?: MarkdownStyle;
   background?: ReaderBackground;
+  /** Takes the text with a box ticked. Without it the boxes only show. */
+  onChange?: (text: string) => void;
+  onSave?: () => Promise<unknown>;
+  /** The place to open at (editor-cm/place.ts), taken once. */
+  placeRef?: React.MutableRefObject<number | null>;
+  /** The document is drawn and in place. */
+  onShown?: () => void;
 }
 
 interface OutlineEntry {
@@ -138,6 +200,42 @@ function MarkdownOutline({ text, scrollerRef, contentRef }: {
   );
 }
 
+/** Scrolls to what `#id` names: an id in the page (a footnote) or a heading. */
+function goToAnchor(root: HTMLElement, hash: string) {
+  let id = hash;
+  try { id = decodeURIComponent(hash); } catch { /* Not an escape: the name as written. */ }
+  const seen = new Map<string, number>();
+  const heading = () => Array.from(root.querySelectorAll<HTMLElement>(HEADINGS)).find((el) => {
+    const slug = headingSlug(el.textContent ?? "");
+    const count = seen.get(slug) ?? 0;
+    seen.set(slug, count + 1);
+    return (count ? `${slug}-${count}` : slug) === id.toLowerCase();
+  });
+  const target = root.querySelector<HTMLElement>(`#${CSS.escape(id)}, #${CSS.escape(`user-content-${id}`)}`) ?? heading();
+  if (target) root.scrollTop += target.getBoundingClientRect().top - root.getBoundingClientRect().top - 12;
+}
+
+function CodeBlock({ node, children, ...props }: React.ComponentProps<"pre"> & { node?: HastNode }) {
+  const ref = useRef<HTMLPreElement>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  // A diagram draws its own box.
+  if ([node?.children?.[0]?.properties?.className].flat().includes("language-mermaid")) return <>{children}</>;
+  const copy = () => void navigator.clipboard.writeText((ref.current?.textContent ?? "").replace(/\r\n?/g, "\n").replace(/\n$/, "")).then(() => setCopied(true), () => {});
+  return (
+    <div className="spark-markdown__code">
+      <pre {...props} ref={ref}>{children}</pre>
+      <button type="button" aria-label={copied ? "Copied" : "Copy code"} title="Copy code" onClick={copy}>
+        {copied ? <CheckIcon /> : <CopyIcon />}
+      </button>
+    </div>
+  );
+}
+
 function dirnameOf(p: string): string {
   const norm = p.replace(/\\/g, "/");
   const slash = norm.lastIndexOf("/");
@@ -159,7 +257,7 @@ function resolveResource(href: string, baseDir: string): string {
   return `file://${baseDir}/${trimmed}`;
 }
 
-function MarkdownPreview({ text, basePath, outline = false, readingStyle = "handbook", background = DEFAULT_PREFERENCES.readerBackground }: Props) {
+function MarkdownPreview({ text, basePath, outline = false, readingStyle = "handbook", background = DEFAULT_PREFERENCES.readerBackground, onChange, onSave, placeRef, onShown }: Props) {
   useSyncExternalStore(subscribeHighlightLanguageLoaded, getHighlightLanguageVersion);
   const baseDir = useMemo(() => dirnameOf(basePath), [basePath]);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -179,6 +277,25 @@ function MarkdownPreview({ text, basePath, outline = false, readingStyle = "hand
     root.dataset.readingStyle = readingStyle;
     if (anchor && before !== undefined) root.scrollTop += anchor.getBoundingClientRect().top - before;
   }, [readingStyle]);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    if (placeRef && placeRef.current !== null) scrollPreviewTo(root, placeRef.current);
+    if (placeRef) placeRef.current = null;
+    onShown?.();
+  }, [placeRef, onShown]);
+  useEffect(() => {
+    const go = () => {
+      const heading = takeWantedHeading(basePath);
+      if (heading && rootRef.current) goToAnchor(rootRef.current, heading);
+    };
+    go();
+    window.addEventListener(EDITOR_REVEAL_EVENT, go);
+    return () => window.removeEventListener(EDITOR_REVEAL_EVENT, go);
+  }, [basePath]);
+  const latest = useRef({ text, onChange });
+  latest.current = { text, onChange };
+  const canTick = !!onChange;
   const { zoom, apply, focus } = useViewerZoom({ rootRef: hostRef, scrollerRef: rootRef, contentRef: zoomRef, min: 0.5, max: 3 });
   // The level and its steps go to the tab's bar (its chip and View menu).
   usePublishViewerControl("zoom", useMemo(() => ({ level: zoom, apply, focus }), [zoom, apply, focus]));
@@ -216,7 +333,7 @@ function MarkdownPreview({ text, basePath, outline = false, readingStyle = "hand
       // guard now blocks that class regardless of vector; as defense in depth
       // we also stop the anchor from initiating a URL drag in the first place.
       a(props: { href?: string; children?: React.ReactNode }) {
-        const { href, children, ...rest } = props;
+        const { href, children, node: _node, ...rest } = props as typeof props & { node?: unknown };
         const resolved = href ? resolveResource(href, baseDir) : "#";
         return (
           <a
@@ -224,15 +341,28 @@ function MarkdownPreview({ text, basePath, outline = false, readingStyle = "hand
             draggable={false}
             onDragStart={(event) => event.preventDefault()}
             onClick={(event) => {
-              if (!href) return;
-              if (href.startsWith("#")) return;
               event.preventDefault();
-              void window.spark?.openExternal?.(resolved);
+              if (href?.startsWith("#")) {
+                if (rootRef.current) goToAnchor(rootRef.current, href.slice(1));
+              } else if (href) openDocumentLink(basePath, href);
             }}
             {...rest}
           >
             {children}
           </a>
+        );
+      },
+      pre: CodeBlock,
+      input({ node: _node, ...props }: React.ComponentProps<"input"> & { node?: unknown; "data-task"?: number }) {
+        const line = Number(props["data-task"]);
+        if (!line || !canTick) return <input {...props} disabled />;
+        return (
+          <input
+            type="checkbox"
+            checked={!!props.checked}
+            aria-label="Toggle task"
+            onChange={(event) => latest.current.onChange?.(setTask(latest.current.text, line, event.target.checked))}
+          />
         );
       },
       table({ node: _node, ...props }: React.ComponentProps<"table"> & { node?: unknown }) {
@@ -246,11 +376,18 @@ function MarkdownPreview({ text, basePath, outline = false, readingStyle = "hand
         return <MarkdownImage {...props} documentPath={basePath} key={props.src} />;
       },
     }),
-    [baseDir, basePath],
+    [baseDir, basePath, canTick],
   );
 
   return (
-    <div ref={hostRef} className="codara-find-host" onKeyDown={find.onKeyDown}>
+    <div ref={hostRef} className="codara-find-host" onKeyDown={(event) => {
+      if (onSave && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        void onSave().catch(() => {});
+        return;
+      }
+      find.onKeyDown(event);
+    }}>
       <div className="spark-markdown-frame" data-reader-background={background}>
         {outline && <MarkdownOutline text={text} scrollerRef={rootRef} contentRef={zoomRef} />}
         <div
@@ -269,8 +406,8 @@ function MarkdownPreview({ text, basePath, outline = false, readingStyle = "hand
               same column, as a browser's zoom does. */}
           <div ref={zoomRef} className="spark-markdown__zoom" style={{ zoom }}>
             <ReactMarkdown
-              remarkPlugins={markdownRemarkPlugins}
-              rehypePlugins={markdownRehypePlugins}
+              remarkPlugins={documentRemarkPlugins}
+              rehypePlugins={previewRehypePlugins}
               urlTransform={previewUrlTransform}
               components={components}
             >

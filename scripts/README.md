@@ -769,7 +769,10 @@ start names none), `test-workspace-reorder`, `test-workbench-routing`, `test-edi
 and which row takes over from one that left), `test-explorer-keyboard-ui` (the
 Explorer from the keyboard in headless Chromium: rows, menus, rename, delete
 and focus, in a small and in a virtualized tree),
-`test-file-preview-capabilities`, `test-csv-preview`, `test-csv-preview-ui`,
+`test-file-preview-capabilities`, `test-csv-preview`, `test-csv-preview-ui`
+(CSV, workbook and database tables on the shared grid in headless Chromium),
+`test-xlsx-edit` (a workbook's formats, and a save that changes the edited
+cells and no other part of the file),
 `test-markdown-image` (the local pictures of a Markdown preview: main reads only
 a picture really inside the document's folder or workspace, links resolved),
 `test-viewer-menu` (the viewer bar's View menu: its fixed section order,
@@ -804,7 +807,11 @@ them in the built app, Freeze top row across a tab and a workspace switch),
 of each file's last view, its 500-file cap, SSH and local keys, what a
 hand-edited list keeps, the off switch, and the Preview or Edit choice for a
 first open; `tests/e2e/file-views-remembered.spec.ts` runs it in the built
-app), `test-editor-open-mode-ui` (heavy, Chromium: a new editor pane opens
+app), `test-text-files` (a save keeps encodings, line endings, permissions and
+links; the JSON layout, front matter and tick box text rules;
+`tests/e2e/viewer-markdown-notes.spec.ts` runs a messy report through
+Preview, Edit and a save in the built app, with `VIEWER_BAR_SHOTS`),
+`test-editor-open-mode-ui` (heavy, Chromium: a new editor pane opens
 Markdown and HTML straight in the chosen mode, with no flash of the other,
 before its own preferences load),
 `test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows
@@ -833,7 +840,12 @@ or has just come back; a zoom below 50% comes back at its level and Zoom out
 never zooms in, nor from a lowest zoom below 10%),
 `test-document-reload-ui` (heavy, Chromium: a deck or Word file that failed
 to load is drawn once the file changes on disk; a slide show stays up
-through a reload, and Escape while the file is read ends it for good),
+through a reload, and Escape while the file is read ends it for good; Word
+edits are typed, undone and saved, and a file changed on disk is never
+written over without a yes),
+`test-docx-edit` (editing a Word file's text: every other part and paragraph
+stays byte for byte, what is locked and why, and the copy of the XML that
+the pages are drawn from),
 `test-browser-view-menu` (the browser pane's View menu: every action of its
 old More menu, bar and keys as a row, rows that wait for a page, bound keys
 only; `tests/e2e/browser-view-menu.spec.ts` runs it in the built app),

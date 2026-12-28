@@ -2,7 +2,6 @@ import { DevToolsIcon, ExternalLinkIcon, ReloadIcon, SunIcon } from "../icons";
 import { DevicesIcon } from "../Preview/capture/icons";
 import { SCHEME_CHOICES, type SchemeChoice } from "../Preview/capture/responsiveScheme";
 import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
-import { zoomPercent } from "../zoom/zoom-math";
 import type { Chord } from "../../shortcuts/chord";
 import { SearchIcon } from "./icons";
 import { ESCAPE, type MenuItemRow, type ViewMenuSpec } from "./menuModel";
@@ -38,14 +37,6 @@ export interface BrowserMenuInput {
     hardReload: () => void;
     devTools: () => void;
   };
-}
-
-/**
- * A browser tab's zoom resets to the browser's default level (Settings,
- * Browser; 100% unless changed), as Ctrl+0 does in a browser.
- */
-export function browserResetHint(level = 1): string {
-  return `Click to reset to ${zoomPercent(level)}`;
 }
 
 export function browserViewMenu(input: BrowserMenuInput): ViewMenuSpec {
@@ -131,18 +122,8 @@ export function browserViewMenu(input: BrowserMenuInput): ViewMenuSpec {
     },
   ];
 
-  const zoom = input.zoom;
   return {
-    zoom: zoom
-      ? {
-          text: zoomPercent(zoom.level),
-          onZoomOut: () => zoom.apply("out"),
-          onZoomIn: () => zoom.apply("in"),
-          onReset: () => zoom.apply("reset"),
-          resetHint: browserResetHint(zoom.resetTo),
-          focus: zoom.focus,
-        }
-      : null,
+    zoom: input.zoom,
     view,
     share,
     tools,

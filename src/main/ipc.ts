@@ -12,7 +12,7 @@ import { readSqlitePreview } from "./sqlite-preview";
 import { kernelPath } from "./open-file";
 import { takeOpenPaths } from "./open-with";
 import { listShells, defaultShell } from "./shells";
-import { createFile, createFolder, deleteFile, deleteToStash, importEntries, listDir, listFiles, moveEntries, purgeDeleteStash, readFileBytes, readFileEx, readTextFile, renameFile, statFile, undoDeleteFromStash, writeTextFile } from "./fs-tree";
+import { createFile, createFolder, deleteFile, deleteToStash, importEntries, listDir, listFiles, moveEntries, purgeDeleteStash, readFileBytes, readFileEx, readTextFile, renameFile, statFile, undoDeleteFromStash, writeFileBytes, writeTextFile } from "./fs-tree";
 import {
   assertAllowedReadPathResolved,
   grantReadFile,
@@ -408,6 +408,7 @@ import type {
   FsFileContent,
   FsReadResult,
   FsWriteResult,
+  TextEncoding,
   GitBranchList,
   GitCommitDetailResult,
   GitCommitMessageResult,
@@ -1783,7 +1784,7 @@ export function registerIpc(): void {
     "fs:writeText",
     async (
       _event,
-      args: { path: string; content: string; expectedMtimeMs?: number },
+      args: { path: string; content: string; expectedMtimeMs?: number; encoding?: TextEncoding },
     ): Promise<FsWriteResult> => {
       // Write/create/delete/rename/import/move take arbitrary destination paths
       // and are intentionally NOT read-sandboxed; they rely on the default-on
@@ -1791,6 +1792,21 @@ export function registerIpc(): void {
       return writeTextFile(
         args.path,
         args.content,
+        {
+          ...(typeof args.expectedMtimeMs === "number" ? { expectedMtimeMs: args.expectedMtimeMs } : {}),
+          encoding: args.encoding,
+        },
+      );
+    },
+  );
+
+  handle(
+    "fs:writeBytes",
+    async (_event, args: { path: string; bytes: Uint8Array; expectedMtimeMs?: number }): Promise<FsWriteResult> => {
+      if (!(args?.bytes instanceof Uint8Array)) throw new Error("Invalid write request.");
+      return writeFileBytes(
+        args.path,
+        args.bytes,
         typeof args.expectedMtimeMs === "number" ? { expectedMtimeMs: args.expectedMtimeMs } : undefined,
       );
     },

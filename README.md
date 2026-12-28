@@ -115,7 +115,8 @@ them all to the agent that wrote the change.
   Choose a paper background for reading or match the app theme.
 - **Previews** cover images, SVG, PDF, video, audio, Word, PowerPoint, Excel,
   CSV, SQLite and HTML. Older `.doc`, `.ppt` and `.xls` files and OpenDocument
-  spreadsheets are not supported.
+  spreadsheets are not supported. **Edit** on a Word document changes its text,
+  bold, italic and underline, and leaves the rest of the file as it was.
 - **Whiteboards** are saved as `.coraboard` files in your project.
 - **Jupyter notebooks** open, edit and run in local workspaces.
 

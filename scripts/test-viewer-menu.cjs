@@ -23,7 +23,7 @@ async function load() {
         'export * from "./fileMenus";',
         'export { browserViewMenu } from "./browserMenu";',
         'export { Submenu, SUB_START, default as ViewMenu } from "./ViewMenu";',
-        'export { ZoomChip } from "./ViewerBar";',
+        'export { default as ViewerBar } from "./ViewerBar";',
         'export { menuRoom } from "../chat/composer/AnchoredMenu";',
         'export { ctrl } from "../../shortcuts/chord";',
         'export { openFindIn, registerFindTarget } from "../find/find-router";',      ].join("\n"),
@@ -62,23 +62,25 @@ async function main() {
   global.window = { addEventListener: noop, removeEventListener: noop };
   const M = await load();
 
-  test("sections keep the order Zoom, View, the type's own, Share, Tools, and empty ones drop", () => {
+  test("sections keep the order View, the type's own, Share, Tools, and empty ones drop; the zoom is the bar's", () => {
     const spec = {
       tools: [row("find")],
       share: [row("copy-path")],
       extra: { title: "Sheet", rows: [row("sheet")] },
       view: [row("wrap")],
-      zoom: { text: "100%", onZoomOut: noop, onZoomIn: noop, onReset: noop },
+      zoom: { level: 1, apply: noop, focus: noop },
     };
-    assert.deepEqual(M.menuSections(spec).map((s) => s.id), ["zoom", "view", "extra", "share", "tools"]);
+    assert.deepEqual(M.menuSections(spec).map((s) => s.id), ["view", "extra", "share", "tools"]);
     assert.deepEqual(M.menuSections({ view: [], share: [row("a")] }).map((s) => s.id), ["share"]);
     assert.deepEqual(M.menuSections({ extra: { title: "Sheet", rows: [] } }), []);
+    assert.deepEqual(M.menuSections({ playback: [row("speed")], view: [row("loop")] }).map((s) => s.id), ["playback", "view"]);
   });
 
-  test("playback takes the zoom row's place, never both", () => {
-    const zoom = { text: "100%", onZoomOut: noop, onZoomIn: noop, onReset: noop };
-    assert.deepEqual(M.menuSections({ zoom, playback: [row("speed")] }).map((s) => s.id), ["zoom"]);
-    assert.deepEqual(M.menuSections({ playback: [row("speed")], view: [row("loop")] }).map((s) => s.id), ["playback", "view"]);
+  test("Find and Full screen are lifted out of the menu onto the bar, the rest stays", () => {
+    const { menu, rows } = M.liftBarRows({ view: [row("wrap"), row("fullscreen")], share: [row("copy-path")], tools: [row("find"), row("goto-line")] });
+    assert.deepEqual(rows.map((r) => r.id), ["find", "fullscreen"]);
+    assert.deepEqual(M.menuSections(menu).map((s) => s.rows.map((r) => r.id)), [["wrap"], ["copy-path"], ["goto-line"]]);
+    assert.deepEqual(M.liftBarRows({ share: [row("copy-path")] }).rows, []);
   });
 
   const box = (left, top, right, bottom) => ({ left, top, right, bottom });
@@ -144,7 +146,7 @@ async function main() {
     ...patch,
   });
   const ids = (spec) => ({
-    zoom: spec.zoom ? spec.zoom.text : null,
+    zoom: spec.zoom ? `${Math.round(spec.zoom.level * 100)}%` : null,
     view: spec.view.map((r) => r.id),
     share: spec.share.map((r) => r.id),
     tools: spec.tools.map((r) => r.id),
@@ -194,7 +196,7 @@ async function main() {
     assert.equal(toggled, 1);
     assert.equal(M.fileViewMenu(html({ responsive: true })).view[0].checked, true);
     // The zoom chip and its row stay, as the browser pane keeps them in its sizes view.
-    assert.equal(M.fileViewMenu(html({ responsive: true })).zoom.text, "110%");
+    assert.equal(M.fileViewMenu(html({ responsive: true })).zoom.level, 1.1);
     assert.deepEqual(ids(M.fileViewMenu(html({ responsive: null }))).view, ["fullscreen"]);
     assert.deepEqual(ids(M.fileViewMenu(html({ preview: false, responsive: true, wrap: { on: false } }))).view, ["wrap", "fullscreen"]);
     for (const kind of ["markdown", "code"]) {
@@ -358,15 +360,29 @@ async function main() {
     return renderToStaticMarkup(createElement(component, props));
   };
 
-  test("the chip and the zoom level say what a click resets to: how the file opened, unless the viewer says otherwise", () => {
-    const zoom = { text: "125%", onZoomOut: noop, onZoomIn: noop, onReset: noop };
-    const fileMenu = render(M.ViewMenu, { spec: { zoom }, onDone: noop });
-    assert.match(fileMenu, /title="Zoom level\. Click to go back to how the file opened"/);
-    const fileChip = render(M.ZoomChip, { text: "125%", onReset: noop });
-    assert.match(fileChip, /title="Zoom\. Ctrl \+ wheel, Ctrl \+ and Ctrl −\. Click to go back to how the file opened"/);
-    const own = "Click to reset to 100%";
-    assert.match(render(M.ViewMenu, { spec: { zoom: { ...zoom, resetHint: own } }, onDone: noop }), /title="Zoom level\. Click to reset to 100%"/);
-    assert.match(render(M.ZoomChip, { text: "125%", onReset: noop, resetHint: own }), /title="Zoom\. Ctrl \+ wheel, Ctrl \+ and Ctrl −\. Click to reset to 100%"/);
+  test("the bar: the zoom between its steps, Find and Full screen as named icons, then the menu", () => {
+    const quiet = console.error;
+    console.error = noop; // useLayoutEffect does nothing on the server.
+    const zoom = { level: 1.18, apply: noop, focus: noop, fits: [{ id: "width", label: "Fit width", on: true, run: noop }] };
+    let html;
+    try {
+      html = render(M.ViewerBar, {
+        shown: true,
+        menu: { zoom, view: [{ ...row("fullscreen"), label: "Full screen" }], tools: [{ ...row("find"), label: "Find", chord: chord("f", { ctrl: true }) }] },
+      });
+    } finally {
+      console.error = quiet;
+    }
+    assert.deepEqual([...html.matchAll(/<button[^>]*aria-label="([^"]*)"/g)].map((m) => m[1]), [
+      "Zoom out",
+      "Zoom Fit width, 118%",
+      "Zoom in",
+      "Find",
+      "Full screen",
+      "View",
+    ]);
+    assert.match(html, />Fit<\/button>/);
+    assert.match(html, /aria-label="Find" aria-keyshortcuts="Control\+F"/);
   });
 
   test("a row's hint shows after its label as a muted monospace value, cut short when long, and is said after its name", () => {
@@ -396,14 +412,17 @@ async function main() {
     assert.match(anchored, /onClose\("outside"\)/);
   });
 
-  test("docked, the band's toolbar slot is the size container, so a narrow docked pane drops View's word too", () => {
+  test("docked, the band's toolbar slot is the size container, so a narrow docked pane drops the step buttons too", () => {
     const fs = require("node:fs");
     // The controls are portalled into the band without their .viewer-bar row.
     const chrome = fs.readFileSync(path.join(ROOT, "src", "renderer", "src", "tabs", "DockedPaneChrome.tsx"), "utf8");
     assert.match(chrome, /data-dock-toolbar-slot=/);
     const css = fs.readFileSync(path.join(BAR, "viewer-bar.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     assert.match(css, /\[data-dock-toolbar-slot\]\s*\{\s*container:\s*viewer-bar\s*\/\s*inline-size;/);
-    assert.match(css, /@container viewer-bar \(max-width: 400px\)\s*\{\s*\.viewer-bar__view \.bp-tool__label\s*\{\s*display:\s*none;/);
+    for (const [file, step] of [["document-bar.css", "viewer-pager__step"], ["../zoom/zoom-control.css", "zoom-control__step"]]) {
+      const own = fs.readFileSync(path.join(BAR, file), "utf8");
+      assert.match(own, new RegExp(`@container viewer-bar \\(max-width: 360px\\)\\s*\\{\\s*\\.bp-tool\\.${step}\\s*\\{\\s*display:\\s*none;`));
+    }
   });
 
   test("Find from the menu opens the innermost live document inside the pane", () => {

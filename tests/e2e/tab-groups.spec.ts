@@ -315,10 +315,14 @@ test("tab search reaches an offscreen local page and stays inside a narrow windo
     const tabs = page.locator(".spark-tabbar-scroll .spark-tab");
     await expect(tabs).toHaveCount(names.length + 1);
     await tabs.filter({ hasText: "Release notes.html" }).click();
-    await page.mouse.move(10, 200);
-    if (process.env.CODARA_PROOF_DIR) await takeScreenshot(page.locator(".spark-tabbar"), {
-      path: join(process.env.CODARA_PROOF_DIR, "busy.png"), animations: "disabled",
-    });
+    // Only the picture needs the pointer off the tabs: over a browser page that
+    // is still attaching, the move may never be answered and hangs the test.
+    if (process.env.CODARA_PROOF_DIR) {
+      await page.mouse.move(10, 200);
+      await takeScreenshot(page.locator(".spark-tabbar"), {
+        path: join(process.env.CODARA_PROOF_DIR, "busy.png"), animations: "disabled",
+      });
+    }
     await page.setViewportSize({ width: 510, height: 380 });
     const target = tabs.filter({ hasText: "Dashboard.html" });
     await expect(target).not.toBeInViewport();

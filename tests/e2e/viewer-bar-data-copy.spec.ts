@@ -203,10 +203,10 @@ test("CSV: Copy as Markdown table copies the table as shown, and the bar says Co
     const b = bar(page);
     await s.open("notes.md");
     await s.open("people.csv");
-    await expect(page.locator('.csv-grid:visible td[data-cell="0:0"]')).toHaveText("Ada", { timeout: 15_000 });
+    await expect(page.locator('.grid-view:visible [data-cell="0:0"]')).toHaveText("Ada", { timeout: 15_000 });
     await b.open();
     const rows = await b.rows();
-    expect(rows.slice(rows.indexOf("Columns, 3 of 3") + 1, rows.indexOf("Find"))).toEqual([
+    expect(rows.slice(rows.indexOf("Columns, 3 of 3") + 1, rows.indexOf("Reset view settings"))).toEqual([
       "Copy as Markdown table",
       "Copy path",
       "Open in default app",
@@ -226,12 +226,13 @@ test("CSV: Copy as Markdown table copies the table as shown, and the bar says Co
     await b.row("Columns, 3 of 3").click();
     await b.sub("Columns").getByRole("menuitemcheckbox", { name: /^team/ }).click();
     await b.close();
-    await page.getByLabel("Search CSV").fill("Ada");
-    await expect(page.locator(".csv-grid:visible td[data-cell]")).toHaveCount(2);
+    await page.getByRole("button", { name: "Filter" }).click();
+    await page.getByLabel("Filter value").fill("Ada");
+    await expect(page.locator(".grid-view:visible .grid-body [data-cell]", { hasText: /./ })).toHaveCount(2);
     await b.open();
     await b.row("Copy as Markdown table").click();
     await expect.poll(() => clipboardText(app)).toBe("| name | note |\n| --- | --- |\n| Ada | a \\| b |\n");
-    await page.getByLabel("Search CSV").fill("");
+    await page.getByLabel("Filter value").fill("");
     await b.open();
     await b.row("Columns, 2 of 3").click();
     await b.sub("Columns").getByRole("menuitemcheckbox", { name: /^team/ }).click();
@@ -249,7 +250,7 @@ test("CSV past the preview's row limit: Copy as Markdown table names the file's 
   try {
     const b = bar(page);
     await s.open("long.csv");
-    await expect(page.locator('.csv-grid:visible td[data-cell="0:0"]')).toHaveText("1", { timeout: 20_000 });
+    await expect(page.locator('.grid-view:visible [data-cell="0:0"]')).toHaveText("1", { timeout: 20_000 });
     await b.open();
     await b.row("Copy as Markdown table, First 1,000 rows").click();
     await expect(b.view).toContainText("Copied");
@@ -270,28 +271,23 @@ test("spreadsheet: Freeze top row keeps the first row in view, across a tab and 
     const b = bar(page);
     await s.open("notes.md");
     await s.open("items.xlsx");
-    const first = page.locator('td[data-cell="0:0"]:visible');
-    const frozenRow = page.locator("tr[data-frozen-row]:visible");
+    const first = page.locator('[data-cell="0:0"]:visible');
+    const frozenRow = page.locator("[data-frozen-row]:visible");
     // The sheet's list: the only one on screen.
-    const scroller = page.locator("[data-virtuoso-scroller]:visible");
+    const scroller = page.locator(".grid-scroll:visible");
     await expect(first).toHaveText("name", { timeout: 15_000 });
-    await expect(page.locator(".viewer-bar__facts:visible")).toHaveText(/^1.?200 rows · 2 columns$/);
+    await expect(page.locator(".grid-facts:visible")).toHaveText(/^1.?200 rows · 2 columns$/);
 
     await b.view.focus();
     await page.keyboard.press("Enter");
     await expect(b.menu.locator(":focus")).toHaveCount(1);
     expect(await b.rows()).toEqual([
-      "Zoom out",
-      "Zoom 100%, reset",
-      "Zoom in",
       "Freeze top row",
-      "Background, Paper",
-      "Full screen",
+      "Background, Theme",
       "Copy as Markdown table, First 1,000 rows",
       "Copy path",
       "Open in default app",
       expect.stringMatching(/^Reveal in /),
-      "Find",
     ]);
     await expect(b.toggle("Freeze top row")).toHaveAttribute("aria-checked", "false");
     await b.close();
@@ -321,7 +317,7 @@ test("spreadsheet: Freeze top row keeps the first row in view, across a tab and 
     await expect(first).toHaveText("name");
     await scrollDown();
     await expect(first).toBeVisible();
-    await expect(page.locator('td[data-cell="1:0"]:visible')).toHaveCount(0);
+    await expect(page.locator('[data-cell="1:0"]:visible')).toHaveCount(0);
     const held = async () => {
       const cell = await first.boundingBox();
       const box = await scroller.boundingBox();
@@ -365,7 +361,7 @@ test("spreadsheet: Freeze top row keeps the first row in view, across a tab and 
     await b.close();
     await expect(frozenRow).toHaveCount(0);
     await s.visitBetaAndBack("items.xlsx");
-    await expect(page.locator('td[data-cell]:visible').first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('[data-cell]:visible').first()).toBeVisible({ timeout: 15_000 });
     await expect(frozenRow).toHaveCount(0);
     await b.open();
     await expect(b.toggle("Freeze top row")).toHaveAttribute("aria-checked", "false");
@@ -389,11 +385,10 @@ test("board: Copy as Markdown copies its cards and links as an outline, and the 
     await expect(page.getByText("Ship the bar", { exact: true })).toBeVisible({ timeout: 15_000 });
     await b.open();
     const rows = await b.rows();
-    expect(rows.slice(rows.indexOf("Full screen") + 1)).toEqual([
+    expect(rows).toEqual([
       "Copy as Markdown",
       "Copy path",
       expect.stringMatching(/^Reveal in /),
-      "Find",
     ]);
     await b.close();
     await shots(page, "board-copy");

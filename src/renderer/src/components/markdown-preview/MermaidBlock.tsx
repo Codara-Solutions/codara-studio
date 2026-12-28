@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { loadMermaid } from "./mermaid";
 
 // Stable id generator so re-renders don't collide with mermaid's internal
@@ -9,12 +9,29 @@ let nextId = 0;
 export default function MermaidBlock({ code }: { code: string }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [light, setLight] = useState<boolean | null>(null);
+
+  // A diagram's colors are drawn into it: it follows the page behind it.
+  useLayoutEffect(() => {
+    const page = containerRef.current?.closest<HTMLElement>("[data-reader-background]");
+    const root = document.documentElement;
+    const read = () => {
+      const background = page?.dataset.readerBackground;
+      setLight(background === "paper" || (background !== "charcoal" && root.dataset.themeMode === "light"));
+    };
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(root, { attributeFilter: ["data-theme-mode"] });
+    if (page) observer.observe(page, { attributeFilter: ["data-reader-background"] });
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
+    if (light === null) return;
     let cancelled = false;
     const id = `spark-mermaid-${++nextId}`;
     setError(null);
-    void loadMermaid()
+    void loadMermaid(light ? "default" : "dark")
       .then(async (mermaid) => {
         try {
           // `parse` throws synchronously on invalid syntax; surface that as a
@@ -41,7 +58,7 @@ export default function MermaidBlock({ code }: { code: string }) {
     return () => {
       cancelled = true;
     };
-  }, [code]);
+  }, [code, light]);
 
   if (error) {
     return (
