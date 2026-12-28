@@ -28,12 +28,12 @@ async function localRoot(cwd: string): Promise<string> {
 }
 
 // Branch changes need not appear in status. Force rename detection even when
-// disabled or limited in the repository, and read literal names before
-// requesting patches. Null when git could not say.
+// disabled in the repository, and read literal names before requesting patches.
+// Null when git could not say.
 async function changes(cwd: string, revision: string): Promise<Change[] | null> {
   let raw: string;
   try {
-    raw = (await runGit(cwd, [...DIFF, "-l0", "--name-status", "-z", revision, "--"])).stdout;
+    raw = (await runGit(cwd, [...DIFF, "--name-status", "-z", revision, "--"])).stdout;
   } catch {
     return null;
   }
@@ -54,6 +54,38 @@ function inCredentialFolder(path: string): boolean {
   const parts = path.split("/");
   return parts.some((_, i) => isCredentialHomePath(parts.slice(i).join("/")));
 }
+
+function pathspecBatches(paths: Iterable<string>): string[][] {
+  const batches: string[][] = [];
+  let room = 0;
+  for (const name of paths) {
+    const specs = onlyThisFile(name);
+    const size = specs.join(" ").length + 1;
+    if (size > room) {
+      batches.push([]);
+      room = MAX_PATHSPEC_CHARS;
+    }
+    batches[batches.length - 1].push(...specs);
+    room -= size;
+  }
+  return batches;
+}
+
+// The file lines a one-file patch shows, without their diff markers. Lines too
+// short or too common to tell two files apart are left out.
+function telltaleLines(patch: string): string[] {
+  const lines = patch.split("\n");
+  const start = lines.findIndex((line) => line.startsWith("@@"));
+  if (start < 0) return [];
+  return lines
+    .slice(start)
+    .filter((line) => !line.startsWith("\\"))
+    .map((line) => line.replace(/^@@.*?@@+/, "").replace(/^[-+\s]+/, "").trimEnd())
+    .filter((line) => line.length >= 8 && /[a-z0-9]/i.test(line) && !/[{[(]$|^#[^=:]*$/.test(line));
+}
+
+// Lines of patch text always carry a marker, so this only splits at headers.
+const filePatches = (text: string) => text.split(/\n(?=diff --)/);
 
 export async function prepareDraftDiff(cwd: string, status: GitStatus, base?: string | null) {
   const range = base ? `origin/${base}...HEAD` : "";
@@ -93,20 +125,35 @@ export async function prepareDraftDiff(cwd: string, status: GitStatus, base?: st
     }
   }
 
-  // Git pairs a rename only when both sides are staged. Until then, any new
-  // file may be the secret one that is gone from its old name.
-  const paired = new Set(staged.map((f) => f.oldPath));
-  async function lostSecret(files: GitFileChange[]): Promise<boolean> {
-    for (const { path, status: kind } of files) {
-      if (kind !== "deleted" || paired.has(path)) continue;
-      if (hidden.has(path) || (await sensitive(path))) return true;
+  // Git misses many moves: one side unstaged, heavy edits, a second copy, a
+  // move over an existing file. So compare text too: a file showing a line of
+  // a secret file from the same changes is withheld. Null when unreadable.
+  async function readSecretLines(): Promise<Set<string> | null> {
+    const lines = new Set<string>();
+    const sources: [string[], Change[]][] = [
+      [["--cached"], [...staged, ...status.staged]],
+      [[], unstaged],
+      [[range], branch],
+    ];
+    try {
+      for (const [revisions, entries] of sources) {
+        const names = entries
+          .flatMap(({ path, oldPath }) => (oldPath ? [path, oldPath] : [path]))
+          .filter((name) => hidden.has(name) || isSecretFilePath(name) || inCredentialFolder(name));
+        for (const specs of pathspecBatches(new Set(names))) {
+          const whole = ["--no-renames", "--text", "--unified=1000000"];
+          const { stdout } = await runGit(cwd, [...DIFF, ...whole, ...revisions, "--", ...specs]);
+          for (const patch of filePatches(stdout)) for (const line of telltaleLines(patch)) lines.add(line);
+        }
+      }
+      return lines;
+    } catch {
+      return null;
     }
-    return false;
   }
-  const lostOnDisk = await lostSecret(unstaged);
-  if (lostOnDisk || (await lostSecret(status.staged))) {
-    const added = [...unstaged, ...(lostOnDisk ? status.staged : [])].filter((f) => f.status === "added");
-    for (const { path } of [...untracked, ...added]) hidden.add(path);
+  const secretLines = await readSecretLines();
+  function showsSecret(patch: string): boolean {
+    return !secretLines || (secretLines.size > 0 && telltaleLines(patch).some((line) => secretLines.has(line)));
   }
 
   async function tracked(revisions: string[], entries: Change[], files?: Set<string>): Promise<string> {
@@ -121,21 +168,10 @@ export async function prepareDraftDiff(cwd: string, status: GitStatus, base?: st
     }
     // An empty pathspec means the entire repository. Literal file-only
     // pathspecs also keep a replaced file from including its new children.
-    const batches: string[][] = [];
-    let room = 0;
-    for (const name of paths) {
-      const specs = onlyThisFile(name);
-      const size = specs.join(" ").length + 1;
-      if (size > room) {
-        batches.push([]);
-        room = MAX_PATHSPEC_CHARS;
-      }
-      batches[batches.length - 1].push(...specs);
-      room -= size;
-    }
     const patches: string[] = [];
-    for (const specs of batches) {
-      patches.push(await readGitText(cwd, [...DIFF, "--unified=3", ...revisions, "--", ...specs]));
+    for (const specs of pathspecBatches(paths)) {
+      const text = await readGitText(cwd, [...DIFF, "--unified=3", ...revisions, "--", ...specs]);
+      patches.push(...filePatches(text).filter((patch) => !showsSecret(patch)));
     }
     return patches.filter(Boolean).join("\n");
   }
@@ -161,7 +197,8 @@ export async function prepareDraftDiff(cwd: string, status: GitStatus, base?: st
           if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino) continue;
           const diff = untrackedFileDiff(path, await handle.readFile());
           const text = diff.binary ? "Binary file" : diff.lines.map((line) => line.text).join("\n");
-          parts.push(`diff --git a/${path} b/${path}\n${text}`);
+          const patch = `diff --git a/${path} b/${path}\n${text}`;
+          if (!showsSecret(patch)) parts.push(patch);
         } finally {
           await handle.close();
         }

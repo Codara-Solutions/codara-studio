@@ -143,7 +143,7 @@ async function main() {
 
     // Each case starts from a commit holding a secret and an ordinary file.
     groups = null;
-    const secret = "FAKE_PRIVATE_LINE\n".repeat(12);
+    const secret = Array.from({ length: 12 }, (_, n) => `FAKE_PRIVATE_LINE_${n}`).join("\n");
     const cases = {
       "renamed, nothing staged"() { move(); },
       "renamed, only the new name staged"() { move(); git("add", "settings.txt"); },
@@ -174,14 +174,48 @@ async function main() {
           write(name, secret);
         }
       },
+      "moved over a tracked file"() { move("old1.txt"); },
+      "moved over a tracked file, staged"() { move("old1.txt"); git("add", "-A"); },
+      "renamed and mostly rewritten, staged"() {
+        move();
+        write("settings.txt", "FAKE_PRIVATE_LINE_3\n" + "FAKE_PRIVATE_NEW\n".repeat(30));
+        git("add", "-A");
+      },
+      "renamed with a second copy, staged"() {
+        move();
+        fs.copyFileSync(path.join(dir, "settings.txt"), path.join(dir, "copy.txt"));
+        git("add", "-A");
+      },
+      "moved, with a new secret file in its place"() { move(); write(".env.local", "FAKE_PRIVATE_REPLACED"); },
+      "moved, with a link left behind"() {
+        move();
+        if (process.platform !== "win32") fs.symlinkSync("settings.txt", path.join(dir, ".env.local"));
+      },
+      "marked binary, then renamed"() {
+        write(".gitattributes", ".env* binary");
+        move();
+      },
+      "a secret file git stops tracking"() {
+        git("rm", "-q", "--cached", ".env.local");
+        write(".gitignore", ".env.local");
+        write("feature.txt", "FAKE_PUBLIC_FEATURE");
+        git("add", "feature.txt");
+        return /FAKE_PUBLIC_FEATURE/;
+      },
+      "a secret file deleted next to a new file"() {
+        fs.rmSync(path.join(dir, ".env.local"));
+        write("feature.txt", "FAKE_PUBLIC_FEATURE");
+        git("add", "feature.txt");
+        return /FAKE_PUBLIC_FEATURE/;
+      },
       "a folder replaced by a file"() {
         fs.rmSync(path.join(dir, "pkg"), { recursive: true });
         write("pkg", "FAKE_PUBLIC_FILE");
         return /FAKE_PUBLIC_FOLDER/;
       },
     };
-    function move() {
-      fs.renameSync(path.join(dir, ".env.local"), path.join(dir, "settings.txt"));
+    function move(to = "settings.txt") {
+      fs.renameSync(path.join(dir, ".env.local"), path.join(dir, to));
     }
     for (const [name, change] of Object.entries(cases)) {
       for (const entry of fs.readdirSync(dir)) fs.rmSync(path.join(dir, entry), { recursive: true });
