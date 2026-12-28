@@ -47,8 +47,7 @@ const MANAGER_TURN_MODES = new Set<SparkCall["mode"]>([
 /**
  * Numerator: `promptTokens ?? promptTokenEstimate` of the newest manager turn
  * that reported either — the provider's own count when there is one, Studio's
- * estimate when the backend reported none. Same preference RunsView's context
- * readout uses.
+ * estimate when the backend reported none.
  *
  * Denominator: the limit that turn's session compacts at, priced exactly as
  * the desktop pill's live reading is (pi-turn.ts): the model's window (the one

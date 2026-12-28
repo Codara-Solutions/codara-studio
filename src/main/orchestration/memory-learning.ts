@@ -104,7 +104,7 @@ export async function writeMemoryLearningSettings(
 
 type LearnableRun = Pick<
   RunState,
-  "id" | "workspaceId" | "coraProfileId" | "automationId" | "humanMessages" | "origin" | "projectPolicyMode"
+  "id" | "workspaceId" | "coraProfileId" | "humanMessages" | "origin" | "projectPolicyMode"
 > & Partial<Pick<RunState, "title" | "executionMode" | "workerAttempts" | "workerTasks" | "status">>;
 
 function profileOf(run: Pick<RunState, "coraProfileId">): string {
@@ -187,7 +187,6 @@ function emitLearned(runId: string, profileId: string, outcomes: LearnedOutcome[
  * queues a sweep of the new messages.
  */
 export function noteRunMessages(run: LearnableRun): void {
-  if (run.automationId) return;
   const messages = run.humanMessages ?? [];
   let newest: HumanRunMessage | undefined;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -208,7 +207,6 @@ export function noteRunMessages(run: LearnableRun): void {
     id: run.id,
     workspaceId: run.workspaceId,
     coraProfileId: run.coraProfileId,
-    automationId: run.automationId,
     origin: run.origin,
     projectPolicyMode: run.projectPolicyMode,
     humanMessages: messages.map((message) => ({ ...message })),
@@ -235,7 +233,7 @@ export async function flushMemoryCapture(runId?: string): Promise<void> {
  * from the chats the user already had, not only from new ones.
  */
 export async function captureRunSignals(run: LearnableRun): Promise<LearnedOutcome[]> {
-  if (run.automationId || untrusted(run)) return [];
+  if (untrusted(run)) return [];
   const settings = readMemoryLearningSettings();
   const profileId = profileOf(run);
   const users = userMessages(run);
@@ -363,26 +361,24 @@ export async function learnFromCompletedRun(
           });
         }
       }
-      if (!run.automationId) {
-        for (const command of ledgerProcedureCandidates(run.workspaceId, profileId)) {
-          candidates.push({
-            scope: "workspace",
-            workspaceId: run.workspaceId,
-            kind: "procedure",
-            text: `Verified check in this workspace: \`${command}\` passed in several verified runs.`,
-            source: "ledger",
-            status: "proposed",
-            confidence: 0.6,
-            evidence: { runId: run.id, quote: command },
-          });
-        }
+      for (const command of ledgerProcedureCandidates(run.workspaceId, profileId)) {
+        candidates.push({
+          scope: "workspace",
+          workspaceId: run.workspaceId,
+          kind: "procedure",
+          text: `Verified check in this workspace: \`${command}\` passed in several verified runs.`,
+          source: "ledger",
+          status: "proposed",
+          confidence: 0.6,
+          evidence: { runId: run.id, quote: command },
+        });
       }
     }
     if (candidates.length > 0) {
       const outcomes = await applyLearned(profileId, candidates);
       emitLearned(run.id, profileId, outcomes);
     }
-    if (!run.automationId) await maybeReflect(run, reports.map(({ report, verifier }) => ({ report, verifier })));
+    await maybeReflect(run, reports.map(({ report, verifier }) => ({ report, verifier })));
     scheduleConsolidation(profileId);
   } catch (err) {
     console.warn("[memory-learning] completion learning failed:", err);

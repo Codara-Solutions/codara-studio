@@ -11,7 +11,7 @@
 // nothing is written into the user's own CLI configs. The per-CLI switch in
 // the Capability Center decides whether a CLI gets it (builtin-mcp.json keeps
 // the CLIs it is off for). The server's roster is chosen by SPARK_MCP_MODE:
-// studio for panes, execute / automation / worker for orchestration.
+// studio for panes, execute / worker for orchestration.
 //
 // The rest of this file is the opt-in "Codara tools in other apps"
 // (studioToolsInOtherApps): only while the user has it on does Codara add the
@@ -74,12 +74,12 @@ const LEGACY_SERVER_NAMES = [
   "cora-orchestrator",
 ] as const;
 // v5: cora-preview + cora-orchestrator merged into a single codara-studio
-// server (preview + terminal studio roster, plus the Execute/Automation
-// orchestration rosters behind SPARK_MCP_MODE). The name change alone forces a
+// server (preview + terminal studio roster, plus the Execute
+// orchestration roster behind SPARK_MCP_MODE). The name change alone forces a
 // fresh managed entry; the version bump forces matchesCurrent to rewrite any
 // pre-merge entry that somehow shares the new name.
 // v6: MCP tool names renamed from the spark_ prefix to codara_ (preview +
-// terminal + execute + automation rosters). Bumped so matchesCurrent re-renders
+// terminal + execute rosters). Bumped so matchesCurrent re-renders
 // existing entries and the Capability Center card refreshes its tool-name text.
 // v7: terminal run/list and notify_user tools, codara_preview_url retired to a
 // hidden alias, and Codex entries carry tool and startup timeouts long enough
@@ -228,7 +228,7 @@ function buildServerEnv(): Record<string, string> {
   // when it's unset, so injecting it only matters for custom homes — but we
   // always write it so the entry is explicit and self-describing. No
   // SPARK_MCP_MODE here: the global entry exposes the studio (preview +
-  // terminal) roster; execute/automation rosters are opted in per-run.
+  // terminal) roster; the execute roster is opted in per-run.
   return { ELECTRON_RUN_AS_NODE: "1", SPARK_HOME_DIR: codaraHome() };
 }
 
@@ -285,7 +285,7 @@ export async function repairSparkBuiltinEntries(
   return { claude: claude.changed, codex: codex.changed, grok: grok.changed };
 }
 
-export type SparkMcpMode = "studio" | "execute" | "automation" | "worker";
+export type SparkMcpMode = "studio" | "execute" | "worker";
 
 /** The server as a launch passes it: command, argv and environment. */
 export function codaraStudioServerSpec(mode: SparkMcpMode): {
@@ -1024,10 +1024,10 @@ function tomlHasCodaraStudioSectionAt(path: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Execute/Automation lazy-install gate
+// Execute lazy-install gate
 // ---------------------------------------------------------------------------
 //
-// The Execute/Automation backends call installOrchestratorMcpFor*() before
+// The Execute backends call installOrchestratorMcpFor*() before
 // spawning a manager CLI. This predicate tells them whether the (now unified)
 // codara-studio entry is already present + current so they can skip a redundant
 // write. Retained under the old name because the backends import it.

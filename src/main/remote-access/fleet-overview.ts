@@ -1,4 +1,4 @@
-import type { RunState, ScheduledJob } from "@shared/types";
+import type { RunState } from "@shared/types";
 import type {
   RemoteFleetAgentOverview,
   RemoteFleetOverviewProjection,
@@ -24,7 +24,6 @@ const ACTIVE_WORKER_ATTEMPT_STATUSES = new Set([
   "running",
   "finishing",
 ]);
-const ACTIVE_AUTOMATION_STATUSES = new Set(["running", "blocked"]);
 
 interface ConversationAggregate {
   count: number;
@@ -49,15 +48,10 @@ function isLaterConversation(candidate: RunState, current: RunState | null): boo
   );
 }
 
-/**
- * Pure fleet projection over already-read stores. Automation-owned runs are
- * excluded from every conversation aggregate; their lifecycle is represented
- * only by activeAutomations from the scheduler store.
- */
+/** Pure fleet projection over already-read stores. */
 export function projectRemoteFleetOverview(
   workspaces: readonly RemoteWorkspaceInfo[],
   runs: readonly RunState[],
-  automations: readonly ScheduledJob[],
   limits: RemoteFleetProjectionLimits = {},
 ): RemoteFleetOverviewProjection {
   const maxRows = Math.max(
@@ -77,7 +71,6 @@ export function projectRemoteFleetOverview(
   );
   const conversations = new Map<string, ConversationAggregate>();
   for (const run of runs) {
-    if (run.automationId) continue;
     const aggregate = conversations.get(run.workspaceId) ?? {
       count: 0,
       activeWorkers: 0,
@@ -89,17 +82,6 @@ export function projectRemoteFleetOverview(
     ).length;
     if (isLaterConversation(run, aggregate.latest)) aggregate.latest = run;
     conversations.set(run.workspaceId, aggregate);
-  }
-
-  const activeAutomations = new Map<string, number>();
-  const automationNames = new Map<string, string>();
-  for (const automation of automations) {
-    if (automation.id && automation.name) {
-      automationNames.set(automation.id, automation.name);
-    }
-    if (!ACTIVE_AUTOMATION_STATUSES.has(automation.state.status)) continue;
-    const workspaceId = automation.input.workspaceId;
-    activeAutomations.set(workspaceId, (activeAutomations.get(workspaceId) ?? 0) + 1);
   }
 
   const rows: RemoteFleetWorkspaceOverview[] = [];
@@ -127,9 +109,6 @@ export function projectRemoteFleetOverview(
     const task = (run.workerTasks ?? []).find(
       (candidate) => candidate.id === attempt.workerTaskId,
     );
-    const automationName = run.automationId
-      ? automationNames.get(run.automationId)
-      : undefined;
     const agent: RemoteFleetAgentOverview = {
       id: attempt.id,
       workspaceId: run.workspaceId,
@@ -150,13 +129,6 @@ export function projectRemoteFleetOverview(
         ? { runtimeActivity: truncateUtf8(attempt.runtimeActivity.trim(), 120) }
         : {}),
       ...(attempt.startedAt ? { startedAt: attempt.startedAt } : {}),
-      ...(run.automationId
-        ? {
-            automated: true,
-            automationId: run.automationId,
-            ...(automationName ? { automationName } : {}),
-          }
-        : {}),
     };
     const agentBytes =
       Buffer.byteLength(JSON.stringify(agent), "utf8") +
@@ -193,7 +165,7 @@ export function projectRemoteFleetOverview(
           }
         : {}),
       activeConversationWorkers: aggregate?.activeWorkers ?? 0,
-      activeAutomations: activeAutomations.get(workspace.id) ?? 0,
+      activeAutomations: 0,
     };
     const rowBytes =
       Buffer.byteLength(JSON.stringify(row), "utf8") +

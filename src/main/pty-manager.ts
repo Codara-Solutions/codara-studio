@@ -494,8 +494,7 @@ export interface SpawnOptions {
    */
   projectPolicyMode?: ProjectPolicyMode;
   // Mirror attach: a SECONDARY renderer xterm observing an EXISTING session
-  // whose canonical pane lives elsewhere (TerminalPane's readOnly mode — the
-  // Automations live-board dock). A mirror attach must be a pure no-op on
+  // whose canonical pane lives elsewhere (TerminalPane's readOnly mode). A mirror attach must be a pure no-op on
   // session state: no webContents reassignment, no tail replay (the replay is
   // broadcast on the shared data channel and would double-paint the canonical
   // xterm), and crucially NO resize — the existing-session branch below

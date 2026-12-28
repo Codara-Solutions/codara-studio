@@ -282,14 +282,8 @@ export function coerceWorkerModelToRoster(
  * The single answer both processes read: run-store's piModelForWorker returns
  * this at spawn time, and the renderer prints it on queued worker rows so a
  * task hinted off-roster never advertises a model it cannot get.
- *
- * Automation (loom) workers launch on a pinned/handoff model the automation
- * validation layer already vetted, so their hint goes through verbatim — only
- * the superseded-id remaps apply. Coercing them onto the Cora chat-worker
- * roster would silently rewrite a model the user explicitly pinned.
  */
 export interface WorkerModelOptions {
-  isAutomationRun?: boolean;
   isDirectRun?: boolean;
   enabledModels?: readonly string[];
   /** Runtimes with a connected account; see enabledWorkerModelFor. */
@@ -303,9 +297,6 @@ export function plannedWorkerModel(
   // A direct chat selection is user-owned, not a planner hint. Preserve the
   // exact catalog id, including older models and newly published ones.
   if (options.isDirectRun) return task.modelHint?.trim() || undefined;
-  if (options.isAutomationRun) {
-    return sanitizeWorkerModelHint(task.modelHint?.trim() || undefined);
-  }
   if (options.enabledModels) {
     return enabledWorkerModelFor(
       task.runtimePreference,

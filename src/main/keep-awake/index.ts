@@ -45,7 +45,6 @@ const EVENT_REFRESH_MS = 500;
 let controller: KeepAwakeController | null = null;
 const teardown: Array<() => void> = [];
 let runStore: typeof import("../orchestration/run-store") | null = null;
-let workflowDriver: typeof import("../orchestration/workflow-driver") | null = null;
 let simulated: KeepAwakeActivity = { ...NO_KEEP_AWAKE_ACTIVITY };
 let simulatedBattery: KeepAwakeBattery | null = null;
 
@@ -76,13 +75,11 @@ function readActivity(): KeepAwakeActivity {
   const real = combineKeepAwakeActivity({
     terminalAgents,
     live: runStore?.liveWorkForQuit() ?? null,
-    activeWorkflows: workflowDriver?.activeWorkflowRunIds().length ?? 0,
   });
   if (!E2E_BACKGROUND) return real;
   return {
     terminalAgents: real.terminalAgents + simulated.terminalAgents,
     chats: real.chats + simulated.chats,
-    automations: real.automations + simulated.automations,
     workers: real.workers + simulated.workers,
   };
 }
@@ -192,14 +189,13 @@ function scheduleRefresh(reason: string): () => void {
   };
 }
 
-// Cora's run store and the workflow driver are heavy and boot loads them on
-// its own schedule; this only borrows them once they are in.
+// Cora's run store is heavy and boot loads it on its own schedule; this only
+// borrows it once it is in.
 function attachOrchestration(): void {
   const timer = setTimeout(() => {
     void (async () => {
       try {
         runStore = await import("../orchestration/run-store");
-        workflowDriver = await import("../orchestration/workflow-driver");
         const { subscribeToEvents } = await import("../orchestration/event-log");
         if (!controller) return;
         teardown.push(subscribeToEvents(scheduleRefresh("orchestration")));

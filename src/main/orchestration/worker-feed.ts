@@ -115,8 +115,7 @@ export async function readWorkerFeedFile(path: string): Promise<WorkerFeedRecord
   }
 }
 
-// The attempt directory is writable by the worker itself (an automation
-// worker's fence includes it), so the writer never follows a link it may have
+// The attempt directory is writable by the worker itself, so the writer never follows a link it may have
 // planted there: it creates its files fresh, refusing an existing one or a link.
 const CREATE_FRESH =
   constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_APPEND | (constants.O_NOFOLLOW ?? 0);

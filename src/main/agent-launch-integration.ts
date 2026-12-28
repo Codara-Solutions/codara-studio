@@ -51,7 +51,7 @@ import { extraLaunchArgs } from "./servers/launch-args";
 
 export type AgentMcpMode = SparkMcpMode;
 
-const MCP_MODES: readonly AgentMcpMode[] = ["studio", "execute", "automation", "worker"];
+const MCP_MODES: readonly AgentMcpMode[] = ["studio", "execute", "worker"];
 
 // First arguments that are not sessions: management subcommands and version
 // or help flags go through untouched.

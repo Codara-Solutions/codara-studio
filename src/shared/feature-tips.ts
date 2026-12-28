@@ -270,28 +270,6 @@ export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
     },
   },
   {
-    id: "automations",
-    name: "Automations",
-    used: "The Automations page was opened.",
-    signals: {
-      clicks: ['button[aria-label$="Open the Automations tab"]'],
-      commands: ["automations.open"],
-      events: ["spark:open-automations-tab"],
-    },
-    tip: {
-      title: "Put repeat work on a schedule",
-      body: "Automations run a saved task by hand, on a schedule or after a git push, and keep every run for you to check.",
-      tour: [
-        {
-          target: '.spark-tabbar button[aria-label$="Open the Automations tab"]',
-          title: "Automations",
-          body: "Open them here, or with {shortcut:automations.open}. Start with a task you run by hand, then give it a schedule.",
-          placement: "bottom",
-        },
-      ],
-    },
-  },
-  {
     id: "notification-center",
     name: "Notification center",
     used: "The notification center was opened.",

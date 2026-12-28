@@ -73,7 +73,7 @@ export interface CreateCodaraPiLaunchOptions {
   provider: PiProvider;
   apiKey?: string;
   runId: string;
-  mode: "talk" | "execute" | "automation";
+  mode: "talk" | "execute";
   chatMode?: ChatMode;
   executionPolicy?: CoraExecutionPolicy;
   sessionId: string;
@@ -810,49 +810,26 @@ export interface CreateCodaraPiWorkerLaunchOptions {
   resumeSessionId?: string;
   /** A manager-less Cora chat turn. These workers get the compact direct-task
    * contract and the structured submit_result tool instead of the full fleet
-   * handoff protocol. Loom automations deliberately keep their own contract. */
-  directTask?: {
-    finalReportPath: string;
-    /** A workflow agent: on the direct lane, but a script called it, not the
-     *  user, so it launches like a delegated worker. */
-    workflow?: boolean;
-  };
+   * handoff protocol. */
+  directTask?: { finalReportPath: string };
   /** Absolute path of the run's peer-comms mailbox dir. Set only for workers
    * in a parallel batch; stamped into the worker env as CODARA_PI_PEER_DIR. */
   peerCommsDir?: string;
   /** The worker task id, stamped as CODARA_PI_SELF_ID alongside peerCommsDir
    * so the worker extension knows its own mailbox identity. */
   peerSelfId?: string;
-  /** Automation (loom) worker context. When set, the session's bridge roster
-   * flips to SPARK_MCP_MODE "worker" (studio tools plus codara_ask_user and
-   * codara_request_next_iteration), the automation/node identity is stamped
-   * into the env for the bridge's runId/nodeId auto-injection, and the
-   * extension's tool-access fence is armed from access/blockedTools. */
-  automation?: {
-    automationId: string;
-    nodeId?: string;
-    access?: "full" | "edits" | "readonly";
-    blockedTools?: string[];
-    /** Dirs OUTSIDE the workspace a fenced worker may still write: the attempt
-     * dir (mandatory final report) and, for chat participants, the shared
-     * board dir. Stamped as CODARA_PI_WORKER_WRITE_ALLOW for the extension's
-     * write-containment veto. Ignored without an edits/readonly access. */
-    writeAllowDirs?: string[];
-  };
 }
 
 /**
  * A direct chat is the user talking to one Pi worker with no manager in
  * between, so it gets what the manager would have had: the user's global
- * rules and the manager's MCP servers. A worker a manager delegated to, a
- * workflow agent, a loom worker and an imported pull request do not.
+ * rules and the manager's MCP servers. A worker a manager delegated to
+ * and an imported pull request do not.
  */
 export function isDirectChatLaunch(
-  options: Pick<CreateCodaraPiWorkerLaunchOptions, "directTask" | "automation" | "projectPolicyMode">,
+  options: Pick<CreateCodaraPiWorkerLaunchOptions, "directTask" | "projectPolicyMode">,
 ): boolean {
   return Boolean(options.directTask)
-    && !options.directTask?.workflow
-    && !options.automation
     && options.projectPolicyMode !== "untrusted-pull-request";
 }
 
@@ -985,30 +962,6 @@ export async function createCodaraPiWorkerLaunchPlan(
     if (directChat) {
       const rulesPath = userAgentRulesPath();
       if (rulesPath) plan.env.CODARA_PI_USER_RULES_PATH = rulesPath;
-    }
-    // Automation (loom) workers. The plain "talk" plan gives the bridge the
-    // bare studio roster; a loom worker instead needs the WORKER roster and
-    // the automation/node identity used by the bridge and access fence.
-    if (options.automation) {
-      plan.env.SPARK_MCP_MODE = "worker";
-      plan.env.SPARK_AUTOMATION_ID = options.automation.automationId;
-      if (options.automation.nodeId) plan.env.SPARK_NODE_ID = options.automation.nodeId;
-      if (options.automation.access && options.automation.access !== "full") {
-        plan.env.CODARA_PI_WORKER_ACCESS = options.automation.access;
-        const allow = (options.automation.writeAllowDirs ?? [])
-          .map((dir) => dir.trim())
-          .filter((dir) => dir.length > 0)
-          .map((dir) => resolve(dir));
-        if (allow.length > 0) {
-          plan.env.CODARA_PI_WORKER_WRITE_ALLOW = JSON.stringify(allow);
-        }
-      }
-      const blocked = (options.automation.blockedTools ?? [])
-        .map((tool) => tool.trim())
-        .filter((tool) => /^[A-Za-z][A-Za-z0-9_]*$/.test(tool));
-      if (blocked.length > 0) {
-        plan.env.CODARA_PI_WORKER_BLOCKED_TOOLS = blocked.join(",");
-      }
     }
     if (untrustedPullRequest) {
       plan.env.CODARA_PI_WORKER_ACCESS = "edits";

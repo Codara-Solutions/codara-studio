@@ -503,8 +503,8 @@ export interface ApplyRunQuestionAnswerResult {
 /**
  * Validate and apply one exact linked answer. Durable blockers are authoritative:
  * a different id is rejected even if another old question is still unresolved.
- * Direct Loom report-blockers intentionally remain blocked when they have no
- * RunBlocker; the loop driver's answer seam owns their continuation.
+ * Direct report-blockers intentionally remain blocked when they have no
+ * RunBlocker; the direct lane's answer path owns their continuation.
  */
 export function applyRunQuestionAnswer(
   draft: RunState,
@@ -590,8 +590,8 @@ export function applyRunQuestionAnswer(
     };
     return { question, blocker: legacyBlocker, duplicate: false };
   } else {
-    // Direct report-blocked Loom runs deliberately remain blocked; the loop
-    // driver owns the per-node continuation after observing this linked answer.
+    // Direct report-blocked runs deliberately remain blocked; the direct
+    // lane continues them after observing this linked answer.
     draft.updatedAt = timestamp;
   }
   return { question, blocker, duplicate: false };

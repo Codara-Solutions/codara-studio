@@ -14,8 +14,8 @@ import type { NavigationTarget } from "./types";
 import type { WorkspaceStatusEntry } from "./workspace-status";
 
 /**
- * "pane:<paneId>" for an agent in a terminal pane, "run:<runId>" for an
- * automation, "worktree:<workspaceId>" for the work done in a worktree the rail
+ * "pane:<paneId>" for an agent in a terminal pane, "run:<runId>" for a
+ * Cora run, "worktree:<workspaceId>" for the work done in a worktree the rail
  * shows, and "worktree:path:<hash>" for a worktree it does not (made outside
  * Codara), whoever does it (codara_workspace_status with `worktree`).
  */
@@ -75,7 +75,7 @@ export const AGENT_LINE_STATE_TONES: Record<AgentLineState, string> = {
 export interface AgentLine {
   key: AgentNoteKey;
   workspaceId: string;
-  /** "Claude Code · api", "Automation · Fix the login". */
+  /** "Claude Code · api", "Cora · Fix the login". */
   name: string;
   state: AgentLineState;
   /** The agent's own note, else what Codara saw it say or ask last. */
@@ -86,7 +86,7 @@ export interface AgentLine {
   task?: string;
   /** Where that name comes from: a prompt or a default is no name of its own. */
   taskSource?: AgentNameSource;
-  /** The terminal tab the agent runs in; absent for an automation. */
+  /** The terminal tab the agent runs in; absent for a Cora run. */
   tabTitle?: string;
   /** What its newest tool call of the turn does, in words; set while it works and its hooks say. */
   step?: string;

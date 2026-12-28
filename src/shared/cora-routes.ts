@@ -168,7 +168,7 @@ export function chooseCoraRoute(
   return null;
 }
 
-/** Short label for a route, as Settings and the run's Costs tab show it. */
+/** Short label for a route, as Settings shows it. */
 export function coraRouteLabel(model: string | undefined | null): string {
   const route = routeOfModelId(model);
   if (route === "openrouter") return "OpenRouter key";
@@ -178,49 +178,6 @@ export function coraRouteLabel(model: string | undefined | null): string {
   if (provider === "anthropic") return "Claude sign-in";
   if (provider === "openai-codex") return "ChatGPT sign-in";
   return "xAI sign-in";
-}
-
-export interface CoraRouteRow {
-  key: string;
-  who: "Cora" | "Worker";
-  model: string;
-  route: string;
-  /** First characters of the account profile id, or "" when none. */
-  account: string;
-  inputTokens: number;
-  outputTokens: number;
-  count: number;
-}
-
-interface RouteUsage {
-  model?: string;
-  accountProfileId?: string;
-  inputTokens?: number;
-  outputTokens?: number;
-}
-
-/** One row per (who, model, account) for a run's manager calls and worker
- *  attempts: the route each part took and the tokens it used there. */
-export function coraRouteRows(
-  managerCalls: readonly RouteUsage[],
-  workerAttempts: readonly RouteUsage[],
-): CoraRouteRow[] {
-  const rows = new Map<string, CoraRouteRow>();
-  const add = (who: CoraRouteRow["who"], usage: RouteUsage) => {
-    if (!usage.model) return;
-    const account = usage.accountProfileId ? usage.accountProfileId.slice(0, 8) : "";
-    const key = `${who}|${usage.model}|${account}`;
-    const row = rows.get(key) ?? {
-      key, who, model: usage.model, route: coraRouteLabel(usage.model), account, inputTokens: 0, outputTokens: 0, count: 0,
-    };
-    row.inputTokens += usage.inputTokens ?? 0;
-    row.outputTokens += usage.outputTokens ?? 0;
-    row.count += 1;
-    rows.set(key, row);
-  };
-  for (const call of managerCalls) add("Cora", call);
-  for (const attempt of workerAttempts) add("Worker", attempt);
-  return [...rows.values()];
 }
 
 /** Pi's own warning for its Claude sign-in, said where Cora uses it. */

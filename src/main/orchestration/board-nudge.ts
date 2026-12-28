@@ -85,7 +85,7 @@ async function attemptNudge(runId: string): Promise<void> {
   const engine = deps;
   if (!engine) return;
   const run = await engine.getRun(runId);
-  if (!run || run.automationId || run.executionMode === "direct") {
+  if (!run || run.executionMode === "direct") {
     pendingRuns.delete(runId);
     nudgedCards.delete(runId);
     return;

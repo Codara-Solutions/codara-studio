@@ -25,7 +25,6 @@ import type {
   SparkManagerDecision,
   SparkManagerWorkerReportContext,
 } from "./manager-protocol";
-import { effectiveChatMode } from "@shared/chat-policy";
 import { effectiveRunExecutionPolicy } from "./execution-policy";
 import type { ManagerTurnFailureCause } from "./manager-turn-policy";
 
@@ -351,18 +350,18 @@ export interface AgentBackend {
  *   - backend: Pi (the bundled Cora harness — the only one; it also carries
  *     verified OpenRouter API models)
  *   - model:   GPT-5.6 Sol, the Codex runtime's default
- *   - mode:    auto for every chat except an Automations loom (effectiveChatMode)
+ *   - mode:    auto for every chat
  *   - effort:  medium (coordination stays quick; workers choose task effort)
  *
  * This is the single authoritative mode seam: an unset chatMode (explorer "Run
- * plan", `cora start` with no mode) and a legacy talk/plan/execute stamp both
+ * plan", `cora start` with no mode) and a legacy talk/plan/execute/automation stamp both
  * dispatch as Auto from here.
  */
 export function resolveChatBackendConfig(run: RunState): ChatBackendConfig {
   return {
     backend: run.chatBackend ?? "pi",
     model: run.chatModel?.trim() || DEFAULT_CODEX_CHAT_MODEL,
-    mode: effectiveChatMode(run.chatMode),
+    mode: "auto",
     effort: run.chatEffort ?? "medium",
     accountProfileId: run.chatAccountProfileId,
     executionPolicy: effectiveRunExecutionPolicy(run),

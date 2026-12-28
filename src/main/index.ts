@@ -7,7 +7,6 @@ import {
   Tray,
   Menu,
   dialog,
-  globalShortcut,
   nativeImage,
   ipcMain,
   net,
@@ -1772,11 +1771,6 @@ app.whenReady().then(async () => {
       void import("./github-ci-watch")
         .then((m) => m.nudgeGitHubCiWatch())
         .catch(() => undefined);
-      // Scheduled automations whose time passed during the sleep follow
-      // their missed-run policy: one catch-up pass or one skip record.
-      void import("./orchestration/scheduler")
-        .then((m) => m.catchUpScheduledJobs("wake"))
-        .catch(() => undefined);
     }, 1500);
     resumeTimer.unref();
   });
@@ -1808,14 +1802,6 @@ app.whenReady().then(async () => {
   // running — without it the tray is just menu-bar clutter with no escape
   // hatch needed. Best-effort — ensureTray() swallows its own failures.
   if (getPreferenceCached("keepRunningInBackground")) ensureTray();
-
-  // Global accelerator to jump straight to the Automations view, even when
-  // Codara is hidden in the tray. Mirrors the tray menu's "Open Automations".
-  const ok = globalShortcut.register("CommandOrControl+Shift+A", () => {
-    showMainWindow();
-    mainWindow?.webContents.send("window:open-automations");
-  });
-  if (!ok) console.warn("[main] failed to register global automations shortcut");
 
   // Every guest: popups open in Codara's own tabs, chord keys reach the
   // app's shortcuts (browser/guest-chords.ts), and Ctrl+wheel reaches its tab.
@@ -1943,12 +1929,8 @@ app.whenReady().then(async () => {
       logMain("worker-model-catalog", `failed to start: ${String(err)}`);
     });
 
-  // Arm automations (cron / interval / folder-watch triggers) and resume any
-  // queue items left mid-flight by a previous session. This stays fire-and-
-  // forget after window creation: delaying scheduler registration until paint
-  // could miss startup-time cron/folder events. Dynamic imports still keep the
-  // heavy orchestration graph out of the eager main bundle.
-  // NOTE: these fire only while the app is open.
+  // Repair the Cora runs the previous session left mid-flight. Dynamic imports
+  // keep the heavy orchestration graph out of the eager main bundle.
   void (async () => {
     try {
       // Re-arm manager stages whose linked answer was persisted before the
@@ -1966,8 +1948,7 @@ app.whenReady().then(async () => {
       // Managed runs' workers die with this process and nothing re-arms their
       // exit detection, so an attempt left "running" by the previous session
       // would otherwise stay "running" forever AND wedge the run shut (see
-      // startAutopilot's attemptInFlight guard). Must run before the scheduler
-      // and the queue below, so both see a coherent world.
+      // startAutopilot's attemptInFlight guard).
       await runStore.recoverOrphanedManagedWorkerAttempts();
       // ...then close out runs whose work was already finished when the process
       // died. Must sit between the attempt recovery (which settles the dead
@@ -1983,34 +1964,11 @@ app.whenReady().then(async () => {
       console.warn("[main] pending manager-resume recovery failed:", err);
     }
     try {
-      // Looms v2: claim direct-run worker ptys in main (no renderer tab) and
-      // settle any direct runs orphaned by the previous session BEFORE the
-      // scheduler's resumeLoops re-attaches loop drivers to them.
+      // Settle any direct chat turns orphaned by the previous session.
       const dw = await import("./orchestration/direct-worker");
-      dw.installAutomationWorkerSpawnHandler();
       await dw.recoverDirectRuns();
     } catch (err) {
       console.warn("[main] direct-worker recovery failed:", err);
-    }
-    try {
-      // Workflow runs are direct runs that recoverDirectRuns skips: park the
-      // ones the previous session left running. Starts nothing.
-      const wf = await import("./orchestration/workflow-driver");
-      await wf.installWorkflowDriver();
-      await wf.recoverWorkflowRuns();
-    } catch (err) {
-      console.warn("[main] workflow recovery failed:", err);
-    }
-    // The cap messages the scheduler writes are in euros. Not awaited: a slow
-    // ECB must not hold the scheduler back (the built-in rate covers the gap).
-    void import("./fx-rate")
-      .then(({ refreshFxRate }) => refreshFxRate(codaraHome()))
-      .catch((err) => console.warn("[main] euro rate failed to load:", err));
-    try {
-      const { startScheduler } = await import("./orchestration/scheduler");
-      await startScheduler();
-    } catch (err) {
-      console.warn("[main] scheduler failed to start:", err);
     }
   })();
 
@@ -2122,8 +2080,7 @@ app.on("window-all-closed", () => {
   if (isQuitting) return;
   // Close-to-tray: while background running is enabled, the process survives
   // its last window. The window `close` handler hides rather than closes, so
-  // this rarely fires; kept as defense in depth so automation timers survive
-  // even if a close path slips past the hide. macOS needs no tray (the dock
+  // this rarely fires; kept as defense in depth in case a close path slips past the hide. macOS needs no tray (the dock
   // is the way back); elsewhere a missing tray would strand a headless
   // process, so fall through and quit.
   if (
@@ -2188,7 +2145,7 @@ function currentLiveWork(): LiveWork {
 }
 
 function describeLiveWork(live: LiveWork): string {
-  return `${live.chats} chat(s), ${live.automations} automation(s), ${live.workers} worker(s), ${live.terminalAgents.length} terminal agent(s)`;
+  return `${live.chats} chat(s), ${live.workers} worker(s), ${live.terminalAgents.length} terminal agent(s)`;
 }
 
 // The live-work prompt, while it is open. Aborting it closes the dialog.
@@ -2360,11 +2317,6 @@ app.on("before-quit", (event) => {
       // broad PTY sweep. This drain is single-flight and bounded (≤2s), leaving
       // room for graceful PTY teardown inside the 5s hard-exit fallback.
       if (runStoreMod) {
-        // Workflow runs first, so the agents this drain kills are not taken
-        // for their answers.
-        await import("./orchestration/workflow-driver")
-          .then((m) => m.suspendWorkflowRunsForQuit())
-          .catch(() => undefined);
         await runStoreMod.shutdownRunRuntimeResources().catch(() => undefined);
       }
       // Graceful (bounded ≤1.5s) PTY teardown so agent CLIs can flush their
@@ -2387,15 +2339,9 @@ app.on("before-quit", (event) => {
       // loop drains. Without this an in-flight `fs.rename` to processed/ can
       // keep the process alive briefly past quit.
       await stopHookWatcher().catch(() => undefined);
-      // Tear down automation timers/watchers (cached module if it was started).
-      await import("./orchestration/scheduler")
-        .then((m) => m.stopScheduler())
-        .catch(() => undefined);
       await stopAgentSocket().catch(() => undefined);
       await desktopCommandSocket?.close().catch(() => undefined);
-      // Release the global accelerator and tear down the tray icon (best-effort)
-      // so no handles linger past quit.
-      globalShortcut.unregisterAll();
+      // Tear down the tray icon (best-effort) so no handle lingers past quit.
       tray?.destroy();
       tray = null;
       await flushAllStores();

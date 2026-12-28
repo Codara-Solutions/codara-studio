@@ -165,8 +165,7 @@ export function stopRunningChecks(): void {
  * in a terminal), output to `logFile`. The check is over when its shell
  * exits, times out or is cancelled; its whole process group is killed then,
  * so a background process it left cannot hold the gate open. With `heavy` it
- * runs inside codara-heavy: one machine-wide slot and a memory cap, the same
- * wrapper workflow agents use. The timeout then counts from when the command
+ * runs inside codara-heavy: one machine-wide slot and a memory cap. The timeout then counts from when the command
  * starts, not while the wrapper waits for the slot: the command writes one
  * byte to fd 3 first.
  */

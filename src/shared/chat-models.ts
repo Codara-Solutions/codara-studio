@@ -200,15 +200,6 @@ const EFFORT_ORDER: AgentEffortLevel[] = [
   "max",
 ];
 
-export function nextEffort(
-  current: AgentEffortLevel | undefined,
-  allowed: AgentEffortLevel[],
-): AgentEffortLevel {
-  if (allowed.length === 0) return current ?? "medium";
-  const idx = current ? allowed.indexOf(current) : -1;
-  return allowed[(idx + 1) % allowed.length];
-}
-
 export function clampEffort(
   current: AgentEffortLevel | undefined,
   allowed: AgentEffortLevel[],

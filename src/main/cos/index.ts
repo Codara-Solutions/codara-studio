@@ -12,7 +12,6 @@ import { app, webContents } from "electron";
 
 import type { BoardChange, TaskSummary, TaskSummaryChange } from "@shared/cos-tasks";
 import { changeBoard, readBoard } from "./board";
-import { WORKFLOW_DEFAULTS } from "@shared/workflow";
 import { resolveBundledResourcePath } from "../bundled-resources";
 import { codaraHome } from "../codara-home";
 import { logMain } from "../file-log";
@@ -98,8 +97,11 @@ async function summaryOf(workspaceId: string): Promise<TaskSummary | null> {
   return url ? { ...summary, originToConfirm: url } : summary;
 }
 
-// The same wrapper and machine-wide slots workflow agents use, so a gate run
-// cannot starve the desktop or run beside another heavy build.
+const HEAVY_SLOTS = 1;
+const HEAVY_MEMORY_MAX = "4096M";
+
+// The machine-wide slot and memory cap, so a gate run cannot starve the
+// desktop or run beside another heavy build.
 function gateCommandRunner(): CommandRunner {
   if (commandRunner) return commandRunner;
   const bin = process.platform === "win32" ? null : join(resolveBundledResourcePath("orchestration", "bin"), "codara-heavy");
@@ -109,8 +111,8 @@ function gateCommandRunner(): CommandRunner {
           bin,
           env: {
             CODARA_HEAVY_LOCK_DIR: join(os.tmpdir(), "codara-heavy-locks"),
-            CODARA_HEAVY_SLOTS: String(WORKFLOW_DEFAULTS.heavySlots),
-            CODARA_HEAVY_MEMORY_MAX: `${Math.round(WORKFLOW_DEFAULTS.heavyMemoryMaxBytes / (1024 * 1024))}M`,
+            CODARA_HEAVY_SLOTS: String(HEAVY_SLOTS),
+            CODARA_HEAVY_MEMORY_MAX: HEAVY_MEMORY_MAX,
           },
         }
       : null,
