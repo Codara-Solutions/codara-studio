@@ -1,5 +1,7 @@
 import type { ChatInput } from "@shared/chat-engine";
 import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSAGE } from "@shared/chat-images";
+import { isTabLink, type TabMention } from "@shared/tab-links";
+import { collapseMentions, expandMentions } from "./draftMentions";
 
 export interface DraftPicture { id: string; name: string; mime: string; blob: Blob }
 
@@ -9,6 +11,8 @@ export interface ComposerDraft {
   /** Absolute paths attached as chips. Mentions live in the text. */
   files: string[];
   skill?: { name: string; path?: string };
+  /** Whom each "@name" in the text means. */
+  agents?: TabMention[];
 }
 
 export const EMPTY_DRAFT: ComposerDraft = { text: "", pictures: [], files: [] };
@@ -47,6 +51,7 @@ export function readDraft(key: string): ComposerDraft {
         text: saved.text, pictures: [],
         files: Array.isArray(saved.files) ? saved.files.filter(file => typeof file === "string") : [],
         ...(saved.skill && typeof saved.skill.name === "string" ? { skill: saved.skill } : {}),
+        ...(Array.isArray(saved.agents) ? { agents: saved.agents.filter(agent => typeof agent?.name === "string" && isTabLink(agent.link)) } : {}),
       };
     }
   } catch {
@@ -60,8 +65,8 @@ export function writeDraft(key: string, draft: ComposerDraft): void {
   drafts.set(key, draft);
   written.add(key);
   try {
-    const { text, files, skill } = draft;
-    if (text || files.length || skill || seeded.has(key)) storage()?.setItem(STORAGE + key, JSON.stringify({ text, files, skill }));
+    const { text, files, skill, agents } = draft;
+    if (text || files.length || skill || seeded.has(key)) storage()?.setItem(STORAGE + key, JSON.stringify({ text, files, skill, agents: agents?.length ? agents : undefined }));
     else storage()?.removeItem(STORAGE + key);
   } catch {
     // Full or blocked storage: the draft still lives in memory.
@@ -104,8 +109,12 @@ export function stepHistory(entries: readonly { id: string; text: string }[], po
 /** Puts a returned message before whatever the user has typed since. */
 export function mergeDraft(returned: ComposerDraft, current: ComposerDraft): ComposerDraft {
   const skill = returned.skill ?? current.skill;
+  // Written out first: the same name can mean two agents in the two drafts.
+  const { text, agents } = collapseMentions([returned, current].filter(draft => draft.text.trim())
+    .map(draft => expandMentions(draft.text, draft.agents)).join("\n\n"));
   return {
-    text: [returned.text, current.text].filter(text => text.trim()).join("\n\n"),
+    text,
+    ...(agents.length ? { agents } : {}),
     pictures: [...returned.pictures, ...current.pictures],
     files: [...new Set([...returned.files, ...current.files])],
     ...(skill ? { skill } : {}),
@@ -137,7 +146,7 @@ export function mentionedFiles(text: string, cwd: string): string[] {
 export async function draftInput(draft: ComposerDraft, cwd: string, takesFiles: boolean): Promise<ChatInput> {
   const images = await Promise.all(draft.pictures.map(async ({ name, mime, blob }) =>
     ({ name, mime, bytes: new Uint8Array(await blob.arrayBuffer()) })));
-  let text = draft.text.trim();
+  let text = expandMentions(draft.text.trim(), draft.agents);
   let files: string[] = [];
   if (takesFiles) files = [...new Set([...draft.files, ...mentionedFiles(text, cwd)])];
   else if (draft.files.length) {
@@ -163,8 +172,9 @@ export function dataUrlBytes(url: string | undefined): Uint8Array | null {
 }
 
 export function inputDraft(input: ChatInput): ComposerDraft {
+  const { text, agents } = collapseMentions(input.text);
   return {
-    text: input.text,
+    text, ...(agents.length ? { agents } : {}),
     pictures: (input.images ?? []).map(image => ({
       id: crypto.randomUUID(), name: image.name, mime: image.mime,
       blob: new Blob([image.bytes as BlobPart], { type: image.mime }),

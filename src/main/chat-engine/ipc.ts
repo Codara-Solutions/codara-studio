@@ -3,6 +3,7 @@ import type { ChatVisual } from "@shared/chat-visuals";
 import type { TerminalAgentMidTurn } from "../terminal-agent-notify";
 import type { IpcHandle } from "../ipc";
 import { logMain } from "../file-log";
+import { notePointedAgents } from "../pointed-agents";
 import { absolutePath, ChatInputError, parseId, parseIds, parseInput, parseOpenRequest, parseResponse, parseSendOptions, parseSettings } from "./ipc-input";
 import { trustFolder } from "./launch-trust";
 import type { ChatRegistry } from "./registry";
@@ -76,7 +77,11 @@ export function registerChatEngineIpc(handle: IpcHandle): void {
   handle("chatEngine:snapshot", async (_event, id: unknown) => open?.snapshot(parseId(id)) ?? null);
   handle("chatEngine:forPane", async (_event, paneId: unknown) => open?.forPane(parseId(paneId, "pane")) ?? null);
   call("earlier", async (registry, [id, itemId]) => registry.earlier(parseId(id), parseId(itemId, "message")));
-  call("send", async (registry, [id, input, options]) => registry.send(parseId(id), parseInput(input), parseSendOptions(options)));
+  call("send", async (registry, [id, input, options]) => {
+    const [chatId, message] = [parseId(id), parseInput(input)];
+    notePointedAgents(registry.peek(chatId)?.paneId, message.text);
+    return registry.send(chatId, message, parseSendOptions(options));
+  });
   call("dismiss", async (registry, [id, itemId]) => registry.dismiss(parseId(id), parseId(itemId, "message")));
   call("unqueue", async (registry, [id, queuedId]) => registry.unqueue(parseId(id), parseId(queuedId, "message")));
   call("editQueued", async (registry, [id, queuedId, input]) =>

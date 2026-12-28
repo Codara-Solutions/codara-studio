@@ -339,7 +339,7 @@ function sortedEqual(actual, expected, label) {
     assert.match(studio.init.instructions, /codara_terminal_run/, "initialize carries shared tool guidance");
     assert.match(studio.init.instructions, /codara_notify_user/);
     assert.match(studio.init.instructions, /codara_session_inbox.*sessionInbox.unread.*codara-tool session_inbox/);
-    assert.match(studio.init.instructions, /copied codara:\/\/tab link\? call codara_session_inbox\(\{target: link, text\}\) directly/i);
+    assert.match(studio.init.instructions, /codara:\/\/tab link or @mention of an agent: codara_session_inbox\(\{target: link, text\}\) wakes it.*Never poll/);
     assert.match(studio.init.instructions, /"open X".*codara_open_file/, "a terminal agent learns to open a file the user names in Codara's editor");
     assert.match(studio.init.instructions, /Never open notes, plans or docs/, "and leaves the rest closed");
     assert.match(studio.init.instructions, /view=preview for HTML or Markdown in Studio without a browser tab/);
@@ -646,9 +646,7 @@ function sortedEqual(actual, expected, label) {
     assert.strictEqual(byName(studio, "codara_terminal_read").annotations.readOnlyHint, true);
     assert.equal(byName(studio, "codara_session_inbox").annotations.destructiveHint, false);
     const inboxArgs = byName(studio, "codara_session_inbox").inputSchema.properties;
-    assert.deepEqual(Object.keys(inboxArgs), ["target", "text", "peek", "wake"]);
-    assert.equal(inboxArgs.wake.type, "boolean");
-    assert.equal(inboxArgs.wake.default, true);
+    assert.deepEqual(Object.keys(inboxArgs), ["target", "text", "peek"], "a message always wakes its agent");
     assert.strictEqual(byName(studio, "codara_terminal_close").annotations.destructiveHint, true);
     assert.strictEqual(byName(studio, "codara_preview_navigate").annotations.openWorldHint, true);
     assert.strictEqual(byName(studio, "codara_preview_close").annotations.destructiveHint, true);

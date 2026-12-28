@@ -308,7 +308,10 @@ test("an inbox notice goes through the engine to an idle chat, never to a busy o
   assert.equal(world.agent.named("send").length, 1);
   world.agent.turn("t1");
   await tick();
-  assert.match(await mod.wakeInboxRecipient(inbox, await read(), address), /ready/);
+  assert.equal(inbox.actionsResult(address, "Run failed"), true);
+  const busy = await read();
+  assert.equal(inbox.key(busy), address);
+  assert.match(await mod.wakeInboxRecipient(inbox, busy, address), /ready/);
   world.agent.end("t1");
   await tick(10_000);
   assert.equal(inbox.key(await read()), address, "the notice did not change the address");

@@ -2152,6 +2152,25 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
 .cora-md > pre {
   margin: 10px 0 12px;
 }
+/* A tab or an agent an answer or a message names. */
+.cora-tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: color-mix(in oklab, var(--accent) 16%, transparent);
+  color: var(--ink);
+  text-decoration: none;
+  vertical-align: bottom;
+}
+.cora-tab-chip:hover { background: color-mix(in oklab, var(--accent) 24%, transparent); }
+.cora-tab-chip > span:not(.ce-mark) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cora-tab-chip > .ce-mark { display: inline-grid; flex: none; line-height: 0; }
+.cora-tab-chip.is-closed { background: var(--hover-strong); color: var(--ink-dim); cursor: default; }
+.cora-tab-chip > small { flex: none; font-size: 11px; color: var(--ink-dim); }
 .cora-md > :first-child { margin-top: 0; }
 .cora-md > :last-child { margin-bottom: 0; }
 .cora-md strong { font-weight: 650; }

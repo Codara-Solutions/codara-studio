@@ -780,8 +780,11 @@ it never groups a tab the user shared or joins a group the user made. Without
 Every tab and tab group has a link: `codara://tab/<workspace>/<tab>` and
 `codara://group/<workspace>/<group>`, made from the ids the layout already
 saves, so a link keeps working across restarts for as long as its tab is
-open. The user copies one with **Copy link** in a tab's or a group's menu and
-pastes it to an agent; `codara_preview_list` and `codara_terminal_list` return
+open. A tab that holds several agents has a link for each, with the pane at the
+end: `codara://tab/<workspace>/<tab>/<pane>`. The user copies one with **Copy
+for another agent** in a tab's or a group's menu, which writes the tab's name
+with it: `[@Claude Code: fix the importer](codara://tab/...)`. Every tool that
+takes a link takes that whole text too. `codara_preview_list` and `codara_terminal_list` return
 them too. Clicking a link in a Codara terminal or in Cora's chat brings the tab
 on screen (see [Tab menu](shortcuts-and-settings.md#tab-menu)). Codara does not
 register `codara://` with the operating system, so a link clicked outside
@@ -949,8 +952,10 @@ from the error or omit `model` to use the default.
 
 Both run and wait accept `timeoutSeconds` (default 120, maximum 540).
 On `reason: "timeout"`, the session keeps running. Wait again with the
-returned id. A result in the verified parent’s inbox leaves an idle terminal parent asleep. An idle
-parent in Chat gets the inbox notice, unless it already read that result.
+returned id. When a session finishes or needs an answer, its idle parent is
+woken once with a short notice, in Chat and in a terminal, unless it is already
+waiting for that session or has read the result. So start a session and end the
+turn: there is nothing to poll.
 
 Status and wait return the turn number, `promptAt` while active, and
 `finishedAt` and `finalMessageAt` when available. Use `verbose: true` for pane, tab, workspace
@@ -1016,9 +1021,9 @@ Rules:
   subscription.
 - Use an installed CLI with bash, zsh or PowerShell. A pinned Studio account
   for Pi requires bash or zsh and supplies its own model. Omit `model` for it.
-- A session keeps running when its caller ends. Verified parents can receive
-  replies in the session inbox. Use short `codara_session_wait` calls with
-  the returned id and tell the user when a child needs their input.
+- A session keeps running when its caller ends its turn. Its result or question
+  wakes a verified parent through the session inbox. Tell the user when a
+  child needs their input.
 - Workers, Talk chats and agents in an imported pull request
   cannot start sessions, and a session cannot start on a remote workspace or
   inside an imported pull request.
@@ -1036,23 +1041,40 @@ outside a Cora chat get it, and an agent in an imported pull request is refused.
 
 ### Agent inbox
 
-Claude Code, Codex, Grok, Pi and Antigravity can exchange notes in the same
-local workspace. Right-click a tab and choose **Copy link**. Give the agent
-that link and the message. It can call `codara_session_inbox` directly
-with the link as `target` and up to 4,000 characters of `text`. A tab link
-addresses the single live agent currently in that tab. For a split with
-several agents, use the intended pane’s `inbox` from `codara_session_list_all`.
+Claude Code, Codex, Grok, Pi, Oh My Pi and Antigravity can write to each
+other, in Terminal and in Chat. Tell an agent whom to talk to: type `@` in
+Chat and pick the agent, or right-click its tab, choose **Copy for another
+agent** and paste. The agent calls `codara_session_inbox` with that mention or
+link as `target` and up to 4,000 characters of `text`. A link to a tab with
+several agents needs the pane in it, or the pane's `inbox` from
+`codara_session_list_all`.
 
-Studio queues the text and tries to start a turn in an idle, verified
-conversation with a fixed notice to check the inbox. The sender’s text
-stays out of the terminal prompt. Set `wake: false` for quiet delivery.
-`queued` confirms storage and `wakeSent` confirms the notice was submitted.
-Neither confirms the recipient read it. During a turn Studio checks once
-more after it finishes successfully, unless the agent collected the note
-or the user typed. Dialogs and unsent drafts keep notes queued for collection.
-Studio does not restart
-closed or sleeping processes. After three automatic notices to a conversation,
-further notes wait for collection until the pane receives other input.
+Agents write to agents in their own workspace. One in another workspace can be
+reached once you name it to the sender with a mention or a link, and it can
+answer. Otherwise the sender needs `codara_session_relay` and your approval.
+
+A message always wakes its agent. Studio starts a turn in an idle, verified
+conversation with a fixed notice: who left a message and how to read it. The
+sender's own text never appears in the prompt, so it cannot pass for yours. In
+a terminal running Claude Code the notice arrives through Studio's hook, in
+other terminals it is pasted into an empty prompt and sent, and in Chat it goes
+through the agent's protocol. Neither side polls: a send is one call, and the
+answer wakes the sender the same way. A message that asks nothing still costs
+the other agent one short turn.
+
+`queued` confirms storage and `delivery` says what happens next:
+
+| `delivery` | Meaning |
+|---|---|
+| `woken` | The agent was idle and is reading its inbox now (`wakeSent` is true). |
+| `busy` | It is working and gets the note when its turn ends. |
+| `asks` | It waits for your answer first. Studio never answers a permission prompt. |
+| `draft` | You have unsent text in its prompt. Studio leaves that alone. |
+| `waiting` | Studio could not confirm an empty prompt yet and tries again within the minute, then at the agent's next turn end. |
+| `limit` | Agents have woken it three times without any input from you. The note waits, so two agents cannot keep each other going forever. |
+| `asleep` | It sleeps or was not started since Studio opened. Studio does not start it; it is told when it next runs. |
+
+None of these confirms that the recipient read the note.
 
 Catch-up clears a matching request to nudge the recipient when that agent
 collects the note. A peek, an ambiguous recipient or a separate question

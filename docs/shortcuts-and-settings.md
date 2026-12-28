@@ -206,9 +206,13 @@ Right-click a tab (or a group's chip) for these, next to the group items:
   a docked cell's header puts it back; moved terminal panes drag back out like
   any pane. Shown when the tab can go beside the one on screen; otherwise the
   menu keeps **Open in split**.
-- **Copy link** copies `codara://tab/<workspace>/<tab>` (on a chip,
-  `codara://group/...`). Paste it to an agent so it knows exactly which tab you
-  mean; agents also get these links from their list tools. Clicking a link in a
+- **Copy for another agent** copies the tab's name with its link, as
+  `[@Claude Code: fix the importer](codara://tab/<workspace>/<tab>)` (on a
+  chip, `codara://group/...`). Paste it to an agent, in Terminal or Chat, so it
+  knows exactly which tab or agent you mean and can write to it. In Chat's
+  composer it reads as the name with the agent's mark, as does a bare link.
+  Typing `@` there, or on Home, lists the open agents above the files. Agents
+  also get these links from their list tools. Clicking a link in a
   Codara terminal (plain click, no modifier) or in Cora's chat switches to its
   workspace, unfolds its group and highlights the tab for a moment. A link to a
   closed tab or an empty group says so. Links only open inside Codara; the

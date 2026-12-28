@@ -1,17 +1,19 @@
 import type { ChatCommand, ChatSnapshot } from "@shared/chat-engine";
+import type { OpenAgent } from "../agent-board/openAgents";
 import { fileMention, fileSuggestions } from "./fileMentions";
 
 export type StudioAction = "model" | "permissions" | "fast" | "compact" | "delegate" | "mcp" | "report" | "terminal";
 
 export type MenuItem =
   | { id: string; type: "file"; label: string; detail: string; path: string }
+  | { id: string; type: "mention"; label: string; detail: string; agent: OpenAgent }
   | { id: string; type: "studio"; label: string; detail: string; action: StudioAction }
   | { id: string; type: "agent"; label: string; detail: string; command: ChatCommand };
 
 /** Names only what this agent has. */
 export function composerPlaceholder(snapshot: ChatSnapshot | null): string {
   const skills = snapshot?.commands?.some(command => command.kind === "skill");
-  return ["Ask anything. @ files", skills && "$ skills", snapshot && "/ commands"].filter(Boolean).join(", ");
+  return ["Ask anything. @ agents and files", skills && "$ skills", snapshot && "/ commands"].filter(Boolean).join(", ");
 }
 
 const SCOPE = { project: "Project", user: "Personal", system: "System" };
@@ -66,13 +68,22 @@ export function menuItems(trigger: Trigger, context: {
   snapshot: ChatSnapshot | null;
   cwd: string;
   files: readonly { path: string }[] | null;
+  /** The other agents that run in tabs, and what each is doing. */
+  agents?: readonly OpenAgent[];
+  agentStates?: Readonly<Record<string, string>>;
   delegate?: boolean;
   terminal?: boolean;
 }): MenuItem[] {
   if (trigger.kind === "file") {
-    return fileSuggestions(context.cwd, context.files ?? [], trigger.query).map(file => ({
+    const agents = (context.agents ?? []).map((agent, index) => ({ agent, index, score: trigger.query ? rank(agent.name, trigger.query) : 0 }))
+      .filter(entry => entry.score >= 0).sort((a, b) => a.score - b.score || a.index - b.index).slice(0, 8)
+      .map(({ agent }): MenuItem => ({
+        id: "mention:" + agent.paneId, type: "mention", label: agent.name, agent,
+        detail: [agent.workspace, agent.asleep ? "Asleep" : context.agentStates?.[agent.paneId]].filter(Boolean).join(", "),
+      }));
+    return [...agents, ...fileSuggestions(context.cwd, context.files ?? [], trigger.query).map((file): MenuItem => ({
       id: "file:" + file.path, type: "file", label: file.name, detail: file.folder, path: file.path,
-    }));
+    }))];
   }
   const { snapshot } = context;
   const items: MenuItem[] = [];

@@ -1,4 +1,4 @@
-import { AGENT_INBOX_NOTICE } from "@shared/agent-sessions";
+import { isAgentInboxNotice } from "@shared/agent-sessions";
 import React, { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import type { ChatImage, ChatItem, ChatQueued } from "@shared/chat-engine";
@@ -117,7 +117,7 @@ export const UserMessage = React.memo(function UserMessage({ item }: { item: Use
   const [resent, setResent] = useState(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  if (item.text === AGENT_INBOX_NOTICE) return <p className="ce-quiet">Studio told the agent that its inbox has an answer or a message.</p>;
+  if (isAgentInboxNotice(item.text)) return <p className="ce-quiet">Studio told the agent that its inbox has an answer or a message.</p>;
   return <div className="ce-user" role="article" aria-label="You" data-message={item.id}>
     <Bubble text={item.text} files={item.files} faded={item.delivery === "sending"}
       pictures={!!item.images?.length && <div className="ce-sent-images" data-count={Math.min(item.images.length, 2)}>{item.images.map(image => <SentImage key={image.id} image={image} />)}</div>} />

@@ -20,7 +20,7 @@ import { chatUrlTransform, remarkTabLinks } from "./remark-tab-links";
 import { splitMarkdownBlocks } from "./markdown-blocks";
 import { cachedMermaidSvg, rememberMermaidSvg } from "./mermaid-cache";
 import { isTabLink } from "@shared/tab-links";
-import { openTabLink } from "../../tabs/tabLinkBridge";
+import TabLinkChip from "./TabLinkChip";
 import { useConversationLinks } from "../Terminal/TerminalLinkMenu";
 
 // Hoisted so streaming re-renders reuse the same plugin arrays and component
@@ -109,10 +109,15 @@ function openWorkspaceFile(cwd: string, path: string, line?: number): void {
   );
 }
 
+function plainText(node: React.ReactNode): string {
+  return React.Children.toArray(node).map((child) => (typeof child === "string" ? child : "")).join("");
+}
+
 function MarkdownLink({ href, children }: { href?: string; children?: React.ReactNode }) {
   const cwd = useContext(MarkdownWorkspaceContext);
   const target = classifyChatHref(href);
   const links = useConversationLinks();
+  if (href && isTabLink(href)) return <TabLinkChip href={href} text={plainText(children)} />;
   const webLink = target.kind === "external" && /^https?:/i.test(target.url);
   return (
     <>
@@ -123,8 +128,7 @@ function MarkdownLink({ href, children }: { href?: string; children?: React.Reac
         onAuxClick={(event) => event.preventDefault()}
         onClick={(event) => {
           event.preventDefault();
-          if (href && isTabLink(href)) openTabLink(href);
-          else if (webLink) links.onLink(event, target.url);
+          if (webLink) links.onLink(event, target.url);
           else if (target.kind === "external") void window.spark.openExternal(target.url);
           else if (target.kind === "path" && cwd) openWorkspaceFile(cwd, target.path, target.line);
         }}

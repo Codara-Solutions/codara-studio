@@ -2923,3 +2923,17 @@ its account count when there is more than one. Show the active account and
 its reported limits first. Keep other accounts compact with Switch and a
 menu for usage and management. Add account starts with the selected agent.
 Antigravity and Pi have separate Google sign-ins.
+
+## Naming an agent (2026-12)
+
+- An agent is written as its name, never as an address: `@Claude Code: fix the
+  importer`. The address travels beside the name in the draft and with it in
+  the sent message, so the reader sees a name and the agent gets a link.
+- Typing `@` lists agents above files: mark, name, then the workspace when it
+  is another one, and the state in one word. No titles, no groups.
+- A chip is a tint of the accent behind the text in its own size, with the
+  agent's mark. Closed tabs lose the tint and the mark and say "closed".
+- In the composer the text stays a plain textarea. `DraftMarks` lays the chips
+  over it and gives each mark the place of its first character, so caret,
+  selection, undo and spelling are the field's own. Other marks in the text use
+  the same layer.

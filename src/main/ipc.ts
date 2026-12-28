@@ -520,6 +520,7 @@ import { registerWorktreeSetupIpc } from "./worktree-setup";
 import { createGuestSessions } from "./remote/guest-sessions";
 import { registerPortForwardIpc } from "./remote/port-forward-runtime";
 import { registerFeedbackIpc } from "./feedback/ipc";
+import { notePointedAgents } from "./pointed-agents";
 
 function nativeCliAccountRuntimeFromIpc(value: unknown): NativeCliAccountRuntime {
   if (value === "claude" || value === "codex" || value === "grok") return value;
@@ -2849,6 +2850,7 @@ export function registerIpc(): void {
   handle("pty:write", async (_e, args: { id: string; data: string; typed?: boolean }) => {
     await awaitPendingSpawn(args.id);
     pty.write(args.id, args.data, { typed: args.typed === true });
+    notePointedAgents(args.id, args.data);
     // A submit starts the pane's next agent turn; other keys can answer a
     // prompt or interrupt (see noteTerminalUserInput).
     const picker = noteTerminalUserInput(args.id, args.data);

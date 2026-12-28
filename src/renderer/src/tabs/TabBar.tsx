@@ -25,7 +25,8 @@ import {
   type StripDrop,
 } from "./tabGroups";
 import { TAB_GROUP_NAME_MAX } from "@shared/tab-group-name";
-import { groupLink, tabLink } from "@shared/tab-links";
+import { mentionText } from "@shared/tab-links";
+import { tabMention } from "../components/agent-board/openAgents";
 import { planTabSplit, type SplitDirection } from "./tabLinks";
 import { tabStripOverflow, type TabStripOverflow } from "./tabStripOverflow";
 import { STRIP_SLOT_SELECTOR, chipSlotId, useTabDrag } from "./useTabDrag";
@@ -639,7 +640,7 @@ function TabBar({
           <TabContextMenu
             path={path}
             browserTabId={browserTabId}
-            link={workspaceId ? tabLink(workspaceId, menuTab.id) : null}
+            link={workspaceId ? mentionText(tabMention(workspaceId, "tab", menuTab.id, menuTab.title)) : null}
             x={tabMenu.x}
             y={tabMenu.y}
             onSplit={canSplit ? (direction) => onSplitTab(menuTab.id, direction) : undefined}
@@ -661,7 +662,7 @@ function TabBar({
           <TabGroupMenu
             key={group.id}
             group={group}
-            link={workspaceId ? groupLink(workspaceId, group.id) : null}
+            link={workspaceId ? mentionText(tabMention(workspaceId, "group", group.id, group.name)) : null}
             terminalCount={members.reduce((count, tab) => count + runningTerminalCount(tab), 0)}
             x={groupMenu.x}
             y={groupMenu.y}
@@ -1407,8 +1408,7 @@ function TabGroupMenu({
       <div className="spark-tab-group-menu__rule" role="separator" />
       {link && (
         <PickerItem
-          label="Copy link"
-          hint="for an agent"
+          label="Copy for another agent"
           onClick={() => {
             void window.spark.clipboard.writeText(link).catch(() => {});
             onDismiss(false);
@@ -1882,8 +1882,7 @@ function TabContextMenu({
       )}
       {link && (
         <PickerItem
-          label="Copy link"
-          hint="for an agent"
+          label="Copy for another agent"
           onClick={() => {
             onDismiss();
             void window.spark.clipboard.writeText(link).catch(() => {});
