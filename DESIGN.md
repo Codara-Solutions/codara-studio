@@ -38,19 +38,11 @@ When the columns no longer fit, repeat the agent names beside the controls.
 ## Workspace views
 
 The tab strip + opens workspace views as tabs. A terminal's + splits that
-pane to the right. Move a view by dragging its menu entry, tab or pane grip
-onto Catch-up. Remember only explicit drops per workspace. Closing the
-docked view restores Catch-up. Keep the header free of a second picker.
+pane to the right. Keep the header free of a second picker.
 Keep Add pane to one screen: Terminal, Browser and Catch-up, then the
 installed agents in a compact grid with the same marks and Chat or Terminal
 preference as Home and New session. Every choice splits the pane to the right. Keep command strings
 out of the menu and keep the selected destination through the choice.
-Board uses layout A (2026-12-20), inspired by Tern Kanban and Studio's
-workspace groups. Keep Needs you, Ready, Working and Done in that order.
-Stack the lanes in narrow panes. Use quiet cards with priority, owner or
-Start agent in the footer. Expand in place for criteria and evidence.
-Dragging to Working opens the picker. Dragging to Done offers checks.
-Only passing repository checks can finish the task.
 
 ## Conversational comparisons (Studio Next preview)
 
@@ -1261,7 +1253,7 @@ across conversation titles and messages. The scope starts at Workspace, with
 Project and All alongside it. Auto opens the automation list directly.
 
 The tab strip's plus menu has four groups and no headings: Home, then
-Terminal and Browser, then Board and Catch-up, then Usage.
+Terminal and Browser, then Catch-up, then Usage.
 A thin line separates them; a group's name is for screen readers only.
 
 Chat starts under the tabs. Prompts sit on the right and replies use the open

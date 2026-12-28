@@ -38,14 +38,14 @@ test("New tab offers Home, tabs, workspace views and Usage, and Auto opens Autom
     const add = page.getByRole("button", { name: "New tab", exact: true });
     await add.click();
     const menu = page.getByRole("menu", { name: "New tab" });
-    const names = ["Home", "Terminal", "Browser", "Board", "Catch-up", "Usage"];
+    const names = ["Home", "Terminal", "Browser", "Catch-up", "Usage"];
     await expect(menu.getByRole("menuitem")).toHaveCount(names.length);
     for (const name of names) {
       await expect(menu.getByRole("menuitem", { name, exact: true })).toBeFocused();
       await page.keyboard.press("ArrowDown");
     }
     // Groups are told apart by a line; the name of one is for screen readers only.
-    await expect(menu.getByRole("group", { name: "Workspace" }).getByRole("menuitem")).toHaveCount(4);
+    await expect(menu.getByRole("group", { name: "Workspace" }).getByRole("menuitem")).toHaveCount(1);
     await expect(menu.getByText("Workspace", { exact: true })).toHaveCount(0);
     await expect(page.getByText(/\d+ agents/).last()).toBeVisible();
     await expect(page.getByText(/\d+ workers/i)).toHaveCount(0);

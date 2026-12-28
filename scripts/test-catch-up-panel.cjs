@@ -76,8 +76,6 @@ async function bundle(directory) {
       contents: `import React from "react";
         import { createRoot } from "react-dom/client";
         import CatchUpPanel from "./src/renderer/src/components/catch-up/CatchUpPanel";
-        import { saveWorkspaceView } from "./src/renderer/src/components/catch-up/workspace-views";
-        window.__view = view => saveWorkspaceView("ws-1", view);
         import { tabPicked } from "./src/renderer/src/tabs/tabPick";
         window.__pick = tabPicked;
         import { publishAgentBoardSources } from "./src/renderer/src/components/agent-board/agentBoardSources";
@@ -120,11 +118,6 @@ function fakeSpark() {
     for (const listener of window.__listeners) listener("ws-1");
   };
   window.spark = {
-    cosTasks: {
-      board: async id => { window.__boardRead = id; return { tasks: window.__tasks ?? [], inbox: [] }; },
-      changeBoard: async (id, change) => { window.__saved = [id, change]; },
-      onChanged: fn => { window.__boardChanged = fn; return () => { window.__boardChanged = null; }; },
-    },
     // What the pull request watcher last said about each workspace's branch.
     pullRequestWatch: {
       list: async () => window.__watched ?? [],
@@ -219,85 +212,15 @@ function test(name, fn) {
 
 const now = Date.now();
 
-test("the header stays simple while workspace shortcuts change views and remember tasks", async (browser, directory) => {
-  const page = await openPage(browser, directory, []);
+test("a panel saved on a view that is gone opens on Catch-up", async (browser, directory) => {
+  const page = await openPage(browser, directory, [pane("a", [exchange("ask@1", "Did the release work?", "It is live.", now)])]);
   page.setDefaultTimeout(5000);
-  await page.getByText("Nothing new").waitFor();
-  assert.equal(await page.getByRole("button", { name: "Workspace view" }).count(), 0);
-  await page.evaluate(() => window.__view("board"));
-  await page.getByText("+ New task").click();
-  assert.equal(await page.evaluate(() => window.__empty), false);
-  await page.getByLabel("Task title").fill("Review files");
-  await page.getByLabel("Done when").fill("Report available");
-  await page.getByText("Add to ready").click();
-  assert.deepEqual(await page.evaluate(() => window.__saved), ["ws-1",
-    { action: "add", title: "Review files", doneWhen: "Report available", fromInbox: undefined }]);
-  await page.evaluate(() => {
-    document.getElementById("root").style.width = "200px";
-    window.__tasks = [{
-      id: "T9", state: "ready", title: "Review files", doneWhen: ["Report available"], kind: "code",
-      assignee: { cli: "codex", branch: "feature" }, source: { ref: "https://example.com/report" },
-      evidence: [{ checkId: "lint", ok: false }], attempts: [],
-    }];
-    window.__boardChanged({ workspaceId: "ws-1" });
-  });
-  await page.getByText("Review files").click();
-  const board = page.getByTestId("workspace-board");
-  assert.match(await board.innerText(), /Failed · lint/);
-  assert.match(await board.innerText(), /Codex/);
-  assert.equal(await board.evaluate(el => el.scrollWidth <= el.clientWidth), true);
-  await page.getByText("Move to inbox").click();
-  assert.deepEqual(await page.evaluate(() => window.__saved), ["ws-1", { action: "move", id: "T9", from: "ready", to: "inbox", updatedAt: undefined }]);
-  await page.evaluate(() => window.__workspace("ws-2"));
-  await page.getByText("Nothing new").waitFor();
-  assert.equal(await page.evaluate(() => window.__boardChanged), null);
-  await page.evaluate(() => window.__workspace("ws-1"));
-  await board.waitFor();
-  await page.reload();
-  await board.waitFor();
-  await page.close();
-});
-
-test("Board keeps decisions and evidence distinct and refuses a stale draft", async (browser, directory) => {
-  const page = await openPage(browser, directory, []);
-  page.setDefaultTimeout(5000);
-  await page.evaluate(() => {
-    document.getElementById("root").style.width = "1160px";
-    const task = { workspaceId: "ws-1", kind: "code", doneWhen: ["All tests pass"], source: {}, updatedAt: "1",
-      attempts: [], evidence: [] };
-    window.__tasks = [
-      { ...task, id: "T1", state: "needs_you", title: "Review extension update",
-        needsYouReason: "Publish the new upload permission?", assignee: { cli: "claude" } },
-      { ...task, id: "T2", state: "ready", title: "Polish notebook cells", priority: "low" },
-      { ...task, id: "T3", state: "ready", title: "Improve chat search", priority: "high" },
-      { ...task, id: "T4", state: "dispatched", title: "Test split panes", assignee: { cli: "codex" },
-        progress: "Checking drag and drop", report: "https://example.com/report" },
-      { ...task, id: "T5", state: "done", title: "Keep replies in order", evidence: [{ checkId: "lint", ok: true }] },
-    ];
-    window.__view("board");
-  });
-  const board = page.getByTestId("workspace-board");
-  const ready = board.locator('[data-lane="ready"]');
-  await board.getByText("Checking drag and drop").waitFor();
-  assert.match(await board.innerText(), /Publish the new upload permission/);
-  assert.deepEqual(await ready.locator("summary strong").allTextContents(), ["Improve chat search", "Polish notebook cells"]);
-  await board.getByText("Test split panes").click();
-  assert.match(await board.innerText(), /Agent report\s+https:\/\/example.com\/report/);
-  assert.equal(await board.locator(".is-passed:visible").count(), 0);
-  await board.getByText("Keep replies in order").click();
-  assert.equal(await board.locator(".is-passed:visible").count(), 1);
-  await board.getByText("Improve chat search").click();
-  await ready.getByRole("button", { name: "Edit", exact: true }).click();
-  await ready.getByLabel("Task title").fill("My edit");
-  await page.evaluate(() => {
-    window.__tasks[2] = { ...window.__tasks[2], title: "Updated from another pane", updatedAt: "2" };
-    window.__boardChanged({ workspaceId: "ws-1" });
-  });
-  await ready.getByText("Updated from another pane").waitFor();
-  assert.match(await ready.innerText(), /This task changed/);
-  assert.equal(await ready.getByLabel("Task title").inputValue(), "My edit");
-  assert.equal(await ready.getByRole("button", { name: "Save changes" }).count(), 0);
-  assert.equal(await page.evaluate(() => window.__saved), undefined);
+  for (const gone of ["board", "notebook", "results"]) {
+    await page.evaluate((view) => localStorage.setItem("codara.workspaceDock:v1:ws-1", view), gone);
+    await page.reload();
+    await page.getByText("Did the release work?").first().waitFor();
+    assert.equal(await page.getByRole("button", { name: "Return to Catch-up" }).count(), 0);
+  }
   await page.close();
 });
 

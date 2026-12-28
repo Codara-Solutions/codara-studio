@@ -3,7 +3,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-test("Workspace views retain tasks between visits", async () => {
+test("Catch-up opens as a tab and beside a terminal", async () => {
   const home = await mkdtemp(join(tmpdir(), "studio-views-"));
   await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ theme: "dracula" }));
   await writeFile(join(home, "spark-state.json"), JSON.stringify({
@@ -18,7 +18,7 @@ test("Workspace views retain tasks between visits", async () => {
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1720, height: 900 });
     const panel = page.getByTestId("catch-up-panel");
-    const board = page.locator('[data-workspace-tool="board"]');
+    const catchUp = page.locator('[data-workspace-tool="catchUp"]');
     const tab = (name: string) => page.locator("[data-tab-id]").filter({ hasText: name });
     const checkSidebar = async () => expect(panel.getByText("Catch-up", { exact: true })).toBeVisible();
     const shot = async (name: string) => {
@@ -31,9 +31,9 @@ test("Workspace views retain tasks between visits", async () => {
     };
     await newTab.click();
     const menu = page.getByRole("menu", { name: "New tab" });
-    await expect(menu.getByRole("menuitem")).toHaveCount(6);
+    await expect(menu.getByRole("menuitem")).toHaveCount(5);
     await expect(menu).not.toContainText(/New file|Jupyter notebook|Markdown|CSV table/);
-    for (const name of ["Home", "Terminal", "Browser", "Board", "Catch-up", "Usage"]) {
+    for (const name of ["Home", "Terminal", "Browser", "Catch-up", "Usage"]) {
       await expect(menu.getByRole("menuitem", { name, exact: true })).toBeVisible();
     }
     if (process.env.VIEWER_BAR_SHOTS) {
@@ -41,66 +41,10 @@ test("Workspace views retain tasks between visits", async () => {
     }
     await page.keyboard.press("Escape");
     await expect(newTab).toBeFocused();
-    await shortcut("Board");
-    await checkSidebar();
-    await expect(tab("Board")).toBeVisible();
-    await board.getByText("+ New task").click();
-    await board.getByLabel("Task title").fill("Review changes");
-    await board.getByLabel("Done when").fill("All tests pass");
-    await board.getByText("Add to ready").click();
-    await expect(board.getByText("Review changes")).toBeVisible();
-    await app.evaluate(({ ipcMain }) => {
-      ipcMain.removeHandler("agentCliUpdates:installed");
-      ipcMain.handle("agentCliUpdates:installed", () => ["claude", "codex", "pi"]);
-      ipcMain.removeHandler("sourceAgents:start");
-      ipcMain.handle("sourceAgents:start", (_event, input) => {
-        if (input.workspace !== "ws-demo" || input.runtime !== "pi" || !input.brief.includes("Review changes")) {
-          throw new Error("Wrong task or workspace");
-        }
-        return { paneId: "pane-fake" };
-      });
-    });
-    const card = board.locator('[data-card="T1"]');
-    const lane = (name: string) => board.locator('[data-lane="' + name + '"]');
-    await card.locator("summary").click();
-    await card.getByText("Edit", { exact: true }).click();
-    await card.getByLabel("Done when").fill("All tests pass\nReview the diff");
-    await card.getByRole("button", { name: "High" }).click();
-    await card.getByText("Save changes").click();
-    await expect(card.getByText("Save changes")).toHaveCount(0);
-    await expect(card.getByText("Review the diff")).toBeVisible();
-    await card.locator("summary").click();
-    await card.dragTo(lane("inbox"));
-    await expect(lane("inbox").getByText("Review changes")).toBeVisible();
-    await card.dragTo(lane("ready"));
-    await expect(lane("ready").getByText("Review changes")).toBeVisible();
-    await card.dragTo(lane("done"));
-    await expect(card.getByText("Run checks")).toBeVisible();
-    await card.getByText("Cancel").click();
-    await card.dragTo(lane("dispatched"));
-    await card.getByLabel("Agent", { exact: true }).selectOption("pi");
-    await expect(lane("ready").getByText("Review changes")).toBeVisible();
-    await shot("board-launch");
-    await card.getByText("Start agent", { exact: true }).click();
-    await expect(lane("dispatched").getByText("Pi", { exact: true })).toBeVisible();
-    await expect(card.getByText("↑ High")).toBeVisible();
-    await expect(card.getByText("Waiting for progress")).toBeVisible();
-    await board.getByText("+ New task").click();
-    await board.getByLabel("Task title").fill("Polish notebook cells");
-    await board.getByLabel("Done when").fill("Keep the run button aligned");
-    await board.getByText("Add to ready").click();
-    await expect(lane("ready").getByText("Polish notebook cells")).toBeVisible();
-    await shot("board-tab");
-    await board.locator('[data-card="T2"]').dragTo(lane("done"));
-    await board.getByText("Run checks").click();
-    // A folder without a repo has no trusted checks to close this card.
-    await expect(lane("needs_you").getByText("Polish notebook cells")).toBeVisible();
-    await expect(lane("done").locator("[data-card]")).toHaveCount(0);
     await app.evaluate(({ ipcMain }) => {
       ipcMain.removeHandler("agentCliUpdates:installed");
       ipcMain.handle("agentCliUpdates:installed", () => ["claude", "codex", "grok", "pi", "omp", "antigravity"]);
     });
-    const restore = panel.getByRole("button", { name: "Return to Catch-up" });
     await shortcut("Terminal");
     const addPane = page.getByRole("button", { name: "Add pane…" });
     await page.evaluate(() => {
@@ -139,23 +83,37 @@ test("Workspace views retain tasks between visits", async () => {
     await shot("browser-split");
     await chrome.getByRole("button", { name: /^Close/ }).click();
     await expect(chrome).toHaveCount(0);
-    await shortcut("Board");
-    await tab("Board").click({ button: "right" });
+    await shortcut("Catch-up");
+    await expect(catchUp).toBeVisible();
+    await tab("Catch-up").click({ button: "right" });
     await page.getByText("Open in split", { exact: true }).dispatchEvent("click");
     await expect(addPane).toHaveCount(1);
-    await expect(board.getByText("Review changes")).toBeVisible();
-    await expect(tab("Board")).toHaveCount(0);
-    await expect(page.locator("[data-dock-content-id]").filter({ has: board })).toBeVisible();
+    await expect(tab("Catch-up")).toHaveCount(0);
+    await expect(page.locator("[data-dock-content-id]").filter({ has: catchUp })).toBeVisible();
+    await expect(chrome.locator(".spark-dock-chrome__label")).toHaveText("Catch-up");
     await checkSidebar();
-    await expect(page.locator(".spark-dock-chrome .spark-dock-chrome__label")).toHaveText("Board");
-    await shot("board-split");
-    await page.locator(".spark-dock-chrome").getByRole("button", { name: "Drag pane" }).dragTo(panel);
-    await expect(panel.getByText("Review changes")).toBeVisible();
-    await expect(board).toHaveCount(0);
-    await expect(addPane).toBeVisible();
-    await expect(panel).not.toHaveAttribute("data-workspace-drop", "true");
-    await shot("board-docked");
-    await restore.click();
+    await shot("catch-up-split");
+
+    // A layout an older build saved, with the Board beside the terminal and
+    // the Notebook and Results as tabs: they go, the terminal takes the room.
+    const saved = await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((name) => name.startsWith("spark.tabs") && name.endsWith("ws-demo"))!;
+      const layout = JSON.parse(localStorage.getItem(key)!);
+      for (const tab of layout.tabs) if (tab.kind === "workspace") Object.assign(tab, { tool: "board", title: "Board" });
+      layout.tabs.push(
+        { id: "old-notebook", kind: "workspace", tool: "notebook", title: "Notebook" },
+        { id: "old-results", kind: "workspace", tool: "results", title: "Results" },
+      );
+      layout.activeId = "old-results";
+      return { key, layout: JSON.stringify(layout) };
+    });
+    expect(saved.layout).toContain('"tool":"board"');
+    await page.addInitScript(({ key, layout }) => localStorage.setItem(key, layout), saved);
+    await page.reload();
+    await expect(page.locator(".codara-terminal-session").first()).toBeVisible();
+    for (const name of ["Board", "Notebook", "Results"]) await expect(tab(name)).toHaveCount(0);
+    await expect(page.locator("[data-workspace-tool]")).toHaveCount(0);
+    await expect(chrome).toHaveCount(0);
     await checkSidebar();
   } finally { await app.close(); }
 });

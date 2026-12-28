@@ -8,7 +8,7 @@
 
 <p align="center">
   Run Claude Code, Codex, Grok, Pi, Oh My Pi and Antigravity side by side,
-  with your editor, browser, Git changes and task board in the same window.
+  with your editor, browser, Git changes and task list in the same window.
 </p>
 
 <p align="center">
@@ -19,13 +19,13 @@
 
 ![A Claude Code chat in Codara Studio beside the built-in browser showing the page it changed, with workspaces and Source Control on the left](./docs/images/studio-chat-and-browser.webp)
 
-*Claude Code adds an elevation chart to a trail guide. All four screenshots use sample projects.*
+*Claude Code adds an elevation chart to a trail guide. All three screenshots use sample projects.*
 
 ## What you can do
 
 <p>
   <a href="#six-agents-one-window">Chat&nbsp;and&nbsp;Terminal</a> ·
-  <a href="#a-board-that-checks-the-work">Board</a> ·
+  <a href="#a-task-list-that-checks-the-work">Task&nbsp;list</a> ·
   <a href="#review-before-you-commit">Review</a> ·
   <a href="#git-and-github">Git&nbsp;and&nbsp;GitHub</a> ·
   <a href="#files-and-notebooks">Files&nbsp;and&nbsp;notebooks</a> ·
@@ -69,19 +69,18 @@ Some views depend on the agent or the system. Remote workspaces open
 agents in Terminal, and session search covers only Antigravity's titles and
 previews.
 
-## A board that checks the work
+## A task list that checks the work
 
-![The Codara Studio board with tasks in the Needs you, Ready, Working, Done and Inbox lanes, assigned to different agents](./docs/images/studio-board.webp)
-
-Write a task, say what done means, then drag it to **Working** and choose an
-agent. Agents connected to Studio can add and update tasks on the same board.
+Agents connected to Studio share one task list per workspace. Ask one to add
+a task and say what done means; any of them can pick it up and report on it.
+The rail sums the list up, and `TASKS.md` shows it in full.
 
 A task moves to **Done** only when the checks in your repository pass. You list
 those checks in `.codara/verify.json` on the base branch. Without that file, a
 finished task waits in **Needs you** for your decision.
 
-Use **+** on the tab strip to open the board or **Catch-up** in a tab, and **+**
-in a terminal to open Catch-up beside your session.
+Check recent replies in **Catch-up**. Use **+** on the tab strip to open it in
+a tab, or **+** in a terminal to open it beside your session.
 
 ## Review before you commit
 
@@ -210,7 +209,7 @@ been merged.
 |---|---|
 | Start or resume an agent | Press Cmd+Option+N on Mac or Ctrl+Alt+N elsewhere. |
 | Jump to any workspace, tab or agent | Press Cmd+J on Mac or Ctrl+Shift+J elsewhere. |
-| Open the board or Catch-up | Click **+** in the tab strip. |
+| Open Catch-up in a tab | Click **+** in the tab strip. |
 | Review changes | Click the review button at the top of Source Control. |
 | Open automations | Press Cmd+Shift+A on Mac or Ctrl+Shift+A elsewhere. |
 | See token use and cost | Press Cmd+Shift+U on Mac or Ctrl+Shift+U elsewhere. |

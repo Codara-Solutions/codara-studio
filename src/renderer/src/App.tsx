@@ -74,7 +74,7 @@ import {
 } from "./components/rail/railFamilyMoves";
 import { playNotificationSound } from "./components/notification-sounds";
 import TabBar, { TAB_GROUP_MENU_EVENT, type PickerHints, type TabGroupActions } from "./tabs/TabBar";
-import { readWorkspaceView, saveWorkspaceView, type WorkspaceView } from "./components/catch-up/workspace-views";
+import type { WorkspaceView } from "./components/catch-up/workspace-views";
 import { WorkspaceMenuContext, type PaneSource } from "./tabs/WorkspaceMenuItems";
 import DockedSurface from "./tabs/DockedSurface";
 import { LazyPartBoundary, lazyPart, preloadWhenIdle, useLatch } from "./lazyParts";
@@ -4803,7 +4803,6 @@ export default function App() {
       open(view: WorkspaceView, source?: PaneSource) {
         const current = tabsRef.current;
         if (id !== current.tabsWorkspaceId) return;
-        if (view !== "catchUp" && readWorkspaceView(id) === view) saveWorkspaceView(id, "catchUp");
         current.openWorkspaceTab(view, source);
       },
       browse({ tabId, paneId }: PaneSource) {
@@ -4822,14 +4821,6 @@ export default function App() {
         if (cell?.type !== "tab") return;
         const tool = current.tabs.find(t => t.id === cell.tabId);
         return tool?.kind === "workspace" ? tool.tool : undefined;
-      },
-      dock(view: WorkspaceView) {
-        const current = tabsRef.current;
-        if (id !== current.tabsWorkspaceId) return;
-        const tab = current.tabs.find(t => t.kind === "workspace" && t.tool === view);
-        if (tab) current.closeTab(tab.id);
-        saveWorkspaceView(id, view);
-        panelsRef.current.revealSection("catchUp");
       },
     };
   }, [activeWorkspace?.id]);
