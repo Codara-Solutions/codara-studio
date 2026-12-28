@@ -121,13 +121,11 @@ async function main() {
   for (const parts of [
     ["components", "WorkspaceRail.tsx"],
     ["components", "file-preview", "FilePreview.tsx"],
-    ["components", "git", "SplitCommitsDialog.tsx"],
     ["tabs", "TerminalStack.tsx"],
   ]) {
     assert.doesNotMatch(source(...parts), /backdropFilter|WebkitBackdropFilter/, `${parts.join("/")} frosts outside the glass gate`);
   }
   assert.doesNotMatch(source("components", "onboarding", "onboarding.css"), /backdrop-filter/);
-  assert.match(source("components", "git", "SplitCommitsDialog.tsx"), /background: "var\(--modal-scrim\)"/);
 
   // Dense dialogs and floating previews over live content take the read
   // tier, which has no lens, instead of the thin strong or menu recipe.

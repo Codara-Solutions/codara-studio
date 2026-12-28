@@ -24,7 +24,6 @@ import UntrackedNotListed from "./UntrackedNotListed";
 import BranchMenu from "./BranchMenu";
 import CommitComposer, { GitSyncButtons, GitSyncNote } from "./CommitComposer";
 import CommitDetail from "./CommitDetail";
-import SplitCommitsDialog from "./SplitCommitsDialog";
 import CommitHistory from "./CommitHistory";
 import DiscardRecovery from "./DiscardRecovery";
 import GitHubSection, { type GitHubSnapshot } from "./GitHubSection";
@@ -170,10 +169,6 @@ export default function GitPanel({
   // A commit selected for inspection — when set, the body shows CommitDetail
   // (the history/inspection agent builds that view).
   const [detailHash, setDetailHash] = useState<string | null>(null);
-  // "Split into commits" review dialog.
-  // The repository the split dialog was opened for: a plan made in one is
-  // never shown, or committed, in another the panel moved to.
-  const [splitFor, setSplitFor] = useState<string | null>(null);
   // Per-file +added/−removed counts (Hermes-style). Re-read whenever the
   // shared status version bumps; a fetch failure just leaves rows without
   // numbers, so errors are swallowed.
@@ -259,7 +254,6 @@ export default function GitPanel({
     savedScrollRef.current = view === "changes" ? scroll : null;
     repoRestoreRef.current = view === "changes" && scroll !== null;
     changesScrollRef.current = view === "changes" ? null : scroll;
-    setSplitFor(null);
     const parked = cwd ? parkedCommitFailuresRef.current.get(cwd) : undefined;
     if (cwd && parked) {
       parkedCommitFailuresRef.current.delete(cwd);
@@ -757,8 +751,6 @@ export default function GitPanel({
         branch={status.branch}
         repoName={otherRepo && cwd ? cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : undefined}
         detached={status.detached}
-        onSplit={() => setSplitFor(cwd)}
-        canSplit={status.staged.length + status.unstaged.length >= 2 && !status.hasConflicts}
       />
     ) : null;
 
@@ -1082,18 +1074,6 @@ export default function GitPanel({
           )}
         </div>
       )}
-      {splitFor && splitFor === cwd ? (
-        <SplitCommitsDialog
-          key={splitFor}
-          cwd={splitFor}
-          onClose={() => setSplitFor(null)}
-          onDone={() => {
-            // New commits exist and the working tree shrank — refresh both
-            // the change lists and the history graph.
-            notifyChanged();
-          }}
-        />
-      ) : null}
     </div>
   );
 }

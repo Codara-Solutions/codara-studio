@@ -42,11 +42,6 @@ import type {
   StartGitHubPullRequestInput,
   StartGitHubPullRequestResult,
 } from "@shared/github";
-import type {
-  GitSplitExecuteResult,
-  GitSplitGroup,
-  GitSplitPlanResult,
-} from "@shared/git-split";
 import type { LaneChanges } from "@shared/source-lanes";
 import type { OpenInAppResult } from "@shared/open-in-app";
 import type { SourceRepoScan } from "@shared/source-repo";
@@ -921,12 +916,6 @@ const api = {
       ipcRenderer.invoke("git:commitDetail", { cwd, hash }),
     commitFileDiff: (cwd: string, hash: string, path: string): Promise<GitDiff> =>
       ipcRenderer.invoke("git:commitFileDiff", { cwd, hash, path }),
-
-    // "Split into commits": AI plan + user-reviewed execution.
-    splitPlan: (cwd: string): Promise<GitSplitPlanResult> =>
-      ipcRenderer.invoke("git:splitPlan", { cwd }),
-    splitExecute: (cwd: string, groups: GitSplitGroup[]): Promise<GitSplitExecuteResult> =>
-      ipcRenderer.invoke("git:splitExecute", { cwd, groups }),
 
     // Per-file +added/−removed counts for the change lists (Hermes-style).
     diffStats: (cwd: string): Promise<GitDiffStats> =>

@@ -279,12 +279,6 @@ async function getGitHubShare(): Promise<typeof import("./github-share")> {
   return githubShareMod;
 }
 
-let gitSplitMod: typeof import("./git-split-commits") | undefined;
-async function getGitSplit(): Promise<typeof import("./git-split-commits")> {
-  gitSplitMod ??= await import("./git-split-commits");
-  return gitSplitMod;
-}
-
 let githubMergeMod: typeof import("./github-merge") | undefined;
 async function getGitHubMerge(): Promise<typeof import("./github-merge")> {
   githubMergeMod ??= await import("./github-merge");
@@ -2244,40 +2238,6 @@ export function registerIpc(): void {
       }
       const { shareGitHubWorktree } = await getGitHubShare();
       return shareGitHubWorktree(cwd, request?.input);
-    },
-  );
-  // "Split into commits": plan is read-only (model call over the diff);
-  // execute mutates the repo but only through file-level add+commit, gated by
-  // the shared plan validator. Local workspaces only, like share.
-  handle(
-    "git:splitPlan",
-    async (_e, request: { cwd?: unknown } | null) => {
-      const cwd = request?.cwd;
-      if (typeof cwd !== "string" || !cwd.trim() || cwd.length > 16_384) {
-        throw new Error("Splitting commits requires a valid local workspace.");
-      }
-      if (isRemotePath(cwd)) {
-        throw new Error("Splitting commits is currently available for local workspaces only.");
-      }
-      const { planSplitCommits } = await getGitSplit();
-      return planSplitCommits(cwd);
-    },
-  );
-  handle(
-    "git:splitExecute",
-    async (_e, request: { cwd?: unknown; groups?: unknown } | null) => {
-      const cwd = request?.cwd;
-      if (typeof cwd !== "string" || !cwd.trim() || cwd.length > 16_384) {
-        throw new Error("Splitting commits requires a valid local workspace.");
-      }
-      if (isRemotePath(cwd)) {
-        throw new Error("Splitting commits is currently available for local workspaces only.");
-      }
-      if (!Array.isArray(request?.groups)) {
-        throw new Error("A reviewed split plan is required.");
-      }
-      const { executeSplitCommits } = await getGitSplit();
-      return executeSplitCommits(cwd, request.groups as never);
     },
   );
   handle(

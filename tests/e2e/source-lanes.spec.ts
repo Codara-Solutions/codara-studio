@@ -314,7 +314,6 @@ test("every checkout is a lane with its changes, its PR and its next step", asyn
       const firstFile = page.locator("#source-control-tabpanel-changes").getByText("notes.md");
       expect((await dock.boundingBox())!.y).toBeLessThan((await firstFile.boundingBox())!.y);
       await dock.getByRole("button", { name: "More commit options" }).click();
-      await expect(page.getByRole("menuitem", { name: "Split into commits" })).toBeVisible();
       // A click needs the item on screen: the panel scrolls and must not clip the menu.
       await page.getByRole("menuitemcheckbox", { name: "Amend last commit" }).click();
       await message.fill("x");

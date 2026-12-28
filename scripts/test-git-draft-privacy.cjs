@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
-// Capture the complete model inputs, including the second split pass. Only
+// Capture the complete model inputs. Only
 // Git runs for real, in an isolated repo with a local base ref and no remote.
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
@@ -16,7 +16,6 @@ async function load(capture) {
     stdin: {
       contents: `
         export { generateCommitMessage } from "./src/main/git-commit-message";
-        export { planSplitCommits } from "./src/main/git-split-commits";
         export { draftGitHubShare } from "./src/main/github-share";
       `,
       resolveDir: root,
@@ -52,7 +51,6 @@ async function main() {
   const git = (...args) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
   const write = (name, value) => fs.writeFileSync(path.join(dir, name), value + "\n");
   const prompts = [];
-  let groups;
   const take = () => {
     assert.ok(prompts.length);
     for (const input of prompts) assert.doesNotMatch(JSON.stringify(input), /FAKE_PRIVATE/);
@@ -61,7 +59,7 @@ async function main() {
   try {
     const api = await load(input => {
       prompts.push(input);
-      return groups && input.systemPrompt.startsWith("You group") ? { text: JSON.stringify({ groups }) } : null;
+      return null;
     });
     git("init", "-q", "-b", "main");
     git("config", "user.name", "FAKE_AUTHOR");
@@ -118,21 +116,6 @@ async function main() {
     assert.match(staged, /FAKE_PUBLIC_RENAME_EDIT/);
     assert.doesNotMatch(staged, /FAKE_PUBLIC_(UNSTAGED|NEW)/);
 
-    groups = [
-      { message: "FAKE_GROUP_A", files: ["sub/ordinary.txt", "finish.txt", "auth.json", "now plain.txt", "after.pem"] },
-      { message: "FAKE_GROUP_B", files: ["other.txt", "new.txt", "server.KEY", ".aws/config", "link.txt"] },
-    ];
-    const plan = await api.planSplitCommits(dir);
-    assert.equal(plan.source, "ai");
-    assert.ok(plan.groups.some(g => g.files.includes("auth.json")));
-    const [first, ...messages] = take();
-    assert.match(first, /FAKE_PUBLIC_STAGED/);
-    assert.match(first, /FAKE_PUBLIC_UNSTAGED/);
-    assert.match(first, /FAKE_PUBLIC_NEW/);
-    assert.equal(messages.length, 2);
-    assert.ok(messages.some(p => p.includes("FAKE_PUBLIC_STAGED") && !p.includes("FAKE_PUBLIC_NEW")));
-    assert.ok(messages.some(p => p.includes("FAKE_PUBLIC_NEW") && p.includes("FAKE_PUBLIC_UNSTAGED")));
-
     git("config", "status.renames", "false");
     const share = await api.draftGitHubShare(dir);
     assert.equal(share.source, "fallback");
@@ -142,7 +125,6 @@ async function main() {
     assert.match(prompt, /FAKE_PUBLIC_UNSTAGED/);
 
     // Each case starts from a commit holding a secret and an ordinary file.
-    groups = null;
     const secret = Array.from({ length: 12 }, (_, n) => `FAKE_PRIVATE_LINE_${n}`).join("\n");
     const cases = {
       "renamed, nothing staged"() { move(); },
@@ -245,7 +227,7 @@ async function main() {
       write("ordinary.txt", "FAKE_PUBLIC_EDIT");
       const expected = change() ?? /FAKE_PUBLIC_EDIT/;
       if (git("diff", "--cached", "--name-only").length) git("add", "ordinary.txt");
-      for (const draft of ["generateCommitMessage", "planSplitCommits", "draftGitHubShare"]) {
+      for (const draft of ["generateCommitMessage", "draftGitHubShare"]) {
         await api[draft](dir);
         try {
           for (const text of take()) assert.match(text, expected);

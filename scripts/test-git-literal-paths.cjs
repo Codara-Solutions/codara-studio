@@ -6,8 +6,7 @@
 // "[ab].ts", "*.ts", "?.ts" or ":a.ts" would also reach a.ts (and b.ts).
 // These suites run the real modules against real git in throwaway
 // repositories: keeping one side of a conflict, the diff of one file (staged,
-// unstaged, untracked folder, inside a commit) and a split-commit group's
-// diff each touch only the file they were given. A conflict's path and a
+// unstaged, untracked folder, inside a commit) each touch only the file they were given. A conflict's path and a
 // commit's file come from git, from the repository root, so a workspace
 // opened in a folder below the root must reach the same file; the diff tab
 // keeps reading its path from the workspace folder.
@@ -42,7 +41,6 @@ async function load() {
         export { resolveConflict } from "./src/main/git-apply";
         export { computeGitStatus, getGitDiff, readUntrackedAsDiff } from "./src/main/git-ops";
         export { getCommitDetail, getCommitFileDiff } from "./src/main/git-inspect";
-        export { groupDiff } from "./src/main/git-split-commits";
       `,
       resolveDir: ROOT,
       loader: "ts",
@@ -255,14 +253,6 @@ test("a commit's file list stays from the root when diff.relative is set", async
   assert.ok(lines.includes("+new sub/[ab].ts"), lines.join("\n"));
   const above = texts(await getCommitFileDiff(sub, "HEAD", "[ab].ts"));
   assert.ok(above.includes("+new [ab].ts"), above.join("\n"));
-});
-
-test("a split-commit group holding [ab].ts diffs only that file", async ({ computeGitStatus, groupDiff }) => {
-  const root = changed();
-  const status = await computeGitStatus(root);
-  const diff = await groupDiff(root, status, ["[ab].ts"]);
-  assert.match(diff, /^\+new \[ab\]\.ts$/m);
-  assert.doesNotMatch(diff, /^\+new (?!\[ab\]\.ts$)/m);
 });
 
 (async () => {
