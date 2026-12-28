@@ -32,6 +32,7 @@ export function catchUpOwnText(prompt: string): string {
     .split(/\r?\n/)
     .filter((line) => studioTypedMessage(line) === null)
     .join("\n")
+    .replace(/^(?:\s*\[Image \d+\])+/, "")
     .trim();
 }
 

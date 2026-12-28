@@ -102,6 +102,11 @@ async function common(style) {
   assert.equal(sent[0].text, "hello\n\n<app-context key=\"k\">\nnote\n</app-context>");
   assert.deepEqual(sent.slice(1), [{ type: "image", mimeType: "image/png", data: "aW1n" }, { type: "resource_link", uri: "file:///w/a%20b.txt", name: "a b.txt" }]);
 
+  const two = ["one", "two"].map((name) => ({ name, mime: "image/png", bytes: Buffer.from(name) }));
+  await chat.run("make [Image 1] like [Image 2]", { images: two });
+  assert.deepEqual(heard().findLast((message) => message.method === "session/prompt").params.prompt.map((block) => block.text ?? Buffer.from(block.data, "base64").toString()),
+    ["make [Image 1] like [Image 2]", "one", "two"]);
+
   await chat.run("", { skill: { name: "review" } });
   assert.equal(heard().findLast((message) => message.method === "session/prompt").params.prompt[0].text, "/review");
   await assert.rejects(chat.session.send({ text: "" }, "x"), /nothing to send/);

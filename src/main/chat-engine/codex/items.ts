@@ -2,6 +2,7 @@
 // (apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts), MIT, (c) T3 Tools Inc.
 import { basename, isAbsolute, relative, sep } from "node:path";
 import type { ChatFileChange, ChatImage, ChatInput, ChatItem, ChatStatus } from "@shared/chat-engine";
+import { imageParts, joinImagePart } from "@shared/image-marks";
 import type { CodexItem, CodexItemOf, CodexTurn, CommandAction, FileUpdateChange, ItemStatus, UserInput } from "./protocol";
 
 export type ToolItem = Extract<ChatItem, { type: "tool" }>;
@@ -47,31 +48,34 @@ export function toUserInput(input: ChatInput, skillPath?: string): UserInput[] {
   const mention = name && !text.includes(`$${name}`) ? `$${name}${text ? ` ${text}` : ""}` : text;
   const parts: UserInput[] = [];
   const addText = (value: string) => parts.push({ type: "text", text: value, text_elements: [] });
-  if (mention) addText(mention);
+  const images = (input.images ?? []).map((image): UserInput => ({ type: "image", url: `data:${image.mime};base64,${Buffer.from(image.bytes).toString("base64")}` }));
+  const placed = imageParts(mention, images.length);
+  if (placed) for (const part of placed) typeof part === "string" ? addText(part) : parts.push(images[part]);
+  else if (mention) addText(mention);
   if (input.files?.length) addText(FILES_HEADER + input.files.map(wellFormed).join("\n"));
   if (name && skillPath) parts.push({ type: "skill", name, path: skillPath });
-  for (const image of input.images ?? []) {
-    parts.push({ type: "image", url: `data:${image.mime};base64,${Buffer.from(image.bytes).toString("base64")}` });
-  }
+  if (!placed) parts.push(...images);
   return parts;
 }
 
 function userParts(content: UserInput[]) {
-  const texts: string[] = [];
+  let text = "";
+  let afterImage = false;
   const files: string[] = [];
   const images: { mime: string; name: string; url?: string }[] = [];
   for (const part of content) {
     if (part.type === "text") {
       if (part.text.startsWith(FILES_HEADER)) files.push(...part.text.slice(FILES_HEADER.length).split("\n").filter(Boolean));
-      else if (!APP_NOTE.test(part.text)) texts.push(part.text);
+      else if (!APP_NOTE.test(part.text)) text = joinImagePart(text, part.text, afterImage, images.length);
     } else if (part.type === "image") {
       const mime = IMAGE_DATA_URL.exec(part.url ?? "")?.[1];
       images.push({ name: `Image ${images.length + 1}`, mime: mime ?? "image/png", ...(mime ? { url: part.url } : {}) });
     } else if (part.type === "localImage") {
       images.push({ name: basename(part.path), mime: "image/png" });
     }
+    afterImage = part.type === "image" || part.type === "localImage";
   }
-  return { text: texts.join("\n").trim(), files, images };
+  return { text: text.trim(), files, images };
 }
 
 /** The message as the composer had it, for a rewind. */

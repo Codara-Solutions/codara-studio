@@ -41,7 +41,7 @@ export function stripInjectedContext(raw: string): string {
     .replace(/^\s*# AGENTS\.md instructions for [^\r\n]*(?:\r?\n|$)/gim, " ")
     .replace(WRAPPER_BLOCK_RE, " ")
     .replace(/<image\b[^>]*>(?:[\s\S]*?<\/image>)?/gi, " ")
-    .replace(/\[Image #\d+\]/g, " ");
+    .replace(/\[Image #?\d+\]/g, " ");
 }
 
 // Strip injected wrappers and collapse whitespace; null when nothing genuine

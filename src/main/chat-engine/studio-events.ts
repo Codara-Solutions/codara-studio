@@ -3,6 +3,7 @@ import { isAbsolute } from "node:path";
 import { agentStepText } from "@shared/agent-step";
 import { isSessionPane } from "@shared/agent-sessions";
 import type { ChatEvent, ChatEventEnvelope, ChatItem, ChatRequest } from "@shared/chat-engine";
+import { withoutImageMarks } from "@shared/image-marks";
 import { signalAgentBoardChanged } from "../agent-board-signal";
 import { latestSessionStart, recordSessionStart } from "../agent-session-registry";
 import {
@@ -143,7 +144,7 @@ export class StudioChats implements PaneChats {
       const { chat } = followed;
       if (!author && chat.paneId && isSessionPane(chat.paneId)) announceSessionChat({ type: "user-prompt", chat });
       note({
-        type: "prompt", text: item.text, ...(author && author !== "user" ? { author } : {}), ...(item.steered ? { steered: true } : {}),
+        type: "prompt", text: withoutImageMarks(item.text, item.images?.length ?? 0), ...(author && author !== "user" ? { author } : {}), ...(item.steered ? { steered: true } : {}),
       });
     } else if (item.type === "notice" && item.level === "error") {
       followed.error = item.text;

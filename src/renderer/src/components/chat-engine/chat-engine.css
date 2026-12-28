@@ -51,6 +51,11 @@
 .ce-root .ce-sent-image { overflow: hidden; line-height: 0; background: var(--panel-3); cursor: zoom-in; }
 .ce-sent-image img { display: block; max-width: 100%; max-height: 320px; }
 [data-count="2"] .ce-sent-image img { width: 100%; height: 100%; object-fit: cover; }
+.ce-root .ce-image-chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px 0 3px; border-radius: 6px; background: var(--hover-strong); font-size: .9em; line-height: 1.5; white-space: nowrap; vertical-align: -2px; }
+.ce-root span.ce-image-chip { padding-left: 6px; color: var(--ink-dim); }
+.ce-root button.ce-image-chip { cursor: zoom-in; }
+.ce-root button.ce-image-chip:hover { background: color-mix(in oklab, var(--ink) 16%, transparent); }
+.ce-root .ce-image-chip img { flex: none; display: block; width: 14px; height: 14px; border-radius: 3px; object-fit: cover; }
 .ce-sent-file { box-sizing: border-box; display: flex; align-items: center; gap: 12px; width: 256px; max-width: 100%; padding: 8px 12px 8px 8px; border-radius: 16px; background: var(--panel-2); }
 .ce-sent-file > i { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 8px; background: color-mix(in oklab, var(--bg) 60%, transparent); }
 .ce-sent-file > span { min-width: 0; display: grid; }
@@ -98,7 +103,7 @@
 .ce-chevron { flex: none; transition: transform 200ms var(--ease-out), opacity 150ms var(--ease-out); }
 .ce-flip { flex: none; transition: transform 150ms var(--ease-out); }
 .ce-flip.is-open { transform: rotate(180deg); }
-.ce-mark { display: inline-grid; place-items: center; flex: none; line-height: 0; }
+.ce-root .ce-mark { display: inline-grid; place-items: center; flex: none; line-height: 0; }
 .ce-chevron.is-open { transform: rotate(90deg); }
 .ce-root .cora-md pre code { font-family: var(--font-mono); font-size: inherit; }
 .ce-root .cora-md-code__copy { font-size: 12px; }
@@ -294,7 +299,8 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
 .ce-attached > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ce-thumb { position: relative; width: 64px; height: 64px; }
 .ce-root .ce-thumb > button:first-child { box-sizing: border-box; width: 100%; height: 100%; border-radius: 8px; border: 1px solid var(--rule); overflow: hidden; background: var(--panel-3); cursor: zoom-in; }
-.ce-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.ce-thumb > button img { width: 100%; height: 100%; object-fit: cover; }
+.ce-thumb b { position: absolute; left: 4px; bottom: 4px; min-width: 16px; box-sizing: border-box; padding: 0 4px; border-radius: 5px; background: rgb(0 0 0 / .65); color: #fff; font-size: 11px; font-weight: 500; line-height: 16px; text-align: center; }
 .ce-root .ce-thumb-remove { position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; background: rgb(0 0 0 / .65); color: #fff; }
 .ce-root .ce-thumb-remove:hover { background: rgb(0 0 0 / .8); }
 .ce-root .ce-file.is-removable { padding-right: 3px; }

@@ -18,6 +18,11 @@ function mapping({ items, limits, requests, settings }) {
   const bytes = new Uint8Array([1, 2, 3]);
   const input = { text: "see", files: ["/a", "/b c"], images: [{ name: "Image 1", mime: "image/webp", bytes }] };
   assert.deepEqual(items.toChatInput(items.toUserInput(input)), input);
+  // Pictures stand at their marks, and the words read back as they were.
+  const marked = { text: "make [Image 1] look like [Image 2]\nplease", files: ["/a"], images: [1, 2].map(n => ({ name: `Image ${n}`, mime: "image/png", bytes: new Uint8Array([n]) })) };
+  const parts = items.toUserInput(marked);
+  assert.deepEqual(parts.slice(0, 5).map(part => part.text ?? part.url.split(",")[1]), ["make ", "AQ==", "[Image 1] look like ", "Ag==", "[Image 2]\nplease"]);
+  assert.deepEqual(items.toChatInput(parts), marked);
 
   const change = (kind, diff) => items.fileChanges([{ path: "/w/dir/f.txt", kind, diff }], "/w")[0];
   assert.equal(change({ type: "delete" }, "x\ny").diff, "--- a/dir/f.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-x\n-y\n\\ No newline at end of file\n");

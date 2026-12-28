@@ -1,6 +1,7 @@
 import { AGENT_INBOX_NOTICE, type ChatChild } from "@shared/agent-sessions";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ChatInput, ChatItem, ChatOpenRequest, ChatRequest, ChatQueued, ChatSnapshot } from "@shared/chat-engine";
+import { withoutImageMarks } from "@shared/image-marks";
 import { MarkdownWorkspaceContext } from "../chat/Markdown";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import { openSubagent } from "../../lib/subagentPanels";
@@ -8,13 +9,13 @@ import { ChatClient, chatEngineApi, type ChatView } from "./chatClient";
 import { ChatRows, type ChatActions } from "./chatContext";
 import { Composer, type ComposerHandle } from "./Composer";
 import {
-  dataUrlBytes, draftInput, EMPTY_DRAFT, inputDraft, isEmptyDraft, mergeDraft, readDraft, seedDraft, writeDraft, type ComposerDraft,
+  dataUrlBytes, draftInput, EMPTY_DRAFT, inputDraft, isEmptyDraft, mergeDraft, readDraft, recalledDraft, seedDraft, writeDraft, type ComposerDraft,
 } from "./composerDraft";
 import { rememberAgent, rememberChosenSettings } from "./agentMemory";
 import { takeFirstMessage } from "./firstMessage";
 import { Icon, Spinner } from "./icons";
 import { inTimeline, RequestPanel, requestTitle } from "./Requests";
-import { PendingMessage, QueuedImages, TaskList, Time, type TodoItem } from "./rows";
+import { MarkedWords, PendingMessage, QueuedImages, TaskList, Time, type TodoItem } from "./rows";
 import { createSessionRows, useChatChildren } from "./sessions";
 import { Timeline } from "./Timeline";
 import { createTimeline, type Turn, type UserItem } from "./turns";
@@ -42,8 +43,8 @@ export interface EngineChatProps {
   initialDraft?: string;
 }
 
-/** The text and pictures of a sent message, for an explicit resend. */
-async function sentInput(item: UserItem): Promise<ChatInput> {
+/** The text and pictures of a sent message, to use it again. Throws when a picture is gone. */
+function sentInput(item: UserItem): ChatInput {
   const images = (item.images ?? []).map(image => {
     const bytes = dataUrlBytes(image.url);
     if (!bytes) throw new Error(`“${image.name}” is no longer available. Attach it again.`);
@@ -91,7 +92,7 @@ function QueueList({ queue, held, canSteer, edit, sendNow, remove, reorder }: {
     {shown.map((item, index) => {
       const name = item.text.trim().slice(0, 60) || "message";
       return <div key={item.id} className="ce-queued" role="article" aria-label={`Queued message ${index + 1} of ${queue.length}, not sent`}>
-        <div>{item.text && <span>{item.text}</span>}<QueuedImages item={item} /></div>
+        <div>{item.text && <span><MarkedWords text={item.text} images={item.images} /></span>}<QueuedImages item={item} /></div>
         <p>
           <span className="ce-queued-time"><Time at={item.at} /></span>
           {queue.length > 1 && <span className="ce-queued-move">
@@ -307,7 +308,7 @@ export default function EngineChat(props: EngineChatProps) {
     reply: text => new Promise(resolve => send({ text }, false, resolve)),
     resend: item => {
       const known = client.inputOf(item.clientId);
-      (known ? Promise.resolve(known) : sentInput(item)).then(async input => {
+      Promise.resolve().then(() => known ?? sentInput(item)).then(async input => {
         // Sent again it is settled, and must not come back with the next reopen.
         const chat = client.getView().snapshot?.id;
         if (item.delivery === "uncertain" && chat) await chatEngineApi().dismiss(chat, item.id).catch(() => null);
@@ -317,8 +318,8 @@ export default function EngineChat(props: EngineChatProps) {
     dismiss: item => { void client.run((api, id) => api.dismiss(id, item.id)); },
     takeBack: item => {
       const known = client.inputOf(item.clientId);
-      (known ? Promise.resolve(known) : sentInput(item)).then(input => intoComposer(inputDraft(input)), reason => {
-        intoComposer({ ...EMPTY_DRAFT, text: item.text, files: item.files ?? [] });
+      Promise.resolve().then(() => known ?? sentInput(item)).then(input => intoComposer(inputDraft(input)), reason => {
+        intoComposer({ ...EMPTY_DRAFT, text: withoutImageMarks(item.text, item.images?.length ?? 0), files: item.files ?? [] });
         setError((reason as Error).message);
       });
     },
@@ -332,7 +333,16 @@ export default function EngineChat(props: EngineChatProps) {
     },
     rewind: async item => {
       const result = await client.run((api, id) => api.rewind(id, item.id));
-      if (result) intoComposer(inputDraft(result.value));
+      if (!result) return;
+      const { value } = result;
+      // Some agents keep the pictures of their newest messages only.
+      if (value.images?.length || !item.images?.length) return intoComposer(inputDraft(value));
+      try {
+        intoComposer(inputDraft({ ...value, images: sentInput(item).images }));
+      } catch (reason) {
+        intoComposer(inputDraft({ ...value, text: withoutImageMarks(value.text, item.images.length) }));
+        setError((reason as Error).message);
+      }
     },
     fork: itemId => {
       void client.run((api, id) => api.fork(id, itemId)).then(result => { if (result) latest.current.onForked?.(result.value.nativeSessionId); });
@@ -383,8 +393,17 @@ export default function EngineChat(props: EngineChatProps) {
       if (!ok) writeDraft(draftKey, mergeDraft({ ...EMPTY_DRAFT, text }, readDraft(draftKey)));
     });
   } : undefined;
+  const recalled = (item: UserItem) => {
+    let images = client.inputOf(item.clientId)?.images;
+    try {
+      images ??= sentInput(item).images;
+    } catch {
+      // The words come back without it.
+    }
+    return recalledDraft(item.text, item.images?.length ?? 0, images);
+  };
   const history = () => (client.getView().snapshot?.items ?? []).flatMap(item =>
-    item.type === "user" && !item.parentId && item.text.trim() && item.text !== AGENT_INBOX_NOTICE ? [{ id: item.id, text: item.text }] : []);
+    item.type === "user" && !item.parentId && item.text.trim() && item.text !== AGENT_INBOX_NOTICE ? [{ id: item.id, text: item.text, recall: () => recalled(item) }] : []);
   const waitsBelow = requests.some(inTimeline) ? "Needs your approval" : unseen ? "New messages" : null;
   const panel = <RequestPanel requests={requests} respond={respond} stop={stop} />;
 
