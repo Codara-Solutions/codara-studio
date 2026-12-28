@@ -12,7 +12,7 @@ process.on("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
 // Before the module reads it: versions are checked out under the home folder.
 process.env.HOME = process.env.USERPROFILE = path.join(tmp, "home");
 fs.mkdirSync(process.env.HOME);
-const { switchRequest, separateEnv, otherVersions, resolveVersion, dataFolders, openStudio, closeStudio, backUp, TEST_HOME } = require("./dev-switch.cjs");
+const { switchRequest, separateEnv, replaceEnv, otherVersions, resolveVersion, dataFolders, openStudio, closeStudio, backUp, TEST_HOME } = require("./dev-switch.cjs");
 assert.ok(TEST_HOME.startsWith(tmp));
 
 // Plain `npm run dev` never switches.
@@ -100,6 +100,13 @@ console.log("PASS a branch works too, and the calling checkout stays as it was")
   });
   assert.deepEqual(dataFolders({ SPARK_HOME_DIR: "/a", SPARK_USER_DATA_DIR: "/b" }, "linux", "/me"), { home: "/a", app: "/b" });
 
+  const { planDevHome } = require("./dev-home.cjs");
+  const replaced = planDevHome({ env: replaceEnv({ npm_config_switch: "x", npm_config_replace: "true" }), args: [], root: tmp, userHome: tmp });
+  assert.match(replaced.message, /real Codara Studio data/);
+  assert.deepEqual(replaced.env, { CODARA_DEV_REAL_DATA: "1" });
+  const apart = separateEnv({}, path.join(tmp, "apart"));
+  assert.equal(planDevHome({ env: apart, args: [], root: tmp, userHome: tmp }).env.CODARA_HOME_DIR, path.join(tmp, "apart"));
+
   const home = path.join(tmp, "data-home");
   const app = path.join(tmp, "data-app");
   for (const file of [[home, "spark-state.json"], [home, "worktrees", "big"], [app, "Local Storage", "db"], [app, "Cache", "junk"]]) {
@@ -107,7 +114,22 @@ console.log("PASS a branch works too, and the calling checkout stays as it was")
     fs.writeFileSync(path.join(...file), "x");
   }
   const to = path.join(tmp, "backup");
-  backUp({ home, app }, to);
+  fs.mkdirSync(path.join(home, "hooks", "processed"), { recursive: true });
+  fs.writeFileSync(path.join(home, "hooks", "kept.json"), "{}");
+  fs.writeFileSync(path.join(home, "hooks", "moved.json"), "{}");
+  fs.writeFileSync(path.join(home, "hooks", "processed", "old.json"), "{}");
+  // An agent that is still closing takes its event file away mid-copy.
+  const copyFileSync = fs.copyFileSync;
+  fs.copyFileSync = (source, ...rest) => {
+    if (path.basename(source) === "moved.json") fs.rmSync(source);
+    return copyFileSync(source, ...rest);
+  };
+  try {
+    backUp({ home, app }, to);
+  } finally {
+    fs.copyFileSync = copyFileSync;
+  }
+  assert.deepEqual(fs.readdirSync(path.join(to, "home", "hooks")), ["kept.json"]);
   assert.ok(fs.existsSync(path.join(to, "home", "spark-state.json")));
   assert.ok(fs.existsSync(path.join(to, "app", "Local Storage", "db")));
   assert.ok(!fs.existsSync(path.join(to, "home", "worktrees")) && !fs.existsSync(path.join(to, "app", "Cache")));
