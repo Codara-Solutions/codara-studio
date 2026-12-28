@@ -2,8 +2,10 @@ import { AGENT_INBOX_NOTICE } from "@shared/agent-sessions";
 import React, { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import type { ChatImage, ChatItem, ChatQueued } from "@shared/chat-engine";
+import { eachImageMark } from "@shared/image-marks";
 import type { RecordedFile } from "@shared/recorded-file";
 import Markdown from "../chat/Markdown";
+import { escapeImageMarks, ImageMarkContext } from "../chat/image-marks";
 import CopyMessageControl from "../chat/CopyMessageControl";
 import { shouldCollapseUserMessage } from "../chat/turn-fold";
 import ChangeCounts from "../Terminal/ChangeCounts";
@@ -59,16 +61,20 @@ function Disclosure({ open }: { open: boolean }) {
 
 // ── Your messages ────────────────────────────────────────────────────────
 
-function SentImage({ image, missing = "The agent's history does not include this picture" }: { image: ChatImage; missing?: string }) {
+/** With a number it is the mark in the text, else the picture itself. */
+function SentImage({ image, number, missing = "The agent's history does not include this picture" }: { image: ChatImage; number?: number; missing?: string }) {
   const [open, setOpen] = useState(false);
+  if (number && !image.url) return <span className="ce-image-chip" title={missing}>Image {number}</span>;
   // A resumed session can name a picture it no longer holds.
   if (!image.url) return <span className="ce-sent-missing" title={missing}>
     <Icon name="file" size={14} />{image.name}
   </span>;
   return <>
-    <button type="button" className="ce-sent-image" aria-label={"Preview " + image.name} onClick={() => setOpen(true)}>
+    {number ? <button type="button" className="ce-image-chip" aria-label={"Open image " + number} title={image.name} onClick={() => setOpen(true)}>
+      <img src={image.url} alt="" />Image {number}
+    </button> : <button type="button" className="ce-sent-image" aria-label={"Preview " + image.name} onClick={() => setOpen(true)}>
       <img src={image.url} alt={image.name} loading="lazy" />
-    </button>
+    </button>}
     {open && <Lightbox url={image.url} name={image.name} close={() => setOpen(false)} />}
   </>;
 }
@@ -84,12 +90,25 @@ export function QueuedImages({ item }: { item: ChatQueued }) {
   </div>;
 }
 
-function LocalImage({ name, mime, bytes }: { name: string; mime: string; bytes: Uint8Array }) {
+function LocalImage({ name, mime, bytes, number }: { name: string; mime: string; bytes: Uint8Array; number?: number }) {
   const url = useBytesUrl(bytes, mime);
-  return url ? <SentImage image={{ id: name, name, mime, url }} /> : null;
+  return url || number ? <SentImage image={{ id: name, name, mime, ...(url ? { url } : {}) }} number={number} /> : null;
 }
 
-function Bubble({ text, pictures, files, faded }: { text: string; pictures?: React.ReactNode; files?: string[]; faded?: boolean }) {
+/** Plain text whose marks open their pictures. */
+export function MarkedWords({ text, images = [] }: { text: string; images?: ChatImage[] }) {
+  let from = 0;
+  const parts = eachImageMark(text).flatMap(match => {
+    const image = images[Number(match[1]) - 1];
+    if (!image) return [];
+    const before = text.slice(from, match.index);
+    from = match.index! + match[0].length;
+    return [before, <SentImage key={match.index} image={image} number={Number(match[1])} missing="No preview for this picture" />];
+  });
+  return <>{parts}{text.slice(from)}</>;
+}
+
+function Bubble({ text, pictures, mark, files, faded }: { text: string; pictures?: React.ReactNode; mark?(number: number): React.ReactNode; files?: string[]; faded?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const long = shouldCollapseUserMessage(text);
   return <div className={faded ? "ce-sent is-faded" : "ce-sent"}>
@@ -102,7 +121,8 @@ function Bubble({ text, pictures, files, faded }: { text: string; pictures?: Rea
       </span>;
     })}
     {text && <div className="ce-bubble">
-      <div className={long && !expanded ? "cora-user-md is-collapsed" : "cora-user-md"}><Markdown text={text} /></div>
+      <div className={long && !expanded ? "cora-user-md is-collapsed" : "cora-user-md"}>{mark
+        ? <ImageMarkContext.Provider value={mark}><Markdown text={escapeImageMarks(text)} /></ImageMarkContext.Provider> : <Markdown text={text} />}</div>
       {long && <button type="button" className="cora-user-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         {expanded ? "Show less" : "Show full message"}
       </button>}
@@ -119,7 +139,10 @@ export const UserMessage = React.memo(function UserMessage({ item }: { item: Use
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   if (item.text === AGENT_INBOX_NOTICE) return <p className="ce-quiet">Studio told the agent that its inbox has an answer or a message.</p>;
   return <div className="ce-user" role="article" aria-label="You" data-message={item.id}>
-    <Bubble text={item.text} files={item.files} faded={item.delivery === "sending"}
+    <Bubble text={item.text} files={item.files} faded={item.delivery === "sending"} mark={item.images?.length ? number => {
+      const image = item.images![number - 1];
+      return image && <SentImage image={image} number={number} />;
+    } : undefined}
       pictures={!!item.images?.length && <div className="ce-sent-images" data-count={Math.min(item.images.length, 2)}>{item.images.map(image => <SentImage key={image.id} image={image} />)}</div>} />
     {item.delivery === "uncertain" && (resent
       ? <div className="ce-delivery">Not confirmed. You sent it again.</div>
@@ -168,7 +191,10 @@ function Uncertain({ label, again, dismiss }: { label: string; again(): void; di
 export function PendingMessage({ item, label, again, dismiss }: { item: PendingSend; label: string; again(): void; dismiss(): void }) {
   const { text, images, files } = item.input;
   return <div className="ce-user" role="article" aria-label="You">
-    <Bubble text={text} files={files} faded={item.status !== "uncertain"}
+    <Bubble text={text} files={files} faded={item.status !== "uncertain"} mark={images?.length ? number => {
+      const image = images[number - 1];
+      return image && <LocalImage {...image} number={number} />;
+    } : undefined}
       pictures={!!images?.length && <div className="ce-sent-images" data-count={Math.min(images.length, 2)}>{images.map((image, i) => <LocalImage key={i} {...image} />)}</div>} />
     {item.status === "uncertain" ? <Uncertain label={label} again={again} dismiss={dismiss} />
       : item.status === "held" && <div className="ce-delivery"><Spinner size={12} /><span>Sends when {label} is ready</span></div>}

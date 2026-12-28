@@ -8,6 +8,7 @@ import type {
   SDKRateLimitInfo, SDKUserMessage, SlashCommand,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ChatCapabilities, ChatInput, ChatItem, ChatResponse, ChatSettings, ChatUsage } from "@shared/chat-engine";
+import { imageParts } from "@shared/image-marks";
 import { DeliveryUncertainError, type ChatDriverContext, type ChatDriverSession, type ChatMcpHost } from "../driver";
 import { mcpHost, mcpServers, supportsMcpApps } from "./mcp";
 import { ClaudeProcess, claudeExecutable, type SpawnClaude } from "./process";
@@ -370,16 +371,22 @@ export class ClaudeSession implements ChatDriverSession {
     // A command's text is read by the command, so the notes wait for the next message.
     const notes = isCommand ? [] : (input.appContext ?? []).filter(({ key, text: note }) => this.notes.get(key) !== note);
     if (!notes.length && !input.images?.length) return { content: words, notes };
+    const images = input.images ?? [];
+    // Claude Code looks for a command in the last text only, so a command stays in one piece.
+    const parts = (isCommand ? null : imageParts(words, images.length)) ?? [...images.keys(), ...(words ? [words] : [])];
     return { notes, content: [
       ...notes.map(({ key, text: note }) => {
         const tag = `external_${key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
         return { type: "text" as const, text: `<${tag}>${note}</${tag}>` };
       }),
-      ...(input.images ?? []).map(({ mime, bytes }) => ({
-        type: "image" as const,
-        source: { type: "base64" as const, media_type: mime as "image/png", data: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64") },
-      })),
-      ...(words ? [{ type: "text" as const, text: words }] : []),
+      ...parts.map((part) => {
+        if (typeof part === "string") return { type: "text" as const, text: part };
+        const { mime, bytes } = images[part];
+        return {
+          type: "image" as const,
+          source: { type: "base64" as const, media_type: mime as "image/png", data: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64") },
+        };
+      }),
     ] };
   }
 

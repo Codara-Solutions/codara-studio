@@ -4,14 +4,17 @@ import {
 } from "react";
 import type { ChatChild, ChatParent } from "@shared/agent-sessions";
 import type { ChatEngineRuntime, ChatSettings, ChatSnapshot } from "@shared/chat-engine";
+import { commandFirst } from "@shared/image-marks";
 import { PANE_CHAT_PICKER_EVENT } from "../../tabs/agentChordTarget";
 import LazyFileNodeIcon from "../file-icons/LazyFileNodeIcon";
 import { DelegateForm } from "../Terminal/DelegateForm";
+import { editText } from "./imageMarks";
+import { useImageMarks } from "./useImageMarks";
 import { pasteDraftImages } from "./pasteImages";
 import { completeMention } from "./fileMentions";
 import { composerPlaceholder, findTrigger, menuItems, reportPrompt, scopeLabel, type MenuItem, type StudioAction, type Trigger } from "./commandMenu";
 import {
-  addPictures, EMPTY_DRAFT, isEmptyDraft, readDraft, stepHistory, subscribeDraft, writeDraft, type ComposerDraft, type HistoryPosition,
+  EMPTY_DRAFT, isEmptyDraft, readDraft, stepHistory, subscribeDraft, writeDraft, type ComposerDraft, type HistoryPosition,
 } from "./composerDraft";
 import { Icon, Spinner } from "./icons";
 import { DraftPictureView } from "./pictures";
@@ -38,7 +41,7 @@ export const Composer = forwardRef<ComposerHandle, {
   label: string;
   runtime: ChatEngineRuntime;
   /** The user's own earlier messages, oldest first. */
-  history(): { id: string; text: string }[];
+  history(): { id: string; text: string; recall(): ComposerDraft }[];
   /** Set while text typed here answers a waiting approval with "no". */
   decline?(text: string): void;
   snapshot: ChatSnapshot | null;
@@ -85,6 +88,10 @@ export const Composer = forwardRef<ComposerHandle, {
   const empty = isEmptyDraft(draft);
   const canSteer = !!capabilities?.steer;
 
+  const marks = useImageMarks(draftKey, textarea, position => {
+    setCaret(position);
+    setPlaced({ position });
+  });
   const update = (patch: Partial<ComposerDraft>) => writeDraft(draftKey, { ...readDraft(draftKey), ...patch });
 
   // Shows what a click would do while the key is down.
@@ -119,10 +126,8 @@ export const Composer = forwardRef<ComposerHandle, {
       if (path) paths.push(path);
       else error = file.type.startsWith("image/") ? `${model?.label ?? label} does not take images.` : `“${file.name}” has no path on this computer.`;
     }
-    const current = readDraft(draftKey);
-    const result = addPictures(current, pictures);
-    writeDraft(draftKey, { ...result.draft, files: [...new Set([...current.files, ...paths])] });
-    report(result.error ?? error);
+    if (paths.length) update({ files: [...new Set([...readDraft(draftKey).files, ...paths])] });
+    report((pictures.length ? marks.add(pictures) : null) ?? error);
   };
   const attachRef = useRef(attach);
   attachRef.current = attach;
@@ -196,9 +201,10 @@ export const Composer = forwardRef<ComposerHandle, {
   }, [active, menuOpen]);
 
   const place = (text: string, position: number) => {
-    update({ text });
-    setCaret(position);
-    setPlaced({ position });
+    const next = editText(readDraft(draftKey), text, position);
+    update({ text: next.text, pictures: next.pictures });
+    setCaret(next.caret);
+    setPlaced({ position: next.caret });
   };
   // Before the next key: a caret set a frame later would jump under fast typing.
   useLayoutEffect(() => {
@@ -236,13 +242,15 @@ export const Composer = forwardRef<ComposerHandle, {
   // While a turn runs a message joins it. With the key held it waits for the end.
   const send = (queue: boolean) => {
     if (empty) return;
-    const taken = readDraft(draftKey);
+    const written = readDraft(draftKey);
+    const taken = written.pictures.length ? { ...written, text: commandFirst(written.text) } : written;
     const typed = /^\/([\w-]+)$/.exec(taken.text.trim());
     const local = typed && !taken.pictures.length && !taken.files.length && !taken.skill &&
       menuItems({ kind: "command", query: typed[1], start: 0, end: 0 }, { snapshot, cwd, files: null, delegate: !!props.delegate, terminal: !!props.openInTerminal })
         .find(item => item.type === "studio" && item.action !== "report" && item.label === "/" + typed[1]);
     const issue = props.decline ? null : reportPrompt(taken.text, snapshot);
     writeDraft(draftKey, EMPTY_DRAFT);
+    marks.reset();
     setCaret(null);
     report(null);
     position.current = null;
@@ -284,16 +292,19 @@ export const Composer = forwardRef<ComposerHandle, {
       if (node.selectionStart !== node.selectionEnd || node.selectionStart !== (back ? 0 : draft.text.length) && draft.text !== position.current?.recalled) return;
       // In a recalled message of several lines the arrows first move through it.
       if (draft.text && (back ? draft.text.slice(0, node.selectionStart) : draft.text.slice(node.selectionStart)).includes("\n")) return;
-      const step = stepHistory(props.history(), position.current, draft.text, back);
+      const entries = props.history();
+      const step = stepHistory(entries, position.current, draft.text, back);
       if (!step) return;
       event.preventDefault();
-      position.current = step.position;
-      update({ text: step.text });
-      setPlaced({ position: step.text.length });
+      const { text, pictures } = entries.find(entry => entry.id === step.position?.id)?.recall() ?? EMPTY_DRAFT;
+      position.current = step.position && { ...step.position, recalled: text };
+      marks.reset();
+      update({ text, pictures });
+      setPlaced({ position: text.length });
     } else if (event.key === "Backspace" && draft.skill && !event.currentTarget.selectionStart && !event.currentTarget.selectionEnd) {
       event.preventDefault();
       update({ skill: undefined });
-    }
+    } else if ((event.key === "Backspace" || event.key === "Delete") && !event.metaKey) marks.beforeDelete(event.currentTarget, event.key);
   };
 
   const queues = working && (!canSteer || alternate);
@@ -340,8 +351,7 @@ export const Composer = forwardRef<ComposerHandle, {
         {!items.length && <p className="ce-quiet">{emptyMenu}</p>}
       </div>}
       {(draft.pictures.length > 0 || draft.files.length > 0 || draft.skill) && <div className="ce-attachments">
-        {draft.pictures.map(picture => <DraftPictureView key={picture.id} picture={picture}
-          remove={() => update({ pictures: readDraft(draftKey).pictures.filter(item => item.id !== picture.id) })} />)}
+        {draft.pictures.map((picture, index) => <DraftPictureView key={picture.id} picture={picture} number={index + 1} remove={() => marks.remove(picture.id)} />)}
         {draft.skill && <span className="ce-file is-removable"><Icon name="skill" size={13} />{draft.skill.name}
           <button type="button" aria-label={"Remove skill " + draft.skill.name} onClick={() => update({ skill: undefined })}><Icon name="close" size={11} /></button>
         </span>}
@@ -357,11 +367,14 @@ export const Composer = forwardRef<ComposerHandle, {
         aria-autocomplete="list" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} role="combobox"
         aria-activedescendant={menuOpen && items.length ? menuId + active : undefined}
         onChange={event => {
-          update({ text: event.target.value });
+          marks.change(event.target, (event.nativeEvent as InputEvent).inputType);
           setCaret(event.target.selectionStart);
           setDismissed(null);
         }}
-        onSelect={event => setCaret(event.currentTarget.selectionStart === event.currentTarget.selectionEnd ? event.currentTarget.selectionStart : null)}
+        onSelect={event => {
+          marks.skip(event.currentTarget);
+          setCaret(event.currentTarget.selectionStart === event.currentTarget.selectionEnd ? event.currentTarget.selectionStart : null);
+        }}
         onBlur={() => setCaret(null)}
         onCompositionStart={() => { composing.current = true; }}
         // Safari's engine sends the closing Enter after compositionend.

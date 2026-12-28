@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import type { ChatEngineRuntime, ChatInput } from "@shared/chat-engine";
+import { keepImageMarks } from "@shared/image-marks";
 import { writeFileAtomic } from "../fs-atomic";
 import { assertCodaraOwnedWrite } from "../outside-write-guard";
 
@@ -111,20 +112,23 @@ export class ChatFileStore implements ChatStore {
           !isRecord(entry.input) || typeof entry.input.text !== "string") continue;
       const saved = entry as unknown as SavedMessage;
       const images: NonNullable<ChatInput["images"]> = [];
+      const kept: boolean[] = [];
       for (const image of Array.isArray(saved.images) ? saved.images : []) {
+        const index = kept.push(false) - 1;
         if (!/^[a-f0-9-]{36}\.img$/.test(String(image?.file))) continue;
         // A lost picture must not take the words with it.
         const bytes = await fs.readFile(join(this.root, key, image.file)).catch(() => null);
         if (!bytes) continue;
         const plain = new Uint8Array(bytes);
         this.written.set(plain, { key, file: image.file });
+        kept[index] = true;
         images.push({ name: String(image.name), mime: String(image.mime), bytes: plain });
       }
       out.push({
         id: saved.id,
         clientId: saved.clientId,
         at: typeof saved.at === "number" ? saved.at : 0,
-        input: { ...saved.input, ...(images.length ? { images } : {}) },
+        input: { ...saved.input, ...(kept.includes(false) ? { text: keepImageMarks(saved.input.text, kept) } : {}), ...(images.length ? { images } : {}) },
       });
     }
     return out;

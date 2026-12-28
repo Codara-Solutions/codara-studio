@@ -47,13 +47,13 @@ try {
   assert.deepEqual(chat.snapshot.models.map((model) => model.efforts.length), [0, 2]);
   await assert.rejects(chat.session.configure({ model: "prov/none" }), /Model not found/);
 
-  const sent = await chat.send("hello", { files: ["/w/f"], images: [{ name: "i", mime: "image/png", bytes: Buffer.from("img") }], appContext: [{ key: "k", text: "n" }] });
+  const sent = await chat.send("hello", { files: ["/w/f"], images: ["img", "two"].map((name) => ({ name, mime: "image/png", bytes: Buffer.from(name) })), appContext: [{ key: "k", text: "n" }] });
   assert.equal(await sent.ended(), "done");
   assert.deepEqual(chat.items.map(({ type, text, streaming }) => [type, text, streaming]), [["user", "hello", undefined], ["reasoning", "hmm", false], ["assistant", "Hello\u2028you", false]]);
   assert.equal(last(chat, "user").clientId, sent.clientId);
   const prompt = heard().findLast((message) => message.type === "prompt");
   assert.equal(prompt.message, "hello\nAttached: /w/f\n\n<app-context key=\"k\">\nn\n</app-context>");
-  assert.deepEqual(prompt.images, [{ type: "image", mimeType: "image/png", data: "aW1n" }]);
+  assert.deepEqual(prompt.images, [{ type: "image", mimeType: "image/png", data: "aW1n" }, { type: "image", mimeType: "image/png", data: "dHdv" }]);
   await until(() => chat.snapshot.usage.contextTokens === 20, "usage");
   assert.equal(chat.snapshot.usage.contextWindow, 1000);
 

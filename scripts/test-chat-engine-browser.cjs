@@ -41,13 +41,13 @@ async function main() {
     await page.evaluate(() => { window.engine.replies.send = { ok: false, error: "The agent did not take it." }; });
     await start(page);
     await page.locator("input[type=file]").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: PNG });
-    await box(page).fill("Look");
+    await page.keyboard.type("Look");
     await box(page).press("Enter");
     await expectSoon(page.getByRole("alert")).toContainText("did not take it");
-    await expectSoon(box(page)).toHaveValue("Look");
+    await expectSoon(box(page)).toHaveValue("[Image 1] Look");
     await expectSoon(page.getByRole("button", { name: "Preview shot.png" })).toBeVisible();
     await page.evaluate(() => window.show({ initialDraft: "ignored" }));
-    await expectSoon(box(page)).toHaveValue("Look");
+    await expectSoon(box(page)).toHaveValue("[Image 1] Look");
     await page.getByRole("button", { name: "Preview shot.png" }).click();
     await expectSoon(page.getByRole("dialog", { name: "shot.png" })).toBeVisible();
     await page.keyboard.press("Escape");
@@ -69,6 +69,161 @@ async function main() {
     }
     await page.getByRole("button", { name: "Send message" }).click();
     await expect.poll(async () => (await calls(page, "send"))[0]?.[2].images.length).toBe(2);
+  });
+
+  const paste = (page, name) => page.evaluate(([name, bytes]) => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(bytes)], name + ".png", { type: "image/png" }));
+    document.querySelector("textarea").dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+  }, [name, [...PNG]]);
+  const caret = (page, at) => box(page).evaluate((node, at) => node.setSelectionRange(at, at), at);
+  // The box, and the pictures above it in order.
+  const shows = async (page, text, names) => {
+    await expectSoon(box(page)).toHaveValue(text);
+    await expectSoon.poll(() => page.locator(".ce-thumb > button:first-child").evaluateAll(nodes => nodes.map(node => node.title)))
+      .toEqual(names.map((name, index) => `Image ${index + 1}: ${name}.png`));
+  };
+
+  test("a pasted picture leaves a mark at the cursor, and marks count in reading order", async page => {
+    await start(page);
+    await expectSoon(box(page)).toBeFocused();
+    await page.keyboard.type("Make look like this");
+    await caret(page, 4);
+    await paste(page, "a");
+    await shows(page, "Make [Image 1] look like this", ["a"]);
+    await page.keyboard.type("!");
+    await expectSoon(box(page)).toHaveValue("Make [Image 1]! look like this");
+    await page.keyboard.press("Backspace");
+    await caret(page, 0);
+    await paste(page, "b");
+    await shows(page, "[Image 1] Make [Image 2] look like this", ["b", "a"]);
+    await page.keyboard.type("x");
+    await expectSoon(box(page)).toHaveValue("[Image 1] xMake [Image 2] look like this");
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await calls(page, "send")).length).toBe(1);
+    const [, , input] = (await calls(page, "send"))[0];
+    assert.deepEqual([input.text, input.images.map(image => image.name)], ["[Image 1] xMake [Image 2] look like this", ["b.png", "a.png"]]);
+    const sent = page.getByRole("article", { name: "You" });
+    await expectSoon(sent.locator(".ce-bubble")).toContainText("Make Image 2 look like this");
+    await sent.getByRole("button", { name: "Open image 2" }).click();
+    await expectSoon(page.getByRole("dialog", { name: "a.png" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await box(page).press("ArrowUp");
+    await shows(page, "[Image 1] xMake [Image 2] look like this", ["b", "a"]);
+    await page.keyboard.press("ArrowDown");
+    await shows(page, "", []);
+  });
+
+  test("a mark and its picture go together, and undo and redo bring both back", async page => {
+    await start(page);
+    await expectSoon(box(page)).toBeFocused();
+    await page.keyboard.type("Use ");
+    await paste(page, "a");
+    await page.keyboard.type("not ");
+    await paste(page, "b");
+    await page.keyboard.type("ok");
+    const full = "Use [Image 1] not [Image 2] ok";
+    await shows(page, full, ["a", "b"]);
+    for (const [key, at] of [["Backspace", 13], ["Delete", 4], ["Alt+Backspace", 13]]) {
+      await caret(page, at);
+      await page.keyboard.press(key);
+      await shows(page, "Use not [Image 1] ok", ["b"]);
+      await page.keyboard.press("ControlOrMeta+z");
+      await shows(page, full, ["a", "b"]);
+      await page.keyboard.press("ControlOrMeta+Shift+z");
+      await shows(page, "Use not [Image 1] ok", ["b"]);
+      await page.keyboard.press("ControlOrMeta+z");
+      await shows(page, full, ["a", "b"]);
+    }
+    await page.getByRole("button", { name: "Remove a.png" }).click();
+    await shows(page, "Use not [Image 1] ok", ["b"]);
+    await page.keyboard.press("ControlOrMeta+z");
+    await shows(page, full, ["a", "b"]);
+    // All the way back and forward again.
+    for (let step = 0; step < 12 && await box(page).inputValue(); step++) await page.keyboard.press("ControlOrMeta+z");
+    await shows(page, "", []);
+    for (let step = 0; step < 12 && await box(page).inputValue() !== full; step++) await page.keyboard.press("ControlOrMeta+Shift+z");
+    await shows(page, full, ["a", "b"]);
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("[Image 1] typed");
+    await shows(page, "[Image 1] typed", []);
+  });
+
+  test("numbers change across lines in one undo, and a rewound message brings its pictures", async page => {
+    const url = "data:image/png;base64," + PNG.toString("base64");
+    await start(page, { items: [{ ...user("u", "Like [Image 1]"), images: [{ id: "i", name: "old.png", mime: "image/png", url }] }] });
+    await expectSoon(box(page)).toBeFocused();
+    for (const name of ["a", "b", "c"]) {
+      await paste(page, name);
+      await page.keyboard.type("x");
+      await page.keyboard.press("Shift+Enter");
+    }
+    const full = "[Image 1] x\n[Image 2] x\n[Image 3] x\n";
+    await shows(page, full, ["a", "b", "c"]);
+    await page.getByRole("button", { name: "Remove a.png" }).click();
+    await shows(page, "x\n[Image 1] x\n[Image 2] x\n", ["b", "c"]);
+    await page.keyboard.press("ControlOrMeta+z");
+    await shows(page, full, ["a", "b", "c"]);
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("Backspace");
+    await shows(page, "", []);
+    await page.getByRole("article", { name: "You" }).hover();
+    await page.getByRole("button", { name: "Edit from here" }).click();
+    await page.getByRole("group", { name: "Edit from here" }).getByRole("button", { name: "Edit from here" }).click();
+    await shows(page, "Like [Image 1]", ["old"]);
+  });
+
+  test("the caret steps over a mark, and a cut mark takes its picture along", async page => {
+    await start(page);
+    await expectSoon(box(page)).toBeFocused();
+    await paste(page, "a");
+    await page.keyboard.type("then ");
+    await paste(page, "b");
+    await caret(page, 9);
+    await page.keyboard.press("ArrowLeft");
+    await expect.poll(() => box(page).evaluate(node => node.selectionStart)).toBe(0);
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(() => box(page).evaluate(node => node.selectionStart)).toBe(9);
+    // The clipboard itself stays untouched: these are the events a cut and a paste end in.
+    await box(page).evaluate(node => {
+      const edit = (from, to, words, inputType) => {
+        node.setRangeText(words, from, to, "end");
+        node.dispatchEvent(new InputEvent("input", { bubbles: true, inputType }));
+      };
+      edit(0, 10, "", "deleteByCut");
+      edit(node.value.length, node.value.length, "[Image 1]", "insertFromPaste");
+    });
+    await shows(page, "then [Image 1] [Image 2]", ["b", "a"]);
+  });
+
+  test("a picture before a command keeps the command, and pictures alone send without words", async page => {
+    await start(page);
+    await expectSoon(box(page)).toBeFocused();
+    await paste(page, "a");
+    await page.keyboard.type("/rev");
+    await expectSoon(page.getByRole("option", { name: /^\/review/ })).toBeVisible();
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("main");
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await calls(page, "send"))[0]?.[2].text).toBe("/review [Image 1] main");
+    await paste(page, "b");
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await calls(page, "send"))[1]?.[2].text).toBe("");
+    assert.equal((await calls(page, "send"))[1][2].images.length, 1);
+    await expectSoon(page.getByRole("article", { name: "You" }).last().locator(".ce-bubble")).toHaveCount(0);
+  });
+
+  test("a queued message shows its marks, and a mark without a picture is text", async page => {
+    const url = "data:image/png;base64," + PNG.toString("base64");
+    await start(page, { state: "working", turnId: "t", items: [{ ...user("u", "[Image 1]: broken, [Image 2] typed"), images: [{ id: "i", name: "a.png", mime: "image/png", url }] }, user("v", "Only [Image 1] typed")],
+      queue: [{ id: "q", text: "Then [Image 1]", imageCount: 1, at: 1, images: [{ id: "p", name: "b.png", mime: "image/png", url }] }] });
+    const [first, second] = [0, 1].map(index => page.getByRole("article", { name: "You" }).nth(index));
+    await expectSoon(first.getByRole("button", { name: "Open image 1" })).toBeVisible();
+    await expectSoon(first.locator(".ce-bubble")).toContainText("Image 1: broken, [Image 2] typed");
+    await expectSoon(second.locator(".ce-bubble")).toContainText("Only [Image 1] typed");
+    await expectSoon(second.getByRole("button", { name: /Open image/ })).toHaveCount(0);
+    await page.getByRole("group", { name: "Queued messages" }).getByRole("button", { name: "Open image 1" }).click();
+    await expectSoon(page.getByRole("dialog", { name: "b.png" })).toBeVisible();
   });
 
   test("a message sent while the agent starts goes out, and a failed start returns it", async page => {

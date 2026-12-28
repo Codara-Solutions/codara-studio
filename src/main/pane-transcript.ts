@@ -176,11 +176,13 @@ export function transcriptEntry(
   if (entry.imagePrompt) {
     if (runtime === "claude" && record(row.message) && Array.isArray(row.message.content)) {
       let number = 0;
+      // A message from Chat carries its own marks.
+      const marked = row.message.content.some(part => record(part) && part.type === "text" && typeof part.text === "string" && part.text.includes("[Image 1]"));
       caption = row.message.content.map(part => !record(part) ? "" :
-        part.type === "image" ? "[Image #" + (++number) + "]" :
+        part.type === "image" ? marked ? "" : "[Image #" + (++number) + "]" :
           part.type === "text" && typeof part.text === "string" ? part.text : "").join("");
     }
-    const prose = (value: string) => value.replace(/\[Image #\d+\]/g, "").replace(/\s+/g, "");
+    const prose = (value: string) => value.replace(/\[Image #?\d+\]/g, "").replace(/\s+/g, "");
     if (caption && caption.length <= MAX_MESSAGE_CHARS && prose(caption) === prose(entry.message?.text ?? "")) {
       entry.message = { role: "user", text: caption, at: timestampOf(row.timestamp) };
     }

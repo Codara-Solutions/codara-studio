@@ -40,12 +40,12 @@ export function Lightbox({ url, name, close }: { url: string; name: string; clos
   </dialog>;
 }
 
-export function DraftPictureView({ picture, remove }: { picture: DraftPicture; remove(): void }) {
+export function DraftPictureView({ picture, number, remove }: { picture: DraftPicture; number: number; remove(): void }) {
   const url = useBlobUrl(picture.blob);
   const [open, setOpen] = useState(false);
   return <div className="ce-thumb">
-    <button type="button" aria-label={"Preview " + picture.name} title={picture.name} onClick={() => setOpen(true)}>
-      {url && <img src={url} alt={picture.name} />}
+    <button type="button" aria-label={"Preview " + picture.name} title={`Image ${number}: ${picture.name}`} onClick={() => setOpen(true)}>
+      {url && <img src={url} alt={picture.name} />}<b aria-hidden="true">{number}</b>
     </button>
     <button type="button" className="ce-thumb-remove" aria-label={"Remove " + picture.name} title="Remove" onClick={remove}><Icon name="close" size={12} /></button>
     {open && url && <Lightbox url={url} name={picture.name} close={() => setOpen(false)} />}

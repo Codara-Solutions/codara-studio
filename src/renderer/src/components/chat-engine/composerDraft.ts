@@ -1,10 +1,20 @@
 import type { ChatInput } from "@shared/chat-engine";
+import { withoutImageMarks } from "@shared/image-marks";
 import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSAGE } from "@shared/chat-images";
+import { insertPictures, joinMarked, markAll, withoutPictures } from "./imageMarks";
 
-export interface DraftPicture { id: string; name: string; mime: string; blob: Blob }
+export interface DraftPicture {
+  id: string;
+  name: string;
+  mime: string;
+  blob: Blob;
+  /** Where its mark starts in the text. */
+  at?: number;
+}
 
 export interface ComposerDraft {
   text: string;
+  /** In the order of their marks in the text. */
   pictures: DraftPicture[];
   /** Absolute paths attached as chips. Mentions live in the text. */
   files: string[];
@@ -60,7 +70,8 @@ export function writeDraft(key: string, draft: ComposerDraft): void {
   drafts.set(key, draft);
   written.add(key);
   try {
-    const { text, files, skill } = draft;
+    const { files, skill } = draft;
+    const text = withoutPictures(draft);
     if (text || files.length || skill || seeded.has(key)) storage()?.setItem(STORAGE + key, JSON.stringify({ text, files, skill }));
     else storage()?.removeItem(STORAGE + key);
   } catch {
@@ -105,8 +116,7 @@ export function stepHistory(entries: readonly { id: string; text: string }[], po
 export function mergeDraft(returned: ComposerDraft, current: ComposerDraft): ComposerDraft {
   const skill = returned.skill ?? current.skill;
   return {
-    text: [returned.text, current.text].filter(text => text.trim()).join("\n\n"),
-    pictures: [...returned.pictures, ...current.pictures],
+    ...joinMarked(markAll(returned), markAll(current), "\n\n"),
     files: [...new Set([...returned.files, ...current.files])],
     ...(skill ? { skill } : {}),
   };
@@ -137,7 +147,8 @@ export function mentionedFiles(text: string, cwd: string): string[] {
 export async function draftInput(draft: ComposerDraft, cwd: string, takesFiles: boolean): Promise<ChatInput> {
   const images = await Promise.all(draft.pictures.map(async ({ name, mime, blob }) =>
     ({ name, mime, bytes: new Uint8Array(await blob.arrayBuffer()) })));
-  let text = draft.text.trim();
+  // Pictures alone need no words to say where they go.
+  let text = withoutImageMarks(draft.text, images.length).trim() ? draft.text.trim() : "";
   let files: string[] = [];
   if (takesFiles) files = [...new Set([...draft.files, ...mentionedFiles(text, cwd)])];
   else if (draft.files.length) {
@@ -163,7 +174,7 @@ export function dataUrlBytes(url: string | undefined): Uint8Array | null {
 }
 
 export function inputDraft(input: ChatInput): ComposerDraft {
-  return {
+  return markAll({
     text: input.text,
     pictures: (input.images ?? []).map(image => ({
       id: crypto.randomUUID(), name: image.name, mime: image.mime,
@@ -171,7 +182,14 @@ export function inputDraft(input: ChatInput): ComposerDraft {
     })),
     files: (input.files ?? []).filter(file => !namesFile(input.text, file)),
     ...(input.skill ? { skill: input.skill } : {}),
-  };
+  });
+}
+
+/** An earlier message, by the arrow keys. Marks come with their pictures or not at all. */
+export function recalledDraft(text: string, count: number, images: ChatInput["images"]): ComposerDraft {
+  const words = withoutImageMarks(text, count);
+  if (!count || words === text.trim()) return { ...EMPTY_DRAFT, text };
+  return images?.length === count ? inputDraft({ text, images }) : { ...EMPTY_DRAFT, text: words };
 }
 
 function namesFile(text: string, file: string): boolean {
@@ -179,7 +197,8 @@ function namesFile(text: string, file: string): boolean {
   return mentionedFiles(text, "").some(path => normal.endsWith(path.replaceAll("\\", "/")));
 }
 
-export function addPictures(draft: ComposerDraft, files: File[]): { draft: ComposerDraft; error: string | null } {
+/** Marks go where the selection is, or at the end. */
+export function addPictures(draft: ComposerDraft, files: File[], start?: number, end?: number): { draft: ComposerDraft; caret: number; error: string | null } {
   const pictures = [...draft.pictures];
   let bytes = pictures.reduce((sum, picture) => sum + picture.blob.size, 0);
   let error: string | null = null;
@@ -191,5 +210,6 @@ export function addPictures(draft: ComposerDraft, files: File[]): { draft: Compo
     bytes += file.size;
     pictures.push({ id: crypto.randomUUID(), name: file.name || "image.png", mime: file.type, blob: file });
   }
-  return { draft: { ...draft, pictures }, error };
+  const { caret, ...marked } = insertPictures(draft, pictures.slice(draft.pictures.length), start, end);
+  return { draft: { ...draft, ...marked }, caret, error };
 }
