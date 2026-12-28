@@ -226,6 +226,16 @@ function git(cwd, ...args) {
     fs.rmSync(root, { recursive: true, force: true });
   }
 
+  for (const name of ["origin/main", "feature/x-1"]) assert.equal(api.isSafeRefName(name), true, name);
+  for (const name of ["../etc", "-x", "a b", "main.lock"]) assert.equal(api.isSafeRefName(name), false, name);
+  assert.deepEqual(api.parseNumstatZ("3\t1\ta.txt\0-\t-\tbin.dat\0" + "1\t0\t\0old.txt\0new.txt\0"), [
+    { path: "a.txt", additions: 3, deletions: 1, binary: false },
+    { path: "bin.dat", additions: 0, deletions: 0, binary: true },
+    { path: "new.txt", oldPath: "old.txt", additions: 1, deletions: 0, binary: false },
+  ]);
+  const statuses = api.parseNameStatusZ("M\0a.txt\0A\0b.txt\0D\0c.txt\0R087\0d.txt\0e.txt\0T\0link\0");
+  assert.deepEqual([...statuses], [["a.txt", "modified"], ["b.txt", "added"], ["c.txt", "deleted"], ["e.txt", "renamed"], ["link", "modified"]]);
+
   console.log("source lanes: ok");
 })().catch((error) => {
   console.error(error);

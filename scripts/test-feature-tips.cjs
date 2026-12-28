@@ -279,8 +279,8 @@ async function main() {
   });
 
   check("features from other branches stay dormant until their control exists", () => {
-    // The six features built alongside this one (keep-awake, jump-palette,
-    // quick-commands, agent-board, review-notes, worktree-cleanup) have
+    // The five features built alongside this one (keep-awake, jump-palette,
+    // quick-commands, agent-board, worktree-cleanup) have
     // their controls now; a later feature built elsewhere joins this list
     // until its control lands.
     const awaiting = FEATURE_CATALOG.filter((entry) => entry.awaitsControl).map((entry) => entry.id);

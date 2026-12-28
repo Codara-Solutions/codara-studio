@@ -167,7 +167,7 @@ test("idle agents per workspace lists only workspaces with their own time", asyn
     for (const title of ["Worktrees of Orbit", "Worktrees of Harbor", "Worktrees of Meadow"]) {
       await expect(menu(page).getByText(title, { exact: true })).toBeVisible();
     }
-    expect(await menu(page).locator(".rv-menu__list").evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
+    expect(await menu(page).locator(".pick-menu__list").evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
     await expect(page.getByRole("textbox", { name: "Filter workspaces" })).toBeFocused();
     await expectMenuInsideWindow(page);
     // Up from the first row is the last: it scrolls into view, the filter stays.

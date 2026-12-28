@@ -47,7 +47,7 @@ export function planDiffTabOpen(
   const own = fromChat ? chatOwnedDiffTab(curr, options.chat) : undefined;
   // The chat's own tab first, then the shared preview slot (working-tree or
   // commit flavor): swap its payload instead of stacking a new pill per click.
-  const reusable = own ?? curr.find((t): t is DiffTab => t.kind === "diff" && !t.review && Boolean(t.preview));
+  const reusable = own ?? curr.find((t): t is DiffTab => t.kind === "diff" && Boolean(t.preview));
   if (reusable) {
     return {
       tabs: curr.map((t) =>
@@ -68,6 +68,6 @@ export function planDiffTabOpen(
 export function chatOwnedDiffTab(curr: readonly Tab[], chat: ChatDiffTab | null | undefined): DiffTab | undefined {
   if (!chat) return undefined;
   const tab = curr.find((t) => t.id === chat.id);
-  if (!tab || tab.kind !== "diff" || tab.review || tab.commitHash || tab.staged || !tab.preview) return undefined;
+  if (!tab || tab.kind !== "diff" || tab.commitHash || tab.staged || !tab.preview) return undefined;
   return tab.path === chat.path ? tab : undefined;
 }

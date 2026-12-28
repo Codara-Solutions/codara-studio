@@ -368,7 +368,7 @@ async function main() {
     assert.match(markdown, /const STREAMING_REHYPE_PLUGINS: PluggableList = \[\[rehypeHighlightShared, \{ cache: false \}\]\];/);
     assert.doesNotMatch(markdown, /from "rehype-highlight"/);
     const pipeline = read("src/renderer/src/components/markdown-preview/pipeline-rehype.ts");
-    assert.match(pipeline, /\.\.\.afterSanitize, rehypeHighlightShared\]/);
+    assert.match(pipeline, /markdownSanitizeSchema\], rehypeHighlightShared\]/);
     assert.doesNotMatch(pipeline, /from "rehype-highlight"/);
   });
 

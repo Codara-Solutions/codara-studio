@@ -15,7 +15,7 @@ async function checkSessionIpc() {
   const { outputFiles } = await esbuild.build({
     entryPoints: [path.join(root, "src/main/review/index.ts")],
     alias, bundle: true, write: false, platform: "node", format: "cjs",
-    external: ["electron", "../storage", "../git-worktrees", "./review-diff"],
+    external: ["electron", "ssh2", "cpu-features"],
     plugins: [{
       name: "session-stub",
       setup(build) {
@@ -27,7 +27,7 @@ async function checkSessionIpc() {
     }],
   });
   const mod = { exports: {} };
-  const load = id => id === "electron" || id === "./review-diff" ? {} : require(id);
+  const load = id => id === "electron" ? {} : require(id);
   new Function("module", "exports", "require", outputFiles[0].text)(mod, mod.exports, load);
   const handlers = new Map();
   mod.exports.registerReviewIpc((channel, handle) => handlers.set(channel, handle));

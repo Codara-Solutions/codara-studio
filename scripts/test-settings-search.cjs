@@ -437,7 +437,6 @@ async function main() {
     assert.ok(rankOf("quick commands", "Run a quick command") >= 0);
     assert.equal(top("clean up worktrees"), "Clean up worktrees");
     assert.ok(rankOf("prune worktrees", "Clean up worktrees") === 0, "prune finds the cleanup screen");
-    assert.equal(top("review notes"), "Review changes");
   });
 
   check("word order does not matter", () => {

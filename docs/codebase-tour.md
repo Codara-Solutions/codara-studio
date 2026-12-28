@@ -355,20 +355,6 @@ startup pass) and `startStudioClaudeLoginKeeper` are called from `index.ts`.
   named by path. The renderer calls it through `window.spark.agentDelivery`.
   Agents without MCP use the same tools with `cora tool`
   (`cli/commands/tool.cjs`), which Codara's panes have on PATH.
-- **Review notes.** The review tab (`components/review/`, opened from the
-  Source Control header or the `review.open` command) shows every change of
-  the workspace in one virtualized diff, uncommitted or against the base
-  branch, read by `src/main/review/review-diff.ts`. Each complete change
-  carries a fingerprint. The renderer's `review-progress.ts` keeps reviewed
-  paths and fingerprints in local storage by checkout, branch and comparison.
-  Needs review includes new and changed files. Changed since review shows
-  only files with a different fingerprint from the one last reviewed.
-  Notes on lines, ranges,
-  files and selected text of a rendered Markdown file are kept per workspace
-  under `<codaraHome>/workspace-data/<workspace>/review/` and go to an agent
-  as one batch (`src/shared/review-notes.ts` formats it) through
-  `agent-delivery.ts`, a new Cora chat, or a hand-off file a new agent CLI
-  is started on.
 - **Safety.** `index.ts` hardens every `<webview>` (`will-attach-webview`).
   `browser/guest-chords.ts` forwards chord keys from a page to the app's
   shortcuts.
@@ -727,7 +713,7 @@ Debugging:
 | Git or GitHub features | `src/main/git-*.ts`, `src/main/github-*.ts` | `components/git/` |
 | Restore discarded changes from a local Git guard | `src/main/git-discard-checkpoints.ts` (optional user-owned `~/.local/bin/discard-checkpoint` on macOS and Linux) | `components/git/DiscardRecovery.tsx`, `test-git-discard-checkpoints`, `tests/e2e/git-discard-checkpoints.spec.ts`. Studio lists checkpoints on request and rechecks them before restore. Its own Discard actions do not create checkpoints. |
 | Source Control's agent lanes | `src/shared/source-lanes.ts` (order and next step), `src/main/git-lanes.ts` (what each checkout changed) | `components/git/lanes/` |
-| Start an agent or review with one from Source Control | `src/main/review/agent-review.ts` (a review's life), `src/shared/agent-review.ts` (findings as data, the prompt) | `review.findings` and `startAgentSessionForUser` in `agent-socket.ts`; `git/lanes/NewAgentDialog.tsx`, `LaneReviewButton.tsx`, `reviewer-targets.ts`; `review/agentReviewStore.ts`, `review/review-send.ts`; `test-agent-review`, `tests/e2e/source-agents.spec.ts` |
+| Start an agent or review with one from Source Control | `src/main/review/agent-review.ts` (a review's life), `src/shared/agent-review.ts` (findings as data, the prompt) | `review.findings` and `startAgentSessionForUser` in `agent-socket.ts`; `git/lanes/NewAgentDialog.tsx`, `LaneReviewButton.tsx`, `reviewer-targets.ts`, `agentReviewStore.ts`, `LaneFindings.tsx`, `lane-file-open.ts` (a finding's diff or file); `test-agent-review`, `tests/e2e/source-agents.spec.ts` |
 | Warning that two lanes would clash | `src/main/git-lane-collisions.ts` (`git merge-tree` between lanes' commits), `src/shared/lane-collisions.ts` | `git/lanes/LaneCollisions.tsx`; `test-lane-collisions`, `tests/e2e/source-collisions.spec.ts` |
 | Worktrees agents create and remove | `src/main/agent-worktrees.ts` (the policy, no Electron) | The `worktree.*` handlers in `agent-socket.ts`; `workspace-state-edits.ts`; `test-agent-worktrees`, `tests/e2e/agent-worktree.spec.ts` |
 | Pull requests on the rail, and the agent told when CI fails | `src/main/github-ci-watch.ts` (the watcher: reads, backoff, rows, alerts) | `github-conditional.ts` (ETag reads through `gh api`), `ci-agent-nudge.ts` (which agent, when it is free), `pull-request-watch-ipc.ts`; `src/shared/pull-request-watch.ts`; `git/pullRequestWatchStore.ts`, `git/PullRequestMark.tsx`; `test-github-ci-watch`, `test-ci-agent-nudge`, `tests/e2e/pr-watch-agent.spec.ts` |

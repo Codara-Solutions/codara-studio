@@ -438,6 +438,92 @@
   color: var(--ink);
 }
 
+/* On a line of its own under the lane's buttons, from the list's edge like the
+   file rows; the text keeps their 19px. */
+.lane-findings {
+  flex: 1 0 100%;
+  min-width: 0;
+  margin: 0 -4px 0 -19px;
+}
+
+.lane-own-actions .lane-findings {
+  margin: 0 -4px;
+}
+
+.lane-finding {
+  appearance: none;
+  display: block;
+  width: 100%;
+  padding: 4px 10px 5px 19px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink-dim);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: default;
+}
+
+.lane-finding:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.lane-finding:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.lane-finding-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.lane-finding-place {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.lane-finding-severity {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.lane-finding-severity[data-severity="blocking"] {
+  color: var(--danger);
+}
+
+.lane-finding-severity[data-severity="should-fix"] {
+  color: var(--warn);
+}
+
+/* The row's tooltip has the whole text of a long one. */
+.lane-finding-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow-wrap: anywhere;
+}
+
+.lane-findings-send {
+  display: block;
+  max-width: calc(100% - 29px);
+  margin: 4px 10px 2px 19px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .lane-merged {
   padding: 4px 8px;
   color: var(--muted);

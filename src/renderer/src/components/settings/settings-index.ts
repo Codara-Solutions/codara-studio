@@ -206,7 +206,6 @@ const SHORTCUT_KEYWORDS: Partial<Record<CommandId, string>> = {
   "workspace.back": "previous history navigate",
   "workspace.forward": "next history navigate",
   "quickCommands.open": "palette snippet saved script prompt run",
-  "review.open": "review notes diff comments agent",
   "worktrees.cleanup": "prune remove delete disk space merged stale",
   "terminal.copyContext": "copy output agent context",
 };

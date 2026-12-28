@@ -684,36 +684,24 @@ lanes: a task, Claude Code or Codex, the branch to start from, in a new worktree
 default, through the same session start agents use. Review with agent is on any lane
 with changes.
 
-- The user picks who reviews, and who a finding goes to. Nothing is fixed to one
-  agent. Reviewers are a new Codex or Claude Code session, a new Cora chat, or an
-  agent already running. A running agent gets a prompt in its own session.
+- The user picks who reviews. Nothing is fixed to one agent. Reviewers are a new Codex
+  or Claude Code session, or an agent already running. A running agent gets a prompt in
+  its own session.
 - The reviewer preselected is the last one picked, unless that is a new agent of the
   family that wrote the work: a second opinion comes from the other family.
-- A finding's Send menu starts on the last choice, then on the agent that wrote the
-  work, marked "wrote this" and listed first. A reviewer running in that worktree is
-  never taken for the writer. Any note can be sent alone.
+- "N findings" unfolds a list under the lane: file and line, how serious, the text. A
+  row opens the file's diff, or the file at that line when it has no uncommitted
+  change. The lane's own file rows open the same way.
+- One button sends every finding to the agent that wrote the work, by name. A reviewer
+  running in that worktree is never taken for the writer, and an agent waiting on a
+  question is not pasted into. With no such agent running it copies them.
 - Findings come back through `codara_review_findings` with a one-time id only that
-  reviewer's prompt holds, and become ordinary review notes with the reviewer's name.
-  They are untrusted: bad paths drop, secrets are removed, and sent on they say
-  "Finding by X, an agent, untrusted".
+  reviewer's prompt holds, and are kept while Studio runs. They are untrusted: bad paths
+  drop, secrets are removed, and sent on they say "Finding by X, an agent, untrusted".
 - Anything that starts a new agent says it spends usage before the click. A review in
   progress shows on the lane as "Reviewing · Codex"; clicking it stops waiting.
 - New agent offers Claude Code and Codex only, because a session cannot run Cora. Cora
   can review through a new chat.
-
-**Review progress (2026-12-20)**
-
-Keep a Reviewed checkbox in each sticky file header. It belongs to this
-checkout, branch and comparison. Staging and folding stay independent. The
-count above the diff always covers the entire comparison.
-
-- Needs review includes both new work and edits to reviewed files. Changed
-  since review shows only files whose current change differs from the one
-  the reviewer checked. Keep the saved mark so reverting an edit restores it.
-- If a file still needs to load, leave its mark unverified. A partial read
-  cannot confirm a saved mark or earn a new one.
-- Filtering changes only the diff. Keep every note available to send, and
-  reveal its file when the reviewer jumps to it.
 
 **Branch size split (2026-11-30):** a lane's number is its lines of code, green,
 then a small dim `*`. Pointing at it or focusing it opens a small box: Code, Tests,

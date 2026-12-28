@@ -1661,7 +1661,7 @@ carries `baseBehindRemote` (how many); when it has commits the remote lacks,
 Offline, it forks from the last fetched `origin/main` with a warning, and
 from the local branch only when that remote branch was never fetched or the
 remote no longer has it. `baseRef` is what Codara records as the worktree's
-base, so the Review panel's diff and the merge check before removal compare
+base, so its lane in Source Control and the merge check before removal compare
 against it, not against the local branch.
 `fetch: false` forks from the base as it is here: a local branch at its own
 commit, a remote-tracking ref at its last fetched commit. `HEAD`, tags,

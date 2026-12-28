@@ -8,42 +8,16 @@ import {
 } from "../../lib/rehype-highlight-shared";
 import { MarkdownImage, previewUrlTransform } from "./MarkdownImage";
 import MermaidBlock from "./MermaidBlock";
-import MarkdownReviewLayer from "../review/MarkdownReviewLayer";
 import FindBar from "../find/FindBar";
 import { useDomFind } from "../find/useDomFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
 import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 import { markdownRemarkPlugins } from "./pipeline";
-import { markdownRehypePipeline } from "./pipeline-rehype";
+import { markdownRehypePlugins } from "./pipeline-rehype";
 import "./markdown.css";
 
 // Plugins and the sanitizer schema live in ./pipeline, shared with the Share
 // packager (components/share/) so a shared page renders like this preview.
-
-interface HastNode {
-  type: string;
-  properties?: Record<string, unknown>;
-  position?: { start: { line: number }; end: { line: number } };
-  children?: HastNode[];
-}
-
-// Marks each rendered element with the source lines it came from, so a review
-// note on selected text can say which lines of the file it is about. Runs
-// after the sanitizer, which keeps positions but would drop data attributes
-// it does not know.
-function rehypeSourceLines() {
-  return (tree: HastNode) => {
-    const walk = (node: HastNode) => {
-      if (node.type === "element" && node.position) {
-        node.properties = { ...node.properties, dataLine: node.position.start.line, dataLineEnd: node.position.end.line };
-      }
-      node.children?.forEach(walk);
-    };
-    walk(tree);
-  };
-}
-
-const previewRehypePlugins = markdownRehypePipeline([rehypeSourceLines]);
 
 // VS Code-parity markdown preview for the editor pane. Wired through
 // react-markdown so we get tables, task lists, strikethrough, autolinks
@@ -291,13 +265,12 @@ function MarkdownPreview({ text, basePath, outline = false, readingStyle = "hand
             background: "var(--bg)",
           }}
         >
-          <MarkdownReviewLayer containerRef={rootRef} basePath={basePath} text={text} />
           {/* CSS zoom scales the CSS pixel inside, so the text reflows in the
               same column, as a browser's zoom does. */}
           <div ref={zoomRef} className="spark-markdown__zoom" style={{ zoom }}>
             <ReactMarkdown
               remarkPlugins={markdownRemarkPlugins}
-              rehypePlugins={previewRehypePlugins}
+              rehypePlugins={markdownRehypePlugins}
               urlTransform={previewUrlTransform}
               components={components}
             >
