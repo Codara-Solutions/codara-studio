@@ -8,7 +8,9 @@ coding agents alike. Agents also follow [AGENTS.md](./AGENTS.md).
 
 You need:
 
-- **Node 22 or newer.** `.nvmrc` pins the version CI uses.
+- **Node 22.22.2 or newer** (on Node 24, 24.15 or newer; Node 23 and 25 are not
+  supported). `node-gyp` needs it to build the native modules. `.nvmrc` pins the
+  version CI uses.
 - **A C++ toolchain.** `npm install` builds the native modules
   (`node-pty`, `sodium-native`) for Electron.
 - **Python 3.8 or newer.** The Claude Code hook script needs it.
