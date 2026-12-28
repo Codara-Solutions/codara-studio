@@ -107,7 +107,7 @@ async function main() {
     assert.deepEqual(ids(spec.extra.rows), ["header", "separator", "columns"]);
     assert.deepEqual(ids(spec.share), ["copy-markdown-table", "copy-path", "reveal"]);
     assert.deepEqual(ids(spec.tools), ["find", "reset"]);
-    assert.match(spec.note, /Background applies to all Markdown and table previews/);
+    assert.match(spec.note, /Background applies to all tables/);
   });
 
   test("each row reaches the table: toggles stay open, lists pick, Fit and Reset run", () => {

@@ -174,14 +174,12 @@ async function main() {
     const read = (name) =>
       require("node:fs").readFileSync(path.join(ROOT, "src", "renderer", "src", "components", "file-preview", name), "utf8");
     const csv = read("CsvPreview.tsx");
-    assert.match(csv, /const searching = !!deferredQuery\.trim\(\) \|\| isFiltering\(deferredFilter\);/);
-    assert.match(csv, /const tableRows = searching \? rows\.length : Math\.max\(rows\.length, sourceRows\);/);
+    assert.match(csv, /const tableRows = searching \? matches : sourceRows;/);
     assert.match(csv, /shownRows: tableRows,/);
-    assert.match(csv, /tableRows: total \} = shownTable\.current/);
-    assert.match(csv, /undefined,\s*total,\s*\);/);
+    assert.match(csv, /undefined,\s*now\.tableRows,\s*\);/);
     const sheet = read("SpreadsheetPreview.tsx");
-    assert.match(sheet, /rows: sheet\.sourceRows - 1,/);
-    assert.match(sheet, /markdownTable\(header, [^\n]*, undefined, shown\.sourceRows - 1\)/);
+    assert.match(sheet, /rows: tableRows,/);
+    assert.match(sheet, /markdownTable\([^\n]*, undefined, tableRows\)/);
   });
 
   test("a table longer than a copy holds: the first rows, and a line that says how many", () => {

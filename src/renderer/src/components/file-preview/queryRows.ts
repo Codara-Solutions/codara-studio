@@ -2,7 +2,8 @@ import { compareCsvCells, isCsvNumber } from "./csv";
 
 export const conditions = ["contains", "equals", "excludes", ">", "≥", "<", "≤", "is empty", "has value"] as const;
 export type RowFilter = { column: number; condition: typeof conditions[number]; value: string };
-export const initialFilter: RowFilter = { column: 0, condition: "contains", value: "" };
+/** Column -1 is any column. */
+export const initialFilter: RowFilter = { column: -1, condition: "contains", value: "" };
 export type RowSort = { column: number; direction: 1 | -1 } | null;
 
 export function nextSort(sort: RowSort, column: number): RowSort {
@@ -26,11 +27,11 @@ export function numeric(text: string): number | bigint | null {
   return Number.isFinite(n) ? n : null;
 }
 
-export function queryRows<T>(data: T[], read: (row: T, column: number) => string, filter: RowFilter, sort: RowSort): T[] {
+export function queryRows<T>(data: T[], read: (row: T, column: number) => string, filter: RowFilter, sort: RowSort, columns = 0): T[] {
   const needle = filter.value.trim().toLocaleLowerCase();
   const threshold = numeric(needle);
-  const rows = isFiltering(filter) ? data.filter(row => {
-    const cell = read(row, filter.column).trim();
+  const holds = (text: string): boolean => {
+    const cell = text.trim();
     switch (filter.condition) {
       case "is empty": return !cell;
       case "has value": return !!cell;
@@ -46,7 +47,14 @@ export function queryRows<T>(data: T[], read: (row: T, column: number) => string
       case "<": return value < threshold;
       case "≤": return value <= threshold;
     }
-  }) : data;
+    return false;
+  };
+  const any = (row: T) => {
+    const want = filter.condition !== "excludes";
+    for (let column = 0; column < columns; column++) if (holds(read(row, column)) === want) return want;
+    return !want;
+  };
+  const rows = isFiltering(filter) ? data.filter(row => filter.column < 0 ? any(row) : holds(read(row, filter.column))) : data;
   if (!sort) return rows;
   // Empty cells stay at the end in either direction. Sorting never reorders the source.
   return [...rows].sort((a, b) => {

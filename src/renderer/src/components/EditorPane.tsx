@@ -953,18 +953,24 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     [path, focusEditor],
   );
 
-  const [notebookBackground, setNotebookBackground] = useState<FileTabBar["background"]["value"]>(() => {
-    try {
-      const value = localStorage.getItem("codara.notebookBackground");
-      if (value === "paper" || value === "charcoal") return value;
-    } catch { /* Storage is optional. */ }
-    return "theme";
+  // Notebooks and tables follow the app's theme unless told otherwise; pages of text keep the reading preference.
+  const backgroundKey = isNotebook ? "codara.notebookBackground"
+    : isCsv || previewKind === "spreadsheet" || previewKind === "sqlite" ? "codara.tableBackground" : null;
+  const [ownBackgrounds, setOwnBackgrounds] = useState(() => {
+    const read = (key: string): FileTabBar["background"]["value"] => {
+      try {
+        const value = localStorage.getItem(key);
+        if (value === "paper" || value === "charcoal") return value;
+      } catch { /* Storage is optional. */ }
+      return "theme";
+    };
+    return { "codara.notebookBackground": read("codara.notebookBackground"), "codara.tableBackground": read("codara.tableBackground") };
   });
-  const background: FileTabBar["background"] = isNotebook ? {
-    value: notebookBackground,
+  const background: FileTabBar["background"] = backgroundKey ? {
+    value: ownBackgrounds[backgroundKey],
     set: value => {
-      setNotebookBackground(value);
-      try { localStorage.setItem("codara.notebookBackground", value); } catch { /* Keep the tab choice. */ }
+      setOwnBackgrounds(current => ({ ...current, [backgroundKey]: value }));
+      try { localStorage.setItem(backgroundKey, value); } catch { /* Keep the tab choice. */ }
     },
   } : {
     value: preferences.readerBackground,

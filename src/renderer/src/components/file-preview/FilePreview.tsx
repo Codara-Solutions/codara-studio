@@ -22,7 +22,7 @@ interface Props {
   kind: PreviewKind;
   toolbarAction?: ReactNode;
   forceLocalToolbar?: boolean;
-  // A board and a Word document can be edited here, so they report their
+  // A board, a Word document and a workbook can be edited here, so they report their
   // dirty/saved state up to the hosting editor tab (dirty dot in the strip,
   // git refresh on save).
   onDirtyChange?: (dirty: boolean) => void;
@@ -46,9 +46,14 @@ export default function FilePreview({
 }: Props) {
   const [stat, setStat] = useState<{ size: number; mtimeMs: number } | null>(null);
   const [missing, setMissing] = useState(false);
+  // A Word file or a workbook with edits that are not saved.
+  const [edited, setEdited] = useState(false);
+  const reportEdited = (dirty: boolean) => {
+    setEdited(dirty);
+    onDirtyChange?.(dirty);
+  };
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [docDirty, setDocDirty] = useState(false);
   // In a file tab, an image, a player and a board draw the tab's bar and
   // View menu, which holds full screen: no floating button over them.
   const tab = useFileTabBar();
@@ -74,6 +79,7 @@ export default function FilePreview({
     let cancelled = false;
     setStat(null);
     setMissing(false);
+    setEdited(false);
     setBlobUrl(null);
     setLoadFailed(false);
 
@@ -158,8 +164,8 @@ export default function FilePreview({
     );
   }
 
-  // The same for a Word file with edits that are not saved.
-  if (missing && !(kind === "docx" && docDirty)) {
+  // Unsaved edits stay on screen too; their save says the file is gone.
+  if (missing && !edited) {
     return (
       <div style={hostStyle}>
         <div style={{ margin: "auto", textAlign: "center", color: "var(--muted)", fontSize: 12 }}>
@@ -274,10 +280,7 @@ export default function FilePreview({
             key={path}
             path={path}
             mtimeMs={stat?.mtimeMs ?? 0}
-            onDirtyChange={(dirty) => {
-              setDocDirty(dirty);
-              onDirtyChange?.(dirty);
-            }}
+            onDirtyChange={reportEdited}
             onSaved={onSaved}
           />
         </Suspense>
@@ -317,7 +320,8 @@ export default function FilePreview({
             </div>
           }
         >
-          <SpreadsheetPreview key={path} path={path} sqlite={kind === "sqlite"} mtimeMs={stat?.mtimeMs ?? 0} />
+          <SpreadsheetPreview key={path} path={path} sqlite={kind === "sqlite"} mtimeMs={stat?.mtimeMs ?? 0}
+            onDirtyChange={reportEdited} onSaved={onSaved} />
         </Suspense>
       </div>
     );

@@ -144,21 +144,41 @@ Use the shared motion tokens for controls and popovers. Drawers enter from
 their own side and menus open from their trigger. With reduced motion,
 selection and positioning are immediate and the drop slot stays visible.
 
-## File preview backgrounds and spreadsheet cells (2026-12-18)
+## File preview backgrounds (2026-12-18)
 
-View > Background sets one reading surface across Markdown, CSV and workbook
-previews. Paper is the default, with warm white pages, soft horizontal
-rules and more space between rows. Theme follows Studio and Charcoal gives
-the document a dark background. Leave the toolbar, editor and Chat alone.
-Keep the Markdown reading style independent.
+View > Background sets the reading surface of Markdown previews. Paper is
+the default, with warm white pages, soft horizontal rules and more space
+between rows. Theme follows Studio and Charcoal gives the document a dark
+background. Leave the toolbar, editor and Chat alone. Keep the Markdown
+reading style independent.
 
-Show the selected cell's address and full value below the grid. In a
-workbook, the arrow keys move the selection, Enter focuses the full value
-for scrolling and Escape returns to the grid. Keep the rows fixed in
-height and lightly shade alternate rows. Drag the right
-edge of a column or use its left and right arrow keys to resize. Double-click
-or press Enter on the edge to reset. Each sheet keeps its own widths until
-the workbook reloads. These actions leave the workbook untouched.
+## Tables: CSV, workbooks and databases (2026-12-28)
+
+One grid (`file-preview/SheetGrid.tsx`) shows every table, so a CSV and an
+Excel file look and work the same. It should read as a spreadsheet, not as a
+report about one.
+
+- The grid fills the pane, blank cells included. Around it: a slim bar with
+  the cell's address and value, and a slim status line with sheet tabs, the
+  size, and Sum, Average and Count of the selection. No header above the
+  data, no cards, no hints.
+- Column letters and row numbers sit in a quiet gutter. Rules are thin and
+  even. No alternating rows unless the person turns them on. The header row
+  is bold and stays in view.
+- Type is the UI face at 13 px with tabular figures, in 26 px rows. Numbers
+  go right and text left. Columns open at the width of what they hold.
+- One accent ring marks the selection, with a faint tint inside a range. The
+  accent appears nowhere else in the grid at rest, except on a sorted column.
+- Typing replaces a cell in place; F2, Enter and a double-click edit it.
+  Enter goes down, Tab right, Escape puts it back.
+- Tables have their own Background, and it defaults to Theme: a cream page
+  suits reading, and looks like a mistake behind a full pane of cells.
+  Paper and Charcoal are still there and apply to all tables. A cell's own
+  fill and colour in a workbook win over any background.
+- A workbook saves only when the person saves. A save changes the edited
+  cells in the file and keeps every other part as it was. What Studio cannot
+  change safely is locked, and says why when someone types there. Formulas
+  show their last result; Studio says once that Excel updates them.
 
 ## Markdown reader (2026-12-14)
 
@@ -2684,7 +2704,8 @@ CSV table and a spreadsheet, **Freeze top row** in a spreadsheet's View, and
   a missing card is left out. It copies the board as it is on screen,
   unsaved edits included.
 - Freeze top row moves the sheet's first row into the fixed header, under
-  the column letters, with the header's firmer line under it. It is a
+  the column letters, with a firmer line under it. A workbook opens with the
+  panes it was saved with frozen. It is a
   toggle that keeps the menu open, has no keys, and is kept on the tab
   (`EditorViewState.freezeTopRow`), so it survives a tab switch, a
   workspace switch and a restart.

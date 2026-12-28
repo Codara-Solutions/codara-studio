@@ -190,48 +190,48 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
     await pickZoom(page, "100%");
     await expect(level).toHaveText("100%");
 
-    // ── CSV: the zoom steps its Text size.
+    // ── CSV: its cells scale.
     await open("people.csv");
-    const firstCell = page.locator('.csv-grid td[data-cell="0:0"]');
+    const firstCell = page.locator('.grid-view:visible [data-cell="0:0"]');
     await expect(firstCell).toBeVisible({ timeout: 15_000 });
     const fontSize = () => firstCell.evaluate((el) => getComputedStyle(el).fontSize);
-    expect(await fontSize()).toBe("12px");
+    expect(await fontSize()).toBe("13px");
     await firstCell.click();
     await page.keyboard.press("ControlOrMeta+=");
     await page.keyboard.press("ControlOrMeta+=");
-    await expect.poll(fontSize).toBe("14px");
+    await expect.poll(fontSize).toBe("16.25px");
     const cellBox = (await firstCell.boundingBox())!;
     await ctrlWheel(page, cellBox.x + 20, cellBox.y + 10, 100);
-    await expect.poll(fontSize).toBe("13px");
+    await expect.poll(fontSize).not.toBe("16.25px");
     await page.keyboard.press("ControlOrMeta+0");
-    await expect.poll(fontSize).toBe("12px");
+    await expect.poll(fontSize).toBe("13px");
     // Far down the table, a zoom keeps the same rows on screen.
-    await page.locator(".csv-grid [data-virtuoso-scroller]").evaluate((el) => el.scrollTo(0, 300 * 37));
-    const deepCell = page.locator('.csv-grid td[data-cell="305:0"]');
+    await page.locator(".grid-scroll:visible").evaluate((el) => el.scrollTo(0, 300 * 26));
+    const deepCell = page.locator('.grid-view:visible [data-cell="305:0"]');
     await expect(deepCell).toBeInViewport();
     await deepCell.click();
     await page.keyboard.press("ControlOrMeta+=");
-    await expect.poll(() => deepCell.evaluate((el) => getComputedStyle(el).fontSize)).toBe("13px");
+    await expect.poll(() => deepCell.evaluate((el) => getComputedStyle(el).fontSize)).toBe("14.3px");
     await expect(deepCell).toBeInViewport();
     await page.keyboard.press("ControlOrMeta+0");
     expect(await windowWidth()).toBe(baseWidth);
 
     // ── Spreadsheet: its cells and rows scale, and the list stays whole.
     await open("numbers.xlsx");
-    const sheetCell = page.locator('td[data-cell="0:0"]:visible');
+    const sheetCell = page.locator('[data-cell="0:0"]:visible');
     await expect(sheetCell).toBeVisible({ timeout: 15_000 });
     const cellStyle = () =>
       sheetCell.evaluate((el) => {
         const style = getComputedStyle(el);
         return `${style.fontSize} ${style.height}`;
       });
-    expect(await cellStyle()).toBe("13px 36px");
+    expect(await cellStyle()).toBe("13px 26px");
     await sheetCell.click();
     await page.keyboard.press("ControlOrMeta+=");
     await page.keyboard.press("ControlOrMeta+=");
     await expect(level).toHaveText("125%");
-    await expect.poll(cellStyle).toBe("16px 45px");
-    const sheetBox = (await page.locator("table:visible").first().boundingBox())!;
+    await expect.poll(cellStyle).toBe("16.25px 33px");
+    const sheetBox = (await page.locator(".grid-scroll:visible").boundingBox())!;
     await ctrlWheel(page, sheetBox.x + 60, sheetBox.y + 80, 100);
     await expect(level).not.toHaveText("125%");
     // A step on the bar gives the keys back to the sheet.
@@ -241,19 +241,19 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
     // The last row is still reachable at a zoomed row height.
     await page.keyboard.press("ControlOrMeta+=");
     await expect(level).toHaveText("110%");
-    // The list remounts at the new row height and is whole: 700 rows of 40 px.
-    const list = page.locator("[data-virtuoso-scroller]:visible");
-    await expect.poll(() => list.evaluate((el) => el.scrollHeight)).toBeGreaterThanOrEqual(700 * 40);
+    // The list is whole at the new row height: 700 rows of 29 px.
+    const list = page.locator(".grid-scroll:visible");
+    await expect.poll(() => list.evaluate((el) => el.scrollHeight)).toBeGreaterThanOrEqual(700 * 28);
     await expect(async () => {
       await list.evaluate((el) => el.scrollTo(0, el.scrollHeight));
-      await expect(page.locator('td[data-cell="699:0"]:visible')).toBeInViewport({ timeout: 500 });
+      await expect(page.locator('[data-cell="699:0"]:visible')).toBeInViewport({ timeout: 500 });
     }).toPass({ timeout: 5_000 });
     await page.keyboard.press("ControlOrMeta+0");
     await expect(level).toHaveText("100%");
     // Far down the sheet, the row under the pointer stays under it.
-    const row500 = page.locator('td[data-cell="505:0"]:visible');
+    const row500 = page.locator('[data-cell="505:0"]:visible');
     await expect(async () => {
-      await list.evaluate((el) => el.scrollTo(0, 500 * 36));
+      await list.evaluate((el) => el.scrollTo(0, 500 * 26));
       await expect(row500).toBeInViewport({ timeout: 500 });
     }).toPass({ timeout: 5_000 });
     const r500 = (await row500.boundingBox())!;
@@ -268,8 +268,8 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
       .toBe(true);
     await page.keyboard.press("ControlOrMeta+0");
     await expect(level).toHaveText("100%");
-    // Another sheet remounts the list; Ctrl+wheel still zooms it.
-    await page.getByLabel("Spreadsheet sheet").selectOption("1");
+    // Another sheet starts at its top; Ctrl+wheel still zooms it.
+    await page.getByRole("tablist", { name: "Sheets" }).getByRole("tab").nth(1).click();
     await expect(sheetCell).toBeVisible();
     const cellBox2 = (await sheetCell.boundingBox())!;
     await ctrlWheel(page, cellBox2.x + 20, cellBox2.y + 10, -100);

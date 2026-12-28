@@ -781,7 +781,10 @@ start names none), `test-workspace-reorder`, `test-workbench-routing`, `test-edi
 and which row takes over from one that left), `test-explorer-keyboard-ui` (the
 Explorer from the keyboard in headless Chromium: rows, menus, rename, delete
 and focus, in a small and in a virtualized tree),
-`test-file-preview-capabilities`, `test-csv-preview`, `test-csv-preview-ui`,
+`test-file-preview-capabilities`, `test-csv-preview`, `test-csv-preview-ui`
+(CSV, workbook and database tables on the shared grid in headless Chromium),
+`test-xlsx-edit` (a workbook's formats, and a save that changes the edited
+cells and no other part of the file),
 `test-markdown-image` (the local pictures of a Markdown preview: main reads only
 a picture really inside the document's folder or workspace, links resolved),
 `test-viewer-menu` (the viewer bar's View menu: its fixed section order,

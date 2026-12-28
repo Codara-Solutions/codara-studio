@@ -33,8 +33,8 @@ export interface GridFindConfig {
   focusRef?: RefObject<HTMLElement | null>;
   /** Memoized: a new object means the cells or their order changed. */
   grid: GridSource | null;
-  /** Mounts the row at a display position (the virtualizer's scrollToIndex). */
-  scrollToRow: (row: number) => void;
+  /** Mounts the cell at a display position. */
+  scrollToRow: (row: number, column: number) => void;
   /** The cell a search starts from (a selected cell), else the first row in view. */
   anchorCell?: () => { row: number; column: number } | null;
   label: string;
@@ -123,13 +123,22 @@ export function useGridFind({
     const scroller = scrollerRef.current;
     if (!scroller) return { top: 0, left: 0 };
     const box = scroller.getBoundingClientRect();
-    const head = scroller.querySelector("thead");
-    const rowHeader = scroller.querySelector("tbody th");
+    const head = scroller.querySelector(".grid-head");
+    const rowHeader = scroller.querySelector(".grid-body .grid-gutter");
     return {
       top: Math.max(barInset(hostRef.current, scroller), head ? head.getBoundingClientRect().bottom - box.top : 0),
       left: rowHeader ? Math.max(0, rowHeader.getBoundingClientRect().right - box.left) : 0,
     };
   }, [hostRef, scrollerRef]);
+
+  /** Scrolls to a match, unless it is in the frozen rows, which are always in view. */
+  const show = useCallback((range: Range) => {
+    const scroller = scrollerRef.current;
+    const at = range.startContainer;
+    if (!scroller || (at instanceof Element ? at : at.parentElement)?.closest(".grid-head")) return;
+    const { top, left } = insets();
+    scrollRangeIntoView(range, scroller, top, left);
+  }, [scrollerRef, insets]);
 
   const paint = useCallback((): Range | null => {
     const s = state.current;
@@ -165,14 +174,13 @@ export function useGridFind({
     const range = paint();
     if (range) {
       s.revealPending = false;
-      const { top, left } = insets();
-      scrollRangeIntoView(range, scroller, top, left);
+      show(range);
       return;
     }
     // Not mounted: bring the row in; the paint after it mounts centres it.
     s.revealPending = true;
-    latest.current.scrollToRow(match.row);
-  }, [scrollerRef, paint, insets]);
+    latest.current.scrollToRow(match.row, match.column);
+  }, [scrollerRef, paint, show]);
 
   const setCurrent = useCallback(
     (next: number, scroll: boolean) => {
@@ -199,9 +207,7 @@ export function useGridFind({
         const range = paint();
         if (range && s.revealPending) {
           s.revealPending = false;
-          const scroller = scrollerRef.current;
-          const { top, left } = insets();
-          if (scroller) scrollRangeIntoView(range, scroller, top, left);
+          show(range);
         }
       });
     });
@@ -210,7 +216,7 @@ export function useGridFind({
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [open, hostRef, scrollerRef, paint, insets]);
+  }, [open, hostRef, scrollerRef, paint, show]);
 
   useEffect(() => {
     const s = state.current;
@@ -319,11 +325,11 @@ export function useGridFind({
   };
 }
 
-/** Display index of the first row below the sticky header (virtualizers tag rows with data-index). */
+/** Display index of the first row below the sticky header (rows carry data-index). */
 function firstRowInView(scroller: HTMLElement | null, topInset: number): number {
   if (!scroller) return 0;
   const top = scroller.getBoundingClientRect().top + topInset;
-  for (const row of scroller.querySelectorAll<HTMLElement>("tbody tr[data-index]")) {
+  for (const row of scroller.querySelectorAll<HTMLElement>(".grid-body .grid-row")) {
     if (row.getBoundingClientRect().bottom > top + 4) return Number(row.dataset.index) || 0;
   }
   return 0;

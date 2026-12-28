@@ -234,7 +234,7 @@ test("a scroll alone is not written into the tab layout until the tab is left", 
     await s.open("people.csv");
     await s.open("guide.md");
     await s.showTab("people.csv");
-    const scroller = () => s.page.locator(".csv-grid:visible [data-virtuoso-scroller]");
+    const scroller = () => s.page.locator(".grid-scroll:visible");
     await expect(scroller()).toBeVisible({ timeout: 15_000 });
     await scrollTo(scroller(), 4000);
     // Each write would re-render the app and save the layout again; while the
@@ -307,6 +307,7 @@ test("a PDF keeps its zoom and the page it was scrolled to across a workspace sw
     await s.open("pages.pdf");
     const scroller = () => s.page.locator('[data-pdf-page="1"]:visible').locator("..");
     await expect(scroller()).toBeVisible({ timeout: 15_000 });
+    await scroller().click({ position: { x: 10, y: 10 } });
     await pickZoom(s.page, "100%");
     await s.page.keyboard.press("ControlOrMeta+=");
     await expect(s.level()).toHaveText("110%");
@@ -325,7 +326,7 @@ test("a CSV keeps Table mode and its scroll across a workspace switch, and Sourc
   const s = await studio();
   try {
     await s.open("people.csv");
-    const scroller = () => s.page.locator(".csv-grid:visible [data-virtuoso-scroller]");
+    const scroller = () => s.page.locator(".grid-scroll:visible");
     await expect(scroller()).toBeVisible({ timeout: 15_000 });
     await scrollTo(scroller(), 4000);
     const scrolled = await scrollOf(scroller());

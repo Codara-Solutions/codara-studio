@@ -1,689 +1,385 @@
-import { forwardRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import readExcelFile, { type SheetData } from "read-excel-file/browser";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SqlitePreview } from "@shared/preview-kind";
-import TableQuery from "./TableQuery";
+import { csvColumnLabel } from "./csv";
 import { initialFilter, isFiltering, nextSort, queryRows, type RowSort } from "./queryRows";
-import { DEFAULT_PREFERENCES } from "@shared/types";
+import SheetGrid, { fitWidth, wrappedHeight, type GridCellLook, type GridModel, type SheetGridHandle } from "./SheetGrid";
+import TableQuery, { FilterButton } from "./TableQuery";
 import {
-  TableVirtuoso,
-  type IndexLocationWithAlign,
-  type TableComponents,
-  type TableVirtuosoHandle,
-} from "react-virtuoso";
-import FindBar from "../find/FindBar";
-import { useGridFind, type GridSource } from "../find/useGridFind";
-import { useViewerZoom } from "../zoom/useViewerZoom";
+  cellText, editText, MAX_COLUMNS, MAX_ROWS, openWorkbook, typedValue,
+  type CellEdit, type CellLook, type Sheet, type SheetCell, type SheetEdits, type Workbook,
+} from "./xlsx";
 import { SheetBar, sheetFacts, type SheetTableHandle } from "../viewer-bar/dataMenus";
-import { markdownTable } from "../viewer-bar/markdownCopy";
-import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
-import { useViewerMemory } from "../viewerMemory";
 import { useFileTabBar } from "../viewer-bar/fileTabBar";
-import { CloseIcon } from "../icons";
-import ColumnResize from "./ColumnResize";
-import "./reader.css";
-import "./spreadsheet.css";
+import { markdownTable } from "../viewer-bar/markdownCopy";
+import { useViewerMemory } from "../viewerMemory";
 
-interface Props {
+const MAX_FILE_BYTES = 64 * 1024 * 1024;
+const ROW_HEIGHT = 26;
+const PLAIN: CellLook = { css: {}, code: "General", wrap: false };
+const NAMES: GridCellLook = { css: { fontWeight: 600, backgroundColor: "var(--grid-gutter)" } };
+
+interface Opened { book: Workbook | null; sheets: string[]; sheet: Sheet; database: SqlitePreview | null }
+/** One undo step: each changed cell of a sheet, before and after. */
+interface Step { sheet: number; cells: [string, CellEdit | undefined, CellEdit | undefined][] }
+
+/**
+ * Workbooks left with unsaved edits, by path. A workspace switch or a closed
+ * tab unmounts the viewer; its edits are there when the file shows again.
+ */
+const drafts = new Map<string, {
+  opened: Opened; active: number; edits: Map<number, SheetEdits>;
+  history: { steps: Step[]; at: number; saved: number }; mtime: number; formulas: boolean;
+}>();
+
+function databaseSheet(database: SqlitePreview): Sheet {
+  return {
+    rows: database.rows.map((row) => row.map((value): SheetCell | undefined =>
+      value === null || value === undefined ? undefined : { value: typeof value === "bigint" ? String(value) : value as SheetCell["value"], style: 0 })),
+    rowCount: database.rows.length, columnCount: database.rows[0].length, truncated: false,
+    widths: new Map(), heights: new Map(), merges: [], frozenRows: 1, frozenColumns: 0,
+    readOnly: "Databases are read-only here.", locked: () => null, drawings: false,
+  };
+}
+
+// A workbook opens, changes and saves on its own bytes: edits stay in memory
+// until the person saves, and saving patches only the cells they changed.
+export default function SpreadsheetPreview({ path, mtimeMs, sqlite = false, onDirtyChange, onSaved }: {
   path: string;
   mtimeMs: number;
   sqlite?: boolean;
-}
-
-interface SheetView {
-  name: string;
-  rows: SheetData;
-  sourceRows: number;
-  sourceColumns: number;
-}
-
-const MAX_FILE_BYTES = 64 * 1024 * 1024;
-const MAX_VISIBLE_ROWS = 10_000;
-const MAX_VISIBLE_COLUMNS = 256;
-const DEFAULT_WIDTH = 144;
-const ROW_NUMBER_WIDTH = 48;
-const ROW_HEIGHT = 36;
-
-// OOXML spreadsheets can contain hundreds of thousands of rows. Only visible
-// rows are mounted, so scrolling remains light even when the workbook is not.
-// Parsing is performed by read-excel-file's browser worker and this entire
-// component is lazy-loaded by FilePreview, keeping Excel code off startup.
-export default function SpreadsheetPreview({
-  path,
-  mtimeMs,
-  sqlite = false,
-}: Props) {
-  const [sheets, setSheets] = useState<SheetView[]>([]);
-  const [database, setDatabase] = useState<SqlitePreview | null>(null);
+  onDirtyChange?: (dirty: boolean) => void;
+  onSaved?: (path: string) => void;
+}) {
+  const background = useFileTabBar()?.background.value ?? "theme";
+  const memory = useViewerMemory();
+  const [draft] = useState(() => drafts.get(path));
+  const [opened, setOpened] = useState<Opened | null>(draft?.opened ?? null);
+  const [active, setActive] = useState(draft?.active ?? 0);
   const [pickedTable, setPickedTable] = useState<string>();
+  const [error, setError] = useState<string | null>(null);
+  const [loads, setLoads] = useState(0);
+  const [filtering, setFiltering] = useState(false);
   const [filter, setFilter] = useState(initialFilter);
   const [sort, setSort] = useState<RowSort>(null);
-  const [activeSheet, setActiveSheet] = useState(0);
-  const background = useFileTabBar()?.background.value ?? DEFAULT_PREFERENCES.readerBackground;
-  const [widths, setWidths] = useState<Record<number, Record<number, number>>>({});
-  const [selection, setSelection] = useState<{ row: number; column: number } | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [widths, setWidths] = useState<Record<string, number>>({});
+  const [freezeChoice, setFreezeChoice] = useState(() => memory?.read()?.freezeTopRow);
+  const [edits, setEdits] = useState<Map<number, SheetEdits>>(draft?.edits ?? new Map());
+  const [history, setHistory] = useState(draft?.history ?? { steps: [] as Step[], at: 0, saved: 0 });
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<string | null>(null);
+  const [formulas, setFormulas] = useState(draft?.formulas ?? false);
+  const [told, setTold] = useState(false);
+  const gridRef = useRef<SheetGridHandle>(null);
+  const loadedMtime = useRef<number | null>(draft?.mtime ?? null);
+  const dirty = history.at !== history.saved;
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  const callbacks = useRef({ onDirtyChange, onSaved });
+  callbacks.current = { onDirtyChange, onSaved };
+  useEffect(() => { callbacks.current.onDirtyChange?.(dirty); }, [dirty]);
+
+  const leaving = useRef<() => void>(() => undefined);
+  leaving.current = () => {
+    if (dirty && opened && loadedMtime.current !== null) drafts.set(path, { opened, active, edits, history, mtime: loadedMtime.current, formulas });
+    else drafts.delete(path);
+  };
+  useEffect(() => () => leaving.current(), []);
+
+  const reload = () => {
+    loadedMtime.current = null;
+    setConflict(null);
+    setLoads((count) => count + 1);
+  };
 
   useEffect(() => {
+    // Our own save also moves the file's time.
+    if (!sqlite && loadedMtime.current === mtimeMs) return;
+    // Not known yet, right after a mount.
+    if (!mtimeMs && loadedMtime.current !== null) return;
+    // Only the person's own Reload clears the loaded time, to drop their edits.
+    const discard = loadedMtime.current === null;
+    const keepEdits = () => {
+      if (discard || !dirtyRef.current) return false;
+      setConflict("The file changed on disk. Your edits are not saved yet.");
+      return true;
+    };
+    if (keepEdits()) return;
     let cancelled = false;
-    setSheets([]);
-    setDatabase(null);
-    setFilter(initialFilter);
-    setSort(null);
-    setActiveSheet(0);
-    setWidths({});
-    setSelection(null);
-    setLoading(true);
-    setError(null);
-
     void (async () => {
       try {
+        let next: Opened;
         if (sqlite) {
-          const preview = await window.spark.fs.sqlitePreview(path, pickedTable);
-          if (!cancelled) setDatabase(preview);
-          return;
+          const database = await window.spark.fs.sqlitePreview(path, pickedTable);
+          next = { book: null, sheets: database.tables, sheet: databaseSheet(database), database };
+          if (!cancelled) setActive(database.active);
+        } else {
+          const stat = await window.spark.fs.statFile(path);
+          if (stat.size > MAX_FILE_BYTES) throw new Error("This workbook is larger than 64 MB. Open it in Excel.");
+          const book = await openWorkbook(await window.spark.fs.readFileBytes(path));
+          const index = Math.min(active, book.sheets.length - 1);
+          next = { book, sheets: book.sheets, sheet: await book.load(index), database: null };
+          const calculated = await book.hasFormulas();
+          // An edit made while the file was read again stays.
+          if (cancelled || keepEdits()) return;
+          loadedMtime.current = stat.mtimeMs;
+          setActive(index);
+          setFormulas(calculated);
         }
-        const stat = await window.spark.fs.statFile(path);
-        if (stat.size > MAX_FILE_BYTES) {
-          throw new Error(
-            `This workbook is ${formatBytes(stat.size)}. Preview is limited to ${formatBytes(MAX_FILE_BYTES)} to protect app memory.`,
-          );
-        }
-        const bytes = await window.spark.fs.readFileBytes(path);
-        // The browser reader transfers its input to a worker. Give it an exact
-        // standalone buffer so the IPC-backed Uint8Array cannot be detached.
-        const buffer = bytes.slice().buffer as ArrayBuffer;
-        const workbook = await readExcelFile(buffer);
         if (cancelled) return;
-        setSheets(
-          workbook.map(({ sheet, data }) => {
-            const sourceColumns = data.reduce((max, row) => Math.max(max, row.length), 0);
-            return {
-              name: sheet,
-              rows: data
-                .slice(0, MAX_VISIBLE_ROWS)
-                .map((row) => row.slice(0, MAX_VISIBLE_COLUMNS)),
-              sourceRows: data.length,
-              sourceColumns,
-            };
-          }),
-        );
-      } catch (reason: unknown) {
-        if (!cancelled) setError((reason as Error)?.message ?? String(reason));
-      } finally {
-        if (!cancelled) setLoading(false);
+        setOpened(next);
+        setEdits(new Map());
+        setHistory({ steps: [], at: 0, saved: 0 });
+        setFilter(initialFilter);
+        setSort(null);
+        setError(null);
+      } catch (reason) {
+        if (cancelled || keepEdits()) return;
+        setOpened(null);
+        setHistory({ steps: [], at: 0, saved: 0 });
+        setError((reason as Error)?.message ?? String(reason));
       }
     })();
+    return () => { cancelled = true; };
+  }, [path, mtimeMs, sqlite, pickedTable, loads]);
 
-    return () => {
-      cancelled = true;
+  const pick = async (index: number) => {
+    if (!opened || index === active || gridRef.current?.commit() === false) return;
+    if (opened.database) return setPickedTable(opened.sheets[index]);
+    try {
+      const sheet = await opened.book!.load(index);
+      gridRef.current?.clearSelection();
+      setOpened({ ...opened, sheet });
+      setActive(index);
+      setFilter(initialFilter);
+      setSort(null);
+      setNotice(null);
+    } catch (reason) { setNotice((reason as Error).message); }
+  };
+
+  const sheet = opened?.sheet ?? null;
+  const book = opened?.book ?? null;
+  const own = edits.get(active);
+  const cellAt = useCallback((row: number, column: number): SheetCell | undefined =>
+    own?.get(`${row}:${column}`) ?? sheet?.rows[row]?.[column], [sheet, own]);
+  const look = book?.look ?? (() => PLAIN);
+  const date1904 = book?.date1904 ?? false;
+  const textAt = (row: number, column: number) => cellText(cellAt(row, column), look, date1904);
+  const extent = useMemo(() => {
+    let rows = Math.min(sheet?.rowCount ?? 0, MAX_ROWS), columns = Math.min(sheet?.columnCount ?? 0, MAX_COLUMNS);
+    for (const [key, edit] of own ?? []) {
+      if (edit.value === null) continue;
+      const [row, column] = key.split(":").map(Number);
+      rows = Math.max(rows, row + 1);
+      columns = Math.max(columns, column + 1);
+    }
+    return { rows, columns };
+  }, [sheet, own]);
+  const frozen = freezeChoice === undefined || sqlite ? sheet?.frozenRows ?? 0 : freezeChoice ? Math.max(1, sheet?.frozenRows ?? 0) : 0;
+  // Row one names the columns, as it does in Copy as Markdown, and stays on top of a sort.
+  const heading = Math.min(extent.rows, Math.max(1, frozen));
+  const searching = isFiltering(filter);
+  const arranged = searching || sort !== null;
+  const order = useMemo(() => {
+    const all = Array.from({ length: extent.rows }, (_, row) => row);
+    if (!arranged) return all;
+    const plain = (row: number, column: number) => {
+      const value = cellAt(row, column)?.value;
+      return typeof value === "number" ? String(value) : textAt(row, column);
     };
-  }, [path, mtimeMs, sqlite, pickedTable]);
+    const matches = queryRows(all.slice(heading), /[<>≤≥]/.test(filter.condition) ? plain : textAt, filter, null, extent.columns);
+    return [...all.slice(0, heading), ...queryRows(matches, plain, initialFilter, sort)];
+  }, [sheet, extent.rows, extent.columns, heading, filter, sort]);
 
-  const source = useMemo<SheetView | null>(() => database ? {
-    name: database.tables[database.active],
-    rows: database.rows,
-    sourceRows: database.rows.length,
-    sourceColumns: database.rows[0].length,
-  } : sheets[activeSheet] ?? null, [sheets, activeSheet, database]);
-  // Row one supplies the column names, as it does in Copy as Markdown.
-  // Keep the original row numbers for addresses after sorting or filtering.
-  const sourceIndexes = useMemo(() => new Map(source?.rows.map((row, i) => [row, i])), [source]);
-  const sheet = useMemo(() => {
-    if (!source || !source.rows.length || (!sort && !isFiltering(filter))) return source;
-    const matches = queryRows(source.rows.slice(1), (row, column) => formatCell(row[column]), filter, sort);
-    return { ...source, rows: [source.rows[0], ...matches], sourceRows: isFiltering(filter) ? matches.length + 1 : source.sourceRows };
-  }, [source, filter, sort]);
-  const values = useCallback((column: number) => sheet?.rows.slice(1).map(row => formatCell(row[column])) ?? [], [sheet]);
-  const sourceIndex = (row: number) => sheet ? sourceIndexes.get(sheet.rows[row]) ?? row : row;
-  const visibleColumns = Math.min(sheet?.sourceColumns ?? 0, MAX_VISIBLE_COLUMNS);
-  const columnIndexes = useMemo(
-    () => Array.from({ length: visibleColumns }, (_, index) => index),
-    [visibleColumns],
-  );
-  const truncated =
-    source !== null &&
-    (source.sourceRows > MAX_VISIBLE_ROWS || source.sourceColumns > MAX_VISIBLE_COLUMNS);
+  const fits = useMemo(() => Array.from({ length: extent.columns }, (_, column) =>
+    fitWidth(Array.from({ length: Math.min(extent.rows, 120) }, (_, row) => textAt(row, column) + (sqlite && row === 0 ? "mm" : "")))), [sheet, extent.columns]);
+  const looks = useMemo(() => new Map<number, GridCellLook>(), [book]);
 
-  const rootRef = useRef<HTMLDivElement>(null);
-  const gridRef = useRef<HTMLDivElement>(null);
-  const valueRef = useRef<HTMLDivElement>(null);
-  const tableRef = useRef<TableVirtuosoHandle>(null);
-  const scrollerRef = useRef<HTMLElement | null>(null);
-  const findGrid = useMemo<GridSource | null>(
-    () =>
-      sheet && sheet.rows.length > 0 && visibleColumns > 0
-        ? {
-            rows: sheet.rows.length,
-            columns: visibleColumns,
-            text: (row, column) => formatCell(sheet.rows[row][column]),
-            cellId: (row, column) => `${sourceIndex(row)}:${column}`,
-          }
-        : null,
-    [sheet, visibleColumns],
-  );
-  const find = useGridFind({
-    anchorCell: () => selection,
-    hostRef: rootRef,
-    scrollerRef,
-    grid: loading || error ? null : findGrid,
-    // A frozen first row is in the header, so the list starts at the second.
-    scrollToRow: (row) => tableRef.current?.scrollToIndex({ index: Math.max(0, row - (frozen ? 1 : 0)), align: "center" }),
-    label: "Find in spreadsheet",
-  });
-
-  // The grid is virtualized at a fixed row height, so zoom scales the cells'
-  // sizes and text rather than the rendered rows. The list does not take a
-  // new fixed row height, so it remounts at each zoom, starting at the row
-  // that was under the pointer (or the middle, for a key) and keeping it there.
-  const { zoom, apply, focus } = useViewerZoom({
-    rootRef,
-    scrollerRef,
-    min: 0.5,
-    max: 3,
-    enabled: !loading && !error && !!sheet,
-    keepPoint: false,
-  });
-  const cells = useMemo(() => scaledCells(zoom), [zoom]);
-  const widthFor = (column: number) => widths[activeSheet]?.[column] ?? DEFAULT_WIDTH;
-  const columnWidths = columnIndexes.map(column => Math.round(widthFor(column) * zoom));
-  const tableWidth = columnWidths.reduce((sum, width) => sum + width, Math.round(ROW_NUMBER_WIDTH * zoom));
-  const zoomHandle = useMemo<ViewerZoomHandle | null>(
-    () => (!loading && !error && sheet ? { level: zoom, apply, focus } : null),
-    [loading, error, sheet, zoom, apply, focus],
-  );
-  // Freeze top row: the sheet's first row moves from the list into the fixed
-  // header, under the column letters, so it stays while the rest scrolls.
-  // Kept on the tab, as the zoom is.
-  const memory = useViewerMemory();
-  const [freezeTopRow, setFreezeTopRow] = useState(() => memory?.read()?.freezeTopRow ?? false);
-  const frozen = freezeTopRow && !!sheet && sheet.rows.length > 0;
-  const listRows = useMemo(() => (sheet ? (frozen ? sheet.rows.slice(1) : sheet.rows) : []), [sheet, frozen]);
-  const shownRef = useRef({ sheet, visibleColumns });
-  shownRef.current = { sheet, visibleColumns };
-  const tableHandle = useMemo<SheetTableHandle | null>(
-    () =>
-      !loading && !error && sheet && sheet.rows.length > 0 && visibleColumns > 0
-        ? {
-            freezeTopRow,
-            toggleFreezeTopRow: () => {
-              setFreezeTopRow(!freezeTopRow);
-              memory?.save({ freezeTopRow: !freezeTopRow });
-            },
-            // The sheet's own count: past MAX_VISIBLE_ROWS only the first rows are loaded.
-            rows: sheet.sourceRows - 1,
-            markdown: () => {
-              const { sheet: shown, visibleColumns: width } = shownRef.current;
-              if (!shown) return "";
-              const cellsOf = (row: SheetData[number] | undefined) =>
-                Array.from({ length: width }, (_, column) => formatCell(row?.[column]));
-              // The first row is the header; a blank one is named by its column letter.
-              const header = cellsOf(shown.rows[0]).map((name, column) => name.trim() || columnLabel(column));
-              return markdownTable(header, shown.rows.slice(1).map(cellsOf), undefined, shown.sourceRows - 1);
-            },
-          }
-        : null,
-    [loading, error, sheet, visibleColumns, freezeTopRow, memory],
-  );
-
-  const pointer = useRef<{ x: number; y: number } | null>(null);
-  const placed = useRef<{
-    zoom: number;
-    sheet: number;
-    frozen: boolean;
-    start: IndexLocationWithAlign | number;
-    left: number | null;
-    focus: boolean;
-  }>({ zoom, sheet: activeSheet, frozen, start: 0, left: null, focus: false });
-  if (placed.current.sheet !== activeSheet) {
-    placed.current = { zoom, sheet: activeSheet, frozen, start: 0, left: null, focus: false };
-  } else if (placed.current.zoom !== zoom) {
-    // Read in render, from the list still on screen at the old zoom.
-    const scroller = scrollerRef.current;
-    const before = scaledCells(placed.current.zoom);
-    const headerRows = frozen ? 2 : 1;
-    let start: IndexLocationWithAlign | number = 0;
-    let left: number | null = null;
-    if (scroller) {
-      const box = scroller.getBoundingClientRect();
-      const at = pointer.current;
-      const y = at && at.y >= box.top && at.y <= box.bottom ? at.y - box.top : scroller.clientHeight / 2;
-      const row = (scroller.scrollTop + y - headerRows * before.rowHeight) / before.rowHeight;
-      const top = row * cells.rowHeight - (y - headerRows * cells.rowHeight);
-      if (top > 0) {
-        const index = Math.floor(top / cells.rowHeight);
-        start = { index, align: "start", offset: top - index * cells.rowHeight };
+  const model = useMemo<GridModel | null>(() => {
+    if (!sheet) return null;
+    const rowAt = (row: number) => order[row] ?? extent.rows + row - order.length;
+    const width = (column: number) => widths[`${active}:${column}`] ?? sheet.widths.get(column) ?? sheet.defaultWidth ?? (sheet.widths.size ? 72 : fits[column] ?? 88);
+    const covered = (row: number, column: number) => sheet.merges.some((range) => row >= range.row && row < range.row + range.rows
+      && column >= range.column && column < range.column + range.columns && (row !== range.row || column !== range.column));
+    const heights = new Map<number, number>();
+    const cellLook = (row: number, column: number): GridCellLook | undefined => {
+      if (sqlite && row === 0) return NAMES;
+      const cell = cellAt(rowAt(row), column);
+      if (!cell) return undefined;
+      const kind = typeof cell.value === "number" ? 0 : typeof cell.value === "boolean" || ("error" in cell && cell.error) ? 1 : 2;
+      const key = cell.style * 3 + kind;
+      let known = looks.get(key);
+      if (!known) {
+        const style = look(cell.style);
+        looks.set(key, known = { css: style.css, align: style.align ?? (["right", "center", undefined] as const)[kind], wrap: style.wrap, general: kind === 0 && style.code === "General" });
       }
-      left = scroller.scrollLeft * (zoom / placed.current.zoom);
-    }
-    placed.current = {
-      zoom,
-      sheet: activeSheet,
-      frozen,
-      start,
-      left,
-      focus: !!rootRef.current?.contains(document.activeElement),
+      return known;
     };
-  } else if (placed.current.frozen !== frozen) {
-    // The list remounts without (or with) the first row: the row at the top
-    // stays there, one index up (or down).
-    const scroller = scrollerRef.current;
-    const top = scroller ? Math.floor(scroller.scrollTop / cells.rowHeight) : 0;
-    placed.current = {
-      zoom,
-      sheet: activeSheet,
-      frozen,
-      // At the very top, the top is where it stays: the first row is in view either way.
-      start: top > 0 ? Math.max(0, top + (frozen ? -1 : 1)) : 0,
-      left: scroller ? scroller.scrollLeft : null,
-      focus: !!rootRef.current?.contains(document.activeElement),
+    return {
+      rows: order.length,
+      columns: extent.columns,
+      headRows: frozen,
+      headColumns: sheet.frozenColumns,
+      grows: !sheet.readOnly && !sheet.truncated && !arranged,
+      text: (row, column) => textAt(rowAt(row), column),
+      edit: (row, column) => editText(cellAt(rowAt(row), column), look, date1904),
+      number: (row, column) => {
+        const value = cellAt(rowAt(row), column)?.value;
+        return typeof value === "number" ? value : null;
+      },
+      look: cellLook,
+      source: (column) => column,
+      rowNumber: (row) => sqlite ? rowAt(row) || "" : rowAt(row) + 1,
+      id: (row, column) => `${rowAt(row)}:${column}`,
+      title: (column) => textAt(0, column) || `Column ${csvColumnLabel(column)}`,
+      width,
+      fit: (column) => fits[column] ?? 88,
+      height: (row) => {
+        const source = rowAt(row);
+        // A filter shows every match, hidden rows too.
+        const set = sheet.heights.get(source);
+        if (set !== undefined && (set || !arranged)) return set;
+        let height = heights.get(source);
+        if (height === undefined) {
+          height = ROW_HEIGHT;
+          for (let column = 0; column < (sheet.rows[source]?.length ?? 0); column++) {
+            const cell = cellAt(source, column);
+            if (cell && typeof cell.value === "string" && cell.value.length > 6 && look(cell.style).wrap) height = wrappedHeight(cell.value, width(column), height);
+          }
+          heights.set(source, height);
+        }
+        return height;
+      },
+      merges: arranged ? [] : sheet.merges,
+      readOnly: sheet.readOnly ?? undefined,
+      locked: (row, column) => sheet.locked(rowAt(row), column)
+        ?? (column >= MAX_COLUMNS ? `Only the first ${MAX_COLUMNS} columns can be edited here.` : covered(rowAt(row), column) ? "This cell is part of a merged cell." : null),
+      write: sheet.readOnly ? undefined : (cells) => {
+        const step: Step = { sheet: active, cells: [] };
+        const next = new Map(own);
+        for (const { row, column, text } of cells) {
+          const at = rowAt(row);
+          const key = `${at}:${column}`;
+          const original = sheet.rows[at]?.[column];
+          const above = [cellAt(at - 1, column)?.style, cellAt(at - 2, column)?.style];
+          // A new cell under two alike goes on in their format, as in Excel.
+          const style = cellAt(at, column)?.style ?? (above[0] !== undefined && above[0] === above[1] ? above[0] : 0);
+          const value = typedValue(text, look(style).code, date1904);
+          const same = original ? original.formula === undefined && original.value === value : value === null;
+          const before = next.get(key);
+          if (same) next.delete(key); else next.set(key, { value, style });
+          step.cells.push([key, before, next.get(key)]);
+        }
+        if (step.cells.every(([, before, after]) => before === after)) return;
+        setEdits((all) => new Map(all).set(active, next));
+        setHistory(({ steps, at, saved }) => ({ steps: [...steps.slice(0, at), step], at: at + 1, saved: saved > at ? -1 : saved }));
+      },
+      revision: opened,
     };
-  }
-  useLayoutEffect(() => {
-    const scroller = scrollerRef.current;
-    const { left, focus } = placed.current;
-    // The focused cell went with the old list; the keys stay with the sheet.
-    if (focus && !rootRef.current?.contains(document.activeElement)) rootRef.current?.focus({ preventScroll: true });
-    if (scroller && left !== null) scroller.scrollLeft = left;
-  }, [zoom, frozen]);
+  }, [sheet, order, extent, own, widths, fits, frozen, arranged, active]);
 
-  useLayoutEffect(() => {
-    const scroller = scrollerRef.current;
-    if (!scroller || !selection) return;
-    const { row, column } = selection;
-    // Both axes have a fixed leading edge. Account for the frozen row once.
-    const left = columnWidths.slice(0, column).reduce((sum, width) => sum + width, 0);
-    const available = scroller.clientWidth - Math.round(ROW_NUMBER_WIDTH * zoom);
-    const reveal = (offset: number, start: number, size: number, space: number) =>
-      Math.min(start, Math.max(offset, start + size - space));
-    scroller.scrollLeft = reveal(scroller.scrollLeft, left, columnWidths[column], available);
-    if (!frozen || row > 0) {
-      const start = (row - (frozen ? 1 : 0)) * cells.rowHeight;
-      const revealRow = () => {
-        const height = scroller.clientHeight - (frozen ? 2 : 1) * cells.rowHeight;
-        scroller.scrollTop = reveal(scroller.scrollTop, start, cells.rowHeight, height);
-      };
-      // After zoom remounts the list, arrow keys can arrive before it has
-      // any scroll range. Wait only for the first rows so manual scrolling
-      // stays independent of the selection.
-      const body = scroller.querySelector("tbody");
-      if (!body || body.querySelector("[data-cell]")) return revealRow();
-      const observer = new MutationObserver(() => {
-        if (!body.querySelector("[data-cell]")) return;
-        observer.disconnect();
-        revealRow();
-      });
-      observer.observe(body, { childList: true });
-      return () => observer.disconnect();
-    }
-  }, [selection]);
+  const travel = (back: boolean) => {
+    const step = history.steps[back ? history.at - 1 : history.at];
+    if (!step) return;
+    if (step.sheet !== active) void pick(step.sheet);
+    setEdits((all) => {
+      const next = new Map(all.get(step.sheet));
+      for (const [key, before, after] of back ? [...step.cells].reverse() : step.cells) {
+        const edit = back ? before : after;
+        if (edit) next.set(key, edit); else next.delete(key);
+      }
+      return new Map(all).set(step.sheet, next);
+    });
+    setHistory({ ...history, at: history.at + (back ? -1 : 1) });
+  };
+
+  const latest = useRef({ edits, history, saving });
+  latest.current = { edits, history, saving };
+  const save = async (force = false) => {
+    // The cell being typed in was applied just now; its state lands first.
+    await new Promise((resolve) => setTimeout(resolve));
+    const { edits, history, saving } = latest.current;
+    if (!book || saving || (history.at === history.saved && !force)) return;
+    setSaving(true);
+    setNotice(null);
+    try {
+      const bytes = await book.save(edits);
+      const result = await window.spark.fs.writeBytes(path, bytes, force ? undefined : { expectedMtimeMs: loadedMtime.current ?? undefined });
+      if (result.kind === "conflict") {
+        setConflict(result.reason === "deleted" ? "The file was deleted or moved. Your edits are not saved yet." : "The file changed on disk. Your edits are not saved yet.");
+        return;
+      }
+      loadedMtime.current = result.mtimeMs;
+      setConflict(null);
+      setHistory((now) => ({ ...now, saved: now.steps[history.at - 1] === history.steps[history.at - 1] ? history.at : -1 }));
+      callbacks.current.onSaved?.(path);
+    } catch (reason) {
+      setNotice(`Could not save: ${(reason as Error).message}`);
+    } finally { setSaving(false); }
+  };
+
+  const shown = useRef({ order, extent, textAt });
+  shown.current = { order, extent, textAt };
+  const facts = sheet ? sheetFacts(sheet.truncated ? sheet.rowCount : extent.rows - (sqlite ? 1 : 0), Math.max(extent.columns, sheet.columnCount)) : "";
+  const tableRows = searching ? order.length - 1 : Math.max(sheet?.rowCount ?? 0, extent.rows) - 1;
+  const table = useMemo<SheetTableHandle | null>(() => sheet && extent.rows > 0 ? {
+    freezeTopRow: frozen > 0,
+    toggleFreezeTopRow: () => {
+      setFreezeChoice(!(frozen > 0));
+      memory?.save({ freezeTopRow: !(frozen > 0) });
+    },
+    rows: tableRows,
+    markdown: () => {
+      const { order, extent, textAt } = shown.current;
+      const cells = (row: number) => Array.from({ length: extent.columns }, (_, column) => textAt(row, column));
+      // The first row is the header; a blank one is named by its column letter.
+      return markdownTable(cells(order[0]).map((name, column) => name.trim() || csvColumnLabel(column)), order.slice(1).map(cells), undefined, tableRows);
+    },
+  } : null, [sheet, extent.rows > 0, frozen, tableRows, memory]);
+  const values = useCallback((column: number) => order.slice(heading).map((row) => {
+    const value = cellAt(row, column)?.value;
+    return typeof value === "number" ? String(value) : textAt(row, column);
+  }), [order, heading, cellAt]);
 
   return (
-    <div ref={rootRef} tabIndex={-1} style={{ ...hostStyle, outline: "none" }} onKeyDown={find.onKeyDown}>
-      <SheetBar
-        left={database ? `SQLite · ${sheetFacts(database.rows.length - 1, database.rows[0].length)}`
-          : sqlite ? "SQLite" : loading ? "Loading workbook…" : source ? sheetFacts(source.sourceRows, source.sourceColumns) : "Workbook"}
-        sqlite={sqlite}
-        sheets={database?.tables ?? sheets.map((candidate) => candidate.name)}
-        active={database?.active ?? activeSheet}
-        onPick={index => {
-          setSelection(null);
-          setFilter(initialFilter);
-          setSort(null);
-          if (database) setPickedTable(database.tables[index]);
-          else setActiveSheet(index);
-        }}
-        zoom={zoomHandle}
-        table={tableHandle}
-      />
-
-      {loading ? (
-        <PreviewMessage label={sqlite ? "SQLite" : "Spreadsheet"} detail="Reading cells…" />
-      ) : error ? (
-        <>
-          <PreviewMessage label={sqlite ? "SQLite preview" : "Spreadsheet error"} detail={error} danger />
-          {pickedTable !== undefined && <button onClick={() => setPickedTable(undefined)}>Return to first table</button>}
-        </>
-      ) : !sheet || sheet.sourceRows === 0 || sheet.sourceColumns === 0 ? (
-        <PreviewMessage label="Empty sheet" detail="This sheet has no cells to display." />
-      ) : (
-        <>
-          {database?.checkpoint && <div style={limitNotice}>Showing the last SQLite checkpoint. More recent writes in the log are excluded.</div>}
-          {database?.limited && <div style={limitNotice}>Partial preview. Queries cover the loaded rows and stored columns only.</div>}
-          {truncated && (
-            <div style={limitNotice}>
-              Showing the first {Math.min(source.sourceRows, MAX_VISIBLE_ROWS).toLocaleString()} rows
-              and {Math.min(sheet.sourceColumns, MAX_VISIBLE_COLUMNS).toLocaleString()} columns.
-            </div>
-          )}
-          <TableQuery key={sheet.name}
-            columns={columnIndexes.map(column => formatCell(sheet.rows[0][column]) || `Column ${columnLabel(column)}`)}
-            filter={filter} onChange={next => { setSelection(null); setFilter(next); }}
-            total={(source?.rows.length ?? 1) - 1} matches={sheet.rows.length - 1} values={values} />
-          <div
-            className="sheet-reader codara-find-host"
-            ref={gridRef}
-            data-reader-background={background}
-            role="group"
-            tabIndex={0}
-            aria-label="Spreadsheet. Use arrow keys to select cells and Enter to read the full value."
-            onClick={event => {
-              if (event.target instanceof HTMLElement && event.target.matches("td[data-cell]")) {
-                event.currentTarget.focus({ preventScroll: true });
-              }
-            }}
-            onKeyDown={event => {
-              if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey || event.altKey) return;
-              if (event.key === "Enter" && valueRef.current) {
-                event.preventDefault();
-                valueRef.current.focus({ preventScroll: true });
-                return;
-              }
-              let { row, column } = selection ?? { row: 0, column: 0 };
-              if (event.key === "ArrowDown") row++;
-              else if (event.key === "ArrowUp") row--;
-              else if (event.key === "ArrowRight") column++;
-              else if (event.key === "ArrowLeft") column--;
-              else if (event.key !== "Enter") return;
-              event.preventDefault();
-              setSelection({
-                row: Math.min(sheet.rows.length - 1, Math.max(0, row)),
-                column: Math.min(visibleColumns - 1, Math.max(0, column)),
-              });
-            }}
-            onPointerMove={(event) => {
-              pointer.current = { x: event.clientX, y: event.clientY };
-            }}
-          >
-            <TableVirtuoso
-              ref={tableRef}
-              scrollerRef={(element) => {
-                scrollerRef.current = element instanceof HTMLElement ? element : null;
-              }}
-              key={`${activeSheet}@${cells.rowHeight}${frozen ? "@frozen" : ""}`}
-              initialTopMostItemIndex={placed.current.start}
-              data={listRows}
-              components={tableComponents}
-              fixedItemHeight={cells.rowHeight}
-              fixedHeaderContent={() => (
-                <>
-                  <tr>
-                    <th
-                      style={{ ...cells.header, ...cells.rowNumber, top: 0, zIndex: 3 }}
-                      aria-label="Row number"
-                    />
-                    {columnIndexes.map((column) => (
-                      <th key={column} scope="col" style={{ ...cells.header, width: columnWidths[column] }}
-                        aria-sort={sort?.column === column ? sort.direction === 1 ? "ascending" : "descending" : "none"}>
-                        <button className="sheet-sort" aria-label={`Sort by ${formatCell(sheet.rows[0][column]) || columnLabel(column)}`}
-                          title="Sort rows below the first row. Click three times to reset."
-                          onClick={() => { setSelection(null); setSort(nextSort(sort, column)); }}>
-                          {columnLabel(column)} {sort?.column === column ? sort.direction === 1 ? "↑" : "↓" : "↕"}
-                        </button>
-                        <ColumnResize
-                          label={`column ${columnLabel(column)}`}
-                          width={widthFor(column)}
-                          defaultWidth={DEFAULT_WIDTH}
-                          zoom={zoom}
-                          onResize={width => setWidths(current => ({
-                            ...current,
-                            [activeSheet]: { ...current[activeSheet], [column]: width },
-                          }))}
-                        />
-                      </th>
-                    ))}
-                  </tr>
-                  {frozen && (
-                    <tr data-frozen-row="">
-                      <SheetRow index={0} row={sheet.rows[0]} columns={columnIndexes} cells={cells} frozen
-                        selected={selection?.row === 0 ? selection.column : null} onSelect={setSelection} />
-                    </tr>
-                  )}
-                </>
-              )}
-              itemContent={(rowIndex, row) => {
-                const index = rowIndex + (frozen ? 1 : 0);
-                return <SheetRow index={sourceIndex(index)} position={index} row={row} columns={columnIndexes} cells={cells}
-                  selected={selection?.row === index ? selection.column : null} onSelect={setSelection} />;
-              }}
-              style={{ flex: 1, minHeight: 0, "--sheet-width": `${tableWidth}px` } as React.CSSProperties}
-            />
-            {selection && (
-              <div className="sheet-inspector" style={{ fontSize: Math.max(12, Math.round(13 * zoom)) }}>
-                <div className="sheet-readout" role="status" aria-atomic="true">
-                  <strong>{columnLabel(selection.column)}{sourceIndex(selection.row) + 1}</strong>
-                  <div
-                    className="sheet-value"
-                    ref={valueRef}
-                    tabIndex={0}
-                    key={`${selection.row}:${selection.column}`}
-                    onKeyDown={event => {
-                      if (event.key !== "Escape") return;
-                      event.stopPropagation();
-                      gridRef.current?.focus({ preventScroll: true });
-                    }}
-                  >
-                    {formatCell(sheet.rows[selection.row]?.[selection.column]) || <em>Empty cell</em>}
-                  </div>
-                </div>
-                <button type="button" aria-label="Close cell inspector" onClick={() => {
-                  gridRef.current?.focus({ preventScroll: true });
-                  setSelection(null);
-                }}>
-                  <CloseIcon />
-                </button>
-              </div>
-            )}
-            {find.bar && <FindBar {...find.bar} />}
-          </div>
-        </>
+    <div style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0, minHeight: 0 }}>
+      <SheetBar table={table} />
+      {error ? (
+        <div className="grid-message" role="alert">
+          <strong>{sqlite ? "This database could not be opened" : "This workbook could not be opened"}</strong>
+          <span>{error}</span>
+          {pickedTable !== undefined && <button type="button" className="grid-button" onClick={() => setPickedTable(undefined)}>Return to first table</button>}
+        </div>
+      ) : !model || !sheet || !opened ? <div className="grid-message">Reading cells…</div> : (
+        <SheetGrid gridRef={gridRef} model={model} place={`${loads}:${active}`} background={background} label="spreadsheet"
+          sort={sort} onSort={(column) => setSort(nextSort(sort, column))}
+          onResize={(column, width) => setWidths((current) => ({ ...current, [`${active}:${column}`]: width }))}
+          onUndo={() => travel(true)} onRedo={() => travel(false)} onSave={() => void save()}
+          facts={[searching ? `${(order.length - heading).toLocaleString()} of ${facts}` : facts, sort && "sorted here only", sheet.readOnly && !sqlite && "read-only", sheet.drawings && "charts and pictures are kept but not shown"].filter(Boolean).join(" · ")}
+          tools={<>
+            {(dirty || saving) && <button type="button" className="grid-button is-primary" disabled={saving}
+              onClick={() => { if (gridRef.current?.commit() !== false) void save(); }}>{saving ? "Saving…" : "Save"}</button>}
+            <FilterButton open={filtering} active={searching} onToggle={() => setFiltering(!filtering)} />
+          </>}
+          status={opened.sheets.length > 1 && <div className="grid-tabs" role="tablist" aria-label={sqlite ? "Tables" : "Sheets"}>
+            {opened.sheets.map((name, index) => <button key={index} type="button" role="tab" aria-selected={index === active} onClick={() => void pick(index)}>{name}</button>)}
+          </div>}
+          panel={<>
+            {filtering && extent.columns > 0 && <TableQuery key={`${active}:${loads}`}
+              columns={Array.from({ length: extent.columns }, (_, column) => textAt(heading - 1, column) || `Column ${csvColumnLabel(column)}`)}
+              filter={filter} onChange={setFilter} total={extent.rows - heading} matches={order.length - heading} values={values} />}
+            {conflict && <div className="grid-notice" role="alert"><span>{conflict}</span>
+              <button type="button" className="grid-button" onClick={reload}>Reload from disk</button>
+              <button type="button" className="grid-button" onClick={() => void save(true)}>Keep my edits</button></div>}
+            {notice && <div className="grid-notice" role="alert">{notice}</div>}
+            {formulas && !told && history.steps.length > 0 && <div className="grid-notice" role="status">
+              <span>This workbook has formulas. Studio shows their last results; they update when you open the file in Excel.</span>
+              <button type="button" className="grid-button" onClick={() => setTold(true)}>OK</button></div>}
+            {sheet.truncated && <div className="grid-notice" role="status">Showing the first {MAX_ROWS.toLocaleString()} rows and {MAX_COLUMNS} columns. Sorting, filters and sums cover only these.</div>}
+            {opened.database?.checkpoint && <div className="grid-notice" role="status">Showing the last saved checkpoint. Newer writes still in the log are not included.</div>}
+            {opened.database?.limited && <div className="grid-notice" role="status">Only part of this table is loaded. Sorting, filters and sums cover these rows.</div>}
+          </>} />
       )}
     </div>
   );
-}
-
-/** One sheet row's cells; the frozen first row draws a firmer line under it. */
-const SheetRow = memo(function SheetRow({
-  index,
-  position = index,
-  row,
-  columns,
-  cells,
-  frozen = false,
-  selected,
-  onSelect,
-}: {
-  index: number;
-  position?: number;
-  row: SheetData[number];
-  columns: number[];
-  cells: ReturnType<typeof scaledCells>;
-  frozen?: boolean;
-  selected: number | null;
-  onSelect: (selection: { row: number; column: number }) => void;
-}) {
-  const edge: React.CSSProperties | undefined = frozen ? { borderBottom: "1px solid var(--rule)" } : undefined;
-  return (
-    <>
-      <th scope="row" style={{ ...cells.rowNumber, ...edge }}>
-        {index + 1}
-      </th>
-      {columns.map((column) => {
-        const display = formatCell(row[column]);
-        return (
-          <td
-            key={column}
-            data-cell={`${index}:${column}`}
-            className={selected === column ? "sheet-selected" : undefined}
-            data-striped={position % 2 === 1 || undefined}
-            onClick={() => onSelect({ row: position, column })}
-            style={{ ...cells.data, ...edge }}
-            title={display}
-          >
-            {display}
-          </td>
-        );
-      })}
-    </>
-  );
-});
-
-const SpreadsheetTable = forwardRef<
-  HTMLTableElement,
-  React.ComponentPropsWithoutRef<"table">
->(function SpreadsheetTable({ style, ...props }, ref) {
-  return (
-    <table
-      {...props}
-      ref={ref}
-      style={{
-        ...style,
-        width: "var(--sheet-width)",
-        borderCollapse: "separate",
-        borderSpacing: 0,
-        tableLayout: "fixed",
-      }}
-    />
-  );
-});
-
-const tableComponents: TableComponents<SheetData[number]> = {
-  Table: SpreadsheetTable,
-};
-
-function PreviewMessage({
-  label,
-  detail,
-  danger = false,
-}: {
-  label: string;
-  detail: string;
-  danger?: boolean;
-}) {
-  return (
-    <div style={{ margin: "auto", maxWidth: 520, padding: 24, textAlign: "center", fontSize: 12 }}>
-      <div
-        className="spark-eyebrow"
-        style={{ marginBottom: 7, color: danger ? "var(--danger)" : "var(--muted)" }}
-      >
-        {label}
-      </div>
-      <div style={{ color: danger ? "var(--danger)" : "var(--ink-dim)", lineHeight: 1.55 }}>
-        {detail}
-      </div>
-    </div>
-  );
-}
-
-function formatCell(value: unknown): string {
-  if (value === null || value === undefined) return "";
-  if (value instanceof Date) {
-    const hasTime = value.getHours() !== 0 || value.getMinutes() !== 0 || value.getSeconds() !== 0;
-    return hasTime ? value.toLocaleString() : value.toLocaleDateString();
-  }
-  if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
-  return String(value);
-}
-
-function columnLabel(index: number): string {
-  let label = "";
-  for (let current = index + 1; current > 0; current = Math.floor((current - 1) / 26)) {
-    label = String.fromCharCode(65 + ((current - 1) % 26)) + label;
-  }
-  return label;
-}
-
-function formatBytes(value: number): string {
-  if (value < 1024 * 1024) return `${Math.ceil(value / 1024)} KB`;
-  return `${(value / 1024 / 1024).toFixed(1)} MB`;
-}
-
-const hostStyle: React.CSSProperties = {
-  flex: 1,
-  minHeight: 0,
-  minWidth: 0,
-  display: "flex",
-  flexDirection: "column",
-  background: "var(--bg)",
-};
-
-const limitNotice: React.CSSProperties = {
-  flex: "0 0 auto",
-  padding: "5px 12px",
-  color: "var(--warn)",
-  background: "color-mix(in oklch, var(--warn) 8%, var(--panel))",
-  borderBottom: "1px solid var(--rule-soft)",
-  fontSize: 11,
-  textAlign: "center",
-};
-
-const headerCell: React.CSSProperties = {
-  position: "sticky",
-  top: 0,
-  zIndex: 2,
-  boxSizing: "border-box",
-  height: ROW_HEIGHT,
-  padding: "0 9px",
-  color: "var(--muted)",
-  background: "var(--panel-2)",
-  borderRight: "1px solid var(--rule-soft)",
-  borderBottom: "1px solid var(--rule)",
-  fontFamily: "var(--font-mono)",
-  fontSize: 10,
-  fontWeight: 600,
-  textAlign: "center",
-};
-
-const rowNumberCell: React.CSSProperties = {
-  position: "sticky",
-  left: 0,
-  zIndex: 1,
-  boxSizing: "border-box",
-  width: ROW_NUMBER_WIDTH,
-  minWidth: ROW_NUMBER_WIDTH,
-  height: ROW_HEIGHT,
-  padding: "0 8px",
-  color: "var(--muted)",
-  background: "var(--panel-2)",
-  borderRight: "1px solid var(--rule)",
-  borderBottom: "1px solid var(--rule-soft)",
-  fontFamily: "var(--font-mono)",
-  fontSize: 10,
-  fontWeight: 500,
-  textAlign: "right",
-};
-
-const dataCell: React.CSSProperties = {
-  boxSizing: "border-box",
-  height: ROW_HEIGHT,
-  padding: "0 12px",
-  overflow: "hidden",
-  color: "var(--ink)",
-  borderRight: "1px solid var(--reader-column-rule)",
-  borderBottom: "1px solid var(--rule-soft)",
-  fontSize: 13,
-  textOverflow: "ellipsis",
-  whiteSpace: "nowrap",
-};
-
-function scaledCells(zoom: number) {
-  // Whole pixels, so every row is exactly the height the list was told.
-  const px = (value: number) => Math.round(value * zoom);
-  const scale = (style: React.CSSProperties): React.CSSProperties => {
-    const out: React.CSSProperties = { ...style };
-    for (const key of ["width", "minWidth", "maxWidth", "height", "fontSize"] as const) {
-      const value = style[key];
-      if (typeof value === "number") out[key] = px(value);
-    }
-    if (typeof style.padding === "string") {
-      out.padding = style.padding.replace(/(\d+(?:\.\d+)?)px/g, (_, n: string) => `${px(Number(n))}px`);
-    }
-    return out;
-  };
-  return {
-    rowHeight: px(ROW_HEIGHT),
-    header: scale(headerCell),
-    rowNumber: scale(rowNumberCell),
-    data: { ...scale(dataCell), lineHeight: `${px(ROW_HEIGHT) - 1}px` },
-  };
 }
