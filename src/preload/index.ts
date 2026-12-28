@@ -166,6 +166,7 @@ import type {
   FsFileContent,
   FsReadResult,
   FsWriteResult,
+  TextEncoding,
   GitBranchList,
   GitCommitDetailResult,
   GitCommitMessageResult,
@@ -740,9 +741,9 @@ const api = {
     writeText: (
       path: string,
       content: string,
-      opts?: { expectedMtimeMs?: number },
+      opts?: { expectedMtimeMs?: number; encoding?: TextEncoding },
     ): Promise<FsWriteResult> =>
-      ipcRenderer.invoke("fs:writeText", { path, content, expectedMtimeMs: opts?.expectedMtimeMs }),
+      ipcRenderer.invoke("fs:writeText", { path, content, ...opts }),
     renameFile: (input: RenameFileInput): Promise<FsEntry> =>
       ipcRenderer.invoke("fs:renameFile", input),
     deleteFile: (path: string): Promise<void> => ipcRenderer.invoke("fs:deleteFile", path),

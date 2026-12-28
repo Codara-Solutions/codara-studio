@@ -100,6 +100,9 @@ pre {
 }
 pre code { background: transparent; border: 0; padding: 0; font-size: inherit; color: var(--ink-dim); white-space: pre; }
 table { display: block; width: 100%; overflow: auto; margin: 0 0 16px; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+dl { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 3px 18px; margin: 0 0 24px; padding-bottom: 16px; border-bottom: 1px solid var(--rule-soft); font-size: 14px; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
 th, td { padding: 6px 13px; border: 1px solid var(--rule-soft); }
 th { background: var(--panel); font-weight: 600; text-align: left; border-bottom-color: var(--rule); }
 tr:nth-child(2n) { background: var(--panel); }

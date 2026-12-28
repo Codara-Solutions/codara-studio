@@ -129,6 +129,26 @@ typography as Studio. Give headings space, quotes a soft accent, tables
 horizontal separators and wide examples their own scrolling area. Keep
 these styles in file previews so Chat keeps its compact spacing.
 
+## Notes and text files (2026-12-28)
+
+A note opens like a page in a small writing app, and a save changes only what
+the person changed.
+
+- Preview, Edit and Source are one document. A switch keeps the line at the
+  top of the view, and never shows a blank or unstyled page between them.
+- In Preview, a tick box ticks the box in the file's text, links to files and
+  headings open in Studio, and a code block has a copy button on hover. Front
+  matter shows as a short list of names and values. A picture that
+  is missing or not allowed says "Cannot show image". Right-to-left text starts from the right.
+- Edit takes pasted rich text as Markdown. Cmd or Ctrl+click opens a link.
+- Line endings, the encoding (UTF-8, UTF-16, Windows-1252), the byte order
+  mark, permissions and links on disk stay as they were. A file that cannot
+  be written back as it was opens read only and says so in the footer.
+- A file changed on disk updates in place while it has no unsaved edits. With
+  unsaved edits, the "File changed on disk" strip asks.
+- JSON on one line opens **Formatted** (also in View), read only: the layout
+  is for reading and is never saved. The footer offers the original.
+
 ## SSH manager (2026-12-23)
 
 **Chosen:** A, Compact list, of three (A Compact list, B Details, C Quick

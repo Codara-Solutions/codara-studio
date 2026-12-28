@@ -5,12 +5,13 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import CodeMirror, { type ReactCodeMirrorRef } from "@uiw/react-codemirror";
-import { Prec } from "@codemirror/state";
+import CodeMirror, { ExternalChange, type ReactCodeMirrorRef, type ViewUpdate } from "@uiw/react-codemirror";
+import { EditorState, Prec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { githubDark, githubLight } from "@uiw/codemirror-theme-github";
 import {
@@ -26,6 +27,7 @@ import type { FsEntry, MarkupOpenMode } from "@shared/types";
 import {
   buildSharedExtensions,
   languageCompartment,
+  readOnlyCompartment,
   themeCompartment,
   vimCompartment,
   wrapCompartment,
@@ -36,6 +38,9 @@ import { resolveWordWrap } from "./editor-cm/wordWrap";
 import { buildBindingTable, commandHint } from "../shortcuts/bindings";
 import { initVimGlobals, vimHandlersExtension } from "./editor-cm/vim";
 import { languageLabel, resolveLanguage } from "./editor-cm/languageResolver";
+import { formatJson, isMinified } from "./editor-cm/formatJson";
+import { applyChanges, editorText } from "./editor-cm/lineEndings";
+import { editorPlace, previewPlace, scrollEditorTo } from "./editor-cm/place";
 import { useDocument } from "./editor-cm/useDocument";
 import { EDITOR_REVEAL_EVENT, requestedEditorMode, revealOffset, takeEditorReveal } from "./editor-cm/reveal";
 import {
@@ -135,6 +140,9 @@ interface Props {
 }
 
 const VIEW_SAVE_DELAY_MS = 250;
+
+// How often a tab on screen looks whether its file changed on disk.
+const DISK_CHECK_MS = 2000;
 
 // How long View says "Copied": long enough to confirm, short enough not to
 // linger if the user switches modes at once.
@@ -302,13 +310,32 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     if (requestedMode !== "preview") setSource(requestedMode === "edit");
   }, [path, requestedMode, revealRequest]);
   viewModeRef.current = viewMode;
+  // Preview, Edit and Source show one document: a switch carries the source
+  // line at the top of the view over, in place of each one's own scroll.
+  const placeRef = useRef<number | null>(null);
+  const flushRef = useRef<() => void>(() => undefined);
+  const keepPlace = useCallback(() => {
+    if (!isMarkdownPath(pathRef.current)) return;
+    const root = paneRef.current?.querySelector<HTMLElement>(".spark-markdown");
+    const editor = cmRef.current?.view;
+    placeRef.current = viewModeRef.current === "preview" ? (root ? previewPlace(root) : null) : editor ? editorPlace(editor) : null;
+  }, []);
   const setViewMode = useCallback(
     (next: ViewMode) => {
+      if (next !== viewModeRef.current) {
+        keepPlace();
+        if (placeRef.current !== null) {
+          const none = { top: 0, left: 0, height: 0, width: 0 };
+          viewMemory.save({ scroll: next === "preview" ? { preview: none } : { edit: none } });
+        }
+      }
+      // The HTML and SVG previews read the file, not the editor's text.
+      flushRef.current();
       setViewModeState(next);
       viewMemory.save({ mode: next });
       flushView();
     },
-    [viewMemory, flushView],
+    [viewMemory, flushView, keepPlace],
   );
   // Markdown, HTML and code or text files carry the viewer bar and its View
   // menu; the viewer inside hands its zoom and tools up through this store.
@@ -375,7 +402,8 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   const previewVisible = secretKnown && (previewOnly || (hasViewToggle && viewMode === "preview"));
   const htmlResponsiveOffered = previewKind === "html" && previewVisible && !isRemotePath(path);
 
-  const { doc, dirty, conflict, onChange, save, reload, flush } = useDocument({
+  const isJson = previewKind === null && /\.(json|geojson)$/i.test(path);
+  const { doc, dirty, conflict, onChange, save, reload, flush, checkDisk } = useDocument({
     path,
     onDirtyChange,
     // Read live prefs at debounce-schedule time so toggling autosave in
@@ -387,16 +415,58 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     }),
     onAutosaved: (savedPath) => onSavedRef.current?.(savedPath),
     skip: previewOnly,
-    syncContent: isCsv || isMarkdown || isNotebook,
+    syncContent: hasViewToggle || isJson,
   });
+  // useDocument resets `doc` in an effect, so for one render after the path
+  // changes it still holds the previous file: the path a doc object first
+  // appeared with is the file it holds.
+  const docRef = useRef<typeof doc | null>(null);
+  const docPathRef = useRef(path);
+  // The file's own text, line endings included, as of the last edit.
+  const ownText = useRef("");
+  if (docRef.current !== doc) {
+    docRef.current = doc;
+    docPathRef.current = path;
+    if (doc.status === "ready") ownText.current = doc.content;
+  }
   const codeVisible = doc.status === "ready" && (!hasViewToggle || viewMode === "edit");
   const writing = codeVisible && isMarkdown && secretKnown && !source;
-  // CodeMirror normalizes line endings internally. Restore the file's convention
-  // at the document boundary, keeping both editing modes on the same buffer.
-  const crlf = isMarkdown && doc.status === "ready" && doc.content.includes("\r\n");
-  const changeText = useCallback((text: string) => {
-    onChange(crlf ? text.replaceAll("\n", "\r\n") : text);
-  }, [onChange, crlf]);
+  // Between Preview and Edit the editor stays mounted, out of sight: undo, the
+  // cursor and the colours are there on the way back, and it covers the pane
+  // until the preview has drawn.
+  const [previewShown, setPreviewShown] = useState(false);
+  const onPreviewShown = useCallback(() => setPreviewShown(true), []);
+  const editorUsedFor = useRef<string | null>(null);
+  if (codeVisible && (isMarkdown || toggleKind)) editorUsedFor.current = path;
+  const editorKept = doc.status === "ready" && !codeVisible && editorUsedFor.current === path;
+  const editorHidden = editorKept && (previewShown || !isMarkdown);
+  useEffect(() => {
+    if (viewMode === "edit") setPreviewShown(false);
+    // Fetched ahead, so Edit is there at once when it is chosen.
+    else if (isMarkdown) void import("./editor-cm/visualMarkdown").catch(() => {});
+  }, [viewMode, isMarkdown]);
+  const stalePreview = !!toggleKind && dirty && !preferences.autosaveEnabled && viewMode === "preview";
+  // A JSON file on one line opens laid out to read. Decided once per file, so
+  // it never turns on under someone typing.
+  const [jsonView, setJsonView] = useState<{ path: string; on: boolean } | null>(null);
+  const jsonAuto = useRef<{ path: string; on: boolean } | null>(null);
+  if (isJson && doc.status === "ready" && docPathRef.current === path && jsonAuto.current?.path !== path) {
+    jsonAuto.current = { path, on: requestedMode !== "edit" && isMinified(doc.content) };
+  }
+  const jsonOn = isJson && ((jsonView?.path === path ? jsonView : jsonAuto.current)?.on ?? false);
+  const jsonOnRef = useRef(jsonOn);
+  jsonOnRef.current = jsonOn;
+  const readOnly = jsonOn || (doc.status === "ready" && doc.readOnly === true);
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
+  const content = doc.status === "ready" ? doc.content : "";
+  const shownText = useMemo(() => (jsonOn ? formatJson(content) : editorText(content)), [jsonOn, content]);
+  const changeText = useCallback((text: string, update: ViewUpdate) => {
+    if (jsonOnRef.current) return;
+    const own = ownText.current;
+    ownText.current = own.includes("\r") ? applyChanges(own, update.changes) : text;
+    onChange(ownText.current);
+  }, [onChange]);
   // The code editor of a tab with the viewer bar: a code file, or Markdown and
   // HTML in Edit. It has full screen (F11), Go to line and its text size.
   const barEditor = barKind !== null && codeVisible;
@@ -426,7 +496,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
 
   const reloadRef = useRef(reload);
   reloadRef.current = reload;
-  const flushRef = useRef(flush);
   flushRef.current = flush;
   // The inline-AI plugin fires `onStatus` on every transition (~every 350ms
   // while typing). We forward each status into <AIStatusFooter>, which owns
@@ -449,7 +518,14 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   // changes identity — a new identity would make @uiw/react-codemirror
   // reconfigure the whole state, wiping the language compartment.
   const saveRef = useRef(save);
-  saveRef.current = save;
+  saveRef.current = async () => {
+    try {
+      await save();
+    } catch (error) {
+      say(/EACCES|EPERM|EROFS/.test(String(error)) ? "This file is locked" : "Could not save", false, 4000);
+      throw error;
+    }
+  };
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
   const onCloseRef = useRef(onClose);
@@ -505,6 +581,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
           : githubDark,
       ),
       languageCompartment.of([]),
+      readOnlyCompartment.of([]),
       wrapCompartment.of(
         resolveWordWrap(prefsRef.current.editorWordWrap, pathRef.current)
           ? EditorView.lineWrapping
@@ -588,7 +665,10 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   const onCreateEditor = useCallback(
     (view: EditorView) => {
       view.dispatch({
-        effects: wrapCompartment.reconfigure(wrapOnRef.current ? EditorView.lineWrapping : []),
+        effects: [
+          wrapCompartment.reconfigure(wrapOnRef.current ? EditorView.lineWrapping : []),
+          readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnlyRef.current)),
+        ],
       });
       editorFind.onViewCreated();
       editorZoom.attach(view);
@@ -600,6 +680,10 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   // The editor's own scroll, beside the preview's.
   const cmScrollerRef = useRef<HTMLElement | null>(null);
   const [cmViews, setCmViews] = useState(0);
+  // The view whose language is in, and whether for formatted writing. Shown
+  // before that, Markdown would flash as plain code and then change size.
+  const [dressed, setDressed] = useState<{ view: number; writing: boolean } | null>(null);
+  const undressed = writing && !(dressed?.view === cmViews && dressed.writing);
   const stopEditScrollRestore = useScrollMemory({
     rootRef: editorHostRef,
     scrollerRef: cmScrollerRef,
@@ -609,6 +693,29 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     memory: viewMemory,
   });
   stopEditScrollRestoreRef.current = stopEditScrollRestore;
+
+  useEffect(() => {
+    cmRef.current?.view?.dispatch({ effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly)) });
+  }, [readOnly]);
+
+  // Text that changed outside the editor (on disk, a box ticked in Preview)
+  // goes in as the smallest change, before CodeMirror's wrapper would replace
+  // the whole document and lose the cursor and the scroll.
+  useLayoutEffect(() => {
+    const view = cmRef.current?.view;
+    if (!view || docRef.current !== doc || doc.status !== "ready" || jsonOnRef.current || content !== ownText.current) return;
+    const before = view.state.doc.toString();
+    if (before === shownText) return;
+    let from = 0;
+    const most = Math.min(before.length, shownText.length);
+    while (from < most && before[from] === shownText[from]) from++;
+    let end = 0;
+    while (end < most - from && before[before.length - 1 - end] === shownText[shownText.length - 1 - end]) end++;
+    view.dispatch({
+      changes: { from, to: before.length - end, insert: shownText.slice(from, shownText.length - end) },
+      annotations: ExternalChange.of(true),
+    });
+  }, [doc, content, shownText]);
 
   // Word wrap follows the preference, or the file type while it is "auto".
   useEffect(() => {
@@ -660,15 +767,21 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     let cancelled = false;
     if (!codeVisible) return;
     const language = writing
-      ? import("./editor-cm/visualMarkdown").then(m => m.visualMarkdown)
+      ? import("./editor-cm/visualMarkdown").then(m => m.visualMarkdown(() => pathRef.current))
       : resolveLanguage(path);
-    void language.then((ext) => {
+    void language.catch(() => null).then((ext) => {
       if (cancelled) return;
       const view = cmRef.current?.view;
       if (!view) return;
+      const place = placeRef.current;
+      placeRef.current = null;
       view.dispatch({
-        effects: languageCompartment.reconfigure(ext ?? []),
+        effects: [
+          languageCompartment.reconfigure(ext ?? []),
+          ...(place === null ? [] : [scrollEditorTo(view, place)]),
+        ],
       });
+      setDressed({ view: cmViews, writing });
     });
     return () => {
       cancelled = true;
@@ -734,6 +847,19 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   useEffect(() => {
     if (!active) flushRef.current();
   }, [active]);
+  useEffect(() => {
+    if (!active || previewOnly) return;
+    const check = () => {
+      if (document.visibilityState === "visible") void checkDisk();
+    };
+    check();
+    window.addEventListener("focus", check);
+    const timer = isRemotePath(path) ? undefined : window.setInterval(check, DISK_CHECK_MS);
+    return () => {
+      window.removeEventListener("focus", check);
+      window.clearInterval(timer);
+    };
+  }, [active, previewOnly, path, checkDisk]);
 
   // Hidden and unfocused split siblings must ignore the global shortcut.
   useEffect(() => {
@@ -748,19 +874,10 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   }, [hasViewToggle, focused, setViewMode]);
 
   // The Share prompt reads the buffer when it opens, so it shares what is on
-  // screen, unsaved edits included. useDocument resets `doc` in an effect, so
-  // for one render after the path changes it still holds the previous file:
-  // the path a doc object first appeared with is the file it holds, and Share
-  // shows only once that is this pane's file.
-  const docRef = useRef(doc);
-  const docPathRef = useRef(path);
-  if (docRef.current !== doc) {
-    docRef.current = doc;
-    docPathRef.current = path;
-  }
+  // screen, unsaved edits included, and only once doc is this pane's file.
   const shareReady = shareable && secretKnown && !secretRechecking && doc.status === "ready" && docPathRef.current === path;
   const getShareText = useCallback(
-    () => (docRef.current.status === "ready" ? docRef.current.content : ""),
+    () => (docRef.current?.status === "ready" ? docRef.current.content : ""),
     [],
   );
 
@@ -794,7 +911,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   const handleCopy = useCallback(async () => {
     if (doc.status !== "ready") return;
     const view = cmRef.current?.view;
-    await copyText(view ? view.state.doc.toString() : doc.content);
+    await copyText(view && !jsonOnRef.current ? view.state.doc.toString() : doc.content);
   }, [doc, copyText]);
   const copyRichText = useCallback(async () => {
     if (doc.status !== "ready") return;
@@ -871,6 +988,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     fullscreen: fullscreenOffered ? fullscreen : null,
     wrap: codeVisible ? { on: wrapOn, chord: wrapChord } : null,
     outline: isMarkdown && previewVisible ? outlineOn : null,
+    formatted: isJson && codeVisible ? jsonOn : null,
     readingStyle: isMarkdown && previewVisible ? {
       value: preferences.markdownStyle,
       set: style => void setPreference("markdownStyle", style),
@@ -889,6 +1007,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
       copySource: () => void handleCopy(),
       copyRichText: () => void copyRichText(),
       toggleOutline,
+      toggleFormatted: () => setJsonView({ path, on: !jsonOn }),
       toggleResponsive,
       copyPath: () => void copyText(path),
       openInApp: offerOpenInApp ? openInApp : undefined,
@@ -956,7 +1075,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             // Edit has nothing to show for a page the editor cannot read.
             control={
               hasViewToggle && (doc.status === "ready" || doc.status === "loading") ? (
-                <ModeSwitch mode={viewMode} onSetMode={setViewMode} notebook={isNotebook} markdown={isMarkdown ? { source, setSource } : undefined} />
+                <ModeSwitch mode={viewMode} onSetMode={setViewMode} notebook={isNotebook} markdown={isMarkdown ? { source, setSource: next => { if (next !== source) keepPlace(); setSource(next); } } : undefined} />
               ) : null
             }
             viewButtonRef={viewButtonRef}
@@ -1108,7 +1227,11 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         )}
         {doc.status === "ready" && isMarkdown && secretKnown && viewMode === "preview" && (
           <Suspense fallback={null}>
-            <MarkdownPreview key={path} text={doc.content} basePath={path} outline={outlineOn} readingStyle={preferences.markdownStyle} background={background.value} />
+            <MarkdownPreview key={path} text={doc.content} basePath={path} outline={outlineOn} readingStyle={preferences.markdownStyle} background={background.value}
+              onChange={readOnly ? undefined : onChange} onSave={async () => {
+                await saveRef.current();
+                onSavedRef.current?.(pathRef.current);
+              }} placeRef={placeRef} onShown={onPreviewShown} />
           </Suspense>
         )}
         {doc.status === "ready" && isCsv && secretKnown && (
@@ -1134,11 +1257,17 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
           // the preview shows until main says it is still not a secret.
           <div aria-hidden style={{ position: "absolute", inset: 0, zIndex: 5, background: "var(--bg)" }} />
         )}
-        {codeVisible && (
-          <div ref={editorHostRef} className="codara-find-host codara-editor-host" data-reader-background={writing ? background.value : undefined}>
+        {(codeVisible || editorKept) && (
+          <div
+            ref={editorHostRef}
+            className="codara-find-host codara-editor-host"
+            data-reader-background={isMarkdown && !source ? background.value : undefined}
+            style={editorHidden ? { position: "absolute", inset: 0, visibility: "hidden" } : undressed ? { opacity: 0 } : undefined}
+          >
             <CodeMirror
+              key={jsonOn ? "formatted" : "text"}
               ref={cmRef}
-              value={crlf ? doc.content.replaceAll("\r\n", "\n") : doc.content}
+              value={shownText}
               onChange={changeText}
               onCreateEditor={onCreateEditor}
               extensions={extensions}
@@ -1179,7 +1308,15 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             VIM
           </span>
         )}
-        {writing && <span>Type / on a new line to insert a block</span>}
+        {writing && !readOnly && <span>Type / on a new line to insert a block</span>}
+        {codeVisible && jsonOn && (
+          <span>
+            Formatted to read.{" "}
+            <button type="button" style={{ padding: 0, border: 0, background: "none", font: "inherit", color: "var(--accent-text)" }} onClick={() => setJsonView({ path, on: false })}>Edit the original</button>
+          </span>
+        )}
+        {stalePreview && <span>Save to see your last changes here</span>}
+        {doc.status === "ready" && doc.readOnly && <span>Read only: this file has broken characters</span>}
         <span style={{ flex: 1 }} />
         {doc.status === "ready" && codeVisible && !menuInput && !isCsv && (
           <button

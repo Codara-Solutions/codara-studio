@@ -6,7 +6,7 @@
 
 import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
-import { markdownRemarkPlugins } from "../markdown-preview/pipeline";
+import { documentRemarkPlugins } from "../markdown-preview/pipeline";
 import { markdownRehypePlugins } from "../markdown-preview/pipeline-rehype";
 import { ensureHighlightLanguages } from "../../lib/rehype-highlight-shared";
 import { SHARED_MARKDOWN_CSS } from "./page-style";
@@ -42,7 +42,7 @@ export async function renderMarkdownBody(text: string, renderMermaid?: MermaidRe
   const diagrams: string[] = [];
   const body = renderToStaticMarkup(
     <ReactMarkdown
-      remarkPlugins={markdownRemarkPlugins}
+      remarkPlugins={documentRemarkPlugins}
       rehypePlugins={markdownRehypePlugins}
       components={{
         code(props: { className?: string; children?: React.ReactNode }) {

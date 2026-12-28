@@ -22,7 +22,7 @@ export async function syncDirectory(path: string): Promise<void> {
 // names). Mirrors the Tauri reference impl (terax-scout's fs/file.rs).
 export async function writeFileAtomic(
   path: string,
-  content: string,
+  content: string | Uint8Array,
   options?: { mode?: number; outsideWrite?: OutsideWriteCapability },
 ): Promise<void> {
   assertCodaraOwnedWrite(path, options?.outsideWrite);

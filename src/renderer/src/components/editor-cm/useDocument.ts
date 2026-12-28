@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FsReadResult } from "@shared/types";
+import type { FsReadResult, TextEncoding } from "@shared/types";
 
 // Document state mirrors the discriminated read result: text/binary/toolarge
 // are first-class so the editor can render a banner instead of opening with
 // garbage. `error` covers IPC + filesystem failures.
 export type DocumentState =
   | { status: "loading" }
-  | { status: "ready"; content: string; size: number }
+  // readOnly: the text cannot be written back as it was (TextEncoding "damaged").
+  | { status: "ready"; content: string; size: number; readOnly?: boolean }
   | { status: "binary"; size: number }
   | { status: "toolarge"; size: number; limit: number }
   | { status: "error"; message: string };
@@ -40,6 +41,9 @@ export interface UseDocumentResult {
   reload: (force?: boolean) => boolean;
   // Fire a pending autosave debounce immediately (window blur / tab switch).
   flush: () => void;
+  // Take what is on disk if it changed there, in place; with unsaved edits,
+  // raise `conflict` instead.
+  checkDisk: () => Promise<void>;
 }
 
 // useDocument — reads `path` once on mount (and on path change), tracks the
@@ -74,6 +78,8 @@ export function useDocument({
   // mtime of the disk copy the buffer was loaded from / last written to.
   // This is what autosave sends as expectedMtimeMs.
   const mtimeRef = useRef<number | null>(null);
+  const encodingRef = useRef<TextEncoding | undefined>(undefined);
+  const savingRef = useRef(false);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     dirtyRef.current = dirty;
@@ -121,6 +127,7 @@ export function useDocument({
     savedRef.current = "";
     bufferRef.current = "";
     mtimeRef.current = null;
+    encodingRef.current = undefined;
     if (skip) return;
 
     void window.spark.fs
@@ -131,7 +138,8 @@ export function useDocument({
           savedRef.current = res.content;
           bufferRef.current = res.content;
           mtimeRef.current = res.mtimeMs;
-          setDoc({ status: "ready", content: res.content, size: res.size });
+          encodingRef.current = res.encoding;
+          setDoc({ status: "ready", content: res.content, size: res.size, readOnly: res.encoding === "damaged" });
         } else if (res.kind === "binary") {
           setDoc({ status: "binary", size: res.size });
         } else if (res.kind === "toolarge") {
@@ -165,16 +173,42 @@ export function useDocument({
     [clearAutosaveTimer, setConflictState],
   );
 
+  const checkDisk = useCallback(async () => {
+    const seen = mtimeRef.current;
+    if (seen === null || savingRef.current || conflictRef.current) return;
+    try {
+      if ((await window.spark.fs.statFile(path)).mtimeMs === seen) return;
+      const res = await window.spark.fs.readEx(path);
+      // A save, an edit or another file may have come in between.
+      if (res.kind !== "text" || mtimeRef.current !== seen || savingRef.current) return;
+      if (res.content === savedRef.current) {
+        mtimeRef.current = res.mtimeMs;
+      } else if (dirtyRef.current) {
+        clearAutosaveTimer();
+        setConflictState(true);
+      } else {
+        savedRef.current = res.content;
+        bufferRef.current = res.content;
+        mtimeRef.current = res.mtimeMs;
+        encodingRef.current = res.encoding;
+        setDoc({ status: "ready", content: res.content, size: res.size, readOnly: res.encoding === "damaged" });
+      }
+    } catch {
+      // Deleted or out of reach: the text stays, and a save says what is wrong.
+    }
+  }, [path, clearAutosaveTimer, setConflictState]);
+
   const attemptAutosave = useCallback(async () => {
     autosaveTimerRef.current = null;
     if (!dirtyRef.current || docStatusRef.current !== "ready" || conflictRef.current) return;
     const content = bufferRef.current;
     const expected = mtimeRef.current;
+    savingRef.current = true;
     try {
       const result = await window.spark.fs.writeText(
         path,
         content,
-        expected != null ? { expectedMtimeMs: expected } : undefined,
+        { ...(expected != null ? { expectedMtimeMs: expected } : {}), encoding: encodingRef.current },
       );
       if (result.kind === "conflict") {
         setConflictState(true);
@@ -182,11 +216,14 @@ export function useDocument({
       }
       savedRef.current = content;
       mtimeRef.current = result.mtimeMs;
+      encodingRef.current = result.encoding;
       setDirty(bufferRef.current !== content);
       onAutosavedRef.current?.(path);
     } catch {
       // Transient IO/IPC failure — stay dirty; the next keystroke reschedules
       // and a manual save can always force the issue.
+    } finally {
+      savingRef.current = false;
     }
   }, [path, setConflictState]);
 
@@ -208,6 +245,7 @@ export function useDocument({
 
   const onChange = useCallback(
     (next: string) => {
+      if (encodingRef.current === "damaged") return;
       bufferRef.current = next;
       if (syncContent) {
         setDoc((current) => current.status === "ready" ? { ...current, content: next } : current);
@@ -232,12 +270,18 @@ export function useDocument({
     if (!dirtyRef.current && !conflictRef.current) return;
     clearAutosaveTimer();
     const content = bufferRef.current;
-    const result = await window.spark.fs.writeText(path, content);
+    savingRef.current = true;
+    const result = await window.spark.fs
+      .writeText(path, content, { encoding: encodingRef.current })
+      .finally(() => (savingRef.current = false));
     savedRef.current = content;
-    if (result.kind === "ok") mtimeRef.current = result.mtimeMs;
+    if (result.kind === "ok") {
+      mtimeRef.current = result.mtimeMs;
+      encodingRef.current = result.encoding;
+    }
     setConflictState(false);
     setDirty(bufferRef.current !== content);
   }, [path, clearAutosaveTimer, setConflictState]);
 
-  return { doc, dirty, conflict, onChange, save, reload, flush };
+  return { doc, dirty, conflict, onChange, save, reload, flush, checkDisk };
 }
