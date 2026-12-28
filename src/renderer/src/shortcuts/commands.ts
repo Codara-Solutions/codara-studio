@@ -32,6 +32,7 @@ export type CommandId =
   | "feedback.open"
   | "automations.open"
   | "usage.open"
+  | "home.open"
   | "review.open"
   | "worktrees.cleanup"
   | "session.openInspector"
@@ -216,6 +217,13 @@ export const COMMANDS: Command[] = [
     // Mod+Shift+U — free chord, and the only U binding in the table. Opens the
     // token/cost analytics scanned from the provider CLIs' transcripts.
     defaultChords: [mod("u", { shift: true })],
+  },
+  {
+    id: "home.open",
+    label: "Open Home",
+    group: "Navigation",
+    // Mod+Shift+O: the only O binding in the table, and free on macOS.
+    defaultChords: [mod("o", { shift: true })],
   },
   {
     id: "review.open",

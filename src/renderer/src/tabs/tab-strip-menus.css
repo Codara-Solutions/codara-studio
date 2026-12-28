@@ -60,6 +60,12 @@ body:has(.spark-tabbar-picker, .tab-search, .tab-strip-menu) webview {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
+.tab-strip-menu hr {
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--rule-soft);
+}
+.tab-home-icon { display: inline-flex; flex: 0 0 14px; justify-content: center; color: var(--accent-text); }
 .tab-strip-heading {
   color: var(--muted);
   font-size: 10px;

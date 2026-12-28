@@ -58,6 +58,9 @@ import { createManualAgentLaunchWorker } from "./terminalAgentState";
 import type { AgentPermission } from "@shared/agent-permission";
 import { engineChatLaunch, leafInChat, savedAgentPermission, savedEngineChat, showsEngineChat } from "./engineChatLeaf";
 import { closeEngineChat } from "../lib/engineChatPanes";
+import type { ChatSettings } from "@shared/chat-engine";
+import type { ComposerDraft } from "../components/chat-engine/composerDraft";
+import { keepFirstMessage } from "../components/chat-engine/firstMessage";
 import { openEditor, type OpenEditorOptions } from "./openEditor";
 import { moveTabInList } from "./tabReorder";
 import {
@@ -1531,6 +1534,8 @@ export interface UseTabsApi {
       manualAgentRuntime?: TerminalAgentSession["runtime"];
       chatDraft?: string;
       engineChat?: TerminalLeafEngineChat;
+      chatStart?: { settings: ChatSettings; message: ComposerDraft };
+      replaceTab?: TabId;
     },
   ) => TabId;
   // Create a terminal tab owned by a bridge caller (agent-socket
@@ -1777,6 +1782,8 @@ export interface UseTabsApi {
   // focus it. Singleton like Automations — the analytics it shows are
   // machine-wide, so a second copy would show the same thing twice.
   openUsageTab: () => TabId;
+  // Focus the workspace's single Home tab, else append one and focus it.
+  openHomeTab: () => TabId;
   // Append a fresh untitled whiteboard tab and focus it (one draft per call,
   // not a singleton). See WhiteboardTab in types.ts for the draft contract.
   newWhiteboardTab: () => TabId;
@@ -2519,6 +2526,10 @@ export function useTabs(
         manualAgentRuntime?: TerminalAgentSession["runtime"];
         chatDraft?: string;
         engineChat?: TerminalLeafEngineChat;
+        /** What a new chat starts with, and the message it sends by itself. */
+        chatStart?: { settings: ChatSettings; message: ComposerDraft };
+        /** The Home tab this one takes the place of. */
+        replaceTab?: TabId;
       },
     ): TabId => {
       const id = makeId("term");
@@ -2543,6 +2554,10 @@ export function useTabs(
         root.worker.nativeGrokProfileId = options.nativeGrokProfileId;
       }
       const launched = options?.view === "chat" ? engineChatLaunch(root) : root;
+      if (options?.chatStart && launched.engineChat) {
+        launched.engineChat = { ...launched.engineChat, settings: options.chatStart.settings };
+        keepFirstMessage(paneId, options.chatStart.message);
+      }
       setTabs((curr) => {
         const tab: TerminalTab = {
           id,
@@ -2552,7 +2567,9 @@ export function useTabs(
           activePaneId: paneId,
           ...(options?.color ? { color: options.color } : {}),
         };
-        return normalizeTerminalTitles([...curr, tab]);
+        const replaced = options?.replaceTab ? curr.find((t) => t.id === options.replaceTab && t.kind === "home") : undefined;
+        if (replaced?.group) tab.group = replaced.group;
+        return normalizeTerminalTitles(replaced ? curr.map((t) => (t === replaced ? tab : t)) : [...curr, tab]);
       });
       if (options?.focus !== false) setActiveId(id);
       return id;
@@ -4181,6 +4198,16 @@ export function useTabs(
     return resultId;
   }, []);
 
+  const openHomeTab = useCallback((): TabId => {
+    const id = tabsRef.current.find((t) => t.kind === "home")?.id ?? makeId("home");
+    setTabs((curr) => {
+      const existing = curr.find((t) => t.kind === "home");
+      setActiveId(existing?.id ?? id);
+      return existing ? curr : [...curr, { id, kind: "home", title: "Home" }];
+    });
+    return id;
+  }, []);
+
   // A workspace has one editable notebook. Move the existing surface so a
   // second editor cannot overwrite changes from the first.
   const openWorkspaceTab = useCallback((tool: WorkspaceView, source?: { tabId: string; paneId: string }) => {
@@ -4954,6 +4981,7 @@ export function useTabs(
       hideRunsTabs,
       openAutomationsTab,
       openUsageTab,
+      openHomeTab,
       openWorkspaceTab,
       newWhiteboardTab,
       saveWhiteboardTabAs,

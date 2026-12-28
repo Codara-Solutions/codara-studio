@@ -4,7 +4,7 @@ import WorkspaceMenuItems, { WorkspaceToolIcon } from "./WorkspaceMenuItems";
 import "./tab-strip-menus.css";
 import type { ChatTab, Tab, TabGroup, TabGroupColor, TabId, TerminalTab } from "./types";
 import { buildDockIndex, canDockTab, isDockLeaf } from "./dock";
-import { CloseIcon, FileIcon, GlobeIcon, PhoneIcon, PlusIcon } from "../components/icons";
+import { CloseIcon, FileIcon, GlobeIcon, HomeIcon, PhoneIcon, PlusIcon } from "../components/icons";
 import { AutomationsGlyph } from "../components/automations/AutomationsGlyph";
 import AutomationsStripButton from "../components/automations/AutomationsStripButton";
 import QuickCommandsButton from "../quick-commands/QuickCommandsButton";
@@ -88,6 +88,7 @@ interface Props {
   onNewPreview: () => void;
   // Focuses the Usage tab when there is one: it covers every project.
   onOpenUsage: () => void;
+  onOpenHome: () => void;
   onNewChat: () => void;
   // Chat-tab-specific affordances: hover-revealed rename and close. Generic
   // tabs continue to use the existing onClose path.
@@ -124,6 +125,7 @@ export interface PickerHints {
   terminal?: string;
   preview?: string;
   usage?: string;
+  home?: string;
 }
 
 export interface TabGroupActions {
@@ -189,6 +191,7 @@ function TabBar({
   onNewTerminal,
   onNewPreview,
   onOpenUsage,
+  onOpenHome,
   onNewChat,
   onRenameChat,
   onCloseChat,
@@ -1080,6 +1083,13 @@ function TabBar({
         placement="below"
         align="end"
       >
+        <button type="button" className="spark-menu-item" role="menuitem" aria-label="Home"
+          onClick={() => { setPickerOpen(false); onOpenHome(); }}>
+          <HomeIcon size={14} />
+          <span>Home</span>
+          {pickerHints?.home && <kbd>{pickerHints.home}</kbd>}
+        </button>
+        <hr />
         <button type="button" className="spark-menu-item" role="menuitem" aria-label="Terminal"
           onClick={() => { setPickerOpen(false); onNewTerminal(); }}>
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
@@ -1095,13 +1105,14 @@ function TabBar({
           <span>Browser</span>
           {pickerHints?.preview && <kbd>{pickerHints.preview}</kbd>}
         </button>
+        <WorkspaceMenuItems close={() => setPickerOpen(false)} />
+        <hr />
         <button type="button" className="spark-menu-item" role="menuitem" aria-label="Usage"
           onClick={() => { setPickerOpen(false); onOpenUsage(); }}>
           <UsageGlyph size={14} />
           <span>Usage</span>
           {pickerHints?.usage && <kbd>{pickerHints.usage}</kbd>}
         </button>
-        <WorkspaceMenuItems close={() => setPickerOpen(false)} />
       </AnchoredMenu>
     </div>
   );
@@ -2062,6 +2073,7 @@ function KindIcon({ tab, agents }: { tab: Tab; agents: TabAgents | null }) {
       </span>
     );
   }
+  if (tab.kind === "home") return <span className="tab-home-icon"><HomeIcon size={13} /></span>;
   if (tab.kind === "workspace") return <WorkspaceToolIcon view={tab.tool} />;
   if (tab.kind === "whiteboard") {
     return (

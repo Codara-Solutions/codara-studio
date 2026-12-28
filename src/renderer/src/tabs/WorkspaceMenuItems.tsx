@@ -28,8 +28,8 @@ export function WorkspaceToolIcon({ view }: { view: WorkspaceView }) {
 export default function WorkspaceMenuItems({ close, source }: { close(): void; source?: PaneSource }) {
   const reveal = React.useContext(WorkspaceMenuContext);
   if (!reveal) return null;
-  return <>
-    <div className="tab-strip-heading" role="presentation">{source ? "Open in split" : "Workspace"}</div>
+  return <div className="tab-strip-group" role="group" aria-label={source ? "Open in split" : "Workspace"}>
+    {source ? <div className="tab-strip-heading" role="presentation">Open in split</div> : <hr />}
     {(["board", "notebook", "results", "catchUp"] as const).map(view => (
       <button type="button" className="spark-menu-item" role="menuitem" key={view}
         draggable
@@ -41,8 +41,8 @@ export default function WorkspaceMenuItems({ close, source }: { close(): void; s
         onDragEnd={() => { dragging = undefined; close(); }}
         onClick={() => { close(); reveal.open(view, source); }}>
         <WorkspaceToolIcon view={view} />
-        <span>{view === "notebook" ? "Workspace notebook" : WORKSPACE_VIEWS[view]}</span>
+        <span>{view !== "notebook" ? WORKSPACE_VIEWS[view] : source ? "Workspace notebook" : "Notebook"}</span>
       </button>
     ))}
-  </>;
+  </div>;
 }

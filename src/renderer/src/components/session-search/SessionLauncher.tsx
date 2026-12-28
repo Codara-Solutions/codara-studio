@@ -61,7 +61,7 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
   onStart: (command: string) => void;
   onGuestResume?: (agent: GuestSessionAgent, ticket: string, workspaceId: string) => void;
   onShell: () => void;
-  onClose?: () => void;
+  onClose: () => void;
 }) {
   const hostId = guest?.hostId ?? null;
   const { tools: installed, state, refresh } = useWorkspaceAgentTools(hostId);
@@ -97,7 +97,7 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
     };
   }, []);
   useEffect(() => {
-    if (!onClose || expanded) return;
+    if (expanded) return;
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || keyBelongsToOtherModal(event, dialog.current)) return;
       event.preventDefault();
@@ -118,7 +118,7 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
     else refresh();
   }
   function choose(action: () => void) {
-    if (!draft) onClose?.();
+    if (!draft) onClose();
     action();
   }
   const content = (
@@ -126,11 +126,9 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
       <header className="session-heading">
         <h1>{heading}</h1>
         {!draft && cwd && <LaunchViewSwitch launcher />}
-        {onClose && (
-          <button type="button" className="session-link session-close" aria-label="Close" onClick={onClose}>
-            <CloseIcon />
-          </button>
-        )}
+        <button type="button" className="session-link session-close" aria-label="Close" onClick={onClose}>
+          <CloseIcon />
+        </button>
       </header>
       {hint && <p>{hint}</p>}
       {!agents.length && <p role="status">{status}
@@ -162,7 +160,7 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
       {!draft && cwd && (
         <SessionPicker
           launcher={{ cwd, expanded, expand: () => setExpanded(true), collapse }}
-          onClose={() => onClose?.()}
+          onClose={onClose}
         />
       )}
       {!draft && guest && onGuestResume && (
@@ -186,7 +184,7 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
     </section>
   );
   // Match Resume's layer so the portaled action menu and transcript can sit above it.
-  return onClose ? createPortal(
+  return createPortal(
     <div className="ss-dialog-layer" role="presentation" onMouseDown={onClose}>
       <div className="spark-scrim spark-scrim--clear spark-scrim--palette" style={{ zIndex: 0 }} />
       <div ref={dialog} className="session-dialog spark-glass--strong spark-overlay-surface"
@@ -205,5 +203,5 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
         {content}
       </div>
     </div>, document.body,
-  ) : <div className="session-home"><div className="session-card spark-glass--strong spark-overlay-surface">{content}</div></div>;
+  );
 }

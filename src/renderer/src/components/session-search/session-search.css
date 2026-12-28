@@ -332,6 +332,28 @@
   height: min(572px, calc(100vh - 44px));
 }
 
+.ss-dialog.sp-dialog.is-list {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  width: min(620px, calc(100vw - 44px));
+}
+.is-list .sp-left { border-right: 0; }
+
+.sp-quick { position: relative; }
+.sp-quick .sp-row { padding-right: 148px; }
+.sp-quick .sp-row__age { margin-left: 8px; }
+.sp-views {
+  position: absolute;
+  right: 8px;
+  bottom: 9px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+}
+.sp-quick:hover .sp-views, .sp-row.is-selected + .sp-views, .sp-views:focus-within { opacity: 1; }
+.sp-views .spark-btn { height: 24px; padding: 0 9px; font-size: 11px; }
+.sp-keys { margin-left: auto; color: var(--muted); }
+
 .sp-left {
   display: flex;
   flex-direction: column;

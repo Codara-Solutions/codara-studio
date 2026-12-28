@@ -406,6 +406,15 @@ export function PinIcon({ size = 14 }: { size?: number }) {
   );
 }
 
+export function HomeIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor"
+      strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M2 7.5 8 2.5l6 5M3.5 6.5v7h9v-7M6.5 13.5v-4h3v4" />
+    </svg>
+  );
+}
+
 export function HistoryIcon({ size = 14 }: { size?: number }) {
   // A clock face with a counter-clockwise arrow — the universal "history"
   // glyph. Used on the Codara chat header's Chats button to open the

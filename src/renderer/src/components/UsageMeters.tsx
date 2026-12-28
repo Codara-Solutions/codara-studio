@@ -101,7 +101,7 @@ function Meter({
  * provider takes its place before its limits have been read and keeps it when
  * they cannot be. Both are token-blind reads.
  */
-function useRosterAccounts() {
+export function useRosterAccounts() {
   const [accounts, setAccounts] = useState<PiSubscriptionOverview | null>(null);
   const [cli, setCli] = useState<NativeCliAccountsInspection | null>(null);
 

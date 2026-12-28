@@ -80,6 +80,8 @@ export interface AgentSessionResumeRequest {
   fork?: boolean;
   /** The tab's name, when the session has one the person gave it. */
   title?: string;
+  /** Where to open it. Absent: where new sessions open. */
+  view?: "chat" | "terminal";
 }
 
 // Fresh Claude launch with a Codara-minted session id. Forcing `--session-id`

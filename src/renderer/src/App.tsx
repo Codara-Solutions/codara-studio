@@ -45,7 +45,9 @@ import WindowChrome, { StartupChrome } from "./components/WindowChrome";
 import { requestAutomationFocus, requestWorkflowRunFocus } from "./components/automations/focus-request";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import type { GuestSessionAgent } from "@shared/guest-sessions";
-import { launchView } from "./components/session-search/launch-view";
+import { launchView, type LaunchView } from "./components/session-search/launch-view";
+import { rememberSessionViews } from "./components/session-search/last-view";
+import type { HomeSessionStart } from "./components/home/HomePage";
 import WorkspaceRail from "./components/WorkspaceRail";
 import { publishAgentBoardSources } from "./components/agent-board/agentBoardSources";
 import { isAgentPinHeld, openPinnedAgent } from "./components/agent-board/agentPins";
@@ -307,6 +309,7 @@ const SessionLauncher = lazy(() => import("./components/session-search/SessionLa
 const CrossWorkspacePrompt = lazy(() => import("./components/cross-workspace/CrossWorkspacePrompt"));
 const TabActionPrompt = lazy(() => import("./components/tab-actions/TabActionPrompt"));
 const JumpPalette = lazy(() => import("./components/jump/JumpPalette"));
+const HomePage = lazy(() => import("./components/home/HomePage"));
 const SessionPicker = lazy(() => import("./components/session-search/SessionPicker"));
 const CreateCopyDialog = lazy(() => import("./components/CreateCopyDialog"));
 const WorktreeSetupTray = lazy(() => import("./components/worktree-setup/WorktreeSetupTray"));
@@ -648,7 +651,7 @@ export default function App() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [launcherWorkspace, setLauncherWorkspace] = useState<string | null>(null);
   const openLauncher = useCallback(() => {
-    const first = document.querySelector<HTMLElement>(".session-home .session-choice");
+    const first = document.querySelector<HTMLElement>(".session-home :is([data-pane-chat-composer], .session-choice)");
     if (first) first.focus();
     else setLauncherWorkspace(activeIdRef.current);
   }, []);
@@ -3485,6 +3488,9 @@ export default function App() {
   const handleOpenUsage = useCallback(() => {
     tabsRef.current.openUsageTab();
   }, []);
+  const handleOpenHome = useCallback(() => {
+    tabsRef.current.openHomeTab();
+  }, []);
 
   const handleOpenCapabilities = useCallback((event?: Event) => {
     const requested = (event as CustomEvent<{ tab?: unknown }> | undefined)?.detail?.tab;
@@ -4181,6 +4187,12 @@ export default function App() {
     [newAgentTerminalTabInWorkspace],
   );
 
+  // What is started from a Home tab takes that tab's place.
+  const homeTabToReplace = useCallback(() => {
+    const tab = tabsRef.current.activeTab;
+    return tab?.kind === "home" ? tab.id : undefined;
+  }, []);
+
   const startSession = useCallback((command: string, chatDraft?: string) => {
     const runtime = command === ANTIGRAVITY_LAUNCH_COMMAND ? "antigravity" : workerSessionsRuntime(command);
     if (!runtime || !activeWorkspace) return;
@@ -4190,8 +4202,26 @@ export default function App() {
       chatDraft,
       color: workerTabBrandColor(runtime),
       title: runtime === "antigravity" ? "Antigravity" : AGENT_CLI_LABELS[runtime],
+      replaceTab: homeTabToReplace(),
     });
-  }, [activeWorkspace]);
+  }, [activeWorkspace, homeTabToReplace]);
+
+  const startHomeSession = useCallback(({ command, view, settings, message }: HomeSessionStart) => {
+    const runtime = command === ANTIGRAVITY_LAUNCH_COMMAND ? "antigravity" : workerSessionsRuntime(command);
+    if (!runtime || !activeWorkspace) return;
+    tabsRef.current.newTerminalTab(activeWorkspace.cwd, command, {
+      manualAgentRuntime: runtime,
+      view,
+      ...(message ? { chatStart: { settings, message } } : {}),
+      color: workerTabBrandColor(runtime),
+      title: runtime === "antigravity" ? "Antigravity" : AGENT_CLI_LABELS[runtime],
+      replaceTab: homeTabToReplace(),
+    });
+  }, [activeWorkspace, homeTabToReplace]);
+
+  const openHomeShell = useCallback(() => {
+    if (activeWorkspace) tabsRef.current.newTerminalTab(activeWorkspace.cwd, undefined, { replaceTab: homeTabToReplace() });
+  }, [activeWorkspace, homeTabToReplace]);
 
   const resumeGuestSession = useCallback((agent: GuestSessionAgent, ticket: string, workspaceId: string) => {
     if (activeWorkspace?.id !== workspaceId) return;
@@ -4200,8 +4230,9 @@ export default function App() {
       manualAgentRuntime: agent,
       color: workerTabBrandColor(agent),
       title: AGENT_CLI_LABELS[agent],
+      replaceTab: homeTabToReplace(),
     });
-  }, [activeWorkspace]);
+  }, [activeWorkspace, homeTabToReplace]);
 
   const { choice: draftChoice, openDraft } = useAgentDraft(activeWorkspace, tabs.tabsWorkspaceId, startSession);
 
@@ -5085,12 +5116,13 @@ export default function App() {
     const title = request.title ?? (request.runtime === "antigravity" ? "Antigravity" : AGENT_CLI_LABELS[request.runtime]);
     tabsRef.current.newTerminalTab(request.cwd, launch.command, {
       agentSession: launch.pointer,
-      view: launchView(request.cwd),
+      view: isRemotePath(request.cwd) ? "terminal" : request.view ?? launchView(request.cwd),
+      replaceTab: homeTabToReplace(),
       manualAgentRuntime: request.runtime,
       color: workerTabBrandColor(request.runtime),
       ...(title ? { title } : {}),
     });
-  }, []);
+  }, [homeTabToReplace]);
 
   const resumeAgentSession = useCallback(
     async (request: AgentSessionResumeRequest) => {
@@ -5166,7 +5198,7 @@ export default function App() {
     return !refusal;
   }, []);
   const openSearchedSession = useCallback(
-    async (hit: SessionSearchHit) => {
+    async (hit: SessionSearchHit, view?: LaunchView) => {
       // A kept copy has no transcript left to resume; the picker opens it to read.
       if (hit.kept) return;
       if (!hit.cwd) return;
@@ -5177,6 +5209,7 @@ export default function App() {
         cwd: hit.cwd,
         sessionId: hit.sessionId,
         title: hit.title,
+        view,
       });
     },
     [resumeAgentSession, visitOpenSession, canResumeAntigravity],
@@ -5213,6 +5246,7 @@ export default function App() {
     },
     [canSplitSearchedSession, visitOpenSession, canResumeAntigravity],
   );
+  useEffect(() => rememberSessionViews(tabs.tabs), [tabs.tabs]);
   const isSearchedSessionOpen = useCallback(
     (hit: SessionSearchHit) => !!findOpenSessionPane(jumpSourcesRef.current().layouts, hit.agent, hit.sessionId),
     [],
@@ -5247,6 +5281,7 @@ export default function App() {
       splitSession: splitSearchedSession,
       canSplitSession: canSplitSearchedSession,
       isSessionOpen: isSearchedSessionOpen,
+      workspaceName: (cwd) => workspaceForSessionFolder(workspacesRef.current, cwd, platform)?.name,
     });
   }, [
     sessionSearchCwd,
@@ -5258,6 +5293,7 @@ export default function App() {
     splitSearchedSession,
     canSplitSearchedSession,
     isSearchedSessionOpen,
+    platform,
     offerSessionsForWorker,
   ]);
   useEffect(() => () => publishSessionSearchHost(null), []);
@@ -6160,6 +6196,7 @@ export default function App() {
       "session.openInspector": () => setInspectorOpen((open) => !open),
       "automations.open": () => tabs.openAutomationsTab(),
       "usage.open": () => tabs.openUsageTab(),
+      "home.open": () => tabs.openHomeTab(),
       "review.open": () => tabs.openReviewTab(),
       "worktrees.cleanup": () => openWorktreeCleanup(activeIdRef.current),
       "composer.focus": () => {
@@ -6549,6 +6586,7 @@ export default function App() {
       terminal: hintForCommand(bindingTable, "tab.newTerminal"),
       preview: hintForCommand(bindingTable, "tab.newPreview"),
       usage: hintForCommand(bindingTable, "usage.open"),
+      home: hintForCommand(bindingTable, "home.open"),
     }),
     [bindingTable],
   );
@@ -7221,8 +7259,10 @@ export default function App() {
                 onNewTerminalTab={handleNewTerminalTab}
                 onNewPreviewTab={handleNewPreviewTab}
                 onOpenUsage={handleOpenUsage}
+                onOpenHome={handleOpenHome}
                 onNewChat={openLauncher}
-                onStartSession={startSession}
+                onStartSession={startHomeSession}
+                onHomeShell={openHomeShell}
                 onGuestResume={resumeGuestSession}
                 onRenameChat={handleRenameChatTab}
                 onCloseChat={handleCloseChatTab}
@@ -7439,6 +7479,10 @@ export default function App() {
                 setJumpPaletteOpen(false);
                 setSessionPicker({ query, scope: "all" });
               }}
+              onOpenHome={() => {
+                setJumpPaletteOpen(false);
+                handleOpenHome();
+              }}
             />
           </Suspense>
         ) : null}
@@ -7464,6 +7508,7 @@ export default function App() {
               initialQuery={sessionPicker.query}
               initialScope={sessionPicker.scope}
               offer={sessionPicker.offer}
+              quick={sessionPicker.quick}
               onClose={() => setSessionPicker(null)}
             />
           </Suspense>
@@ -7868,7 +7913,9 @@ interface WorkspaceProps {
   onNewPreviewTab: () => void;
   onOpenUsage: () => void;
   onNewChat: () => void;
-  onStartSession: (command: string) => void;
+  onOpenHome: () => void;
+  onStartSession: (start: HomeSessionStart) => void;
+  onHomeShell: () => void;
   onGuestResume: (agent: GuestSessionAgent, ticket: string, workspaceId: string) => void;
   onRenameChat: (id: TabId, title: string) => void;
   onCloseChat: (id: TabId) => void;
@@ -7924,8 +7971,10 @@ const Workspace = React.memo(function Workspace({
   onNewTerminalTab,
   onNewPreviewTab,
   onOpenUsage,
+  onOpenHome,
   onNewChat,
   onStartSession,
+  onHomeShell,
   onGuestResume,
   onRenameChat,
   onCloseChat,
@@ -8404,6 +8453,7 @@ const Workspace = React.memo(function Workspace({
         onNewTerminal={onNewTerminalTab}
         onNewPreview={onNewPreviewTab}
         onOpenUsage={onOpenUsage}
+        onOpenHome={onOpenHome}
         onNewChat={onNewChat}
         onRenameChat={onRenameChat}
         onCloseChat={onCloseChat}
@@ -8422,15 +8472,15 @@ const Workspace = React.memo(function Workspace({
         {/* Also when effectiveActiveId is null with tabs present: every
             remaining tab is run-owned with no owning chat open (nothing is
             eligible to activate), and the empty state beats a blank void. */}
-        {(visibleTabs.length === 0 || !effectiveActiveId) && (
+        {(visibleTabs.length === 0 || !effectiveActiveId ||
+          visibleTabs.some((tab) => tab.kind === "home" && tab.id === effectiveActiveId)) && (
           <Suspense fallback={null}>
-            <SessionLauncher
+            <HomePage
               key={workspace?.id}
-              cwd={workspace && !workspace.remote ? workspace.cwd : null}
-              guest={workspace?.remote && { workspaceId: workspace.id, hostId: workspace.remote.hostId }}
+              workspace={workspace}
               onStart={onStartSession}
               onGuestResume={onGuestResume}
-              onShell={onNewTerminalTab}
+              onShell={workspace ? onHomeShell : onNewTerminalTab}
               hints={pickerHints}
             />
           </Suspense>

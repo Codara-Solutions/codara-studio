@@ -4,7 +4,7 @@ import { digitFromEvent } from "../../shortcuts/bindings";
 import { IS_MAC } from "../../shortcuts/platform";
 import { RuntimeMark, type BrandRuntime } from "../BrandMarks";
 import FileNodeIcon from "../file-icons/LazyFileNodeIcon";
-import { GlobeIcon, HistoryIcon, PlusIcon } from "../icons";
+import { GlobeIcon, HistoryIcon, HomeIcon, PlusIcon } from "../icons";
 import { WorkspaceIconGlyph } from "../workspace-icons";
 import {
   buildJumpEntries,
@@ -37,12 +37,16 @@ interface Props {
   onCreateWorktree: (name: string) => void;
   /** Opens the session picker on this query; absent hides the row. */
   onSearchSessions?: (query: string) => void;
+  onOpenHome: () => void;
 }
 
 type Row =
   | { type: "entry"; id: string; ranked: RankedJumpEntry }
   | { type: "create"; id: string; name: string }
-  | { type: "sessions"; id: string; query: string };
+  | { type: "sessions"; id: string; query: string }
+  | { type: "home"; id: string };
+
+const HOME_WORDS = ["home page", "start a session", "widgets"];
 
 const DIGIT_ROWS = 6;
 const LIST_ID = "jump-palette-list";
@@ -82,6 +86,7 @@ export default function JumpPalette({
   onJump,
   onCreateWorktree,
   onSearchSessions,
+  onOpenHome,
 }: Props) {
   // Rows are built once per opening: statuses and order stay put while the
   // user is choosing, so nothing moves under the pointer or the digit keys.
@@ -103,6 +108,12 @@ export default function JumpPalette({
   const rows = useMemo<Row[]>(() => {
     const ranked = rankJumpEntries(entries, query);
     const out: Row[] = ranked.map((item) => ({ type: "entry", id: item.entry.id, ranked: item }));
+    const asked = query.trim().toLowerCase();
+    if (asked.length > 1 && HOME_WORDS.some((words) => words.startsWith(asked))) {
+      const row: Row = { type: "home", id: "open-home" };
+      if (asked === "home") out.unshift(row);
+      else out.push(row);
+    }
     const name = worktreeNameFromQuery(query);
     if (worktreeSource && name && shouldOfferWorktree(name, workspacesAtOpen)) {
       out.push({ type: "create", id: "create-worktree", name });
@@ -159,6 +170,12 @@ export default function JumpPalette({
       // The session picker takes the keyboard.
       chosenRef.current = true;
       onSearchSessions?.(row.query);
+      return;
+    }
+    if (row.type === "home") {
+      // The page takes the keyboard.
+      chosenRef.current = true;
+      onOpenHome();
       return;
     }
     const { target, current } = row.ranked.entry;
@@ -423,6 +440,8 @@ function JumpRow({
           <span style={{ display: "inline-flex", color: "var(--muted)" }}>
             <HistoryIcon size={14} />
           </span>
+        ) : row.type === "home" ? (
+          <HomeIcon size={14} />
         ) : (
           <PlusIcon size={13} />
         )}
@@ -449,7 +468,7 @@ function JumpRow({
             <>
               Search agent sessions for <strong style={{ color: "var(--ink)" }}>“{row.query}”</strong>
             </>
-          ) : null}
+          ) : row.type === "home" ? "Home" : null}
         </span>
         <span
           style={{
@@ -466,6 +485,8 @@ function JumpRow({
             ? entry.detail
             : row.type === "sessions"
               ? "What you and your agents said in past sessions"
+              : row.type === "home"
+                ? "Start a session, find a past one and see your widgets"
               : `A new branch and workspace next to ${worktreeSource?.name ?? "this repository"}`}
         </span>
       </span>

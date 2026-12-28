@@ -480,12 +480,19 @@ export interface WhiteboardTab extends BaseTab {
   kind: "whiteboard";
 }
 
+// The home page as a tab of its own. It holds nothing: whatever is started
+// from it takes its place (newTerminalTab's replaceTab).
+export interface HomeTab extends BaseTab {
+  kind: "home";
+}
+
 export interface WorkspaceTab extends BaseTab {
   kind: "workspace";
   tool: import("../components/catch-up/workspace-views").WorkspaceView;
 }
 
 export type Tab =
+  | HomeTab
   | WorkspaceTab
   | ChatTab
   | EditorTab
