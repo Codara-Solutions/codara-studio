@@ -23,6 +23,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Comment once above 2,000 lines
+        shell: bash # with pipefail, so a failed request is not a small pull request
         env:
           GH_TOKEN: ${{ github.token }}
           PR: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
@@ -34,6 +35,7 @@ jobs:
             | .additions + .deletions' | awk '{ sum += $1 } END { print sum + 0 }')
           echo "$lines lines"
           [ "$lines" -gt 2000 ] || exit 0
-          if gh api --paginate "$COMMENTS?per_page=100" --jq '.[].body' | grep -q '<!-- pr-size -->'; then exit 0; fi
+          bodies=$(gh api --paginate "$COMMENTS?per_page=100" --jq '.[].body')
+          if [[ $bodies == *'<!-- pr-size -->'* ]]; then exit 0; fi
           gh api "$COMMENTS" --silent -f body="<!-- pr-size -->
           Thanks for this! It changes $lines lines, which takes a while to review. If it splits into smaller pull requests, each one will get reviewed and merged faster. If it does not, that is fine too: nothing is blocked."
