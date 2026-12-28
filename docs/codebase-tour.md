@@ -645,7 +645,7 @@ depend on them.
 ## 5. Run, test, debug
 
 ```sh
-npm install        # Node 22+, a C++ toolchain, Python 3.8+ (see CONTRIBUTING.md)
+npm install        # Node 22.22.2+ or 24.15+, a C++ toolchain, Python 3.8+ (see CONTRIBUTING.md)
 npm run dev        # the app with hot reload (electron-vite dev)
 npm run typecheck  # node, web, e2e and pi-cora projects
 npm test           # every unit suite; npm test -- <regex> for some
