@@ -1,5 +1,6 @@
 // Limit windows and the credit rule follow T3 Code
 // (apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts), MIT, (c) T3 Tools Inc.
+import { CLAUDE_PERMISSION_MODES } from "@shared/chat-permission-modes";
 import type { ModelInfo, PermissionMode, SDKRateLimitInfo, SlashCommand } from "@anthropic-ai/claude-agent-sdk";
 import type { ChatCommand, ChatLimit, ChatModel, ChatPermissionMode, ChatUsage } from "@shared/chat-engine";
 
@@ -21,20 +22,13 @@ export function modelId(models: ModelInfo[], running: string, chosen?: string): 
   return (same.find((model) => model.value === chosen) ?? same.find((model) => model.value === "default") ?? same[0])?.value ?? running;
 }
 
-const MODES: Record<PermissionMode, ChatPermissionMode> = {
-  default: { id: "default", label: "Ask first", description: "Asks before it changes files or runs commands." },
-  acceptEdits: { id: "acceptEdits", label: "Accept edits", description: "Changes files without asking. Still asks before most commands." },
-  plan: { id: "plan", label: "Plan", description: "Reads and plans. Changes nothing until you approve the plan." },
-  auto: { id: "auto", label: "Auto", description: "Claude checks each action itself and asks only when one looks risky." },
-  dontAsk: { id: "dontAsk", label: "Don't ask", description: "Refuses whatever your settings do not already allow." },
-  bypassPermissions: { id: "bypassPermissions", label: "Bypass permissions", description: "Does everything without asking.", dangerous: true },
-};
+const MODES = CLAUDE_PERMISSION_MODES;
 
-export const isPermissionMode = (id: string): id is PermissionMode => Object.hasOwn(MODES, id);
+export const isPermissionMode = (id: string): id is PermissionMode => MODES.some((mode) => mode.id === id);
 
 /** `usual` is the mode the user's own settings start with, when it is known. */
 export function permissionModes(model: ModelInfo | undefined, usual?: string): ChatPermissionMode[] {
-  return Object.values(MODES).filter((mode) => mode.id !== "auto" || model?.supportsAutoMode === true)
+  return MODES.filter((mode) => mode.id !== "auto" || model?.supportsAutoMode === true)
     .map((mode) => (mode.id === usual ? { ...mode, isDefault: true } : mode));
 }
 

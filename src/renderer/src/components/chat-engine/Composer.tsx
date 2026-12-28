@@ -55,6 +55,10 @@ export const Composer = forwardRef<ComposerHandle, {
   /** This conversation as the parent of an agent the user starts, once it can be one. */
   delegate: ChatParent | null;
   delegated(): void;
+  /** Before a chat exists (Home): which agent gets the message. There is no session yet to open in Terminal. */
+  agentPicker?: ReactNode;
+  /** Where the chat will run, at the start of the strip. */
+  place?: ReactNode;
 }>(function Composer(props, ref) {
   const { draftKey, cwd, label, snapshot, settings, working, stopping, visible, configure, report } = props;
   const draft = useSyncExternalStore(listener => subscribeDraft(draftKey, listener), () => readDraft(draftKey));
@@ -350,6 +354,7 @@ export const Composer = forwardRef<ComposerHandle, {
         }} />
         <button type="button" className="ce-ghost ce-attach" aria-label="Attach files or images" title="Attach files or images" onClick={() => picker.current?.click()}><Icon name="attach" /></button>
         <span className="ce-hint">{props.decline && !empty ? "Declines the request" : ""}</span>
+        {props.agentPicker}
         {capabilities && <ModelPicker runtime={props.runtime} models={snapshot.models} settings={settings} capabilities={capabilities} configure={configure}
           open={open === "model"} setOpen={next => setOpen(next ? "model" : null)} returnFocus={textarea} />}
         {working && empty ? <button type="button" className="ce-round is-stop" aria-label={stopping ? "Stopping" : "Stop"} title={stopping ? "Stopping" : "Stop (Esc)"} disabled={stopping} onClick={props.stop}>
@@ -362,13 +367,14 @@ export const Composer = forwardRef<ComposerHandle, {
       </div>
     </div>
     <div className="ce-strip">
+      {props.place && <>{props.place}<span className="ce-grow" /></>}
       {capabilities && <PermissionPicker settings={settings} capabilities={capabilities} configure={configure}
         open={open === "permissions"} setOpen={next => setOpen(next ? "permissions" : null)} returnFocus={textarea} />}
-      <span className="ce-grow" />
+      {!props.place && <span className="ce-grow" />}
       {snapshot && <UsageMeter usage={snapshot.usage} compact={props.compact} canCompact={!!capabilities?.compact && !working && !props.compacting} />}
       {props.delegate && <button type="button" className="ce-strip-btn" aria-label="Delegate" title="Give a task to another agent" aria-expanded={open === "delegate"}
         onClick={() => setOpen(open === "delegate" ? null : "delegate")}><Icon name="subagent" size={14} /><span>Delegate</span></button>}
-      <button type="button" className="ce-strip-btn" aria-label="Open in Terminal" title="Open in Terminal" onClick={props.openInTerminal}><Icon name="command" size={14} /><span>Open in Terminal</span></button>
+      {!props.agentPicker && <button type="button" className="ce-strip-btn" aria-label="Open in Terminal" title="Open in Terminal" onClick={props.openInTerminal}><Icon name="command" size={14} /><span>Open in Terminal</span></button>}
       {props.paneControls}
     </div>
   </div>;

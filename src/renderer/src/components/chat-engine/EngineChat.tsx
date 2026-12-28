@@ -9,6 +9,8 @@ import { Composer, type ComposerHandle } from "./Composer";
 import {
   dataUrlBytes, draftInput, EMPTY_DRAFT, inputDraft, isEmptyDraft, mergeDraft, readDraft, seedDraft, writeDraft, type ComposerDraft,
 } from "./composerDraft";
+import { rememberAgent } from "./agentMemory";
+import { takeFirstMessage } from "./firstMessage";
 import { Icon, Spinner } from "./icons";
 import { inTimeline, RequestPanel, requestTitle } from "./Requests";
 import { PendingMessage, QueuedImages, TaskList, Time, type TodoItem } from "./rows";
@@ -208,6 +210,9 @@ export default function EngineChat(props: EngineChatProps) {
     return () => clearTimeout(timer);
   }, [stopping]);
 
+  useEffect(() => { if (snapshot) rememberAgent(snapshot); },
+    [snapshot?.models, snapshot?.capabilities, snapshot?.commands]);
+
   const { paneId } = opening;
   const sessionId = snapshot?.nativeSessionId ?? null;
   const parent = useMemo(() => paneId ? { paneId, runtime: opening.runtime, sessionId } : null, [paneId, opening.runtime, sessionId]);
@@ -257,6 +262,16 @@ export default function EngineChat(props: EngineChatProps) {
       setError("An attached picture could not be read. Attach it again.");
     });
   }, [client, draftKey, send]);
+
+  useEffect(() => {
+    const first = takeFirstMessage(draftKey);
+    if (!first) return;
+    // The agent has not said yet what it takes. All of them take files.
+    void draftInput(first, latest.current.opening.cwd, true).then(input => send(input), () => {
+      writeDraft(draftKey, mergeDraft(first, readDraft(draftKey)));
+      setError("An attached picture could not be read. Attach it again.");
+    });
+  }, [draftKey, send]);
 
   const stop = useCallback(() => {
     setStopping(true);

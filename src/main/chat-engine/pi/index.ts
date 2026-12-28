@@ -1,10 +1,11 @@
 // Turn ends, queue handling on stop and the permission extension follow T3
 // Code's provider-pi package (packages/provider-pi/src/server/adapter.ts and
 // mcpExtension.ts), MIT, (c) T3 Tools Inc.
+import { PI_PERMISSION_MODES as PERMISSION_MODES } from "@shared/chat-permission-modes";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
-  NO_CHAT_CAPABILITIES, type ChatCapabilities, type ChatInput, type ChatItem, type ChatModel, type ChatPermissionMode,
+  NO_CHAT_CAPABILITIES, type ChatCapabilities, type ChatInput, type ChatItem, type ChatModel,
   type ChatQuestion, type ChatRequest, type ChatResponse, type ChatSettings,
 } from "@shared/chat-engine";
 import { argumentText, completeApproval, lines, mcpCallText, otherArguments, REPLACES_FILE } from "../approval";
@@ -35,12 +36,6 @@ const KEPT_IMAGE_MESSAGES = 5;
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const EDIT_TOOLS = new Set(["edit", "write"]);
 const CONTEXT_NOTE = /\n*<app-context key="[^"]*">\n[\s\S]*?\n<\/app-context>/g;
-
-const PERMISSION_MODES: ChatPermissionMode[] = [
-  { id: "full", label: "Full access", description: "Pi runs commands and edits files without asking, as it does in a terminal.", dangerous: true, isDefault: true },
-  { id: "edits", label: "Accept edits", description: "Pi edits files freely and asks before anything else that changes something." },
-  { id: "ask", label: "Ask", description: "Pi asks before it runs commands or edits files." },
-];
 
 const listed = (value: unknown): number => (Array.isArray(value) ? value.length : 0);
 const unreadNotice = (count: number) => `Pi was stopped before it read your last ${count === 1 ? "message" : `${count} messages`}.`;

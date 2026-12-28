@@ -1,0 +1,98 @@
+import {
+  NO_CHAT_CAPABILITIES, type ChatCapabilities, type ChatCommand, type ChatEngineRuntime, type ChatModel, type ChatPermissionMode, type ChatSettings,
+  type ChatSnapshot,
+} from "@shared/chat-engine";
+import {
+  CLAUDE_PERMISSION_MODES, CODEX_PERMISSION_MODES, GROK_PERMISSION_MODES, PI_PERMISSION_MODES,
+} from "@shared/chat-permission-modes";
+
+// What each agent offered the last time it ran in Chat, so Home can show its
+// models, modes and commands without starting it, and what the user chose
+// there last.
+
+export interface AgentMemory {
+  cwd: string;
+  models: ChatModel[];
+  capabilities: ChatCapabilities;
+  commands: ChatCommand[];
+}
+
+const KEY = "codara.chat.agent.";
+const CHOSEN = "codara.home.chosen";
+const MAX_COMMANDS = 300;
+
+function read(key: string): unknown {
+  try {
+    return JSON.parse(window.localStorage.getItem(key) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
+function write(key: string, value: unknown): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Full or blocked storage only costs the memory of it.
+  }
+}
+
+export function rememberAgent({ runtime, cwd, models, capabilities, commands }: ChatSnapshot): void {
+  if (!models.length) return;
+  write(KEY + runtime, {
+    cwd, models, capabilities,
+    commands: (commands ?? []).slice(0, MAX_COMMANDS).map((command) => ({
+      ...command, ...(command.description ? { description: command.description.slice(0, 160) } : {}),
+    })),
+  } satisfies AgentMemory);
+}
+
+function recall(runtime: ChatEngineRuntime): AgentMemory | null {
+  const saved = read(KEY + runtime) as Partial<AgentMemory> | null;
+  if (!saved || !Array.isArray(saved.models) || !Array.isArray(saved.capabilities?.permissionModes)) return null;
+  const models = saved.models.filter((model) => typeof model?.id === "string" && typeof model.label === "string" && Array.isArray(model.efforts));
+  const commands = (Array.isArray(saved.commands) ? saved.commands : []).filter((command) => typeof command?.name === "string");
+  return { cwd: String(saved.cwd), models, commands, capabilities: { ...NO_CHAT_CAPABILITIES, ...saved.capabilities } };
+}
+
+const MODES: Partial<Record<ChatEngineRuntime, ChatPermissionMode[]>> = {
+  // Only some Claude models have Auto; a chat that ran says which.
+  claude: CLAUDE_PERMISSION_MODES.filter((mode) => mode.id !== "auto"),
+  codex: CODEX_PERMISSION_MODES,
+  grok: GROK_PERMISSION_MODES,
+  pi: PI_PERMISSION_MODES,
+};
+
+/** The snapshot of a chat that has not started, for the composer's pickers. */
+export function agentPreview(runtime: ChatEngineRuntime, cwd: string, settings: ChatSettings, listed: ChatModel[]): ChatSnapshot {
+  const known = recall(runtime);
+  const models = known?.models.length ? known.models : listed;
+  return {
+    id: "", runtime, paneId: null, cwd, nativeSessionId: null, title: null, state: "idle", turnId: null,
+    settings, models, usage: {}, items: [], requests: [], queue: [], earlier: false, seq: 0,
+    // Another project's own commands are not this one's.
+    ...(known ? { commands: known.commands.filter((command) => command.scope !== "project" || known.cwd === cwd) } : {}),
+    capabilities: {
+      ...(known?.capabilities ?? {
+        ...NO_CHAT_CAPABILITIES, images: true, modelChange: models.length > 0, effortChange: models.some((model) => model.efforts.length > 0),
+        permissionModes: MODES[runtime] ?? [],
+      }),
+      // These act on a conversation, and there is none yet.
+      files: true, steer: false, fork: false, rewind: false, compact: false,
+    },
+  };
+}
+
+interface Chosen { agent?: string; settings: Record<string, ChatSettings> }
+
+export function chosenAgent(): Chosen {
+  const saved = read(CHOSEN) as Partial<Chosen> | null;
+  return {
+    ...(typeof saved?.agent === "string" ? { agent: saved.agent } : {}),
+    settings: saved?.settings && typeof saved.settings === "object" ? saved.settings : {},
+  };
+}
+
+export function rememberChosenAgent(agent: ChatEngineRuntime, settings: ChatSettings): void {
+  write(CHOSEN, { agent, settings: { ...chosenAgent().settings, [agent]: settings } } satisfies Chosen);
+}

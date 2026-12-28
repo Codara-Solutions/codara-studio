@@ -1,17 +1,13 @@
 // Permission presets follow T3 Code (codexRuntimeModeTurnDefaults in
 // CodexAdapter.ts), MIT, (c) T3 Tools Inc.
+import { CODEX_PERMISSION_MODES as PERMISSION_MODES } from "@shared/chat-permission-modes";
 import type { ChatModel, ChatPermissionMode, ChatSettings } from "@shared/chat-engine";
 import type { ApprovalPolicy, CodexModel, SandboxPolicy, ThreadSettings } from "./protocol";
 
 export interface Permissions { approvalPolicy: ApprovalPolicy; approvalsReviewer: string; sandboxPolicy: SandboxPolicy }
 
-export const PERMISSION_MODES: ChatPermissionMode[] = [
-  { id: "read-only", label: "Read only", description: "Asks before it edits files or uses the internet." },
-  { id: "auto", label: "Default", description: "Works in the project. Asks before anything outside it." },
-  { id: "auto-review", label: "Approve for me", description: "Like Default, but Codex reviews its own requests and asks only when unsure." },
-  { id: "plan", label: "Plan", description: "Explores and proposes a plan before it changes anything." },
-  { id: "full-access", label: "Full access", description: "Edits any file and uses the internet without asking.", dangerous: true },
-];
+
+export { PERMISSION_MODES };
 
 export const CUSTOM_MODE: ChatPermissionMode = {
   id: "custom", label: "Your Codex settings", description: "The permissions in your config.toml.",

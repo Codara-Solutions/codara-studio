@@ -1,3 +1,4 @@
+import { GROK_PERMISSION_MODES as PERMISSION_MODES } from "@shared/chat-permission-modes";
 import type {
   ChatCapabilities, ChatInput, ChatModel, ChatQuestion, ChatSettings,
 } from "@shared/chat-engine";
@@ -25,12 +26,6 @@ interface GrokAgent {
   call?: ToolState;
   end?: { status: "done" | "error" | "stopped"; output?: string; at?: number };
 }
-
-const PERMISSION_MODES = [
-  { id: "default", label: "Ask", description: "Grok asks before it runs commands or edits files.", isDefault: true },
-  { id: "plan", label: "Plan", description: "Grok reads and plans, and changes nothing until you accept the plan." },
-  { id: ALWAYS_APPROVE, label: "Always approve", description: "Grok runs commands and edits files without asking.", dangerous: true },
-];
 
 /**
  * Grok's own additions to ACP are its `_x.ai/` methods. They are not in the
