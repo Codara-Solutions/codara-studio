@@ -30,7 +30,6 @@ const KIND_LABEL: Record<DockableTabKind, string> = {
   workspace: "Workspace",
   whiteboard: "Whiteboard",
   usage: "Usage",
-  automations: "Automations",
 };
 
 function pct(fraction: number): string {

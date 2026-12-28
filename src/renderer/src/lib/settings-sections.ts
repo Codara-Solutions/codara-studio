@@ -42,7 +42,6 @@ export const SETTINGS_PAGE_GROUPS = [
     pages: [
       { id: "agents", title: "Accounts", description: "Agent sign-ins and usage limits." },
       { id: "sessions", title: "Sessions", description: "Search, resume and clean up your past agent sessions, and choose what comes back after a restart." },
-      { id: "runs", title: "Runs", description: "Every saved run on this computer, across all workspaces." },
     ],
   },
   {

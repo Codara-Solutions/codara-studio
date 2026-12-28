@@ -30,7 +30,7 @@ import { requestSessionSearch } from "../session-search/sessionSearchStore";
 import { pressable } from "./catch-up-press";
 import { pullRequestKey, useKnownPullRequests } from "../../git/pullRequestWatchStore";
 import { useAgentInboxPrefs } from "../agent-board/agentInboxStore";
-import { useNowTick } from "../runs/run-format";
+import { useNowTick } from "../../lib/useNowTick";
 import { useAgentNotes } from "../workspace-status/agentNotesStore";
 import { useWorkspaceAgentLinesWithSteps } from "../workspace-status/agentLinesStore";
 import "./catch-up.css";

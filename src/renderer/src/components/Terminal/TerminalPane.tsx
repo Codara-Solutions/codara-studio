@@ -53,10 +53,9 @@ interface Props {
   // canonical pane's display.
   readOnly?: boolean;
   // Input-only mirror. Forwards no keystrokes (like readOnly) but DOES send
-  // pty.resize calls. Use when this pane owns the PTY's dimensions: the only
-  // view of the PTY (e.g. the chat panel's backend-terminal tab) or the
-  // canonical pane of a watch-only surface (the automation Workers grid). All
-  // other canonical duties (raw-tail replay, runtime-state reports) are kept.
+  // pty.resize calls. Use when this pane owns the PTY's dimensions as the only
+  // view of the PTY (e.g. the chat panel's backend-terminal tab). All other
+  // canonical duties (raw-tail replay, runtime-state reports) are kept.
   inputBlocked?: boolean;
   // Keep input/lifecycle ownership here while another client controls the
   // PTY's cols/rows. Used by phone-origin Studio tabs.

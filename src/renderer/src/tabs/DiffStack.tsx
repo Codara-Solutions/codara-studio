@@ -6,7 +6,7 @@ import type { DockRef } from "./dock";
 import type { TabViewPatch } from "./tabView";
 import type { DiffTab, DiffTabView, Tab, TabId } from "./types";
 
-// DiffStack mirrors the other stacks (RunsStack et al): every diff tab stays
+// DiffStack mirrors the other stacks (TerminalStack et al): every diff tab stays
 // mounted in an absolutely-positioned wrapper and visibility toggles on the
 // active id, so scroll position and pending discard-confirm state survive
 // tab switches.

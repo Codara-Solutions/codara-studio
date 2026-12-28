@@ -30,12 +30,10 @@ export type CommandId =
   | "settings.open"
   | "capabilities.open"
   | "feedback.open"
-  | "automations.open"
   | "usage.open"
   | "home.open"
   | "review.open"
   | "worktrees.cleanup"
-  | "session.openInspector"
   | "composer.focus"
   | "chat.new"
   | "sidebar.toggleLeft"
@@ -202,15 +200,6 @@ export const COMMANDS: Command[] = [
     defaultChords: [],
   },
   {
-    id: "automations.open",
-    label: "Open Automations",
-    group: "Navigation",
-    // Mod+Shift+A — jump to the Automations Hub. Free chord (no built-in or
-    // browser binding collides with it). The same view is reachable from the
-    // tray menu and a matching global accelerator in main.
-    defaultChords: [mod("a", { shift: true })],
-  },
-  {
     id: "usage.open",
     label: "Open Usage",
     group: "Navigation",
@@ -241,15 +230,6 @@ export const COMMANDS: Command[] = [
     // workspaces' repositories with size, activity and merge state, and
     // removes the ones picked under the guarded removal.
     defaultChords: [],
-  },
-  {
-    id: "session.openInspector",
-    label: "Show run details",
-    group: "General",
-    // Mod+Shift+I — overlay with cost / events / context window / failure
-    // tabs against the active chat run. Mod+I alone often triggers DevTools
-    // in Chromium contexts, so the inspector lives on its Shifted variant.
-    defaultChords: [mod("i", { shift: true })],
   },
   {
     id: "composer.focus",

@@ -4,10 +4,10 @@ import { piModelLabel, piProviderLabel } from "@shared/pi-provider-label";
 import { piSessionModelRefusal } from "@shared/pi-session-account";
 import type { PiAutomationModel, WorkerCatalogModel } from "@shared/types";
 import { usePreferences } from "../../preferences/usePreferences";
-import { PiGoogleHint, usePiCatalog } from "../automations/flow/PiModelPicker";
-import { useAntigravityModels } from "../automations/useAntigravityModels";
 import AnchoredMenu from "../chat/composer/AnchoredMenu";
 import { delegateMatches, delegateStartupDefaults, nativeDelegateModels } from "./delegate-models";
+import { PiGoogleHint, usePiCatalog } from "./pi-models";
+import { useAntigravityModels } from "./useAntigravityModels";
 
 export function useDelegateModels(runtime: AgentSessionRuntime) {
   const { preferences, hydrated } = usePreferences();

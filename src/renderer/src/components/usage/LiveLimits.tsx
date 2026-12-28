@@ -1,6 +1,6 @@
 import type { PiUsageOverview } from "@shared/types";
 import { formatClock } from "./format-clock";
-import { useNowTick } from "../runs/run-format";
+import { useNowTick } from "../../lib/useNowTick";
 import { barText, limitPlans } from "./limit-plans";
 import { percentText } from "./usage-glance";
 import { MARK_COLOR, PROVIDER_COLOR, ProviderMark } from "./usage-look";

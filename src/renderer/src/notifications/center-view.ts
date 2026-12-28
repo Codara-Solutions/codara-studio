@@ -8,7 +8,6 @@ import {
   countCenter,
   isCurrent,
   isOpenQuestion,
-  jobMuteKey,
   mutedBy,
   notificationLink,
   notifyState,
@@ -109,13 +108,9 @@ export function relayPromptQueue(
   return [...pending.values()].filter((r) => eligible.has(r.id) && !later.has(r.id) && r.expiresAt > now);
 }
 
-// Archived runs have read-only transcripts. Only automation questions can
-// still be answered from the notification center or its toast destination.
+// A blocked run's question is answered from the notification center.
 export function questionRunId(entry: Pick<NotificationCenterEntry, "kind" | "target">): string | null {
-  if (entry.kind === "automation.blocked" && entry.target.type === "automation") {
-    return entry.target.runId ?? null;
-  }
-  return null;
+  return entry.kind === "run.blocked" && entry.target.type === "run" ? entry.target.runId : null;
 }
 
 export function entryCount(entry: NotificationCenterEntry): number {
@@ -135,7 +130,7 @@ export function entryLink(entry: Pick<NotificationCenterEntry, "url">): string |
 // nothing and the trailing "· tab" crowds out the part that matters, so the
 // head becomes the title and the tail moves to the context line. Older
 // builds wrote the status after a dash; that reads as a sentence too.
-const GENERIC_TITLE = /^(?:Codara Studio|Automation)\s+[\u2014\u2013-]\s+/;
+const GENERIC_TITLE = /^Codara Studio\s+[\u2014\u2013-]\s+/;
 const DASHED_STATUS = /^(.+?)\s+[\u2014\u2013-]\s+(finished|needs you|failed|stopped|done)$/i;
 
 export function displayText(entry: NotificationCenterEntry): { title: string; context: string | null } {
@@ -227,7 +222,6 @@ export function searchEntries(
 
 // What a mute of this row's source would silence, in words.
 export function sourceLabel(entry: NotificationCenterEntry): string {
-  if (entry.kind.startsWith("automation.")) return automationName(entry) ?? "This automation";
   const { title, context } = displayText(entry);
   const key = entry.sourceKey || "";
   if (entry.kind.startsWith("terminal.agent.")) {
@@ -251,14 +245,6 @@ export function sourceLabel(entry: NotificationCenterEntry): string {
   return title;
 }
 
-// An automation's own name: the title of a loom "Notify" step, or the quoted
-// name an outcome body starts with.
-function automationName(entry: NotificationCenterEntry): string | null {
-  if (entry.kind === "automation.step") return entry.title.trim() || null;
-  const quoted = /^\u201c([^\u201d]{1,60})\u201d/.exec((entry.body || "").trim());
-  return quoted ? quoted[1] : null;
-}
-
 export interface MuteChoice {
   key: string;
   // What the footer lists while the mute lasts.
@@ -266,7 +252,7 @@ export interface MuteChoice {
 }
 
 // What a row's mute menu offers, narrowest first: the source itself (this
-// pane, run, automation or repository), the agent everywhere, then the whole
+// pane, run or repository), the agent everywhere, then the whole
 // workspace. A source that can never notify again (a closed pane, a finished
 // or deleted run) is left out; muting it would silence nothing.
 export function muteChoices(
@@ -275,16 +261,13 @@ export function muteChoices(
   gone: boolean,
 ): MuteChoice[] {
   const out: MuteChoice[] = [];
-  const target = entry.target;
-  if (target.type === "automation" && target.jobId) {
-    out.push({ key: jobMuteKey(target.jobId), label: sourceLabel(entry) });
-  } else if (!gone && !(entry.kind === "run.complete" || entry.kind === "run.failed")) {
+  if (!gone && !(entry.kind === "run.complete" || entry.kind === "run.failed")) {
     out.push({ key: sourceMuteKey(entry.sourceKey), label: sourceLabel(entry) });
   }
   const agent = agentOf(entry);
   if (agent) {
     const label =
-      agent.id === "cora" ? "All runs" : agent.id === "automations" ? "All automations" : `${agent.label} everywhere`;
+      agent.id === "cora" ? "All runs" : `${agent.label} everywhere`;
     out.push({ key: agentMuteKey(agent.id), label });
   }
   if (workspace.id && workspace.name) {
@@ -395,7 +378,7 @@ function stackKey(entry: NotificationCenterEntry, workspaceKey: string): string 
   // can have the same generic title (e.g. "Codex stopped").
   const state = notifyState(entry.kind);
   if (state === "needs-you") return null;
-  if (state === "failed" || entry.kind === "automation.step" || entry.kind === "git.actions-complete") {
+  if (state === "failed" || entry.kind === "git.actions-complete") {
     return JSON.stringify([workspaceKey, entry.kind, displayText(entry).title, entry.body, entry.url]);
   }
   if (entry.kind === "git.pull-request") return `${workspaceKey}\u0000${entry.kind}`;

@@ -44,9 +44,8 @@ function paneRunning(leaf: TerminalLeaf, signals: RailTabSignals): boolean {
 }
 
 /**
- * The tabs the tab bar shows for a workspace (run-owned worker and Runs tabs
- * live in the chat panel, a docked tab inside its host's grid, so neither
- * counts), and how many of them run: a Cora chat whose run is live, or a
+ * The tabs the tab bar shows for a workspace (a docked tab is
+ * inside its host's grid, so it does not count), and how many of them run: a Cora chat whose run is live, or a
  * terminal with a working agent or a shell running a command in any pane.
  * Browser, editor, diff and the other tabs never run.
  */

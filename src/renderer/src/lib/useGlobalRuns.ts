@@ -1,11 +1,10 @@
 /**
- * Cross-workspace runs feed for the walk-away cockpit.
+ * Cross-workspace runs feed.
  *
  * App.tsx's lifted `runs` state is scoped to the active workspace
  * (refreshRunsFor → listRuns(workspaceId)), so it can't back surfaces that
  * must see active jobs regardless of which project is on screen, such as
- * the WorkspaceRail tone dots and the
- * "While you were away" digest.
+ * the WorkspaceRail tone dots and the notification center.
  *
  * listRuns() with NO workspaceId returns every run across all workspaces
  * (run-store.ts:354 short-circuits the workspace filter). This hook owns that
@@ -14,8 +13,7 @@
  * burst-coalescing so a single run's event storm collapses into one IPC pass.
  *
  * The list is mirrored into a ref (same pattern as App.tsx's runsRef) so
- * consumers that fire outside React's render flow — chiefly the window-focus
- * digest — can read the latest runs without taking `runs` as a dependency.
+ * consumers that fire outside React's render flow can read the latest runs without taking `runs` as a dependency.
  */
 import React, { useEffect, useRef, useState } from "react";
 import { leavesRunListUnchanged } from "@shared/live-events";
@@ -24,7 +22,7 @@ import type { RunState } from "@shared/types";
 // A terminal conversation has its own transcript. Keep only jobs and
 // workbench plans in the desktop run feeds, including older saved layouts.
 export function isWorkspaceRun(run: RunState): boolean {
-  return Boolean(run.automationId || run.workflow || run.loomPass || run.plans?.length || run.steps?.length);
+  return Boolean(run.loomPass || run.plans?.length || run.steps?.length);
 }
 
 // Main bumps updatedAt on every committed run change. Keep the previous
@@ -45,7 +43,7 @@ export function useGlobalRuns(booted: boolean): {
   const [runs, setRuns] = useState<RunState[]>([]);
   const [loaded, setLoaded] = useState(false);
 
-  // Mirror the runs list through a ref so the window-focus digest can read the
+  // Mirror the runs list through a ref so callbacks can read the
   // latest runs without re-subscribing whenever the list changes.
   const runsRef = useRef(runs);
   runsRef.current = runs;

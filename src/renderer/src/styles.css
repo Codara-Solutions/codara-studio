@@ -61,10 +61,9 @@
   --info: oklch(0.78 0.13 235);
   --info-soft: color-mix(in oklch, var(--info) 14%, transparent);
   --warn: oklch(0.80 0.16 80);
-  /* Automation family accent — a violet distinct from every tone AND from the
-     workspace --accent, so automation.* notifications (finished/failed/needs-
-     you) read as their own group. Named dark themes inherit this base value;
-     the light palettes re-tint it darker below (as they do the tone tokens). */
+  /* The violet of the "In review" workspace status, distinct from every tone
+     and from the workspace --accent. Named dark themes inherit this value; the
+     light palettes re-tint it darker below, as they do the tone tokens. */
   --automation: oklch(0.72 0.18 300);
   /* System activity: one fixed hue per metric (never the workspace accent,
      so CPU is the same blue in every project). Chosen as a set: adjacent
@@ -681,8 +680,8 @@
   --press: color-mix(in oklab, var(--ink) 10%, transparent);
 }
 
-/* Light palettes need a darker violet for the automation family so the stripe +
-   glyph keep contrast on bright paper (the base 0.72 violet is tuned for dark
+/* Light palettes need a darker violet so the status glyph keeps its
+   contrast on bright paper (the base 0.72 violet is tuned for dark
    backgrounds). One rule for all four; :root[data-theme] outranks the base
    :root by specificity, so source order is irrelevant. */
 :root[data-theme="codara-daylight"],
@@ -775,13 +774,6 @@ a { color: inherit; }
 @keyframes spark-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.7); }
-}
-
-/* The run canvas' single live indicator: an opacity-only pulse — no scale,
-   no glow. (spark-pulse keeps its scale for its non-runs consumers.) */
-@keyframes runs-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
 }
 
 @keyframes spark-fade-in {
@@ -1575,8 +1567,7 @@ a { color: inherit; }
 }
 
 @container tabbar (max-width: 480px) {
-  .spark-tabbar-session span,
-  .tab-strip-automations__open .automation-label {
+  .spark-tabbar-session span {
     display: none;
   }
 
@@ -1805,19 +1796,6 @@ a { color: inherit; }
   pointer-events: auto;
 }
 
-/* Docked into the inner tab strip's right-hand slot: the strip provides the
-   surface, so the floating card chrome comes off and the buttons sit flush
-   with the Chat / Runs pills instead of covering a pane title. */
-.cora-worker-terminal-controls.is-docked {
-  position: static;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  gap: 4px;
-}
-
 .cora-worker-terminal-control {
   min-height: 24px;
   padding: 0 8px;
@@ -1860,12 +1838,6 @@ a { color: inherit; }
   background: color-mix(in oklch, var(--warn) 8%, transparent);
 }
 
-.cora-worker-terminal-control-divider {
-  width: 1px;
-  height: 14px;
-  background: var(--rule-soft);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .cora-worker-terminal-veil {
     animation: none;
@@ -1889,82 +1861,6 @@ a { color: inherit; }
    once it ends, so the card samples the real workbench. */
 .spark-fade-in:has(> .spark-overlay-surface, > .spark-toast) {
   animation-fill-mode: backwards;
-}
-
-/* Travelling dash on a live run-graph wire — see GraphWires.tsx. Slow and
-   glow-free: the dash locates the live path without reading arcade. */
-.spark-wire-flow {
-  stroke-dasharray: 18 220;
-  stroke-dashoffset: 238;
-  animation: spark-wire-flow 2.6s linear infinite;
-}
-
-/* The retry edge: a run-graph wire whose target is blocked or failed. Short
-   dashes flowing BACKWARD along the path, so a rework loop reads as work
-   travelling back upstream rather than onward. The dash pattern is inline on
-   the path (GraphWires.tsx) so a paused run keeps the dashed silhouette with
-   the animation withheld — a held run may never show anything moving. */
-@keyframes spark-wire-retry {
-  to { stroke-dashoffset: -16; }
-}
-.spark-wire-retry {
-  animation: spark-wire-retry 0.9s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .spark-wire-retry { animation: none; }
-}
-
-/* Run-graph card spinner: the 14px arc that replaces a wordy "Running" chip on
-   a live step / worker card. Two lit border sides on a transparent ring, so
-   only the rotation says it is turning. */
-.runs-arc-spin {
-  animation: spark-spin 0.7s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .runs-arc-spin { animation: none; }
-}
-
-/* Indeterminate fill for a run-graph progress rail — a worker card has no
-   done/total to measure itself against, so its rail sweeps instead of filling.
-   Under reduced motion it settles to a plain accent rail: still clearly the
-   live lane, just not travelling. */
-.runs-track-live {
-  background: linear-gradient(
-    90deg,
-    color-mix(in oklch, var(--accent) 16%, transparent) 0%,
-    var(--accent) 45%,
-    color-mix(in oklch, var(--accent) 16%, transparent) 100%
-  );
-  background-size: 220% 100%;
-  animation: spark-shimmer 1.7s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .runs-track-live {
-    animation: none;
-    background: color-mix(in oklch, var(--accent) 62%, transparent);
-  }
-}
-
-@media (max-width: 940px) {
-  .runs-header {
-    grid-template-columns: minmax(0, 1fr) !important;
-    gap: 12px !important;
-  }
-
-  .runs-stats {
-    grid-template-columns: repeat(5, minmax(70px, 1fr)) !important;
-  }
-}
-
-/* Workspace-rail activity ring: a comet arc that orbits the workspace color
-   dot while something inside (agent turn, live run, loom pass) is working.
-   The asymmetric arc — not the recolored dot — is what makes rotation
-   legible at 12px. Collapses to a static 3/4 ring under reduced motion. */
-.spark-activity-spin {
-  animation: spark-spin 0.9s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .spark-activity-spin { animation: none; }
 }
 
 /* A lift belongs to the item being handled. Keep the terminal, editor
@@ -2074,500 +1970,12 @@ a { color: inherit; }
   }
 }
 
-/* ── Automations ── the live machine ─────────────────────────────────────── */
+/* ── Model picker (Delegate) ─────────────────────────────────────────────── */
 
-/* LiveRunHero: the running automation as an instrument. Accent-edged panel,
-   power wire across the top (spark-wire-flow), comet-arc readout, live feed. */
-.loom-hero {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--accent-edge);
-  border-radius: var(--radius-surface);
-  background: color-mix(in oklch, var(--accent) 4%, var(--panel));
-  box-shadow: var(--lift-hi), 0 0 24px color-mix(in oklch, var(--accent) 10%, transparent);
-  overflow: hidden;
-}
-.loom-hero.is-blocked {
-  border-color: color-mix(in oklch, var(--danger) 45%, transparent);
-  background: color-mix(in oklch, var(--danger) 4%, var(--panel));
-  box-shadow: var(--lift-hi), 0 0 24px color-mix(in oklch, var(--danger) 12%, transparent);
-}
-.loom-hero__wire { display: block; width: 100%; flex: 0 0 auto; }
-.loom-hero__readout {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  padding: 10px 14px 8px;
-}
-.loom-hero__glyph {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  flex: 0 0 16px;
-}
-.loom-hero__pass {
-  font-size: 12.5px;
-  font-weight: 650;
-  color: var(--ink);
-  white-space: nowrap;
-}
-.loom-hero__meta {
-  font-size: 10.5px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.loom-hero__chips {
-  display: flex;
-  gap: 6px;
-  padding: 0 14px 8px;
-  overflow-x: auto;
-}
-.loom-hero__chip {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 22px;
-  padding: 0 9px;
-  flex: 0 0 auto;
-  border-radius: 999px;
-  border: 1px solid var(--rule-soft);
-  background: var(--panel-2);
-  color: var(--ink-dim);
-  font-family: var(--font-sans);
-  font-size: 10.5px;
-  cursor: default;
-  transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
-}
-.loom-hero__chip:hover { background: var(--hover); }
-.loom-hero__chip:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.loom-hero__chip.is-current {
-  border-color: color-mix(in oklch, var(--accent) 45%, transparent);
-  background: var(--accent-soft);
-  color: var(--ink);
-}
-.loom-hero__feed {
-  height: 218px;
-  margin: 0 8px 8px;
-  padding: 10px 12px;
-  overflow-y: auto;
-  border-radius: var(--radius-control);
-  background: var(--bg);
-  box-shadow: var(--well);
-  color: var(--ink-dim);
-  font-size: 11px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  word-break: break-word;
-  /* New output materializes out of a soft top fade — reads as a stream, not a
-     wall. Pure mask, no motion. */
-  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 18px);
-  mask-image: linear-gradient(180deg, transparent 0, #000 18px);
-}
-.loom-hero__feed--empty {
-  display: grid;
-  place-items: center;
-  color: var(--muted-2);
-  -webkit-mask-image: none;
-  mask-image: none;
-}
-.loom-hero__question {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0 8px 8px;
-  padding: 8px 10px;
-  border-radius: var(--radius-control);
-  border: 1px solid color-mix(in oklch, var(--danger) 30%, transparent);
-  background: var(--danger-soft);
-}
-
-/* Jump strip: another automation went live while you look elsewhere. */
-/* A hidden Automations tab must not keep the compositor busy (same regime as
-   the [aria-hidden] .loom-flow rules). */
-[aria-hidden="true"] .loom-hero .spark-wire-flow,
-[aria-hidden="true"] .automation-dot.is-running,
-[aria-hidden="true"] .loom-hero .spark-activity-spin {
-  animation-play-state: paused;
-}
-
-/* ── Automations ── the inbox ───────────────────────────────────────────────
-   Colour is for state only: a danger or info word and dot, a danger tick. Rows
-   have no box; only the open one gets a surface. Tone text mixes in ink so it
-   reads at 4.5:1 on every theme. */
-.automation-page { container: automation-page / inline-size; }
-.automation-rail {
-  --automation-danger-text: color-mix(in oklab, var(--danger) 70%, var(--ink));
-  --automation-info-text: color-mix(in oklab, var(--info) 70%, var(--ink));
-  flex: 0 0 330px;
-  width: 330px;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--panel);
-  border-right: 1px solid var(--rule);
-}
-.automation-rail__head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 11px 10px;
-}
-.automation-rail__list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 2px 6px 10px;
-}
-.automation-group {
-  display: flex;
-  gap: 6px;
-  padding: 12px 10px 3px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--ink-dim);
-}
-.automation-group__count {
-  font-weight: 400;
-  color: var(--glass-muted);
-}
 .automation-quiet {
   font-size: 11px;
   color: var(--glass-muted);
 }
-.automation-dot {
-  display: inline-block;
-  flex: 0 0 7px;
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--glass-muted);
-}
-.automation-dot.is-needs,
-.automation-dot.is-failed {
-  background: var(--danger);
-}
-.automation-dot.is-running {
-  background: var(--info);
-  animation: spark-pulse 1.6s ease-in-out infinite;
-}
-.automation-dot.is-paused,
-.automation-dot.is-skipped {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--glass-muted);
-}
-@media (prefers-reduced-motion: reduce) {
-  .automation-dot.is-running { animation: none; }
-}
-.automation-row {
-  appearance: none;
-  position: relative;
-  width: 100%;
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 8px 10px 7px;
-  border: 0;
-  border-radius: var(--radius-surface);
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: default;
-}
-.automation-row:hover { background: var(--hover); }
-.automation-row[aria-current="true"] { background: var(--hover-strong); }
-.automation-row:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.automation-row > .automation-dot { margin-top: 6px; }
-.automation-row__main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.automation-row__name {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-.automation-row__title {
-  flex: 1;
-  min-width: 0;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.automation-row__word {
-  flex: 0 0 auto;
-  font-size: 11px;
-  font-weight: 500;
-}
-.automation-row__word.is-danger { color: var(--automation-danger-text); }
-.automation-row__word.is-info { color: var(--automation-info-text); }
-.automation-row__word.is-quiet { color: var(--glass-muted); font-weight: 400; }
-.automation-row__sub {
-  font-size: 11px;
-  color: var(--ink-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* Sits over the status word and takes its place, so showing it never moves the
-   row. It stays in the tab order while invisible; focus reveals it. */
-.automation-row__toggle {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  padding: 1px 6px;
-  border-radius: var(--radius-control);
-  background: var(--panel-2);
-  font-size: 11px;
-  color: var(--ink);
-  opacity: 0;
-  pointer-events: none;
-}
-.automation-row:hover .automation-row__toggle,
-.automation-row__toggle:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
-}
-.automation-row__toggle:hover { background: var(--hover-strong); }
-.automation-row__toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.automation-row:hover .automation-row__word,
-.automation-row:has(.automation-row__toggle:focus-visible) .automation-row__word {
-  visibility: hidden;
-}
-
-.automation-ticks {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 14px;
-  margin-top: 2px;
-}
-.automation-ticks i {
-  display: block;
-  width: 3px;
-  height: 12px;
-  border-radius: 1px;
-  background: var(--rule-strong);
-}
-.automation-ticks i.is-failed { background: var(--danger); }
-.automation-ticks i.is-needs { background: color-mix(in oklch, var(--danger) 55%, transparent); }
-.automation-ticks i.is-running { background: var(--info); }
-.automation-ticks i.is-skipped { height: 5px; background: var(--rule); }
-.automation-ticks.is-large { height: 22px; gap: 3px; margin-top: 0; }
-.automation-ticks.is-large i { width: 7px; height: 20px; border-radius: 2px; }
-.automation-ticks.is-large i.is-skipped { height: 7px; }
-
-.automation-head {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  padding: 14px 16px 12px;
-  background: var(--bg);
-  border-bottom: 1px solid var(--rule-soft);
-}
-.automation-head__main {
-  flex: 1 1 320px;
-  min-width: 0;
-}
-.automation-head__title {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-}
-.automation-head__name {
-  min-width: 0;
-  font-size: 15px;
-  font-weight: 650;
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.automation-sentence {
-  margin: 4px 0 0;
-  max-width: 72ch;
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--ink-dim);
-}
-.automation-sentence b {
-  font-weight: 500;
-  color: var(--ink);
-}
-.automation-actions {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.automation-result {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 12px 14px;
-  border-radius: var(--radius-surface);
-  background: var(--panel-2);
-  border: 1px solid var(--rule);
-}
-/* A bar beside the text (.edge-mark), not a stripe around the corner. */
-.automation-result { position: relative; }
-.automation-result.is-failed { --mark-color: var(--danger); --mark-inset: 12px; }
-.automation-result__headline {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink);
-}
-.automation-result__body {
-  max-width: 78ch;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--ink-dim);
-  white-space: pre-wrap;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 6;
-  overflow: hidden;
-}
-.automation-ask {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 8px;
-  padding: 9px 11px;
-  border-radius: var(--radius-control);
-  border: 1px solid color-mix(in oklch, var(--danger) 30%, transparent);
-  background: var(--danger-soft);
-  font-size: 12px;
-  color: var(--ink);
-}
-.automation-ask__row { display: flex; gap: 6px; }
-.automation-facts {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 9px;
-}
-/* The stored dollars beside a euro amount: small, muted, never the headline. */
-.automation-money-usd {
-  font-size: 0.82em;
-  color: var(--muted-2);
-  margin-left: 0.3em;
-  font-weight: 400;
-  white-space: nowrap;
-}
-
-.automation-chip {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 7px;
-  border-radius: 6px;
-  background: var(--hover);
-  font-size: 11px;
-  color: var(--ink-dim);
-  white-space: nowrap;
-}
-.automation-health {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--rule-soft);
-}
-.automation-health__bar {
-  display: flex;
-  align-items: flex-end;
-  gap: 10px;
-}
-.automation-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  font-size: 11.5px;
-  color: var(--ink-dim);
-}
-.automation-runs__when {
-  flex: 0 0 auto;
-  font-size: 10.5px;
-  color: var(--ink-dim);
-}
-.automation-runs__text {
-  flex: 1;
-  min-width: 0;
-  font-size: 11.5px;
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.automation-runs__meta {
-  flex: 0 0 auto;
-  font-size: 10.5px;
-  color: var(--glass-muted);
-}
-/* A single reading column keeps the schedule and cost previews next to
-   the values that determine them, including in a docked window. */
-.automation-builder {
-  --automation-danger-text: color-mix(in oklab, var(--danger) 70%, var(--ink));
-  container: automation-editor / inline-size;
-  height: 100%;
-  min-height: 0;
-  overflow: auto;
-  background: var(--bg);
-}
-.automation-builder__main {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  max-width: 860px;
-  margin: 0 auto;
-  padding: clamp(18px, 4cqi, 42px) clamp(14px, 4cqi, 40px);
-}
-.automation-builder__eyebrow { font-size: 12px; color: var(--ink-dim); }
-.automation-builder__eyebrow span { margin-inline: 5px; color: var(--muted); }
-.automation-builder .automation-builder__name {
-  width: 100%; height: 38px; margin-top: -12px; padding: 0;
-  font-size: 22px; font-weight: 600; letter-spacing: -0.025em;
-  color: var(--ink); background: transparent; border: 0; box-shadow: none;
-}
-.automation-builder__task {
-  padding: 15px; border-radius: 15px; background: var(--panel-2);
-  box-shadow: inset 0 0 0 1px var(--rule-soft);
-}
-.automation-builder__task:focus-within { box-shadow: inset 0 0 0 1px var(--rule); }
-.automation-builder__task .automation-builder__prompt {
-  display: block; width: 100%; height: auto; min-height: 84px; padding: 0;
-  margin: 0 0 14px; background: transparent; border: 0; outline: 0; box-shadow: none;
-  font: inherit; font-size: 14px; line-height: 1.55; resize: vertical;
-}
-.automation-worker { display: grid; min-width: 0; gap: 9px; container: worker / inline-size; }
-.automation-worker__controls {
-  display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, .9fr);
-}
-.automation-worker .spark-select { text-align: left; text-overflow: ellipsis; height: 30px; }
-.automation-builder__task .spark-eyebrow { color: var(--ink-dim); text-transform: none; letter-spacing: normal; font-size: 11px; }
-.automation-worker__status { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
-.automation-worker__status button { flex-shrink: 0; font-size: 11.5px; height: 22px; }
-.automation-worker .automation-model-trigger { position: relative; overflow: hidden; white-space: nowrap; padding-right: 22px; }
 .automation-model-trigger::after {
   content: ""; position: absolute; right: 9px; top: 10px; height: 5px; width: 5px;
   border: solid var(--ink-dim); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
@@ -2606,263 +2014,6 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
 .automation-models [role="option"]:focus-visible { outline-offset: -2px; }
 .automation-models small { grid-column: 1; color: var(--ink-dim); font-size: 11px; }
 .automation-models :is(small, span, .automation-provider) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.automation-builder__plan { display: grid; gap: 22px; }
-.automation-builder__part { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 7px 12px; }
-.automation-builder__part > * { grid-column: 2; }
-.automation-builder__part h3 { grid-column: 1; grid-row: 1; margin: 0; padding-top: 6px; font-size: 13px; font-weight: 550; color: var(--ink); }
-.automation-builder__line, .automation-builder__line label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; color: var(--ink-dim); }
-.automation-builder__line label { gap: 5px; }
-.automation-builder .automation-builder__choice { width: auto; max-width: 100%; height: 30px; font-size: 12.5px; }
-.automation-builder .automation-builder__typed { height: 30px; padding: 0 8px; font-size: 12.5px; }
-.automation-builder__preview { color: var(--ink-dim); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
-.automation-builder__preview p { margin: 0; }
-.automation-builder__preview b { font-weight: 550; color: var(--ink); }
-.automation-builder__times { display: flex; gap: 4px 12px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
-.automation-builder__times span { color: var(--muted); }
-.automation-builder__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 4px; }
-.automation-builder__foot .spark-btn { height: 32px; padding: 0 13px; }
-.automation-builder__problem { font-size: 12px; color: var(--ink-dim); }
-.automation-builder__preview .is-open b { color: var(--automation-danger-text); }
-.automation-builder__presets { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; }
-.automation-builder__presets-title { font-size: 12px; font-weight: 550; color: var(--ink-dim); }
-.automation-builder__preset-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr)); gap: 3px 12px; }
-.automation-builder__preset-list .spark-btn {
-  height: 29px; justify-content: space-between; padding-inline: 7px; color: var(--ink-dim);
-  font-size: 12px; font-weight: 450; background: transparent; border: 0; box-shadow: none;
-}
-.automation-builder__preset-list button span { color: var(--muted); }
-.automation-builder__preset-list button:is(:hover, :focus-visible) { color: var(--ink); background: var(--panel-2); }
-@container worker (max-width: 438px) {
-  .automation-worker__controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .automation-worker__controls > label:nth-child(2) { grid-row: 2; grid-column: 1 / -1; }
-  .automation-worker__status { flex-wrap: wrap; }
-}
-@container automation-editor (max-width: 610px) {
-  .automation-builder__part { grid-template-columns: minmax(0, 1fr); }
-  .automation-builder__part > * { grid-column: 1; }
-  .automation-builder__plan { gap: 10px; }
-  .automation-builder__problem { order: -1; flex-basis: 100%; }
-}
-@container automation-page (max-width: 900px) {
-  .automation-rail { flex-basis: 226px; width: 226px; }
-  .automation-runs__badge { display: none; }
-}
-
-/* ── Automations ── zero-state invitation ───────────────────────────────── */
-
-.automations-empty {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 32px 24px;
-  text-align: center;
-}
-.automations-empty__mark {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  margin-bottom: 4px;
-  border: 1px solid color-mix(in oklch, var(--warn) 30%, var(--rule-soft));
-  border-radius: var(--radius-surface, 10px);
-  background: color-mix(in oklch, var(--warn) 8%, var(--panel-2));
-}
-.automations-empty__title {
-  margin: 0;
-  max-width: 30ch;
-  color: var(--ink);
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.012em;
-}
-.automations-empty__body {
-  margin: 0;
-  max-width: 54ch;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.6;
-}
-.automations-empty__actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 8px;
-}
-.automations-empty__alt {
-  color: var(--muted-2);
-  font-size: 11px;
-}
-.automations-empty__anatomy {
-  margin: 14px 0 0;
-  color: var(--muted-2);
-  font-size: 10px;
-  letter-spacing: 0.05em;
-}
-
-/* Prompt-variable chips explain themselves on hover and keyboard focus. The
-   tooltip is a real DOM node (not only a native title) so it appears promptly,
-   matches the app, and is announced through aria-describedby. */
-.automation-variable-chip {
-  position: relative;
-  display: inline-flex;
-}
-
-.automation-variable-chip > button {
-  cursor: pointer;
-}
-
-.automation-variable-chip__tooltip {
-  position: absolute;
-  z-index: 80;
-  top: calc(100% + 8px);
-  left: 0;
-  width: min(260px, calc(100vw - 40px));
-  display: grid;
-  gap: 5px;
-  padding: 9px 10px;
-  border: 1px solid color-mix(in oklch, var(--accent) 28%, var(--rule));
-  border-radius: var(--radius-control);
-  background: color-mix(in oklab, var(--panel-2) 96%, transparent);
-  box-shadow: var(--shadow-popover);
-  color: var(--ink);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.4;
-  letter-spacing: normal;
-  text-transform: none;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateY(-3px);
-  transition:
-    opacity 120ms ease,
-    transform 120ms ease,
-    visibility 0s linear 120ms;
-}
-
-.automation-variable-chip:nth-last-child(-n + 2) .automation-variable-chip__tooltip {
-  right: 0;
-  left: auto;
-}
-
-.automation-variable-chip:hover .automation-variable-chip__tooltip,
-.automation-variable-chip:focus-within .automation-variable-chip__tooltip {
-  opacity: 1;
-  visibility: visible;
-  transform: translateY(0);
-  transition-delay: 0s;
-}
-
-.automation-variable-chip__token {
-  color: var(--accent-text);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.automation-variable-chip__action {
-  color: var(--muted);
-  font-size: 10px;
-}
-.loom-template-band {
-  flex: 0 0 auto;
-  border-bottom: 1px solid var(--rule-soft);
-  background: var(--panel);
-}
-.loom-template-band__toggle {
-  appearance: none;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  padding: 7px 16px 4px;
-  border: none;
-  background: transparent;
-  color: var(--ink-dim);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 650;
-  text-align: left;
-  cursor: default;
-}
-.loom-template-band__toggle:hover { color: var(--ink); }
-.loom-template-band__hint {
-  color: var(--muted-2);
-  font-size: 10px;
-  font-weight: 450;
-}
-.loom-template-list {
-  display: flex;
-  gap: 8px;
-  padding: 7px 16px 12px;
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-.loom-template-card {
-  display: flex;
-  flex: 0 0 218px;
-  min-height: 96px;
-  flex-direction: column;
-  gap: 5px;
-  padding: 10px 11px;
-  border: 1px solid var(--rule-soft);
-  border-radius: var(--radius-surface, 10px);
-  background: color-mix(in oklab, var(--ink) 2%, var(--panel));
-  box-shadow: var(--lift-hi);
-  color: var(--ink);
-  font-family: var(--font-sans);
-  text-align: left;
-  cursor: default;
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out),
-    transform var(--motion-fast) var(--ease-out);
-}
-.loom-template-card:hover {
-  border-color: var(--accent-edge);
-  background: color-mix(in oklch, var(--accent) 7%, var(--panel));
-  transform: translateY(-1px);
-}
-.loom-template-card__topline {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.loom-template-card__icon {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  flex: 0 0 22px;
-  border: 1px solid var(--accent-edge);
-  border-radius: 6px;
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  font-family: var(--font-mono);
-  font-size: 11px;
-}
-.loom-template-card__title {
-  color: var(--ink);
-  font-size: 11.5px;
-  font-weight: 700;
-}
-.loom-template-card__blurb {
-  flex: 1;
-  color: var(--muted);
-  font-size: 10px;
-  line-height: 1.35;
-}
-.loom-template-card__meta {
-  overflow: hidden;
-  color: var(--muted-2);
-  font-size: 8.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 /* Read by assistive tech, never painted. !important because the elements
    it hides are inline-styled. */
@@ -2882,30 +2033,6 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   font-variant-numeric: normal;
 }
 
-/* The header's copy-id control: a glyph at rest that names itself on hover. */
-.run-id-chip--labelled {
-  width: auto !important;
-  min-width: var(--spark-icon-btn-size);
-  gap: 0;
-  padding: 0 5px !important;
-}
-.run-id-chip__label {
-  max-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  font: 500 11px/1 var(--font-sans);
-  opacity: 0;
-  transition:
-    max-width var(--motion) var(--ease-out),
-    opacity var(--motion-fast) var(--ease-out),
-    margin var(--motion) var(--ease-out);
-}
-.run-id-chip--labelled:hover .run-id-chip__label,
-.run-id-chip--labelled:focus-visible .run-id-chip__label {
-  max-width: 90px;
-  margin-left: 5px;
-  opacity: 1;
-}
 
 /* T3 Code's limit: a long message shows 176px, fading out over the last 28. */
 .cora-user-md.is-collapsed {
@@ -3945,17 +3072,6 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   :root[data-theme-mode="light"]:not([data-glass="off"]) .agent-capabilities-surface {
     box-shadow: var(--glass-edge-hi), var(--glass-edge-lo), 0 28px 80px oklch(0 0 0 / 0.18), 0 2px 10px oklch(0 0 0 / 0.08);
   }
-  /* Two small layers that animate in, so they frost without the lens (it
-     cannot composite during an opacity or transform animation): the
-     automation variable tooltip at the menu tier, and the workspace switch
-     badge at the read tier under its own accent tint. */
-  html:not([data-glass="off"]) .automation-variable-chip__tooltip {
-    background-color: var(--glass-bg-menu);
-    background-image: var(--glass-sheen);
-    -webkit-backdrop-filter: blur(var(--glass-blur-menu)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-menu));
-    backdrop-filter: blur(var(--glass-blur-menu)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-menu));
-    box-shadow: var(--glass-edge-hi), var(--glass-edge-lo), var(--glass-bloom), var(--glass-shadow);
-  }
   html:not([data-glass="off"]) .spark-workspace-switch-hud {
     background-color: color-mix(in oklab, var(--hud-accent) 14%, var(--glass-bg-read));
     background-image: var(--glass-specular);
@@ -4204,161 +3320,6 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   margin: 0;
   align-self: stretch;
   background: var(--rule-soft);
-}
-
-/* ── Loom node-flow canvas (@xyflow/react) ────────────────────────────────────
-   Retint ReactFlow's default chrome to Codara's dark palette. The default
-   style.css is imported once by the editor; these scoped rules override it so
-   no n8n purple ships. Everything is scoped under .loom-flow. */
-.loom-flow {
-  --xy-background-color: var(--bg);
-  --xy-edge-stroke: var(--rule-strong);
-  --xy-edge-stroke-selected: var(--accent);
-  --xy-connectionline-stroke: var(--accent);
-  --xy-attribution-background-color: transparent;
-}
-.loom-flow .react-flow__attribution {
-  display: none;
-}
-.loom-flow .react-flow__background {
-  background: var(--bg);
-}
-/* Controls + minimap surfaces match the panel ladder. */
-.loom-flow .react-flow__controls {
-  box-shadow: var(--shadow-1);
-  border-radius: var(--radius-control);
-  overflow: hidden;
-}
-.loom-flow .react-flow__controls-button {
-  background: var(--panel-2);
-  border-bottom: 1px solid var(--rule-soft);
-  color: var(--ink-dim);
-  width: 24px;
-  height: 24px;
-}
-.loom-flow .react-flow__controls-button:hover {
-  background: var(--panel-3);
-}
-.loom-flow .react-flow__controls-button svg {
-  fill: var(--ink-dim);
-}
-.loom-flow .react-flow__minimap {
-  background: var(--panel);
-  border: 1px solid var(--rule-soft);
-  border-radius: var(--radius-control);
-}
-.loom-flow .react-flow__minimap-mask {
-  fill: color-mix(in oklab, var(--bg) 62%, transparent);
-}
-/* Selected edge / connection-in-progress use the accent, never purple. */
-.loom-flow .react-flow__edge-path {
-  stroke: var(--rule-strong);
-}
-.loom-flow .react-flow__edge.selected .react-flow__edge-path,
-.loom-flow .react-flow__edge:focus .react-flow__edge-path {
-  stroke: var(--accent);
-}
-.loom-flow .react-flow__connectionline path {
-  stroke: var(--accent);
-}
-.loom-flow .react-flow__handle {
-  border-radius: 50%;
-}
-.loom-flow .react-flow__handle.connectionindicator:hover {
-  background: var(--accent);
-  border-color: var(--accent-edge);
-}
-/* Node selection ring is drawn by the node itself; suppress the default. */
-.loom-flow .react-flow__node.selected {
-  outline: none;
-}
-.loom-flow .react-flow__node:focus,
-.loom-flow .react-flow__node:focus-visible {
-  outline: none;
-}
-/* Loom node card base + hover. The unselected border/shadow live here (NOT
-   inline) so :hover can lift them; the selected ring is applied inline and
-   always wins. Backgrounds stay on the panel ladder. */
-.loom-flow .loom-node {
-  background: var(--panel);
-  border: 1px solid var(--rule-soft);
-  box-shadow: var(--shadow-1);
-  transition:
-    border-color var(--motion-fast) var(--ease-out),
-    box-shadow var(--motion-fast) var(--ease-out),
-    background var(--motion-fast) var(--ease-out);
-}
-.loom-flow .react-flow__node:hover .loom-node {
-  border-color: var(--rule-strong);
-  box-shadow: var(--lift-hi), var(--shadow-2);
-}
-/* Source handles read clearly against the canvas; accent on hover. */
-.loom-flow .react-flow__handle:hover {
-  background: var(--accent);
-  border-color: var(--accent-edge);
-}
-/* Cross-tab / cross-sub-tab bleed guard. The editor is kept MOUNTED while
-   hidden (Workers sub-tab, or another top-level tab active) so ReactFlow keeps
-   its measured canvas — we hide it via an inherited visibility:hidden on an
-   ancestor wrapper (AutomationsStack per-tab wrapper; AutomationsHub editor
-   wrapper), both of which also set aria-hidden="true" in lockstep. The catch:
-   ReactFlow writes an INLINE visibility:visible on each measured .react-flow__node
-   (and the edge-label group) with NO !important, and visibility is the one
-   inherited property a descendant can flip back on — so the node (and everything
-   nested in it: handles, the loom-node card, the '+' PlusButtons) re-paints
-   over the hidden tab. An author rule marked !important outranks a non-important
-   inline style in the cascade, so this force-hides every RF visual sub-element
-   whenever any ancestor is aria-hidden. Scoped under .loom-flow — worn by BOTH
-   ReactFlow instances (the node-flow editor and the read-only LiveBoard canvas,
-   whose overlay wrapper sets aria-hidden in the same lockstep) so unrelated UI
-   is untouched. It is INACTIVE in the legitimate visible state (active tab +
-   looms sub-tab), where no ancestor is aria-hidden. */
-[aria-hidden="true"] .loom-flow .react-flow__node,
-[aria-hidden="true"] .loom-flow .react-flow__handle,
-[aria-hidden="true"] .loom-flow .react-flow__edges,
-[aria-hidden="true"] .loom-flow .react-flow__edge,
-[aria-hidden="true"] .loom-flow .react-flow__edge-textwrapper,
-[aria-hidden="true"] .loom-flow .react-flow__panel,
-[aria-hidden="true"] .loom-flow .react-flow__controls,
-[aria-hidden="true"] .loom-flow .react-flow__minimap,
-[aria-hidden="true"] .loom-flow .react-flow__attribution,
-[aria-hidden="true"] .loom-flow .loom-node {
-  visibility: hidden !important;
-}
-
-/* ── Loom silhouettes ─────────────────────────────────────────────────────
-   Shared shape language for every loom surface (editor canvas, LiveBoard,
-   run graph, mini flow): the SILHOUETTE tells the role.
-     · trigger → a disc (power source: energy enters here)
-     · worker  → a soft card wearing its engine's color
-     · guard   → a rounded diamond (a decision)
-     · merge   → a capsule (branches flow back together)
-   Engine identity: claude wears coral, codex wears cyan — on medallions,
-   worker port rails, and run-graph worker cards. Tokens re-tint for light
-   below, mirroring the --lift-hi convention. */
-:root {
-  --engine-claude: oklch(0.7 0.09 45);
-  --engine-codex: oklch(0.72 0.07 220);
-}
-:root[data-theme-mode="light"] {
-  --engine-claude: oklch(0.55 0.1 45);
-  --engine-codex: oklch(0.48 0.08 225);
-}
-/* Role icon tile. Tone arrives via --md-tone (set inline per role / engine);
-   everything else derives from it so one rule serves all roles. Deliberately
-   flat and quiet — the tile identifies, it does not decorate. */
-.loom-medallion {
-  --md-tone: var(--accent);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  color: var(--md-tone);
-  background: color-mix(in oklch, var(--md-tone) 9%, var(--panel-2));
-  border: 1px solid color-mix(in oklch, var(--md-tone) 22%, var(--rule-soft));
 }
 
 /* ── Cora whiteboard ───────────────────────────────────────────────────────
@@ -5578,130 +4539,6 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
 .spark-dock-chrome__btn:hover,
 .spark-dock-chrome__btn:focus-visible {
   opacity: 1;
-}
-
-/* ── Loom add-node palette (n8n-style: search + grouped list) ────────────────── */
-.loom-palette {
-  display: flex;
-  flex-direction: column;
-  max-height: 440px;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-popover);
-  background: var(--panel-2);
-  box-shadow: var(--shadow-2);
-  overflow: hidden;
-}
-.loom-palette__head {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 8px 6px;
-  border-bottom: 1px solid var(--rule-soft);
-}
-.loom-palette__search {
-  height: 28px;
-  font-size: 12px;
-}
-.loom-palette__list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 4px;
-}
-.loom-palette__group + .loom-palette__group {
-  margin-top: 2px;
-}
-.loom-palette__group-label {
-  padding: 6px 8px 3px;
-  color: var(--muted-2);
-}
-.loom-palette__item {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  width: 100%;
-  padding: 6px 8px;
-  border: none;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--ink);
-  font-family: var(--font-sans);
-  text-align: left;
-  cursor: default;
-}
-.loom-palette__item.is-active {
-  background: var(--hover-strong);
-}
-.loom-palette__icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  flex: 0 0 auto;
-  border-radius: 6px;
-  border: 1px solid color-mix(in oklch, var(--pal-tone) 28%, transparent);
-  background: color-mix(in oklch, var(--pal-tone) 12%, var(--panel-3));
-}
-.loom-palette__text {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-.loom-palette__title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink);
-}
-.loom-palette__blurb {
-  font-size: 10.5px;
-  line-height: 1.4;
-  color: var(--muted);
-}
-.loom-palette__empty {
-  padding: 14px 10px;
-  font-size: 11.5px;
-  color: var(--muted);
-  text-align: center;
-}
-.loom-palette__foot {
-  display: flex;
-  gap: 12px;
-  padding: 6px 10px;
-  border-top: 1px solid var(--rule-soft);
-  font-size: 9.5px;
-  color: var(--muted-2);
-}
-
-/* ── Loom step console (Run step / Last output) ──────────────────────────────── */
-.loom-console {
-  border: 1px solid var(--rule-soft);
-  border-radius: var(--radius-control);
-  background: color-mix(in oklab, var(--bg) 80%, var(--panel));
-  box-shadow: var(--well);
-  overflow: hidden;
-}
-.loom-console__out {
-  margin: 0;
-  padding: 8px 10px;
-  max-height: 240px;
-  overflow: auto;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--ink-dim);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.loom-console__out.is-err {
-  color: color-mix(in oklch, var(--danger) 80%, var(--ink-dim));
-}
-.loom-console__rule {
-  padding: 4px 10px;
-  border-top: 1px solid var(--rule-soft);
-  border-bottom: 1px solid var(--rule-soft);
-  color: var(--muted-2);
 }
 
 .cora-board-card__evidence {
@@ -7340,8 +6177,7 @@ button.spark-badge.agent-cli-mark:focus-visible {
   border-top: 1px solid var(--st-line);
 }
 button.st-list__row:hover,
-.st-session:hover,
-.st-run:hover {
+.st-session:hover {
   background: var(--st-hover);
 }
 .st-list__row:focus-visible {
@@ -7365,7 +6201,6 @@ button.st-list__row:hover,
 .st-choice__text,
 .st-result__text,
 .st-session__text,
-.st-run__text,
 .st-device__text {
   display: flex;
   flex: 1 1 auto;
@@ -7376,7 +6211,6 @@ button.st-list__row:hover,
 .st-choice__title,
 .st-result__title,
 .st-session__title,
-.st-run__title,
 .st-device__name {
   overflow: hidden;
   color: var(--ink);
@@ -7450,8 +6284,7 @@ button.st-list__row:hover,
 }
 .st-session__mark.is-claude { color: var(--agent-claude); }
 .st-session__mark.is-codex { color: var(--agent-codex); }
-.st-session__meta,
-.st-run__meta {
+.st-session__meta {
   display: flex;
   gap: 6px;
   min-width: 0;
@@ -7460,8 +6293,7 @@ button.st-list__row:hover,
   font-size: 12px;
   white-space: nowrap;
 }
-.st-session__meta > span,
-.st-run__meta > span {
+.st-session__meta > span {
   flex: none;
 }
 .st-session__meta > span:first-child {
@@ -7473,31 +6305,6 @@ button.st-list__row:hover,
 .st-session__id {
   font-family: var(--font-mono);
   font-size: 11.5px;
-}
-.st-run__dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-.st-run__dot.is-live {
-  animation: st-pulse 1.6s ease-in-out infinite;
-}
-@keyframes st-pulse {
-  50% {
-    opacity: 0.4;
-  }
-}
-.st-run__title-line {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-.st-run__status {
-  flex: none;
-  font-size: 12px;
-  font-weight: 500;
 }
 .st-results {
   display: flex;
@@ -8499,8 +7306,7 @@ button.st-list__row:hover,
 
 /* ── Notification center (the bell panel) ────────────────────────────────────
    One state vocabulary: --nc-tone on a row or icon is amber for "needs you",
-   red for "failed", green for "done", blue for "info", violet for automation
-   outcomes. Unread rows carry full-ink titles and a dot; read rows recede.
+   red for "failed", green for "done", blue for "info". Unread rows carry full-ink titles and a dot; read rows recede.
    Hover is CSS-only so a long history never re-renders on pointer moves, and
    rows below the fold skip layout and paint (content-visibility). */
 .nc-bell-badge {

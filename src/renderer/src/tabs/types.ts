@@ -1,7 +1,7 @@
 // Tab discriminated union for the workspace's tabs+stacks layout.
 //
 // Every "kind" maps 1:1 to a Stack component (ChatStack, EditorStack,
-// TerminalStack, PreviewStack, RunsStack). The Stack is responsible for keeping every tab
+// TerminalStack, PreviewStack). The Stack is responsible for keeping every tab
 // of its kind mounted in an absolutely positioned div and toggling
 // `visibility: hidden` + `pointer-events: none` based on whether the tab
 // owns the active id. Mounting is the contract that keeps editor cursors,
@@ -13,7 +13,6 @@ import type { TerminalAgentOwner } from "@shared/agent-terminal-owner";
 import type { EditorViewState } from "./editorView";
 import type { ScopedTabView, ScrollTabView } from "./tabView";
 import type { AgentPermission } from "../workers/launch-commands";
-import type { SentenceDraft } from "../components/automations/flow/sentence-model";
 import type {
   FsEntry,
   RuntimeState,
@@ -168,8 +167,7 @@ export type TerminalLeafOrigin = {
 // Every workspace-level surface is here: if a tab can fill the workbench, it
 // can take half of it instead. The two exclusions are structural rather than
 // arbitrary — a terminal tab IS the grid (its panes already move between tabs
-// by drag), and run-owned tabs live in the chat panel's inner strip, so
-// canDockTab() screens those out on top of this list.
+// by drag).
 export type DockableTabKind =
   | "preview"
   | "editor"
@@ -177,8 +175,7 @@ export type DockableTabKind =
   | "diff"
   | "workspace"
   | "whiteboard"
-  | "usage"
-  | "automations";
+  | "usage";
 
 // What a grid cell hosts. `undefined` on a leaf means a terminal, which keeps
 // every pre-dock persisted layout structurally valid.
@@ -371,7 +368,7 @@ export interface TerminalTab extends BaseTab {
 export interface PreviewTab extends BaseTab {
   kind: "preview";
   url: string;
-  // Retained as provenance and the default automation target. Browser tabs
+  // Retained as provenance and the default browser tool target. Browser tabs
   // belong to the workspace and survive their originating chat/run.
   runId?: string;
   // A logged-out tab's in-memory Electron partition (codara-fresh-...). It is
@@ -387,14 +384,6 @@ export interface PreviewTab extends BaseTab {
 export interface PreviewTabView {
   zoom?: number;
   responsive?: boolean;
-}
-
-// Runs tabs are derived from the selected chat. `runId === null` is kept only
-// for backward-compatible persisted shapes; new visible Runs tabs point at a
-// concrete chat/run.
-export interface RunsTab extends BaseTab {
-  kind: "runs";
-  runId: string | null;
 }
 
 // A working-tree / index diff opened as its own workbench tab (VS Code's
@@ -432,22 +421,6 @@ export interface DiffTab extends BaseTab {
 
 export interface DiffTabView extends ScrollTabView {
   collapsed?: string[];
-}
-
-// Automations tabs host the workspace's scheduler + overnight-queue panel.
-// Modeled on RunsTab: a single workspace-scoped surface mounted absolutely by
-// AutomationsStack (the panel reads the active workspace's id/name/cwd from
-// props passed down by App).
-export interface AutomationsTab extends BaseTab {
-  kind: "automations";
-  // The search word and a New automation form not created yet; scope is the
-  // workspace (see tabView.ts). For this run only: never in the saved layout.
-  view?: AutomationsTabView;
-}
-
-export interface AutomationsTabView extends ScopedTabView {
-  search?: string;
-  draft?: SentenceDraft;
 }
 
 // Usage tabs host the token/cost analytics scanned from the provider CLIs'
@@ -496,20 +469,12 @@ export type Tab =
   | EditorTab
   | TerminalTab
   | PreviewTab
-  | RunsTab
-  | AutomationsTab
   | UsageTab
   | WhiteboardTab
   | DiffTab;
 
-// True when a tab represents content owned by an orchestration run (worker
-// terminal or Runs canvas). These render inside
-// the chat panel's inner tab strip instead of the top tab bar — which also
-// means they have NO pill anywhere once their owning chat tab is closed, so
-// tab-close/reroute logic must never leave one of them as the active tab.
-// Shared by App (strip filtering) and useTabs (close-time active rerouting).
+// A run's worker terminals. The tab is the app's, not the user's: it is not
+// grouped, takes no docked cell, and closing another tab does not land on it.
 export function isRunOwnedTab(tab: Tab): boolean {
-  if (tab.kind === "terminal" && tab.scope?.kind === "workers") return true;
-  if (tab.kind === "runs") return true;
-  return false;
+  return tab.kind === "terminal" && tab.scope?.kind === "workers";
 }
