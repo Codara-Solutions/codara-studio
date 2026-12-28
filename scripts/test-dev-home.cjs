@@ -66,6 +66,9 @@ const devPane = { ...plain.env, SPARK_PANE_ID: "p2", SPARK_AGENT_ARGS_DIR: path.
 assert.equal(plan(devPane).env.CODARA_HOME_DIR, dev);
 const left = plan(devPane, ["--real-data"]).env;
 assert.ok(!JSON.stringify(left).includes(dev));
+const named = plan({ ...devPane, CODARA_HOME_DIR: real }).env;
+assert.equal(named.CODARA_HOME_DIR, real);
+assert.ok(!JSON.stringify(named).includes(dev));
 
 // A home the developer names is used, with a browser profile of its own, also
 // from a Studio terminal. A real-data run leaves the environment as it is.

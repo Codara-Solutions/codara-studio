@@ -83,9 +83,9 @@ function planDevHome({ env, args, root, userHome = os.homedir() }) {
   const namesRealHome = namedHome !== undefined && path.resolve(namedHome) === path.join(userHome, ".codarastudio");
   if (rest.length !== args.length || asksForRealData(env, root) || namesRealHome) {
     // From a terminal of the dev Studio, whose home is not the real one.
-    const fromDev = !namedHome && terminalHome(env) === devHome;
+    const fromDev = terminalHome(env) === devHome;
     return {
-      env: fromDev ? withoutStudio(env) : { ...env },
+      env: fromDev ? { ...withoutStudio(env), ...named } : { ...env },
       args: rest,
       message: namedHome ? `Using your data in ${namedHome}, which your environment names.` : "Using your real Codara Studio data.",
     };
@@ -97,7 +97,7 @@ function planDevHome({ env, args, root, userHome = os.homedir() }) {
   const profile = named.SPARK_USER_DATA_DIR ?? path.join(home, "app");
   // The lock belongs to the profile, not the home: with a new profile on data an
   // installed app uses through its default one, both would write it at once.
-  if (!named.SPARK_USER_DATA_DIR && fs.existsSync(path.join(home, "spark-state.json")) && !fs.existsSync(profile)) {
+  if (namedHome && !named.SPARK_USER_DATA_DIR && fs.existsSync(path.join(home, "spark-state.json")) && !fs.existsSync(profile)) {
     throw new Error(`${home} already holds a Studio's data. To use it: npm run dev -- ${REAL_DATA_FLAG}. Otherwise set CODARA_HOME_DIR to another folder.`);
   }
   // Studio refuses a profile inside a repository and would fall back to the
