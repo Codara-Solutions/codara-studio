@@ -23,6 +23,8 @@ const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 const FAKE_CLAUDE = String.raw`#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
+// Knows only its terminal: a session it is asked to run in Chat falls back to a tab.
+if (!process.stdin.isTTY) process.exit(1);
 const out = (text) => process.stdout.write(text);
 const status = (fields) => out("\x1b]7501;app=claude:" + fields + "\x07");
 const b64 = (text) => Buffer.from(text, "utf8").toString("base64");
@@ -130,6 +132,7 @@ const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const { parse } = require(process.env.FAKE_TOML);
 const argv = process.argv.slice(2);
+if (argv.includes("app-server")) process.exit(1);
 const brief = argv[argv.length - 1];
 const values = argv.flatMap((arg, index) => (argv[index - 1] === "-c" ? [arg] : []));
 const log = (entry) => fs.appendFileSync(path.join(process.env.FAKE_LOG_DIR, "codex.jsonl"), JSON.stringify(entry) + "\n");

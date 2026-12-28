@@ -54,7 +54,8 @@ from the conversation, and puts its text back in the composer. Files the agent
 changed stay as they are. It is there for agents that can rewind.
 
 In the terminal of a Claude Code, Codex or Pi session, the subagents button
-shows running tasks and recent results. **Open** goes to the child's tab.
+shows running tasks and recent results. **Open** shows the child in
+a panel beside the terminal, or goes to its tab if it has one.
 
 **MCP & skills** in New session and on the home page shows the tools available to each CLI.
 Add a server to a CLI to make it available in new sessions. Pi loads
