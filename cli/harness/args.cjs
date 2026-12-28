@@ -12,11 +12,11 @@ const COMMANDS = new Set(["exec", "resume", "login", "logout", "models"]);
 const INFO = new Set(["help", "version"]);
 /** Agents in Studio's panes call these by name, so they run from here too. */
 const STUDIO_TOOLS = new Set([
-  "studio", "tool", "tools", "task", "tasks", "inbox", "inspect", "server", "servers", "workflow", "workflows",
+  "studio", "tool", "tools", "task", "tasks", "inbox", "inspect", "server", "servers",
 ]);
 const MOVED = new Set([
   "chat", "start", "send", "wait", "tail", "cancel", "runs", "run", "log", "agents", "watch",
-  "agent", "board", "whiteboard", "auto", "auth", "accounts", "profile", "status", "bench", "ws",
+  "agent", "board", "whiteboard", "auth", "accounts", "profile", "status", "bench", "ws",
   "read", "rpc",
 ]);
 /** Pi flags cora forwards as they are. Anything else is refused, never ignored. */

@@ -18,7 +18,11 @@ function readJson(file) {
   }
 }
 
-/** Every run on disk, newest first. Cheap: reads each run.json once. */
+/**
+ * Every run on disk, newest first. Cheap: reads each run.json once. Runs the
+ * removed Automations left behind can never move again, so they stay out;
+ * their exact id still opens one.
+ */
 function listRuns(flags) {
   const dir = path.join(homeDir(flags), "runs");
   let entries;
@@ -30,7 +34,7 @@ function listRuns(flags) {
   const runs = [];
   for (const name of entries) {
     const run = readJson(path.join(dir, name, "run.json"));
-    if (run && typeof run.id === "string") runs.push(run);
+    if (run && typeof run.id === "string" && !run.automationId && !run.workflow) runs.push(run);
   }
   return runs.sort((a, b) => String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")));
 }
@@ -50,7 +54,7 @@ function findRun(flags, idOrPrefix) {
   fail(`"${idOrPrefix}" is ambiguous: ${matches.map((run) => run.id).join(", ")}`);
 }
 
-/** The newest run, or null. Used as default context for automations. */
+/** The newest run, or null. Used as the default when no id is given. */
 function latestRun(flags) {
   return listRuns(flags)[0] ?? null;
 }

@@ -3,7 +3,7 @@
 A coding agent in your terminal, built on Pi, with no Studio app and no Electron
 (`cora`, `cora exec`, `cora resume`, `cora login`). `cora studio` drives a running
 Codara Studio: start runs, watch subagents live, answer questions, work the kanban
-board and whiteboard, manage automations, and benchmark the whole harness.
+board and whiteboard, and benchmark the whole harness.
 [docs/cli.md](../docs/cli.md) has the commands, exit codes and account rules.
 
 ```
@@ -97,7 +97,7 @@ holds it. `--json` prints the raw tool result.
   `lib/model-picker.cjs`, `lib/run-picker.cjs`, `lib/clipboard.cjs` — the
   pieces of the chat UI.
 - `commands/` — one file per command group (`chat.cjs` owns the TUI; the rest
-  cover sessions, runs, agents/watch, board/whiteboard, automations, auth,
+  cover sessions, runs, agents/watch, board/whiteboard, auth,
   profiles, bench, and status). `tool.cjs` calls any codara-studio tool for
   agents without MCP; `point.cjs` adds `cora inbox` (what the user picked or
   commented on in a browser tab) and `cora inspect` (describe an element to
