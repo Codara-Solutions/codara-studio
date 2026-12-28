@@ -357,7 +357,7 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
     ).toBe(true);
 
     await expect(page.locator('.spark-tabbar-scroll .spark-tab[aria-selected="true"]'))
-      .toHaveCSS("background-color", "rgb(57, 57, 57)");
+      .toHaveCSS("background-color", "rgb(28, 29, 32)");
     await expect(page.locator('.spark-tabbar-scroll .spark-tab[aria-selected="false"]').first())
       .toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     // A new group from the tab menu opens its editor, focused on the name.
@@ -397,7 +397,7 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
         const style = getComputedStyle(el);
         return (el as HTMLElement).offsetLeft === chip.offsetLeft - 4 &&
           (el as HTMLElement).offsetLeft + box.width === last.offsetLeft + last.offsetWidth + 4 &&
-          box.height === 2 && box.bottom === strip.getBoundingClientRect().bottom &&
+          box.height === 2 && box.bottom === strip.closest(".spark-tabbar")!.getBoundingClientRect().bottom &&
           style.pointerEvents === "none" && style.opacity === "1" &&
           Number(style.zIndex) > Number(getComputedStyle(strip.querySelector(".spark-tab--active")!).zIndex);
       })).toBe(true);

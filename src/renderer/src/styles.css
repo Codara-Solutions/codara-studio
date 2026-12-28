@@ -107,6 +107,7 @@
   --tab-pad-x: 9px;
   /* The drag slot and every tab keep the same hit box. */
   --tab-h: 28px;
+  --tab-reach: 3px;
 
   /* Tab group colors, Chrome's nine. Each is the group label's text and the
      line under the group, so dark themes take the light tones (at
@@ -957,15 +958,16 @@ a { color: inherit; }
   overflow-y: hidden;
   scrollbar-width: none;
   /* Room for the curved feet at both ends of a scrolled strip. */
-  padding-inline: 8px;
-  margin-inline: -8px;
+  padding: 0 8px var(--tab-reach);
+  margin: 0 -8px calc(-1 * var(--tab-reach));
   scroll-padding-inline: 10px;
   align-self: stretch;
   /* Containing block for the reorder ghost slot, which is positioned in strip
      CONTENT coordinates so it scrolls with the tabs. */
   position: relative;
-  /* Keep the active tab and reorder preview inside the strip. */
-  isolation: isolate;
+  /* The open tab reaches over the gap and focus outline (z 20) of the pane
+     below. On the bar itself this would put the tab menus under the panes. */
+  z-index: 21;
 }
 
 .spark-tabbar-scroll--overflow-left {
@@ -1060,12 +1062,13 @@ a { color: inherit; }
   content: "";
   position: absolute;
   pointer-events: none;
-  inset: auto -9px -5px;
-  height: 8px;
+  inset: auto -9px calc(-5px - var(--tab-reach));
+  height: calc(8px + var(--tab-reach));
   background:
-    radial-gradient(circle at top left, transparent 7.5px, var(--tab-selected) 8px) left / 8px 8px no-repeat,
-    radial-gradient(circle at top right, transparent 7.5px, var(--tab-selected) 8px) right / 8px 8px no-repeat,
-    linear-gradient(var(--tab-selected) 0 0) bottom / calc(100% - 16px) 4px no-repeat;
+    radial-gradient(circle at top left, transparent 7.5px, var(--tab-selected) 8px) left bottom 1px / 8px 8px no-repeat,
+    radial-gradient(circle at top right, transparent 7.5px, var(--tab-selected) 8px) right bottom 1px / 8px 8px no-repeat,
+    linear-gradient(var(--tab-selected) 0 0) bottom / calc(100% - 16px) calc(4px + var(--tab-reach)) no-repeat,
+    linear-gradient(var(--tab-selected) 0 0) bottom / 100% 1px no-repeat;
 }
 
 .spark-tab:not(.spark-tab--active, :hover):has(+ .spark-tab:not(.spark-tab--active, :hover))::after {
@@ -1095,7 +1098,7 @@ a { color: inherit; }
 
 .spark-tab-group-line {
   position: absolute;
-  bottom: 0;
+  bottom: var(--tab-reach);
   z-index: 3;
   height: 2px;
   border-radius: 2px;
@@ -1367,7 +1370,7 @@ a { color: inherit; }
      inline transform carries the matching translateY(-50%). Deriving the inset
      arithmetically instead would land half a pixel high, because the bar's 1px
      bottom border makes the content box an odd height. */
-  top: 50%;
+  top: calc(50% - var(--tab-reach) / 2);
   left: 0;
   height: var(--tab-h);
   border: 1px solid var(--accent-edge);

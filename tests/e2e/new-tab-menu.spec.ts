@@ -47,8 +47,8 @@ test("New tab offers Home, tabs, workspace views and Usage, and Auto opens Autom
     // Groups are told apart by a line; the name of one is for screen readers only.
     await expect(menu.getByRole("group", { name: "Workspace" }).getByRole("menuitem")).toHaveCount(4);
     await expect(menu.getByText("Workspace", { exact: true })).toHaveCount(0);
-    await expect(page.getByText("AGENTS", { exact: true }).last()).toBeVisible();
-    await expect(page.getByText("WORKERS", { exact: true })).toHaveCount(0);
+    await expect(page.getByText(/\d+ agents/).last()).toBeVisible();
+    await expect(page.getByText(/\d+ workers/i)).toHaveCount(0);
 
     const shots = process.env.SPARK_NEW_TAB_MENU_SHOTS || testInfo.outputPath("shots");
     await mkdir(shots, { recursive: true });
