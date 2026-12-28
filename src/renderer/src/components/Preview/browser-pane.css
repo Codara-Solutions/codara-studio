@@ -499,6 +499,11 @@
   outline: none;
   box-shadow: var(--focus-ring);
 }
+.bp-empty__icon {
+  display: inline-flex;
+  flex: 0 0 14px;
+  color: var(--muted);
+}
 .bp-empty__name {
   flex: 1 1 auto;
   min-width: 0;

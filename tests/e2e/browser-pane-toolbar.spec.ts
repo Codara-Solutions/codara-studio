@@ -181,7 +181,7 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
 
     // The row holds navigation, the address, the zoom and View; the rest is in the menu.
     expect(await toolbar.locator(".bp-toolbar__row").getByRole("button").evaluateAll((all) => all.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title")))).toEqual([
-      "Back", "Forward", expect.stringMatching(/^Reload/), expect.any(String), "Zoom out", expect.stringMatching(/^Zoom /), "Zoom in", "View",
+      "Back", "Forward", expect.stringMatching(/^Reload/), "Zoom out", expect.stringMatching(/^Zoom /), "Zoom in", "View",
     ]);
     // Focused, the address bar is one field: the pill's ring and no second box inside it.
     const addressInput = toolbar.getByPlaceholder("http://localhost:3000");

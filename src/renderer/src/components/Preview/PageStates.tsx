@@ -4,6 +4,9 @@
 import { shortUrl } from "./tabs-memory/sleepPolicy";
 import type { PageFailure } from "./pageFailure";
 import { clearRecentPages, useRecentPages } from "./recentPages";
+import SiteIcon from "./SiteIcon";
+import { clearSiteIcons } from "./siteIcons";
+import { GlobeIcon } from "../icons";
 import { serverUrl } from "./toolbar/address";
 import { serverRuns, useDevServers } from "./toolbar/useDevServers";
 
@@ -33,11 +36,12 @@ export function EmptyTab({ workspaceId, visible, onOpen }: { workspaceId: string
         <div className="bp-empty__list" role="group" aria-label="Recent pages">
           {pages.map((page) => (
             <button key={page.url} type="button" className="bp-empty__row" title={page.url} onClick={() => onOpen(page.url)}>
+              <span className="bp-empty__icon"><SiteIcon url={page.url} fallback={<GlobeIcon size={13} />} /></span>
               <span className="bp-empty__name">{page.title || shortUrl(page.url)}</span>
               <span className="bp-empty__url">{shortUrl(page.url)}</span>
             </button>
           ))}
-          <button type="button" className="bp-empty__clear" onClick={() => clearRecentPages(workspaceId)}>
+          <button type="button" className="bp-empty__clear" onClick={() => { clearRecentPages(workspaceId); clearSiteIcons(); }}>
             Clear recent pages
           </button>
         </div>

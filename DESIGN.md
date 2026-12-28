@@ -534,6 +534,14 @@ Simple Browser (a browser that belongs to the editor), the Vercel toolbar
   stays on this computer, can be cleared, and never keeps a logged-out tab's
   page or an address that carries a sign-in secret. It asks the network
   nothing.
+- A browser tab wears its site's own icon, 14 px in the same box as every
+  other tab icon, in the strip, the tab search, the jump palette, the tabs
+  view and the empty tab's recent pages. The globe stands in until there is
+  one (the tabs view keeps its letter). An icon that is nearly all dark in a
+  dark theme, or all light in a light one, sits on a plate of the text colour;
+  no other icon gets one. One icon per site stays on this computer so a
+  sleeping tab keeps it; a logged-out tab's is never stored, and Clear recent
+  pages clears them.
 - A page on its way shows a thin line, and Reload turns to Stop. A page that
   failed or crashed covers the pane with one plain sentence, one button and
   Chromium's own words small below it.

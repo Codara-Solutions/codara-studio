@@ -4,6 +4,7 @@ import { digitFromEvent } from "../../shortcuts/bindings";
 import { IS_MAC } from "../../shortcuts/platform";
 import { RuntimeMark, type BrandRuntime } from "../BrandMarks";
 import FileNodeIcon from "../file-icons/LazyFileNodeIcon";
+import SiteIcon from "../Preview/SiteIcon";
 import { GlobeIcon, HistoryIcon, HomeIcon, PlusIcon } from "../icons";
 import { WorkspaceIconGlyph } from "../workspace-icons";
 import {
@@ -593,7 +594,7 @@ function EntryIcon({ entry }: { entry: JumpEntry }) {
     case "browser":
       return (
         <span style={{ display: "inline-flex", color: "var(--muted)" }}>
-          <GlobeIcon size={15} />
+          <SiteIcon tabId={entry.target.tabId} url={entry.page?.url ?? ""} isolated={entry.page?.isolated} size={15} fallback={<GlobeIcon size={15} />} />
         </span>
       );
     default:

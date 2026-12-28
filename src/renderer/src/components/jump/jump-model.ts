@@ -47,6 +47,8 @@ export interface JumpEntry {
   runtime?: string;
   /** File name an editor row's icon is chosen by. */
   fileName?: string;
+  /** The page a browser row's icon is for. */
+  page?: { url: string; isolated: boolean };
   target: JumpTarget;
   status: JumpStatus | null;
   /** 0 needs you, 1 finished and not seen yet, 2 everything else. */
@@ -251,6 +253,7 @@ export function buildJumpEntries(sources: JumpSources): JumpEntry[] {
           label: tab.title || urlHost(tab.url),
           detail: `${workspace.name} · ${tab.url}`,
           keywords: `${tabKeywords} ${tab.url} browser`,
+          page: { url: tab.url, isolated: Boolean(tab.partition) },
           target: { workspaceId: workspace.id, tabId: tab.id },
           status: null,
           tier: 2,

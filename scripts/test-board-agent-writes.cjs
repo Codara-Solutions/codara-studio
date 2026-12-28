@@ -22,6 +22,7 @@ const electronStub = {
       contents: [
         "export const app = { getPath: () => '/tmp/userdata', getVersion: () => '0.0.0', isPackaged: false, on: () => {}, whenReady: () => Promise.resolve() };",
         "export const BrowserWindow = { getAllWindows: () => [] };",
+        "export class WebContentsView {}",
         "export const net = { isOnline: () => true };",
         "export class Notification { constructor() {} show() {} on() {} }",
         "export const shell = { openExternal: async () => {} };",

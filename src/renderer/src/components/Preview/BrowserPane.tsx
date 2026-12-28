@@ -23,6 +23,7 @@ import PageDialogOverlay from "./PageDialogOverlay";
 import { EmptyTab, FailedPage, LoadingPage } from "./PageStates";
 import { crashFailure, loadFailure, type PageFailure } from "./pageFailure";
 import { noteRecentPage } from "./recentPages";
+import { forgetTabIcon, noteTabIcons } from "./siteIcons";
 import { CpuDrawingHint, useCpuDrawingHint } from "./CpuDrawingHint";
 import { PaneStrip } from "./PaneStrip";
 import AddressBar, { type AddressBarHandle } from "./AddressBar";
@@ -464,6 +465,19 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
         /* not attached */
       }
     };
+    const onFavicon = (e: { favicons?: string[] }) => {
+      if (!tabIdRef.current || !e.favicons?.length) return;
+      try {
+        noteTabIcons(tabIdRef.current, {
+          webContentsId: wv.getWebContentsId!(),
+          url: wv.getURL!(),
+          icons: e.favicons,
+          isolated: isFreshPartition(partition),
+        });
+      } catch {
+        /* not attached */
+      }
+    };
     const onLoadStart = () => setLoading(true);
     const onLoadStop = () => setLoading(false);
     const onDidNavigateInPage = (e: { url: string; isMainFrame: boolean }) => {
@@ -513,6 +527,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
     wv.addEventListener("did-fail-load", onDidFailLoad);
     wv.addEventListener("render-process-gone", onRenderProcessGone);
     wv.addEventListener("page-title-updated", onTitle);
+    wv.addEventListener("page-favicon-updated", onFavicon);
     wv.addEventListener("did-start-loading", onLoadStart);
     wv.addEventListener("did-stop-loading", onLoadStop);
 
@@ -526,6 +541,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       wv.removeEventListener("did-fail-load", onDidFailLoad);
       wv.removeEventListener("render-process-gone", onRenderProcessGone);
       wv.removeEventListener("page-title-updated", onTitle);
+      wv.removeEventListener("page-favicon-updated", onFavicon);
       wv.removeEventListener("did-start-loading", onLoadStart);
       wv.removeEventListener("did-stop-loading", onLoadStop);
     };
@@ -611,7 +627,10 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   }, [isolated, tabId, workspaceId]);
   useEffect(() => {
     if (!tabId) return;
-    return () => forgetBrowserTab(tabId);
+    return () => {
+      forgetBrowserTab(tabId);
+      forgetTabIcon(tabId);
+    };
   }, [tabId]);
   useEffect(() => {
     if (tabId) noteTabVisible(tabId, visible);

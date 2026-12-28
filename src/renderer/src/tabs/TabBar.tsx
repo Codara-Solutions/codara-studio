@@ -4,6 +4,7 @@ import WorkspaceMenuItems, { WorkspaceToolIcon } from "./WorkspaceMenuItems";
 import "./tab-strip-menus.css";
 import type { ChatTab, Tab, TabGroup, TabGroupColor, TabId, TerminalTab } from "./types";
 import { buildDockIndex, canDockTab, isDockLeaf } from "./dock";
+import SiteIcon from "../components/Preview/SiteIcon";
 import { CloseIcon, FileIcon, GlobeIcon, HomeIcon, PhoneIcon, PlusIcon } from "../components/icons";
 import { CodaraMark, RuntimeMark, type BrandRuntime } from "../components/BrandMarks";
 import { terminalTabAgents } from "./terminalAgentState";
@@ -1527,7 +1528,7 @@ function KindIcon({ tab, agents }: { tab: Tab; agents: TabAgents | null }) {
     return <GlyphIcon glyph="❯" color={tab.color ?? "var(--accent-text)"} />;
   }
   if (tab.kind === "preview") return <span style={{ display: "inline-flex", flex: "0 0 14px" }}>
-    <GlobeIcon size={13} />
+    <SiteIcon tabId={tab.id} url={tab.url} isolated={Boolean(tab.partition)} fallback={<GlobeIcon size={13} />} />
   </span>;
   if (tab.kind === "usage") {
     return (

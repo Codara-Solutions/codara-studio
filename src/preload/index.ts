@@ -47,7 +47,7 @@ import type { OpenInAppResult } from "@shared/open-in-app";
 import type { SourceRepoScan } from "@shared/source-repo";
 import type { PaneFolderAnswer } from "@shared/explorer-follow";
 import type { LaneCollisions } from "@shared/lane-collisions";
-import type { BrowserFullScreenRequest, BrowserTabMemory } from "@shared/browser-tabs";
+import type { BrowserFullScreenRequest, BrowserTabMemory, SiteIcon } from "@shared/browser-tabs";
 import type { NativeCliShellProfileLeftover } from "@shared/native-cli-shell-leftover";
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "@shared/agent-delivery";
@@ -1493,6 +1493,9 @@ const api = {
     /** Tells main a tab went full screen, so Escape in its page leaves and "display" fills the screen. */
     fullScreen: (request: BrowserFullScreenRequest): Promise<boolean> =>
       ipcRenderer.invoke("preview-bridge:full-screen", request),
+    /** The icon of the site a tab shows, from the addresses its page named; null when none can be used. */
+    siteIcon: (request: { webContentsId: number; url: string; icons: string[] }): Promise<SiteIcon | null> =>
+      ipcRenderer.invoke("preview-bridge:site-icon", request),
     /** Lets Chromium slow a tab's page while it is hidden, or not. */
     throttleTab: (request: { webContentsId: number; on: boolean }): Promise<void> =>
       ipcRenderer.invoke("preview-bridge:throttle-tab", request),
