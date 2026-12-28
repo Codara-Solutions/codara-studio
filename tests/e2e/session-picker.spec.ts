@@ -214,10 +214,6 @@ async function launch(fixture: Fixture, overrides: Record<string, string> = {}):
   return { app, page };
 }
 
-async function launches(fixture: Fixture): Promise<string[]> {
-  return (await readFile(fixture.launchLog, "utf8")).split("\n").filter(Boolean);
-}
-
 // The commands handed to terminals from now on. Which `claude` a shell finds
 // depends on the machine, and what Studio asks it to run does not. The panes
 // stay inert, which is all a test of the picker needs.
@@ -982,74 +978,6 @@ test("a session the agent removed stays as a kept copy: found, marked, read, nev
   } finally {
     await app?.close().catch(() => undefined);
     await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
-  }
-});
-
-test("an encrypted handoff survives shutdown and becomes an unsent draft on a different profile", async () => {
-  test.skip(process.platform !== "linux", "The draft fixture uses Linux PTYs.");
-  test.setTimeout(90_000);
-  const a = await prepareFixture();
-  const b = await prepareFixture();
-  const file = join(b.root, "checkpoint.codara-session");
-  const instruction = "Check the empty cart on mobile.";
-  let app: ElectronApplication | null = null;
-  try {
-    const source = await launch(a);
-    app = source.app;
-    await app.evaluate(({ dialog }, filePath) => {
-      dialog.showSaveDialog = (async () => ({ canceled: false, filePath })) as unknown as typeof dialog.showSaveDialog;
-    }, file);
-    const picker = await openWithChord(source.page);
-    await showAll(picker);
-    await row(picker, IDS.rollout).click();
-    await picker.getByRole("button", { name: "More actions" }).click();
-    const menu = source.page.getByRole("menu", { name: "Session actions" });
-    await expect(menu.getByRole("menuitem", { name: /^Continue in / })).toHaveCount(0);
-    expect(await source.page.evaluate(() => "handoff" in window.spark.sessionSearch)).toBe(false);
-    await menu.getByRole("menuitem", { name: "Continue on another machine…" }).click();
-    await expect(picker.getByLabel("Session excerpts")).toHaveValue(/Plan the checkout rollout/);
-    await picker.getByLabel("Next step").fill(instruction);
-    await picker.getByRole("checkbox").check();
-    if (SHOTS) await picker.screenshot({ path: join(SHOTS, "handoff-export.png") });
-    await picker.getByRole("button", { name: /Save encrypted/ }).click();
-    await expect(picker.getByRole("button", { name: "Stop updates" })).toBeVisible();
-    const code = await picker.getByLabel("Transfer code").inputValue();
-    expect((await readFile(file)).includes(instruction)).toBe(false);
-    await app.close();
-    app = null;
-
-    const { app: receiving, page } = await launch(b);
-    app = receiving;
-    await stubChats(app);
-    await app.evaluate(({ dialog }, selected) => {
-      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [selected] })) as unknown as typeof dialog.showOpenDialog;
-    }, file);
-    const destination = await openWithChord(page);
-    await destination.getByRole("button", { name: "Open handoff" }).click();
-    await destination.getByLabel("Transfer code").fill("wrong code");
-    await destination.getByRole("button", { name: /Choose file/ }).click();
-    await expect(destination.getByRole("alert")).toContainText("could not be opened");
-    await destination.getByLabel("Transfer code").fill(code);
-    await destination.getByRole("button", { name: /Choose file/ }).click();
-    const draft = destination.getByLabel("Handoff draft");
-    await expect(draft).toHaveValue(/Check the empty cart on mobile/);
-    const open = destination.getByRole("button", { name: "Open as draft" });
-    await expect(open).toBeDisabled();
-    await draft.fill("Check the empty cart on a small screen.");
-    await expect(destination.getByText(/Review the draft for Claude Code/)).toBeVisible();
-    await expect(destination.getByRole("combobox")).toHaveCount(0);
-    await destination.getByRole("checkbox").check();
-    await expect(open).toBeEnabled();
-    if (SHOTS) await destination.screenshot({ path: join(SHOTS, "handoff-import.png") });
-    await open.click();
-    await expect(page.locator("[data-pane-chat-composer]:visible")).toHaveValue("Check the empty cart on a small screen.", { timeout: 15_000 });
-    const record = await chatRecord(app);
-    expect(record.opened.map(({ runtime }) => runtime)).toEqual(["claude"]);
-    expect(record.sent).toEqual([]);
-    expect((await launches(b)).join(" ")).not.toContain("Check the empty cart");
-  } finally {
-    await app?.close().catch(() => undefined);
-    await Promise.all([a, b].map(f => rm(f.root, { recursive: true, force: true })));
   }
 });
 

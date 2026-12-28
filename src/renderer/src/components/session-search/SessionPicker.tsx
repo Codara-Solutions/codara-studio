@@ -30,7 +30,6 @@ import { lastSessionView } from "./last-view";
 import { SnippetText, TermsText } from "./SessionHighlight";
 import SessionTranscriptDialog from "./SessionTranscriptDialog";
 import { copySessionId, revealSessionTranscript } from "./session-actions";
-import SessionTransfer from "./SessionTransfer";
 import {
   SESSION_SCOPES,
   SESSION_AGENTS_KEY,
@@ -159,7 +158,6 @@ export default function SessionPicker({
 
   const [details, setDetails] = useState(!quick);
   const [query, setQuery] = useState(initialQuery);
-  const [transfer, setTransfer] = useState<{ source: string | null } | null>(null);
   const compact = launcher?.expanded === false;
   const listId = useId();
   const [scope, setScopeState] = useState<SessionSearchScope>(() =>
@@ -576,16 +574,12 @@ export default function SessionPicker({
       if (renamingRef.current || menuOpenRef.current) return;
       event.preventDefault();
       event.stopPropagation();
-      if (transfer) {
-        if (event.key === "Escape") { setTransfer(null); focusSearch(); }
-        return;
-      }
       if (event.key === "Escape") escapeRef.current();
       else if (hasSelectionRef.current) setRenaming(true);
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [compact, inline, transfer]);
+  }, [compact, inline]);
 
   const refreshIndex = () => {
     void window.spark.sessionSearch.refresh(true).then(publishSessionSearchStatus, () => undefined);
@@ -693,13 +687,6 @@ export default function SessionPicker({
       document.body,
     );
   };
-
-  if (transfer && enabled) {
-    const cwd = host.startTransfer ? host.workspaceCwd : null;
-    return layer(<SessionTransfer key={cwd} source={transfer.source} cwd={cwd}
-      back={() => { setTransfer(null); focusSearch(); }}
-      start={(agent, text) => finish(() => host.startTransfer?.(agent, text))} />);
-  }
 
   if (!enabled) {
     if (launcher) return (
@@ -1019,7 +1006,6 @@ export default function SessionPicker({
               {quick && <span className="sp-keys">↵ open · → Chat or Terminal</span>}
               {quick && <button type="button" className="ss-link" aria-pressed={details} onClick={() => { setDetails(!details); focusSearch(); }}>
                 {details ? "Hide details" : "Details"}</button>}
-              {!offer && <button type="button" className="ss-link" onClick={() => setTransfer({ source: null })}>Open handoff</button>}
             </div>
             </>}
           </div>
@@ -1316,7 +1302,6 @@ export default function SessionPicker({
                 run: () => void togglePin(selected),
               },
               { label: "Rename", run: () => setRenaming(true) },
-              ...(!selected.kept ? [{ label: "Continue on another machine…", run: () => setTransfer({ source: selected.key }) }] : []),
               { label: "Copy session id", run: () => void copySessionId(selected.sessionId).then(setNote) },
               ...(summaryOnly(selected.agent) || selected.kept
                 ? []

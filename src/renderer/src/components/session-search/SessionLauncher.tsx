@@ -22,7 +22,7 @@ const LABELS = { ...SESSION_SEARCH_AGENT_LABEL, ...AGENT_CLI_LABELS };
 
 function navigate(event: ReactKeyboardEvent<HTMLElement>) {
   if (!event.currentTarget.contains(event.target as Node)) return;
-  if (event.defaultPrevented || (event.target as Element).closest(".sp-controls, .sp-detail, .sp-list, .session-transfer")) return;
+  if (event.defaultPrevented || (event.target as Element).closest(".sp-controls, .sp-detail, .sp-list")) return;
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   if (event.key === "/") {
     const search = event.currentTarget.querySelector<HTMLInputElement>(".sp-search");

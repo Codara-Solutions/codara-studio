@@ -11,7 +11,6 @@ export interface SessionSearchHost {
   workspaceCwd: string | null;
   /** Goes to the session's tab, or else resumes it in a new tab of its workspace. */
   openSession: ((hit: SessionSearchHit, view?: LaunchView) => void) | null;
-  startTransfer: ((agent: SessionSearchAgent, draft: string) => void) | null;
   /** A new session from this one's history, in a new tab. */
   forkSession: ((hit: SessionSearchHit) => void) | null;
   /** Resumes it in a new pane beside the focused one. */
@@ -45,7 +44,6 @@ const EMPTY_HOST: SessionSearchHost = {
   workspaceCwd: null,
   openSession: null,
   forkSession: null,
-  startTransfer: null,
   splitSession: null,
   canSplitSession: null,
   workspaceName: null,
