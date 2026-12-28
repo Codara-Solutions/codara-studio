@@ -1,9 +1,10 @@
 import { app, shell } from "electron";
-import { promises as fs } from "node:fs";
+import { constants, promises as fs } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
-import type { FileListResult, FsEntry, FsFileContent, FsReadResult, FsWriteResult } from "@shared/types";
+import type { FileListResult, FsEntry, FsFileContent, FsReadResult, FsWriteResult, TextEncoding } from "@shared/types";
 import { FS_READ_BYTES_LIMIT_BYTES, FS_READ_TEXT_LIMIT_BYTES } from "@shared/types";
 import { writeFileAtomic } from "./fs-atomic";
+import { decodeText, encodeText } from "./text-encoding";
 import { isRemotePath } from "@shared/remote";
 import * as remoteFs from "./remote/remote-fs";
 import { outsideWriteCapability } from "./outside-write-guard";
@@ -200,14 +201,14 @@ export async function readFileEx(path: string): Promise<FsReadResult> {
   if (st.size > MAX_TEXT_FILE_BYTES) {
     return { kind: "toolarge", path, size: st.size, limit: MAX_TEXT_FILE_BYTES };
   }
-  const buffer = await fs.readFile(path);
-  if (buffer.includes(0)) {
+  const text = decodeText(await fs.readFile(path));
+  if (!text) {
     return { kind: "binary", path, size: st.size };
   }
   return {
     kind: "text",
     path,
-    content: buffer.toString("utf8"),
+    ...text,
     size: st.size,
     mtimeMs: st.mtimeMs,
   };
@@ -221,7 +222,7 @@ export async function readFileEx(path: string): Promise<FsReadResult> {
 export async function writeTextFile(
   path: string,
   content: string,
-  opts?: { expectedMtimeMs?: number },
+  opts?: { expectedMtimeMs?: number; encoding?: TextEncoding },
 ): Promise<FsWriteResult> {
   if (isRemotePath(path)) return remoteFs.remoteWriteText(path, content, opts);
   if (opts?.expectedMtimeMs != null) {
@@ -238,9 +239,15 @@ export async function writeTextFile(
       return { kind: "conflict", path, reason: "modified", diskMtimeMs: before.mtimeMs };
     }
   }
-  await writeFileAtomic(path, content, { outsideWrite: USER_FILE_SAVE });
+  const { bytes, encoding } = encodeText(content, opts?.encoding);
+  // The save renames a new file into place: through a link it must land on the
+  // file the link names, keep that file's permissions, and respect a lock.
+  const target = await fs.realpath(path).catch(() => path);
+  const mode = await fs.stat(target).then((st) => st.mode & 0o777, () => undefined);
+  if (mode !== undefined) await fs.access(target, constants.W_OK);
+  await writeFileAtomic(target, bytes, { mode, outsideWrite: USER_FILE_SAVE });
   const st = await fs.stat(path);
-  return { kind: "ok", path, size: st.size, mtimeMs: st.mtimeMs };
+  return { kind: "ok", path, size: st.size, mtimeMs: st.mtimeMs, encoding };
 }
 
 export async function renameFile(path: string, newName: string): Promise<FsEntry> {

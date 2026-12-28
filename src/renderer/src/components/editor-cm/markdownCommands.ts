@@ -1,18 +1,14 @@
 import { syntaxTree } from "@codemirror/language";
 import { findClusterBreak, Prec, StateEffect, StateField, type EditorState, type Text } from "@codemirror/state";
 import { EditorView, keymap, showTooltip, type Command, type Tooltip } from "@codemirror/view";
+import { frontmatterLastLine } from "../../lib/markdown-text";
 
 export function frontmatterEnd(doc: Text): number {
-  if (!/^\uFEFF?(---|\+\+\+)\s*$/.test(doc.line(1).text)) return -1;
-  const marker = doc.line(1).text.trim();
-  for (let i = 2; i <= Math.min(doc.lines, 500); i++) {
-    const line = doc.line(i);
-    if (line.text.trimEnd() === marker || (marker === "---" && line.text === "...")) return line.to;
-  }
-  return -1;
+  const last = frontmatterLastLine(n => n <= doc.lines ? doc.line(n).text : undefined);
+  return last ? doc.line(last).to : -1;
 }
 
-function literal(state: EditorState) {
+export function literal(state: EditorState) {
   const pos = state.selection.main.head;
   if (pos <= frontmatterEnd(state.doc)) return true;
   let node = syntaxTree(state).resolve(pos, -1);

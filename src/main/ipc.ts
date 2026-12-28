@@ -445,6 +445,7 @@ import type {
   FsFileContent,
   FsReadResult,
   FsWriteResult,
+  TextEncoding,
   GitBranchList,
   GitCommitDetailResult,
   GitCommitMessageResult,
@@ -1850,7 +1851,7 @@ export function registerIpc(): void {
     "fs:writeText",
     async (
       _event,
-      args: { path: string; content: string; expectedMtimeMs?: number },
+      args: { path: string; content: string; expectedMtimeMs?: number; encoding?: TextEncoding },
     ): Promise<FsWriteResult> => {
       // Write/create/delete/rename/import/move take arbitrary destination paths
       // and are intentionally NOT read-sandboxed; they rely on the default-on
@@ -1858,7 +1859,10 @@ export function registerIpc(): void {
       return writeTextFile(
         args.path,
         args.content,
-        typeof args.expectedMtimeMs === "number" ? { expectedMtimeMs: args.expectedMtimeMs } : undefined,
+        {
+          ...(typeof args.expectedMtimeMs === "number" ? { expectedMtimeMs: args.expectedMtimeMs } : {}),
+          encoding: args.encoding,
+        },
       );
     },
   );

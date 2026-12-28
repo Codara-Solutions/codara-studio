@@ -37,6 +37,8 @@ export interface FileMenuInput {
   wrap: { on: boolean; chord?: Chord } | null;
   /** The Markdown preview's outline beside the text: null where it is not offered. */
   outline?: boolean | null;
+  /** A JSON file laid out to read: null where it is not offered. */
+  formatted?: boolean | null;
   readingStyle?: { value: MarkdownStyle; set: (style: MarkdownStyle) => void };
   background?: BackgroundChoice;
   /** An HTML preview at phone, tablet and desktop widths (the browser's sizes view): null where it is not offered. */
@@ -55,6 +57,7 @@ export interface FileMenuInput {
     toggleFullscreen: () => void;
     toggleWrap: () => void;
     toggleOutline: () => void;
+    toggleFormatted?: () => void;
     toggleResponsive: () => void;
     copySource: () => void;
     copyRichText: () => void;
@@ -137,6 +140,9 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
       checked: input.wrap.on,
       onSelect: run.toggleWrap,
     });
+  }
+  if (input.formatted != null && run.toggleFormatted) {
+    view.push({ id: "formatted", icon: <OutlineIcon />, label: "Formatted", title: "Lay the JSON out to read. The file stays as it is", checked: input.formatted, onSelect: run.toggleFormatted });
   }
   const reading = input.readingStyle;
   if (kind === "markdown" && input.preview && reading) {

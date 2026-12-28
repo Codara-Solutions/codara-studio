@@ -30,6 +30,7 @@ export function MarkdownImage({ documentPath, src, alt, node: _node, ...props }:
   const path = src ? localImagePath(src, documentPath) : null;
   const mime = path ? markdownImageMime(path) : null;
   const [image, setImage] = useState<string>();
+  const [missing, setMissing] = useState(false);
   const direct = window.location.protocol === "file:";
 
   // Chromium blocks file: subresources in the HTTP development window.
@@ -41,11 +42,12 @@ export function MarkdownImage({ documentPath, src, alt, node: _node, ...props }:
     void window.spark.fs
       .readMarkdownImage({ path, roots: allowedRootsFor(documentPath, markdownImageRoots()) })
       .then((bytes) => {
-        if (disposed || !bytes) return;
+        if (disposed) return;
+        if (!bytes) return setMissing(true);
         url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
         setImage(url);
       })
-      .catch(() => { /* Keep the alt text if the file is unavailable. */ });
+      .catch(() => { if (!disposed) setMissing(true); });
     return () => {
       disposed = true;
       if (url) URL.revokeObjectURL(url);
@@ -55,5 +57,6 @@ export function MarkdownImage({ documentPath, src, alt, node: _node, ...props }:
   // Never send an unresolved document path to the development server.
   let source = src && /^(?:https?:|data:|\/\/)/i.test(src) ? src : undefined;
   if (path) source = direct ? pathToFileUrl(path) : image;
-  return <img {...props} src={source} alt={alt ?? ""} />;
+  if (missing) return <span className="spark-markdown__missing">Cannot show image: {alt || src}</span>;
+  return <img {...props} src={source} alt={alt ?? ""} onError={() => setMissing(true)} />;
 }

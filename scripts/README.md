@@ -816,7 +816,11 @@ them in the built app, Freeze top row across a tab and a workspace switch),
 of each file's last view, its 500-file cap, SSH and local keys, what a
 hand-edited list keeps, the off switch, and the Preview or Edit choice for a
 first open; `tests/e2e/file-views-remembered.spec.ts` runs it in the built
-app), `test-editor-open-mode-ui` (heavy, Chromium: a new editor pane opens
+app), `test-text-files` (a save keeps encodings, line endings, permissions and
+links; the JSON layout, front matter and tick box text rules;
+`tests/e2e/viewer-markdown-notes.spec.ts` runs a messy report through
+Preview, Edit and a save in the built app, with `VIEWER_BAR_SHOTS`),
+`test-editor-open-mode-ui` (heavy, Chromium: a new editor pane opens
 Markdown and HTML straight in the chosen mode, with no flash of the other,
 before its own preferences load),
 `test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows

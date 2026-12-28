@@ -7,6 +7,7 @@ import {
   type FsFileContent,
   type FsReadResult,
   type FsWriteResult,
+  type TextEncoding,
 } from "@shared/types";
 import {
   isRemotePath,
@@ -15,6 +16,7 @@ import {
   remoteJoin,
 } from "@shared/remote";
 import { getConnection, shQuote } from "./connections";
+import { decodeText, encodeText } from "../text-encoding";
 
 // SFTP + exec backed filesystem for ssh:// workspaces. Reads/writes/stat go
 // over SFTP; recursive or heavy operations (find, rm -rf, cp -r, mv, mkdir -p)
@@ -118,9 +120,9 @@ export async function remoteReadFileEx(remotePath: string): Promise<FsReadResult
   if (st.size > FS_READ_TEXT_LIMIT_BYTES) {
     return { kind: "toolarge", path: remotePath, size: st.size, limit: FS_READ_TEXT_LIMIT_BYTES };
   }
-  const buf = await pReadFile(sftp, path);
-  if (buf.includes(0)) return { kind: "binary", path: remotePath, size: st.size };
-  return { kind: "text", path: remotePath, content: buf.toString("utf8"), size: st.size, mtimeMs: toMs(st) };
+  const text = decodeText(await pReadFile(sftp, path));
+  if (!text) return { kind: "binary", path: remotePath, size: st.size };
+  return { kind: "text", path: remotePath, ...text, size: st.size, mtimeMs: toMs(st) };
 }
 
 export async function remoteReadText(remotePath: string): Promise<FsFileContent> {
@@ -154,7 +156,7 @@ export async function remoteReadFileBytes(remotePath: string): Promise<Uint8Arra
 export async function remoteWriteText(
   remotePath: string,
   content: string,
-  opts?: { expectedMtimeMs?: number },
+  opts?: { expectedMtimeMs?: number; encoding?: TextEncoding },
 ): Promise<FsWriteResult> {
   const parts = parseRemotePath(remotePath);
   if (!parts) throw new Error(`Not a remote path: ${remotePath}`);
@@ -175,9 +177,10 @@ export async function remoteWriteText(
     }
   }
 
+  const { bytes, encoding } = encodeText(content, opts?.encoding);
   const tmp = `${parts.path}.spark-tmp-${Date.now()}`;
   await new Promise<void>((resolve, reject) => {
-    sftp.writeFile(tmp, content, { encoding: "utf8" }, (err) => (err ? reject(err) : resolve()));
+    sftp.writeFile(tmp, bytes, (err) => (err ? reject(err) : resolve()));
   });
   const mv = await conn.exec(`mv -f ${shQuote(tmp)} ${shQuote(parts.path)}`);
   if (mv.code !== 0) {
@@ -185,7 +188,7 @@ export async function remoteWriteText(
     throw new Error(mv.stderr || "Remote write failed.");
   }
   const st = await pStat(sftp, parts.path);
-  return { kind: "ok", path: remotePath, size: st.size, mtimeMs: toMs(st) };
+  return { kind: "ok", path: remotePath, size: st.size, mtimeMs: toMs(st), encoding };
 }
 
 export async function remoteRename(remotePath: string, newName: string): Promise<FsEntry> {
