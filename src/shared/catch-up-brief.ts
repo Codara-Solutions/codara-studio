@@ -7,7 +7,6 @@
 import { catchUpAnswerMarkdown, catchUpIsTitle, catchUpNoResult, catchUpPlainText, catchUpRoutine, parseCatchUpReport } from "./catch-up";
 import { catchUpIsFiller, catchUpTrivialRequest, catchUpWithoutFiller } from "./catch-up-filler";
 import { catchUpResultWords } from "./catch-up-summary";
-import { labelChatImagePaths } from "./pane-chat-images";
 import { studioTypedMessage } from "./studio-message";
 
 /** Past this a line is cut at a word. The state file checks the same limit. */
@@ -17,6 +16,10 @@ export const CATCH_UP_POINTS_MAX = 12;
 const SHORT_OPENING = 40;
 const OPENING_MAX = 180;
 const POINT_MAX = 220;
+
+// Earlier versions attached a Chat image as a path, and resumed sessions still
+// hold them. Anchored at whitespace so a slash-heavy message is not rescanned.
+const CHAT_IMAGE_PATH_RE = /(^|\s)(?:[A-Za-z]:)?[\\/](?:[^\s\\/]+[\\/])*codara-chat-[\w-]+[\\/][1-9]\d?\.(?:png|jpg|webp)\b/g;
 
 export interface CatchUpBrief {
   text: string;
@@ -87,7 +90,8 @@ function numberedParts(text: string): string[] | null {
 export function catchUpRequest(prompt: string): CatchUpBrief {
   // Inline code is held aside while sentences are found: a "?" in it asks nothing.
   const codes: string[] = [];
-  const own = labelChatImagePaths(catchUpOwnText(prompt))
+  const own = catchUpOwnText(prompt)
+    .replace(CHAT_IMAGE_PATH_RE, "$1 ")
     .replace(/```[\s\S]*?(?:```|$)/g, "\n")
     .replace(/`([^`\n]*)`/g, (_, code: string) => `\ue000${codes.push(code) - 1}\ue001`)
     .replace(IMAGE_MARK_RE, " ")
