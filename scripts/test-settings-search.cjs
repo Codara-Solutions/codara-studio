@@ -414,7 +414,8 @@ async function main() {
     assert.equal(top("antigravity"), "Antigravity account");
     assert.equal(top("launch arguments"), "Startup flags");
     assert.equal(top("open links in"), "Open links in");
-    assert.equal(top("restore sessions"), "Resume running agent sessions when Codara reopens");
+    assert.equal(top("output restart"), "Keep terminal output across restarts");
+    assert.ok(!searchSettings("resume").some((entry) => /when Codara reopens$/.test(entry.title)));
     assert.equal(top("remote access"), "Allow remote access");
     assert.equal(top("keep awake"), "Keep awake");
     assert.equal(top("caffeinate"), "Keep awake");

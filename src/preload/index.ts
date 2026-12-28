@@ -320,6 +320,7 @@ interface AgentSessionStartRecord {
   cwd?: string;
   // "startup" | "resume" | "clear" | "compact" (SessionStart's `source`).
   source?: string;
+  unprompted?: boolean;
   timestamp: string;
 }
 

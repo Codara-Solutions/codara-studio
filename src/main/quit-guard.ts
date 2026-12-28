@@ -108,8 +108,6 @@ function joinItems(items: readonly string[]): string {
 
 export interface QuitPromptOptions {
   restartingForUpdate: boolean;
-  // restoreAgentSessions: terminal agents come back on their own.
-  resumesTerminalAgents: boolean;
   // restoreTerminalOutput: each pane's output is replayed after the restart.
   keepsTerminalOutput: boolean;
 }
@@ -128,18 +126,11 @@ export function quitPromptText(live: LiveWork, options: QuitPromptOptions): Quit
   const action = options.restartingForUpdate ? "Restarting to update" : "Quitting";
   const parts = [`${action} stops ${total === 1 ? "it" : "them"} now.`];
   if (live.terminalAgents.length > 0) {
-    if (options.resumesTerminalAgents) {
-      parts.push(
-        options.keepsTerminalOutput
-          ? "Terminal agents resume their sessions when Codara reopens, below the output they had."
-          : "Terminal agents resume their sessions when Codara reopens.",
-      );
-    } else {
-      parts.push(
-        (options.keepsTerminalOutput ? "Their terminal output is kept. " : "") +
-          "To have terminal agents resume by themselves, turn on \"Resume running agent sessions when Codara reopens\" in Settings, Sessions.",
-      );
-    }
+    parts.push(
+      options.keepsTerminalOutput
+        ? "Terminal agents resume their sessions when Codara reopens, below the output they had."
+        : "Terminal agents resume their sessions when Codara reopens.",
+    );
   }
   if (updates > 0) {
     parts.push("An update cut short is checked when Codara reopens: if the new version does not work, Codara puts the previous one back where it can, or tells you how.");

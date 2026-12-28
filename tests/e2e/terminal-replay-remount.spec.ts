@@ -161,9 +161,6 @@ async function prepare() {
   await chmod(shell, 0o755);
   const generator = join(root, "generate.cjs");
   await writeFile(generator, GENERATOR);
-  // restoreAgentSessions keeps each pane's buffer snapshot in the layout,
-  // which is how this spec reads what the pane shows.
-  await writeFile(join(userData, "spark-preferences.json"), JSON.stringify({ restoreAgentSessions: true }));
   await writeFile(join(userData, "spark-state.json"), JSON.stringify({
     workspaces: ["a", "b", "c"].map((name, index) => ({
       id: `ws-${name}`, name, cwd: dirs[index], color: "#34D3C3", workers: [],

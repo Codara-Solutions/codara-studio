@@ -1,6 +1,6 @@
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -125,9 +125,9 @@ test("Antigravity opens in its own tab, shows its state, and comes back after a 
   }
 });
 
-test("with resume after a restart off, agy does not come back", async ({}, testInfo) => {
+test("the retired resume setting, saved as off, does not stop agy from coming back", async ({}, testInfo) => {
   test.setTimeout(120_000);
-  const fixture = await prepareFixture(testInfo.outputPath("shots"), false);
+  const fixture = await prepareFixture(testInfo.outputPath("shots"), { restoreAgentSessions: false });
   await writeFile(join(fixture.binDir, "agy"), FAKE_AGY, { mode: 0o755 });
   let app: ElectronApplication | null = null;
   try {
@@ -143,9 +143,8 @@ test("with resume after a restart off, agy does not come back", async ({}, testI
     app = await launch(fixture);
     page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.locator("[data-tab-id]").filter({ hasText: "Antigravity" })).toBeVisible({ timeout: 20_000 });
-    await page.waitForTimeout(10_000);
-    expect(await readStarts(fixture), "agy came back with resume after a restart off").toHaveLength(1);
+    await expect.poll(() => readStarts(fixture), { timeout: 45_000 }).toHaveLength(2);
+    expect((await readStarts(fixture))[1].args).toEqual(["--mode=plan", "--continue"]);
   } finally {
     await app?.close();
     await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
@@ -256,8 +255,9 @@ async function readExits(fixture: Fixture): Promise<number> {
   return (await readLog(fixture)).filter((entry) => entry.exit).length;
 }
 
-async function prepareFixture(defaultShots: string, restoreAgentSessions = true): Promise<Fixture> {
-  const root = await mkdtemp(join(tmpdir(), "codara-antigravity-tab-"));
+async function prepareFixture(defaultShots: string, prefs: Record<string, unknown> = {}): Promise<Fixture> {
+  // macOS reports the temp folder by its real path to the process in it.
+  const root = await realpath(await mkdtemp(join(tmpdir(), "codara-antigravity-tab-")));
   const homeDir = join(root, "home");
   const userDataDir = join(root, "user-data");
   const workspaceDir = join(root, "workspace");
@@ -279,8 +279,7 @@ async function prepareFixture(defaultShots: string, restoreAgentSessions = true)
     }),
     "utf8",
   );
-  // Restoring agent sessions after a restart is the user's choice.
-  await writeFile(join(userDataDir, "spark-preferences.json"), JSON.stringify({ restoreAgentSessions }), "utf8");
+  await writeFile(join(userDataDir, "spark-preferences.json"), JSON.stringify(prefs), "utf8");
   await writeFile(
     join(userDataDir, "agent-launch-args.json"),
     JSON.stringify({ version: 1, args: { antigravity: "--mode=plan" }, claudeChrome: false }),

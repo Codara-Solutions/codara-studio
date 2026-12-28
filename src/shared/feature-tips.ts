@@ -524,19 +524,6 @@ export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
       open: { label: "Open Settings", event: "spark:open-settings", detail: { section: "remote-access" } },
     },
   },
-  {
-    id: "restore-sessions",
-    name: "Resume agent sessions",
-    used: "Resuming agent sessions after a restart was turned on.",
-    signals: {
-      preferences: ["restoreAgentSessions"],
-    },
-    tip: {
-      title: "Bring agents back after a restart",
-      body: "Codara can resume your Claude Code, Codex, Grok and Pi sessions with their output when it reopens.",
-      open: { label: "Open Settings", event: "spark:open-settings", detail: { section: "sessions" } },
-    },
-  },
 ];
 
 const ENTRY_BY_ID = new Map(FEATURE_CATALOG.map((entry) => [entry.id, entry]));

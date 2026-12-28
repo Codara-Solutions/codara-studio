@@ -68,11 +68,9 @@ test("a terminal pane keeps its output across a restart, and closing it deletes 
   }
 });
 
-// The default: agent sessions do not resume, so the layout keeps no buffer
-// of its own and the replay is the only earlier output the pane gets. What
-// the pane showed is read back from main's record, which starts with the
+// What the pane showed is read back from main's record, which starts with the
 // replay the renderer asked for.
-test("with agent resume off a reopened pane still gets its output", async () => {
+test("with the retired resume setting saved as off a reopened pane still gets its output", async () => {
   test.skip(process.platform === "win32", "Fixture uses a Unix shell wrapper.");
   test.setTimeout(120_000);
   const fixture = await prepare({ restoreAgentSessions: false });
@@ -138,6 +136,7 @@ test("with the setting off nothing is kept", async () => {
     const dir = join(fixture.userData, "terminal-scrollback");
     const names = await readdir(dir).catch(() => [] as string[]);
     expect(names.filter((name) => name.endsWith(".bin"))).toEqual([]);
+    expect(await page.evaluate((key) => localStorage.getItem(key), `spark.tabs:${WORKSPACE_ID}`)).not.toContain("NOT-KEPT");
   } finally {
     await app.close();
   }
@@ -179,9 +178,7 @@ async function prepare(preferences: Record<string, unknown> = {}) {
   const shell = join(bin, "bash");
   await writeFile(shell, '#!/bin/sh\nexec /bin/bash --noprofile --norc "$@"\n');
   await chmod(shell, 0o755);
-  // restoreAgentSessions keeps each pane's buffer snapshot in the layout,
-  // which is how this spec reads what the restored pane shows.
-  await writeFile(join(userData, "spark-preferences.json"), JSON.stringify({ restoreAgentSessions: true, ...preferences }));
+  await writeFile(join(userData, "spark-preferences.json"), JSON.stringify(preferences));
   await writeFile(join(userData, "spark-state.json"), JSON.stringify({
     workspaces: [{ id: WORKSPACE_ID, name: "Scroll", cwd: workspace, color: "#34D3C3", workers: [] }],
     activeWorkspaceId: WORKSPACE_ID,

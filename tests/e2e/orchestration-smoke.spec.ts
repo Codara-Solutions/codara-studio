@@ -413,14 +413,6 @@ esac
     expect(serializedSubscriptionStatus).not.toContain("synthetic-openai-access");
     expect(serializedSubscriptionStatus).not.toContain("synthetic-openai-refresh");
 
-    await clickAttached(settingsNav(page).getByRole("button", { name: "Sessions", exact: true }));
-    const restoreSessions = page.getByRole("switch", {
-      name: "Resume running agent sessions when Codara reopens",
-    });
-    await expect(restoreSessions).toHaveAttribute("aria-checked", "false");
-    await clickAttached(restoreSessions);
-    await expect(restoreSessions).toHaveAttribute("aria-checked", "true");
-
     await clickAttached(page.getByRole("button", { name: "Editor" }));
     await expect(page.getByRole("textbox", { name: "Inline AI model" })).toHaveCount(0);
     // The custom wait slider sits in the section's Advanced fold.
@@ -468,11 +460,10 @@ esac
         ) as {
           inlineAutocompleteDelayMs?: number;
           inlineAutocompleteModelId?: string;
-          restoreAgentSessions?: boolean;
         };
-        return `${preferences.inlineAutocompleteModelId}:${preferences.inlineAutocompleteDelayMs}:${preferences.restoreAgentSessions}`;
+        return `${preferences.inlineAutocompleteModelId}:${preferences.inlineAutocompleteDelayMs}`;
       })
-      .toBe("google/gemini-3.5-flash:1500:true");
+      .toBe("google/gemini-3.5-flash:1500");
 
     // The Capability Center opens at Settings' exact size; its MCP table
     // adapts to the pane instead. Its shell must also paint without the SVG

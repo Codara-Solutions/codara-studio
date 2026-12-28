@@ -4,12 +4,11 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
-// Live end-to-end coverage for the restoreAgentSessions toggle:
-//   1. The Settings switch round-trips into spark-preferences.json.
-//   2. With the toggle on, a real Claude conversation started in a pane
-//      survives quit → relaunch (the resumed CLI still knows the marker).
-// The conversation test drives the installed authenticated `claude` CLI, so
-// it is opt-in like the Codex live smoke.
+// Live end-to-end coverage for bringing agent sessions back: a real Claude
+// conversation started in a pane survives quit and relaunch (the resumed CLI
+// still knows the marker). It drives the installed authenticated `claude`
+// CLI, so it is opt-in like the Codex live smoke. The same path with fake
+// CLIs is session-restore-always.spec.ts.
 
 const WS_ID = "ws-resume-e2e";
 const MARKER = "SPARK_E2E_MARKER_42";
@@ -97,52 +96,6 @@ async function typeIntoTerminal(input: Locator, text: string): Promise<void> {
   await input.press("Enter");
 }
 
-test("settings switch persists restoreAgentSessions to disk", async () => {
-  test.setTimeout(60_000);
-  const { userDataDir } = await prepareWorkspace();
-  const prefsPath = join(userDataDir, "spark-preferences.json");
-
-  let app: ElectronApplication | null = null;
-  try {
-    app = await launchApp(userDataDir);
-    const page = await app.firstWindow();
-    await page.waitForLoadState("domcontentloaded");
-    await page.getByRole("button", { name: "Settings", exact: true }).first().click();
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await dialog.locator("nav").getByRole("button", { name: "Sessions", exact: true }).click();
-
-    const toggle = dialog.getByRole("switch", {
-      name: "Resume running agent sessions when Codara reopens",
-    });
-    await expect(toggle).toBeVisible({ timeout: 10_000 });
-    await expect(toggle).toHaveAttribute("aria-checked", "false");
-
-    await toggle.click();
-    await expect
-      .poll(
-        async () => {
-          const raw = await readFile(prefsPath, "utf8").catch(() => null);
-          return raw ? (JSON.parse(raw) as { restoreAgentSessions?: boolean }).restoreAgentSessions : null;
-        },
-        { timeout: 10_000 },
-      )
-      .toBe(true);
-
-    await toggle.click();
-    await expect
-      .poll(
-        async () => {
-          const raw = await readFile(prefsPath, "utf8").catch(() => null);
-          return raw ? (JSON.parse(raw) as { restoreAgentSessions?: boolean }).restoreAgentSessions : null;
-        },
-        { timeout: 10_000 },
-      )
-      .toBe(false);
-  } finally {
-    await app?.close();
-  }
-});
-
 test("claude conversation resumes after relaunch", async () => {
   test.setTimeout(420_000);
   test.skip(
@@ -152,11 +105,6 @@ test("claude conversation resumes after relaunch", async () => {
 
   const { userDataDir, workspaceDir } = await prepareWorkspace();
   const projectsDir = claudeProjectsDirFor(workspaceDir);
-  await writeFile(
-    join(userDataDir, "spark-preferences.json"),
-    JSON.stringify({ restoreAgentSessions: true }, null, 2),
-    "utf8",
-  );
 
   let app: ElectronApplication | null = null;
   try {

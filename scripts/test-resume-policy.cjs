@@ -69,10 +69,10 @@ async function main() {
     decideResume({ exists: true, resumable: true, repairable: true }, "codex").kind === "resume",
   );
 
-  // ── decideResume: not resumable → keep Claude and Codex ids ──
+  // ── decideResume: nothing to resume → a missing conversation keeps its id ──
   check(
-    "claude not resumable → keep",
-    decideResume({ exists: true, resumable: false }, "claude").kind === "keep",
+    "claude transcript without a conversation → fresh",
+    decideResume({ exists: true, resumable: false }, "claude").kind === "fresh",
   );
   check(
     "grok stillborn probe heals to a fresh forced-id session",
@@ -82,11 +82,15 @@ async function main() {
     "claude missing transcript → keep",
     decideResume({ exists: false }, "claude").kind === "keep",
   );
+  check(
+    "claude missing transcript of a session never prompted → fresh",
+    decideResume({ exists: false }, "claude", true).kind === "fresh",
+  );
   check("pi session file present → resume", decideResume({ exists: true, resumable: true }, "pi").kind === "resume");
   check("pi session file gone → fresh pi", decideResume({ exists: false }, "pi").kind === "fresh");
   check(
-    "codex not resumable → keep",
-    decideResume({ exists: true, resumable: false }, "codex").kind === "keep",
+    "codex rollout without a conversation → fresh",
+    decideResume({ exists: true, resumable: false }, "codex").kind === "fresh",
   );
   check(
     "codex missing transcript → keep",
@@ -97,7 +101,7 @@ async function main() {
   for (const runtime of ["codex", "claude", "grok", "pi"]) {
     check(
       `${runtime} probe error → keep the pointer`,
-      decideResume({ exists: false, error: "Native Codex shell-snapshot root cannot be a symbolic link." }, runtime).kind === "keep",
+      decideResume({ exists: false, error: "Native Codex shell-snapshot root cannot be a symbolic link." }, runtime, true).kind === "keep",
     );
   }
   const rolloutPtr = {

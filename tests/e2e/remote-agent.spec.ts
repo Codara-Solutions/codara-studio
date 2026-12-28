@@ -50,7 +50,7 @@ test.skip(process.platform !== "linux", "The SSH test host is a Linux container"
 test("SSH history is opt-in and restores a guest shell after Studio restarts", async () => {
   test.skip(!(await dockerAvailable()), "Docker is not available");
   test.setTimeout(100_000);
-  const fixture = await prepare({ prefs: { restoreAgentSessions: true } });
+  const fixture = await prepare();
   let app: ElectronApplication | null = null;
   try {
     app = await launch(fixture);
@@ -138,7 +138,7 @@ test("an SSH workspace offers only the agents its own login shell finds", async 
 test("past sessions are searched, previewed and resumed on the guest, and Studio saves none of it", async () => {
   test.skip(!(await dockerAvailable()), "Docker is not available");
   test.setTimeout(150_000);
-  const fixture = await prepare({ prefs: { restoreAgentSessions: true } });
+  const fixture = await prepare();
   let app: ElectronApplication | null = null;
   const piId = "00000000-0000-4000-8000-0000000000a1";
   const ompId = "00000000-0000-4000-8000-0000000000b2";
@@ -372,7 +372,7 @@ test("updating Codara with an SSH agent open neither doubles nor strands it, and
   test.setTimeout(150_000);
   // Before the update: Machines off (as in releases without it), so the
   // agent runs directly in the SSH shell.
-  const fixture = await prepare({ prefs: { ...SWITCHED_OFF, restoreAgentSessions: true } });
+  const fixture = await prepare({ prefs: SWITCHED_OFF });
   let app: ElectronApplication | null = null;
   try {
     app = await launch(fixture);
@@ -389,7 +389,7 @@ test("updating Codara with an SSH agent open neither doubles nor strands it, and
     // After the update: the file still says what the old default wrote.
     await writeFile(
       join(fixture.userDataDir, "spark-preferences.json"),
-      JSON.stringify({ machinesEnabled: false, restoreAgentSessions: true }),
+      JSON.stringify({ machinesEnabled: false }),
     );
     app = await launch(fixture);
     page = await app.firstWindow();
@@ -472,7 +472,7 @@ async function alive(host: SshTestHost, pid: number): Promise<boolean> {
   return (await host.exec(`kill -0 ${pid} 2>/dev/null && echo yes || echo no`)).trim() === "yes";
 }
 
-async function prepare({ prefs }: { prefs: Record<string, unknown> }): Promise<Fixture> {
+async function prepare({ prefs = {} }: { prefs?: Record<string, unknown> } = {}): Promise<Fixture> {
   const root = await mkdtemp(join(tmpdir(), "codara-remote-agent-e2e-"));
   const userDataDir = join(root, "user-data");
   const home = join(root, "home");

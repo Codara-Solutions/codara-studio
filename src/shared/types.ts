@@ -1509,13 +1509,6 @@ export interface AppPreferences {
   // build regenerates them (on top of node_modules/, dist/, ...). Entries are
   // a first path segment ("generated/") or a basename glob ("*.log").
   agentWorktreeRegenerableIgnoredByRepo?: Record<string, string[]>;
-  // Opt-in (default off): persist terminal agent-session pointers + scrollback
-  // and resume Claude/Codex sessions after a full app relaunch (boot-once
-  // restore, in-place auto-resume after an unexpected pty death, and the
-  // "previous session available" hint). Ordinary shell tabs and agent sessions
-  // that had already exited still open as fresh shells. Off = fresh shells on
-  // every relaunch.
-  restoreAgentSessions?: boolean;
   // Default on: keep each terminal pane's output on disk (Codara's own
   // folder, bounded, deleted with the pane) and show it again when the pane
   // is restored after a quit, an update or a crash. Off deletes it all.
@@ -1760,7 +1753,6 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   agentProblemReports: "ask",
   worktreeAutoRemoveMerged: true,
   agentWorktreeRegenerableIgnoredByRepo: {},
-  restoreAgentSessions: false,
   restoreTerminalOutput: true,
   catchUpPanel: true,
   // DEFAULT_AGENT_HIBERNATION_MINUTES in shared/agent-hibernation.ts.
