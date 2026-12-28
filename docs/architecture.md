@@ -11,7 +11,7 @@ worker, account), see the [glossary](./glossary.md).
 |---|---|---|
 | Main | `src/main/` | Windows, IPC, terminals (node-pty), the agent socket, orchestration, notifications, remote access, auto-update. |
 | Preload | `src/preload/index.ts` | Exposes `window.spark`, a typed bridge of about 280 methods. Each method wraps one IPC call (almost always `ipcRenderer.invoke`) or an event subscription with a channel prefix. The raw `ipcRenderer` is never exposed. |
-| Renderer | `src/renderer/src/` | React 18 UI. xterm.js with the WebGL addon draws terminals, CodeMirror is the editor, and `@xyflow/react` draws whiteboards. |
+| Renderer | `src/renderer/src/` | React 18 UI. xterm.js with the WebGL addon draws terminals and CodeMirror is the editor. |
 | Preview guests | `<webview>` tags | Chromium pages with node integration off and a locked preload. Agents drive them through the `codara_preview_*` tools. |
 | Child processes | spawned by main | Shells and agent CLIs in PTYs, Cora's Pi processes, `git`, `gh`, `ripgrep`. The CLIs start the MCP server themselves. |
 

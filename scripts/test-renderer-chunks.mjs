@@ -195,10 +195,6 @@ const featureOnlyPackages = [
     label: "Office file reading",
     pattern: /\/node_modules\/(?:jszip|pako)\//,
   },
-  {
-    label: "React Flow (run graphs, looms)",
-    pattern: /\/node_modules\/@xyflow\//,
-  },
 ];
 const closedSurfaceModules = [
   "components/session-search/SessionPicker.tsx",

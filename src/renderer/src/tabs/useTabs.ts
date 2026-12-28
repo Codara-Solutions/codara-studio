@@ -1807,7 +1807,6 @@ export interface UseTabsApi {
   // Saves a browser tab's zoom or device view with its record for a restart.
   setPreviewView: (id: TabId, view: PreviewTabView) => void;
   closePreviewTab: (id: TabId) => void;
-  registerDispose: (id: TabId, fn: () => void) => void;
 }
 
 export function useTabs(
@@ -2191,25 +2190,6 @@ export function useTabs(
     };
   }, []);
 
-  // Per-tab dispose callbacks (PTY teardown, etc.). We hold them in a ref
-  // so registration can happen at any time without forcing a re-render.
-  const disposers = useRef(new Map<TabId, () => void>());
-  const registerDispose = useCallback((id: TabId, fn: () => void) => {
-    disposers.current.set(id, fn);
-  }, []);
-
-  const fireDispose = useCallback((id: TabId) => {
-    const fn = disposers.current.get(id);
-    if (fn) {
-      try {
-        fn();
-      } catch {
-        /* dispose is best-effort */
-      }
-      disposers.current.delete(id);
-    }
-  }, []);
-
   // The single choke point for "focus this tab". A docked tab has no pill and
   // filling the workbench with it would hide the grid it lives in, so focusing
   // one reveals its host tab and makes its cell the active pane instead. Every
@@ -2263,11 +2243,10 @@ export function useTabs(
           // tabs left → empty-workspace state). See nearestFreeTabId.
           return nearestFreeTabId(next, idx);
         });
-        fireDispose(id);
         return normalizeTerminalTitles(next);
       });
     },
-    [fireDispose, fileViews],
+    [fileViews],
   );
 
   const closeOthers = useCallback(
@@ -2284,14 +2263,13 @@ export function useTabs(
         const removed = curr.filter((t) => !next.some((kept) => kept.id === t.id));
         for (const t of removed) {
           disposeTerminalTabPanes(t);
-          fireDispose(t.id);
         }
         for (const view of viewsLeaving(curr, next)) fileViews.remember(view);
         setActiveId(keepId);
         return normalizeTerminalTitles(next);
       });
     },
-    [fireDispose, fileViews],
+    [fileViews],
   );
 
   // Read the latest tabs through a ref so cycleBy keeps a stable identity
@@ -4780,7 +4758,6 @@ export function useTabs(
       setPreviewUrl,
       setPreviewView,
       closePreviewTab,
-      registerDispose,
     }),
     // The callbacks are stable for this hook instance's lifetime; only the
     // data fields can change, so they're the sole real dependencies.
