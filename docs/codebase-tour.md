@@ -681,8 +681,8 @@ Debugging:
   quits too (it watches the electron-vite process), and a new launch
   replaces an instance whose window cannot load instead of quitting, so a
   dead dev instance never keeps the next one from starting. On its first
-  start a build also removes what earlier builds wrote into the CLIs' own
-  configs, with a backup; see
+  start on the real data a build also removes what earlier builds wrote into
+  the CLIs' own configs, with a backup; see
   [on-your-machine.md](./on-your-machine.md).
 - **Talk to the running app.** `node cli/cora.cjs rpc <method> [params-json]`
   calls any agent-socket method. The `app.*` methods (`app.screenshot`,

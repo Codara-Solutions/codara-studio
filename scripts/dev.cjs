@@ -23,8 +23,15 @@ const { createLineFilter } = require("./dev-log-filter.cjs");
 const pkgPath = require.resolve("electron-vite/package.json");
 const pkg = require(pkgPath);
 const bin = path.resolve(path.dirname(pkgPath), typeof pkg.bin === "string" ? pkg.bin : pkg.bin["electron-vite"]);
-const { env, args, message } = planDevHome({ env: process.env, args: process.argv.slice(2), root: path.resolve(__dirname, "..") });
-if (message) process.stderr.write(`[dev] ${message}\n`);
+let plan;
+try {
+  plan = planDevHome({ env: process.env, args: process.argv.slice(2), root: path.resolve(__dirname, "..") });
+} catch (error) {
+  console.error(`[dev] ${error.message}`);
+  process.exit(1);
+}
+const { env, args, message } = plan;
+process.stderr.write(`[dev] ${message}\n`);
 if (process.stderr.isTTY && !env.NO_COLOR && !env.FORCE_COLOR) env.FORCE_COLOR = "1";
 const requestDir = fs.mkdtempSync(path.join(os.tmpdir(), "codara-dev-"));
 const requestFile = path.join(requestDir, "relaunch-request.json");

@@ -2,6 +2,7 @@ import { promises as fsp, constants as fsc } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir, platform } from "node:os";
 import { resolveBundledResourcePath } from "./bundled-resources";
+import { codaraHome, defaultCodaraHome } from "./codara-home";
 import { userZdotdirFromEnv } from "./env-sanitize";
 
 // Materializes Codara's shell-integration scripts into a stable on-disk
@@ -19,7 +20,12 @@ function bundledScriptDir(): string {
 }
 
 function cacheRoot(): string {
-  return join(homedir(), ".cache", "spark", "shell-integration");
+  // An instance with a home of its own must not replace the scripts the
+  // installed app's terminals load. The tail stays the same: env-sanitize.ts
+  // recognizes the folder by it.
+  const home = codaraHome();
+  const base = home === defaultCodaraHome() ? homedir() : home;
+  return join(base, ".cache", "spark", "shell-integration");
 }
 
 async function pathExists(p: string): Promise<boolean> {
