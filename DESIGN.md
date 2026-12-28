@@ -2830,6 +2830,23 @@ projects or days. Keep forecast history, accuracy and local paths collapsed
 until requested. Label API equivalents separately from plan charges, and
 distinguish missing prices from zero.
 
+## A day of usage by the hour (2026-12-27)
+
+Today comes first in the range switch. Any other day opens from its bar in the
+daily chart, its row in the Day table or the date field, and Back to the range
+is always beside it.
+
+- Tokens and limits share one hour axis but never one plot: nobody publishes
+  how tokens turn into percent. Each plan gets its own small plot, 5-hour in
+  the agent's color and weekly in ink.
+- Hatching means "used elsewhere", with a boxed number under it. It is a
+  texture, not a color, because every color here already names an agent.
+- Say only what is known. A rise beside local use is never split. A single
+  point is never marked. Hours without readings stay empty, and a rise seen
+  after them covers them all.
+- One sentence above the plots says what moved. Caveats stay folded under How
+  this is worked out, and Hour by hour is the same data as a table.
+
 ## First account (2026-12-27)
 
 Use the one-list layout (A) in Settings > Accounts. Each row pairs the

@@ -55,6 +55,7 @@ import type { SourceRepoScan } from "@shared/source-repo";
 import type { WorkerActivity, WorkerFeedSnapshot } from "@shared/worker-feed";
 import { MUTE_KEY_PATTERN } from "@shared/notify-center";
 import type { UsageSummaryInput } from "@shared/usage-analytics";
+import type { UsageDayInput } from "@shared/usage-day";
 import type {
   CodaraBoxConnectInfoResult,
   CodaraBoxesListResult,
@@ -1167,6 +1168,9 @@ export function registerIpc(): void {
         .then(({ recordUsageReadings }) => recordUsageReadings(overview))
         .catch((err: unknown) => logMain("usage", `forecast reading not recorded: ${String(err).slice(0, 200)}`));
     }
+    void import("./limit-history")
+      .then(({ recordOverview }) => recordOverview(overview))
+      .catch((err: unknown) => logMain("usage", `limit reading not kept: ${String(err).slice(0, 200)}`));
     return overview;
   });
   // Open Codara shells follow "Continue Claude sessions after a switch"
@@ -1223,6 +1227,10 @@ export function registerIpc(): void {
   handle("usage-analytics:summary", async (_event, input: UsageSummaryInput) => {
     const { readUsageSummary } = await import("./usage-analytics");
     return readUsageSummary(input);
+  });
+  handle("usage-analytics:day", async (_event, input: UsageDayInput) => {
+    const { readUsageDay } = await import("./usage-analytics");
+    return readUsageDay({ day: String(input?.day ?? ""), timeZone: String(input?.timeZone ?? "") });
   });
   // The chat and manager pickers read the same discovered list as the worker
   // models page, so a model the provider lists for the account is pickable

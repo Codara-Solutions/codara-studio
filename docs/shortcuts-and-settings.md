@@ -52,6 +52,23 @@ never trigger Codara's shortcuts.
 | Focus chat composer | Mod+L | `composer.focus` |
 | Search in files | Mod+Shift+F | `search.open` |
 
+#### The Usage page
+
+`usage.open`, **Usage** in the tab strip's **+** menu and the usage meters all
+open the same tab, which covers every project. **Today** shows the day by the
+hour. To see another day, click its bar in the daily chart, or use the arrows
+and the date field; **Back to 30 days** (or the range you came from) returns.
+In a chart, the arrow keys move from bar to bar and Enter opens a day.
+
+Under the tokens, each plan's limits are drawn on the same hours. Limits count
+every device on your account, while tokens are counted on this computer only,
+so a limit that rose while no agent here used that plan is marked **used
+elsewhere**: another computer, or the website or phone app. **How this is
+worked out**, at the bottom of the page, lists what this cannot tell. Limit
+history starts when a version with this page first ran; for earlier days Codex's
+own session logs fill in some of it. See
+[on-your-machine.md](./on-your-machine.md) for what is stored.
+
 #### The jump palette
 
 `jump.open` opens one search over every workspace, every open terminal,

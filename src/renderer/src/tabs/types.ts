@@ -437,6 +437,8 @@ export interface UsageTab extends BaseTab {
 
 export interface UsageTabView extends ScopedTabView {
   windowDays?: number;
+  /** "today" or a date while a single day is shown. */
+  day?: string;
   metric?: string;
   breakdown?: string;
 }

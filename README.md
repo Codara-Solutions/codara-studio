@@ -61,7 +61,8 @@ time without starting a second one.
   update and anything the agent pinned for you.
 - **Notifications** tell you when an agent finishes or needs an answer.
 - **Usage** shows token counts, costs and account limits where the agent
-  supplies them.
+  supplies them, by the day or by the hour, and marks limits that rose while
+  nothing ran on this computer.
 - **Sleep** frees the memory of idle agents and resumes them when you return.
 
 Some views depend on the agent or the system. On Windows, Chat is a read-only

@@ -98,6 +98,7 @@ import { shareApi } from "./areas/share";
 import type { SshKeyImportResult, SshKeyInfo } from "@shared/ssh-keys";
 import type { MachineAgentTools, MachineAttachment, MachineFolder, MachinesSnapshot } from "@shared/machines";
 import type { UsageSummary, UsageSummaryInput } from "@shared/usage-analytics";
+import type { UsageDayInput, UsageDaySummary } from "@shared/usage-day";
 import type { UsageForecastReport } from "@shared/usage-forecast";
 import type {
   SavedWorkflow,
@@ -470,6 +471,8 @@ const api = {
     // this resolves promptly.
     summary: (input: UsageSummaryInput): Promise<UsageSummary> =>
       ipcRenderer.invoke("usage-analytics:summary", input),
+    day: (input: UsageDayInput): Promise<UsageDaySummary> =>
+      ipcRenderer.invoke("usage-analytics:day", input),
     // When each limit window runs out. Null while the usageForecast
     // preference is off. The first read scans transcripts and takes seconds.
     forecast: (): Promise<UsageForecastReport | null> =>

@@ -6508,6 +6508,7 @@ export default function App() {
     () => ({
       terminal: hintForCommand(bindingTable, "tab.newTerminal"),
       preview: hintForCommand(bindingTable, "tab.newPreview"),
+      usage: hintForCommand(bindingTable, "usage.open"),
     }),
     [bindingTable],
   );
@@ -7178,6 +7179,7 @@ export default function App() {
                 onTerminalPaneRuntimeState={onTerminalPaneRuntimeState}
                 onNewTerminalTab={handleNewTerminalTab}
                 onNewPreviewTab={handleNewPreviewTab}
+                onOpenUsage={handleOpenUsage}
                 onNewChat={openLauncher}
                 onStartSession={startSession}
                 onGuestResume={resumeGuestSession}
@@ -7822,6 +7824,7 @@ interface WorkspaceProps {
   onTerminalPaneRuntimeState: (tabId: string, paneId: string, state: RuntimeState) => void;
   onNewTerminalTab: () => void;
   onNewPreviewTab: () => void;
+  onOpenUsage: () => void;
   onNewChat: () => void;
   onStartSession: (command: string) => void;
   onGuestResume: (agent: GuestSessionAgent, ticket: string, workspaceId: string) => void;
@@ -7877,6 +7880,7 @@ const Workspace = React.memo(function Workspace({
   onTerminalPaneRuntimeState,
   onNewTerminalTab,
   onNewPreviewTab,
+  onOpenUsage,
   onNewChat,
   onStartSession,
   onGuestResume,
@@ -8355,6 +8359,7 @@ const Workspace = React.memo(function Workspace({
         onClose={handleTabClose}
         onNewTerminal={onNewTerminalTab}
         onNewPreview={onNewPreviewTab}
+        onOpenUsage={onOpenUsage}
         onNewChat={onNewChat}
         onRenameChat={onRenameChat}
         onCloseChat={onCloseChat}

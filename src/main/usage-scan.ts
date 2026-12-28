@@ -83,6 +83,8 @@ export interface UsageScanRoot {
   dir: string;
   /** Set when the root could not be resolved at all. */
   error: string | null;
+  /** Read for the observer only: its records are in no figure or source. */
+  observeOnly?: boolean;
 }
 
 /**
@@ -109,6 +111,22 @@ export interface UsageScanRequest {
   /** Where the parsed-record memo is persisted between runs. */
   cachePath: string;
   input: UsageSummaryInput;
+  /** How many of the latest sessions to return; RECENT_SESSION_LIMIT if unset. */
+  sessionLimit?: number;
+}
+
+/** Sees every record of every file the window's walk admits, the records
+ * outside the window and the repeats included. */
+export interface UsageScanObserver {
+  /** `counted`: the record is part of the summary's figures. */
+  record(record: UsageRecord, counted: boolean): void;
+  file?(file: TranscriptFile, records: readonly UsageRecord[], provider: UsageProviderKind): void;
+}
+
+/** The walk skips files last written before this, so nothing earlier than it
+ * is known for a window starting on `sinceDay`. */
+export function scanCoverageStartMs(sinceDay: string): number {
+  return Date.parse(`${sinceDay}T00:00:00Z`) - MTIME_SLACK_MS;
 }
 
 const fileCache: ScanCache = new Map();
@@ -605,13 +623,16 @@ let scanQueue: Promise<unknown> = Promise.resolve();
  * through windows on a cold history would otherwise start overlapping scans
  * that each parse the same files before either has memoised them.
  */
-export function scanUsage(request: UsageScanRequest): Promise<UsageSummary> {
-  const run = scanQueue.then(() => scanUsageNow(request));
+export function scanUsage(request: UsageScanRequest, observer?: UsageScanObserver): Promise<UsageSummary> {
+  const run = scanQueue.then(() => scanUsageNow(request, observer));
   scanQueue = run.catch(() => undefined);
   return run;
 }
 
-async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Promise<UsageSummary> {
+async function scanUsageNow(
+  { roots, cachePath, input, sessionLimit }: UsageScanRequest,
+  observer?: UsageScanObserver,
+): Promise<UsageSummary> {
   const sinceDay = String(input?.sinceDay ?? "");
   const untilDay = String(input?.untilDay ?? "");
   const timeZone = String(input?.timeZone ?? "") || "UTC";
@@ -629,12 +650,13 @@ async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Prom
   const startedAtMs = Date.now();
   await ensureScanCacheLoaded(cachePath);
 
-  const windowStartMs = windowStart - MTIME_SLACK_MS;
+  const windowStartMs = scanCoverageStartMs(sinceDay);
   const aggregator = new UsageAggregator({
     timeZone,
     sinceDay,
     untilDay,
     lookup: lookupUsagePrice,
+    sessionLimit,
   });
 
   const sources: UsageSource[] = [];
@@ -648,6 +670,7 @@ async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Prom
 
   for (const root of roots) {
     if (root.error !== null) {
+      if (root.observeOnly) continue;
       sources.push({
         provider: root.provider,
         dir: root.dir,
@@ -667,6 +690,7 @@ async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Prom
       exists = false;
     }
     if (!exists) {
+      if (root.observeOnly) continue;
       sources.push({
         provider: root.provider,
         dir: root.dir,
@@ -704,11 +728,16 @@ async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Prom
         skippedFiles += 1;
       } else {
         scannedFiles += 1;
+        observer?.file?.(file, records, root.provider);
         for (const record of records) {
-          const project = projects?.get(record.sessionId);
-          if (aggregator.add(project ? { ...record, project } : record) && record.sessionId.length > 0) {
-            sessionIds.add(record.sessionId);
+          if (root.observeOnly) {
+            observer?.record(record, false);
+            continue;
           }
+          const project = projects?.get(record.sessionId);
+          const counted = aggregator.add(project ? { ...record, project } : record);
+          if (counted && record.sessionId.length > 0) sessionIds.add(record.sessionId);
+          observer?.record(record, counted);
         }
       }
       filesSinceYield += 1;
@@ -718,6 +747,7 @@ async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Prom
       }
     }
 
+    if (root.observeOnly) continue;
     sources.push({
       provider: root.provider,
       dir: root.dir,

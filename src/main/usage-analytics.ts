@@ -24,7 +24,11 @@ import type {
   UsageScanResult,
   UsageScanWork,
 } from "./usage-scan-worker";
+import { limitHistory } from "./limit-history";
+import { scanUsageDay, type UsageDayRequest, type UsageDayScan } from "./usage-day-scan";
+import { buildLimitDay, mergeCodexLogReadings } from "@shared/limit-day";
 import type { UsageSummary, UsageSummaryInput } from "@shared/usage-analytics";
+import type { UsageDayInput, UsageDaySummary } from "@shared/usage-day";
 
 const WORKER_IDLE_MS = 3 * 60 * 1000;
 /** While the forecast is on it scans every 10 to 15 minutes (a 10-minute
@@ -212,6 +216,47 @@ export async function readUsageSummary(input: UsageSummaryInput): Promise<UsageS
   // A build without the worker bundle (unit harnesses, a stale out/) still
   // answers, on this thread.
   return code === null ? scanUsage(request) : scanOnWorker<UsageSummary>(code, { request });
+}
+
+/** Claude Code deletes sessions about 30 days after their last use, unless told
+ * otherwise. For a day older than this, a missing session proves nothing. */
+const CLAUDE_KEEPS_SESSIONS_MS = 29 * 24 * 60 * 60 * 1000;
+
+/** One day by hour, with how the limits moved. */
+export async function readUsageDay(input: UsageDayInput): Promise<UsageDaySummary> {
+  const request: UsageDayRequest = {
+    roots: [
+      ...await resolveProviderRoots(),
+      // Studio's own runs spend the same plans. The page leaves them out of
+      // its figures, but a limit they raised was not raised elsewhere.
+      { provider: "cora", dir: join(codaraHome(), "pi-agent", "sessions"), error: null, observeOnly: true },
+    ],
+    cachePath: join(codaraHome(), "usage-scan-cache.json"),
+    input,
+  };
+  const code = usageScanWorkerCode();
+  const scan = code === null ? await scanUsageDay(request) : await scanOnWorker<UsageDayScan>(code, { day: request });
+  const { summary, slots, hours, sessionCount, studioTokens, activeMinutes, activitySinceMs, codexReadings } = scan;
+  const startMs = slots[0].startMs;
+  const { readings, since } = await limitHistory().read(activitySinceMs, slots[slots.length - 1].endMs);
+  const merged = mergeCodexLogReadings(readings, codexReadings);
+  return {
+    ...summary,
+    day: input.day,
+    slots,
+    hours,
+    sessionCount,
+    studioTokens,
+    limits: buildLimitDay({
+      readings: merged.readings,
+      fromLogs: merged.fromLogs,
+      slots,
+      activeMinutes,
+      activitySinceMs,
+      historySince: since,
+      incomplete: startMs < Date.now() - CLAUDE_KEEPS_SESSIONS_MS ? ["anthropic"] : [],
+    }),
+  };
 }
 
 /** Priced spend per time bucket since sinceMs, and the CLIs' own limit

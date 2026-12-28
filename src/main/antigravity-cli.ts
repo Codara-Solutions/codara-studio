@@ -128,7 +128,12 @@ export function releaseAntigravityContinue(paneId: string): void {
 
 export function registerAntigravityIpc(handle: IpcHandle): void {
   handle("antigravity:models", async () => (await import("./antigravity-account")).antigravityModels());
-  handle("antigravity:account", async () => (await import("./antigravity-account")).antigravityAccount());
+  handle("antigravity:account", async () => {
+    const account = await (await import("./antigravity-account")).antigravityAccount();
+    const readAt = Date.now();
+    void import("./limit-history").then(({ recordAntigravity }) => recordAntigravity(account, readAt)).catch(() => undefined);
+    return account;
+  });
   handle("antigravity:change-login", async (_, action) =>
     (await import("./antigravity-account")).changeAntigravityLogin(action));
   handle("antigravity:live-conversations", () => currentLiveAntigravityConversations());

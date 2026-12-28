@@ -86,6 +86,8 @@ interface Props {
   onClose: (id: TabId) => void;
   onNewTerminal: () => void;
   onNewPreview: () => void;
+  // Focuses the Usage tab when there is one: it covers every project.
+  onOpenUsage: () => void;
   onNewChat: () => void;
   // Chat-tab-specific affordances: hover-revealed rename and close. Generic
   // tabs continue to use the existing onClose path.
@@ -121,6 +123,7 @@ interface Props {
 export interface PickerHints {
   terminal?: string;
   preview?: string;
+  usage?: string;
 }
 
 export interface TabGroupActions {
@@ -185,6 +188,7 @@ function TabBar({
   onClose,
   onNewTerminal,
   onNewPreview,
+  onOpenUsage,
   onNewChat,
   onRenameChat,
   onCloseChat,
@@ -1091,9 +1095,25 @@ function TabBar({
           <span>Browser</span>
           {pickerHints?.preview && <kbd>{pickerHints.preview}</kbd>}
         </button>
+        <button type="button" className="spark-menu-item" role="menuitem" aria-label="Usage"
+          onClick={() => { setPickerOpen(false); onOpenUsage(); }}>
+          <UsageGlyph size={14} />
+          <span>Usage</span>
+          {pickerHints?.usage && <kbd>{pickerHints.usage}</kbd>}
+        </button>
         <WorkspaceMenuItems close={() => setPickerOpen(false)} />
       </AnchoredMenu>
     </div>
+  );
+}
+
+/** Three ascending bars: the daily-usage chart in miniature. */
+function UsageGlyph({ size }: { size: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 14 14" fill="none" stroke="currentColor"
+      strokeWidth="1.6" strokeLinecap="round" aria-hidden>
+      <path d="M3 11V8M7 11V5.5M11 11V3" />
+    </svg>
   );
 }
 
@@ -2038,18 +2058,7 @@ function KindIcon({ tab, agents }: { tab: Tab; agents: TabAgents | null }) {
           color: "var(--accent-text)",
         }}
       >
-        {/* Three ascending bars — the daily-usage chart in miniature. */}
-        <svg
-          width="12"
-          height="12"
-          viewBox="0 0 14 14"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-        >
-          <path d="M3 11V8M7 11V5.5M11 11V3" />
-        </svg>
+        <UsageGlyph size={12} />
       </span>
     );
   }

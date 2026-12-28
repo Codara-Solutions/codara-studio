@@ -18,6 +18,7 @@ import {
   type ForecastSignals,
   type ForecastSignalsRequest,
 } from "./usage-forecast-signals";
+import { scanUsageDay, type UsageDayRequest, type UsageDayScan } from "./usage-day-scan";
 
 /** What the usage forecast reads: spend over time and the CLIs' own limit readings. */
 export interface ForecastScan {
@@ -27,11 +28,12 @@ export interface ForecastScan {
 
 export type UsageScanWork =
   | { request: UsageScanRequest }
+  | { day: UsageDayRequest }
   | { timeline: UsageTimelineRequest; signals: ForecastSignalsRequest };
 
 export type UsageScanJob = { id: number } & UsageScanWork;
 
-export type UsageScanResult = Awaited<ReturnType<typeof scanUsage>> | ForecastScan;
+export type UsageScanResult = Awaited<ReturnType<typeof scanUsage>> | ForecastScan | UsageDayScan;
 
 export type UsageScanReply =
   | { id: number; ok: true; summary: UsageScanResult }
@@ -48,7 +50,9 @@ if (Array.isArray(workerData?.priceCatalogRoots)) usePriceCatalogRoots(workerDat
 
 parentPort?.on("message", (job: UsageScanJob) => {
   const work: Promise<UsageScanResult> =
-    "timeline" in job ? runForecastScan(job.timeline, job.signals) : scanUsage(job.request);
+    "timeline" in job ? runForecastScan(job.timeline, job.signals)
+      : "day" in job ? scanUsageDay(job.day)
+        : scanUsage(job.request);
   work.then(
     (summary) => parentPort?.postMessage({ id: job.id, ok: true, summary } satisfies UsageScanReply),
     (err: unknown) =>
