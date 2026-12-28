@@ -344,22 +344,21 @@ export interface StripDrop {
 
 // The group a dragged tab joins where it would land. `insertIndex` is
 // planTabReorder's, over the same slots. Landing right after a chip joins that
-// group in front; landing between two members joins it; landing after a
-// group's last tab joins it only while the pointer is still over that tab, so
-// moving past its edge leaves the group. A collapsed group takes no tabs. At
-// the tab's own place the edge is the tab itself: pull it left over the group
-// to join, or right past its own edge to leave. A group's only tab keeps its
-// group anywhere between the neighbours on either side of the group. Null when
-// the drop changes nothing.
+// group in front; landing between two members joins it. At a group's end the
+// tab stays on its own side, member or not, until it is pulled a quarter of
+// its width past its place: left to join, right to leave. A collapsed group
+// takes no tabs. A group's only tab keeps its group anywhere between the
+// neighbours on either side of the group. Null when the drop changes nothing.
 export function resolveStripDrop(input: {
   slots: readonly StripDropSlot[];
   draggedId: TabId;
   insertIndex: number;
-  pointerX: number;
+  // How far the tab is held right of the place it would settle in.
+  pull: number;
   // A group's member tab ids in strip order, hidden ones included.
   membersOf: (groupId: string) => readonly TabId[];
 }): StripDrop | null {
-  const { slots, draggedId, insertIndex, pointerX, membersOf } = input;
+  const { slots, draggedId, insertIndex, pull, membersOf } = input;
   const fromIndex = slots.findIndex((slot) => slot.id === draggedId && !slot.chip);
   if (fromIndex < 0) return null;
   const dragged = slots[fromIndex];
@@ -374,10 +373,8 @@ export function resolveStripDrop(input: {
     groupId = left.collapsed ? null : left.groupId;
   } else if (left?.groupId) {
     if (right && !right.chip && right.groupId === left.groupId) groupId = left.groupId;
-    else if (!home) groupId = pointerX < left.end ? left.groupId : null;
-    else if (pointerX < dragged.start) groupId = left.groupId;
-    else if (pointerX > dragged.end) groupId = null;
-    else groupId = current;
+    else if (Math.abs(pull) > (dragged.end - dragged.start) / 4) groupId = pull < 0 ? left.groupId : null;
+    else groupId = current === left.groupId ? current : null;
   }
 
   const othersOf = (groupId: string | null) =>
@@ -427,4 +424,48 @@ export function applyStripDrop(tabs: Tab[], draggedId: TabId, drop: StripDrop): 
   const next = regrouped === tab ? moved : moved.map((item, at) => (at === index ? regrouped : item));
   const normalized = normalizeTabGroups(next);
   return sameList(normalized, tabs) ? tabs : normalized;
+}
+
+// Dragging a chip moves its whole group, so every group is one box: it can
+// land beside another group, never inside it.
+export function mergeGroupSlots(slots: readonly StripDropSlot[]): StripDropSlot[] {
+  const merged: StripDropSlot[] = [];
+  for (const slot of slots) {
+    const last = merged[merged.length - 1];
+    if (!slot.chip && slot.groupId && last?.chip && last.groupId === slot.groupId) last.end = slot.end;
+    else merged.push({ ...slot });
+  }
+  return merged;
+}
+
+// Where a dragged group lands, over the merged slots. Null at its own place.
+export function resolveGroupDrop(input: {
+  slots: readonly StripDropSlot[];
+  draggedId: string;
+  insertIndex: number;
+  membersOf: (groupId: string) => readonly TabId[];
+}): StripDrop | null {
+  const { slots, draggedId, insertIndex, membersOf } = input;
+  const fromIndex = slots.findIndex((slot) => slot.id === draggedId);
+  if (fromIndex < 0 || insertIndex === fromIndex) return null;
+  const others = slots.filter((_, index) => index !== fromIndex);
+  const beside = others[Math.max(0, insertIndex - 1)];
+  const tabIds = beside.chip && beside.groupId ? membersOf(beside.groupId) : [beside.id];
+  if (!tabIds.length) return null;
+  return {
+    anchor: insertIndex > 0
+      ? { toId: tabIds[tabIds.length - 1], position: "after" }
+      : { toId: tabIds[0], position: "before" },
+    groupId: slots[fromIndex].groupId,
+  };
+}
+
+export function applyGroupDrop(tabs: Tab[], drop: StripDrop): Tab[] {
+  const members = tabs.filter((tab) => tab.group?.id === drop.groupId);
+  const rest = tabs.filter((tab) => tab.group?.id !== drop.groupId);
+  const anchor = rest.findIndex((tab) => tab.id === drop.anchor?.toId);
+  if (!drop.groupId || anchor < 0) return tabs;
+  const at = drop.anchor?.position === "after" ? anchor + 1 : anchor;
+  const next = normalizeTabGroups([...rest.slice(0, at), ...members, ...rest.slice(at)]);
+  return sameList(next, tabs) ? tabs : next;
 }

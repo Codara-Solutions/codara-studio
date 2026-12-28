@@ -12,40 +12,24 @@ import { MoonIcon } from "../components/Terminal/AgentSleepControls";
 import { runtimeLabel } from "../routing/agent-destinations";
 import { collectLeaves } from "./paneTree";
 import {
-  TAB_DOCK_DRAG_MIME,
-  TAB_REORDER_DRAG_MIME,
-  beginTabDockDrag,
-  endTabDockDrag,
-  updateTabDockDragPosition,
   TERMINAL_PANE_DRAG_MIME,
-  beginTabReorderDrag,
-  endTabReorderDrag,
-  parseTabReorderDrag,
   parseTerminalPaneDrag,
-  peekTabReorderDrag,
   peekTerminalPaneDrag,
   subscribeTerminalPaneDrag,
-  type TabReorderDragPayload,
   type TerminalPaneDragPayload,
 } from "./terminalDrag";
 import {
-  edgeAutoScrollDelta,
-  planTabReorder,
-  toStripContentX,
-} from "./tabReorder";
-import {
   TAB_GROUP_COLORS,
-  resolveStripDrop,
   tabGroupsIn,
   tabStripEntries,
   type StripDrop,
-  type StripDropSlot,
 } from "./tabGroups";
 import { TAB_GROUP_NAME_MAX } from "@shared/tab-group-name";
 import { groupLink, tabLink } from "@shared/tab-links";
 import { planTabSplit, type SplitDirection } from "./tabLinks";
 import { tabStripOverflow, type TabStripOverflow } from "./tabStripOverflow";
-import { moveGroupNeighbours, useReorderMotion } from "../lib/selectionMotion";
+import { STRIP_SLOT_SELECTOR, chipSlotId, useTabDrag } from "./useTabDrag";
+import { moveGroupNeighbours } from "../lib/selectionMotion";
 import { useTabTip, useTip } from "../components/tooltip/Tooltip";
 
 // Delay before a terminal-pane drag hovering over an inactive tab in the strip
@@ -126,6 +110,7 @@ export interface PickerHints {
 
 export interface TabGroupActions {
   moveTab: (tabId: TabId, drop: StripDrop) => void;
+  moveGroup: (drop: StripDrop) => void;
   // A new, unnamed group holding the tab; returns its id.
   create: (tabId: TabId) => string;
   add: (tabId: TabId, groupId: string) => void;
@@ -142,28 +127,6 @@ export interface TabGroupActions {
 // Opens the group editor for a group in the strip on screen, for the
 // keyboard commands that act on the selected tab's group.
 export const TAB_GROUP_MENU_EVENT = "spark:tab-group-menu";
-
-// Live preview of where a reorder drag would land. Derived entirely from
-// planTabReorder, so what the strip paints and what the drop commits come from
-// the same math.
-interface ReorderPreview {
-  draggedId: TabId;
-  // Index into the strip WITHOUT the dragged tab — the list the drop splices
-  // into, which is what keeps rightward moves free of an off-by-one.
-  insertIndex: number;
-  // False for a "home" drop (releasing here changes nothing): the ghost slot
-  // fades out and no tab is displaced, so the strip never promises a move it
-  // won't make.
-  changed: boolean;
-  // Strip content-space box of the ghost slot — the placeholder that fills the
-  // hole the displaced tabs open, sized to the dragged tab.
-  ghostStart: number;
-  ghostWidth: number;
-  // translateX px by tab id; absent means 0.
-  offsets: Record<TabId, number>;
-  // The group the tab would join here, which tints the ghost slot.
-  groupColor: TabGroupColor | null;
-}
 
 function WindowGrip() {
   return (
@@ -202,9 +165,6 @@ function TabBar({
   workspaceId,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const { begin: beginLift, settle: settleDrop } = useReorderMotion(scrollRef, "left");
-  const tabsRef = useRef(tabs);
-  tabsRef.current = tabs;
   const stripEntries = useMemo(() => tabStripEntries(tabs), [tabs]);
   let tabPosition = 0;
   const [stripOverflow, setStripOverflow] = useState<TabStripOverflow>({
@@ -334,273 +294,6 @@ function TabBar({
 
   const acceptsTerminalPane = (event: React.DragEvent): boolean =>
     Array.from(event.dataTransfer.types).includes(TERMINAL_PANE_DRAG_MIME);
-  const acceptsTabReorder = (event: React.DragEvent): boolean =>
-    Array.from(event.dataTransfer.types).includes(TAB_REORDER_DRAG_MIME);
-
-  // ── Tab reorder ──────────────────────────────────────────────────────────
-  // The whole gesture is owned by the STRIP, not by the individual tabs: one
-  // hit-test against one cached geometry, so there are no dead pixels in the
-  // 4px gaps between tabs or in the empty space past the last one (dropping
-  // there used to be a silent cancel), and no per-tab indicator that can get
-  // stranded when a fast drag skips a dragleave.
-  //
-  // Geometry is measured ONCE at dragstart, in strip content coordinates.
-  // Re-measuring during the drag would read the live transforms of the sliding
-  // tabs, and moving boundaries make the insertion index oscillate whenever the
-  // pointer rests near a midpoint. Content coordinates also survive the edge
-  // auto-scroll below without a re-measure.
-  const reorderSlotsRef = useRef<StripDropSlot[] | null>(null);
-  const reorderPointerRef = useRef<number | null>(null);
-  const autoScrollRef = useRef<number | null>(null);
-  const reorderPlanRef = useRef<ReorderPreview | null>(null);
-  const [reorderPlan, setReorderPlan] = useState<ReorderPreview | null>(null);
-  // Applied one frame after dragstart: dimming the source synchronously can be
-  // caught by the browser's drag-image snapshot, handing the user a ghost that
-  // is already faded.
-  const [draggingTabId, setDraggingTabId] = useState<TabId | null>(null);
-
-  const stopAutoScroll = useCallback(() => {
-    if (autoScrollRef.current === null) return;
-    cancelAnimationFrame(autoScrollRef.current);
-    autoScrollRef.current = null;
-  }, []);
-
-  // Layout boxes of every tab and group chip, in strip content space.
-  // `offsets` (when given) undoes the preview transforms so a mid-gesture
-  // re-measure still reads layout positions. Chips are slots too: they slide
-  // out of the way like tabs, and landing just after one joins its group.
-  const measureSlots = useCallback(
-    (offsets?: Record<TabId, number>): StripDropSlot[] => {
-      const el = scrollRef.current;
-      if (!el) return [];
-      const stripLeft = el.getBoundingClientRect().left;
-      const scrollLeft = el.scrollLeft;
-      const slots: StripDropSlot[] = [];
-      for (const node of el.querySelectorAll<HTMLElement>(STRIP_SLOT_SELECTOR)) {
-        const slot = stripSlotOf(node);
-        if (!slot) continue;
-        const rect = node.getBoundingClientRect();
-        const shift = offsets?.[slot.id] ?? 0;
-        slots.push({
-          ...slot,
-          start: toStripContentX(rect.left, stripLeft, scrollLeft) - shift,
-          end: toStripContentX(rect.right, stripLeft, scrollLeft) - shift,
-        });
-      }
-      return slots;
-    },
-    [],
-  );
-
-  // Cached geometry, refreshed only when the strip's membership changed under
-  // the drag (an agent opening or closing a tab mid-gesture).
-  const ensureSlots = useCallback(
-    (offsets?: Record<TabId, number>): StripDropSlot[] => {
-      const el = scrollRef.current;
-      const cached = reorderSlotsRef.current;
-      if (el && cached) {
-        const nodes = el.querySelectorAll<HTMLElement>(STRIP_SLOT_SELECTOR);
-        if (nodes.length === cached.length) {
-          let same = true;
-          nodes.forEach((node, index) => {
-            const slot = stripSlotOf(node);
-            if (
-              !slot ||
-              slot.id !== cached[index].id ||
-              slot.groupId !== cached[index].groupId ||
-              slot.collapsed !== cached[index].collapsed
-            ) {
-              same = false;
-            }
-          });
-          if (same) return cached;
-        }
-      }
-      const next = measureSlots(offsets);
-      reorderSlotsRef.current = next;
-      return next;
-    },
-    [measureSlots],
-  );
-
-  const clearReorderPreview = useCallback(() => {
-    reorderPlanRef.current = null;
-    setReorderPlan((curr) => (curr === null ? curr : null));
-  }, []);
-
-  const applyReorderPlan = useCallback(
-    (clientX: number) => {
-      const dragged = peekTabReorderDrag()?.tabId;
-      const el = scrollRef.current;
-      if (!dragged || !el) return;
-      reorderPointerRef.current = clientX;
-      const slots = ensureSlots(reorderPlanRef.current?.offsets);
-      const pointerX = toStripContentX(clientX, el.getBoundingClientRect().left, el.scrollLeft);
-      const plan = planTabReorder(slots, dragged, pointerX);
-      // Dragged tab is not in this strip (another window, or it was closed
-      // mid-gesture) — show nothing rather than guess a destination.
-      if (!plan) {
-        clearReorderPreview();
-        return;
-      }
-      const drop = resolveStripDrop({
-        slots,
-        draggedId: dragged,
-        insertIndex: plan.insertIndex,
-        pointerX,
-        membersOf: (groupId) => groupMemberIds(tabsRef.current, groupId),
-      });
-      const landingGroupId = drop
-        ? drop.groupId
-        : slots.find((slot) => slot.id === dragged)?.groupId ?? null;
-      const groupColor = landingGroupId
-        ? tabsRef.current.find((tab) => tab.group?.id === landingGroupId)?.group?.color ?? null
-        : null;
-      const prev = reorderPlanRef.current;
-      if (
-        prev &&
-        prev.draggedId === plan.draggedId &&
-        prev.insertIndex === plan.insertIndex &&
-        prev.ghostStart === plan.ghostStart &&
-        prev.changed === (drop !== null) &&
-        prev.groupColor === groupColor
-      ) {
-        return;
-      }
-      // A drop that changes nothing opens no hole, even where the pointer has
-      // crossed a midpoint (a group's only tab over its own chip).
-      const offsets: Record<TabId, number> = {};
-      if (drop) {
-        plan.offsets.forEach((offset, index) => {
-          if (offset !== 0) offsets[slots[index].id] = offset;
-        });
-      }
-      const next: ReorderPreview = {
-        draggedId: plan.draggedId,
-        insertIndex: plan.insertIndex,
-        // A drop at the tab's own place still changes something when it
-        // joins or leaves a group there.
-        changed: drop !== null,
-        ghostStart: plan.ghostStart,
-        ghostWidth: plan.ghostWidth,
-        offsets,
-        groupColor,
-      };
-      reorderPlanRef.current = next;
-      setReorderPlan(next);
-    },
-    [clearReorderPreview, ensureSlots],
-  );
-
-  // Edge auto-scroll: without it, an overflowing strip can only be reordered
-  // inside the visible window — the slot the user wants is off-screen and
-  // unreachable, because HTML5 drag events never scroll a container themselves.
-  const startAutoScroll = useCallback(() => {
-    if (autoScrollRef.current !== null) return;
-    const step = () => {
-      autoScrollRef.current = null;
-      const el = scrollRef.current;
-      // The gesture itself is over — stop burning frames.
-      if (!el || !peekTabReorderDrag()) return;
-      // Pointer is off the bar (it's cleared on dragleave): idle rather than
-      // stop, otherwise a drag that wandered out near an edge would keep
-      // scrolling the strip on a stale coordinate.
-      const clientX = reorderPointerRef.current;
-      if (clientX !== null) {
-        const rect = el.getBoundingClientRect();
-        const delta = edgeAutoScrollDelta(clientX, rect.left, rect.right);
-        if (delta !== 0) {
-          const limit = el.scrollWidth - el.clientWidth;
-          const next = Math.max(0, Math.min(limit, el.scrollLeft + delta));
-          if (next !== el.scrollLeft) {
-            el.scrollLeft = next;
-            updateStripOverflow();
-            // The pointer didn't move but the content under it did, so the
-            // insertion index has to be recomputed against the new scroll.
-            applyReorderPlan(clientX);
-          }
-        }
-      }
-      autoScrollRef.current = requestAnimationFrame(step);
-    };
-    autoScrollRef.current = requestAnimationFrame(step);
-  }, [applyReorderPlan, updateStripOverflow]);
-
-  const endReorderDrag = useCallback(() => {
-    stopAutoScroll();
-    endTabReorderDrag();
-    reorderSlotsRef.current = null;
-    reorderPointerRef.current = null;
-    clearReorderPreview();
-    setDraggingTabId((curr) => (curr === null ? curr : null));
-  }, [clearReorderPreview, stopAutoScroll]);
-
-  const handleReorderDragStart = useCallback(
-    (id: TabId, event: React.DragEvent) => {
-      event.dataTransfer.setData(TAB_REORDER_DRAG_MIME, JSON.stringify({ tabId: id }));
-      event.dataTransfer.effectAllowed = "move";
-      // Mirror the payload module-side: DataTransfer.getData is empty during
-      // dragover, and the strip needs the id on every move to place the marker.
-      beginTabReorderDrag({ tabId: id });
-      beginLift(event.currentTarget, event.clientX);
-      reorderSlotsRef.current = measureSlots();
-      reorderPointerRef.current = event.clientX;
-      window.requestAnimationFrame(() => {
-        if (peekTabReorderDrag()?.tabId !== id) return;
-        setDraggingTabId(id);
-      });
-      startAutoScroll();
-    },
-    [beginLift, measureSlots, startAutoScroll],
-  );
-
-  // Resolve the drop from the release position rather than trusting the last
-  // dragover: a fast flick can outrun the dragover stream, and the frame the
-  // user released on is the one they aimed with.
-  const handleReorderDrop = useCallback(
-    (event: React.DragEvent, payload: TabReorderDragPayload) => {
-      const el = scrollRef.current;
-      let drop: StripDrop | null = null;
-      if (el) {
-        const slots = ensureSlots(reorderPlanRef.current?.offsets);
-        const pointerX = toStripContentX(event.clientX, el.getBoundingClientRect().left, el.scrollLeft);
-        const plan = planTabReorder(slots, payload.tabId, pointerX);
-        if (plan) {
-          drop = resolveStripDrop({
-            slots,
-            draggedId: payload.tabId,
-            insertIndex: plan.insertIndex,
-            pointerX,
-            membersOf: (groupId) => groupMemberIds(tabsRef.current, groupId),
-          });
-        }
-      }
-      if (drop || reorderPlanRef.current) {
-        settleDrop(`[data-tab-id="${cssEscape(payload.tabId)}"]`, event.clientX);
-      }
-      endReorderDrag();
-      if (drop) groupActions.moveTab(payload.tabId, drop);
-    },
-    [endReorderDrag, ensureSlots, groupActions, settleDrop],
-  );
-
-  // A tab closed mid-drag (agents can close tabs) never fires dragend on its
-  // own element, so the preview would stay frozen on screen. Drop it.
-  useEffect(() => {
-    if (!draggingTabId) return;
-    if (tabs.some((tab) => tab.id === draggingTabId)) return;
-    endReorderDrag();
-  }, [tabs, draggingTabId, endReorderDrag]);
-
-  // Unmount safety (workspace switch mid-drag): never leave the module-level
-  // payload set or an auto-scroll frame scheduled behind us.
-  useEffect(
-    () => () => {
-      stopAutoScroll();
-      endTabReorderDrag();
-    },
-    [stopAutoScroll],
-  );
 
   // The pane drag uses pointer events (see PaneDragHandle), so the HTML5
   // onDragEnter hover-activate on each TabItem never fires for it. We
@@ -776,6 +469,11 @@ function TabBar({
     };
   }, [tabs, updateStripOverflow]);
 
+  // After the effect above, which places the group lines the drag measures.
+  const tabDrag = useTabDrag(scrollRef, {
+    tabs, activeId, onSelect, onMove: groupActions.moveTab, onMoveGroup: groupActions.moveGroup,
+  });
+
   // Convert vertical wheel deltas to horizontal scroll on the tab strip,
   // but only when there's actually overflow to scroll. We register with
   // passive: false so preventDefault works.
@@ -806,27 +504,12 @@ function TabBar({
 
   return (
     <div
-      // The reorder branch lives on the WHOLE bar, not on the tabs: the gaps
-      // between tabs, the strip's padding and the empty run past the last tab
-      // are all valid drop ground, so there is no position the user can aim at
-      // that silently cancels the drag.
       onDragEnter={(event) => {
-        if (acceptsTabReorder(event)) {
-          event.preventDefault();
-          applyReorderPlan(event.clientX);
-          return;
-        }
         if (!acceptsTerminalPane(event)) return;
         event.preventDefault();
         setTerminalDropActive(true);
       }}
       onDragOver={(event) => {
-        if (acceptsTabReorder(event)) {
-          event.preventDefault();
-          event.dataTransfer.dropEffect = "move";
-          applyReorderPlan(event.clientX);
-          return;
-        }
         if (!acceptsTerminalPane(event)) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = "move";
@@ -840,24 +523,8 @@ function TabBar({
           return;
         }
         setTerminalDropActive(false);
-        // Left the bar: no drop target out there accepts a tab, so the gesture
-        // reverts. Drop the preview to say so — the tab slides back home and
-        // the marker goes away — and forget the pointer so edge auto-scroll
-        // stops chasing a coordinate the user has abandoned.
-        reorderPointerRef.current = null;
-        clearReorderPreview();
       }}
-      // dragend bubbles from the source tab and fires for cancels (Escape,
-      // release over a non-target) as well as completed drops, so it is the one
-      // reliable teardown point for the whole gesture.
-      onDragEnd={endReorderDrag}
       onDrop={(event) => {
-        const reorder = parseTabReorderDrag(event.dataTransfer);
-        if (reorder) {
-          event.preventDefault();
-          handleReorderDrop(event, reorder);
-          return;
-        }
         const payload = parseTerminalPaneDrag(event.dataTransfer);
         if (!payload) return;
         event.preventDefault();
@@ -873,40 +540,15 @@ function TabBar({
       {tabs.length > 1 && <TabSearch key={workspaceId} workspaceId={workspaceId} tabs={tabs} activeId={activeId} onSelect={onSelect} />}
       <div
         ref={scrollRef}
-        // The preview transforms must clear in the same commit as the order.
+        {...tabDrag}
         className={[
           "spark-tabbar-scroll",
           stripOverflow.left && "spark-tabbar-scroll--overflow-left",
           stripOverflow.right && "spark-tabbar-scroll--overflow-right",
-          (draggingTabId || reorderPlan) && "spark-tabbar-scroll--reordering",
         ]
           .filter(Boolean)
           .join(" ")}
       >
-        {/* Ghost slot: a soft placeholder the exact size of the dragged tab,
-            sitting in the hole its neighbours slid apart to open. Kept mounted
-            for the whole drag and faded (not unmounted) on a home drop, so it
-            glides between destinations instead of blinking in and out.
-            Positioned by transform for the same compositor-only reason the
-            tabs are. Whole-pixel so the hairline stays crisp. */}
-        {reorderPlan && (
-          <span
-            aria-hidden
-            className={
-              reorderPlan.changed
-                ? "spark-tab-reorder-ghost spark-tab-reorder-ghost--visible"
-                : "spark-tab-reorder-ghost"
-            }
-            data-group-color={reorderPlan.groupColor ?? undefined}
-            style={{
-              width: Math.round(reorderPlan.ghostWidth),
-              // -50% pairs with the rule's top: 50% to sit on the chips' own
-              // centreline; x is whole-pixel so the hairline stays crisp.
-              transform: `translate3d(${Math.round(reorderPlan.ghostStart)}px, -50%, 0)`,
-              ...groupColorStyle(reorderPlan.groupColor),
-            }}
-          />
-        )}
         {stripEntries.map((entry) => {
           if (entry.kind === "group") {
             return (
@@ -914,7 +556,6 @@ function TabBar({
                 key={chipSlotId(entry.group.id)}
                 group={entry.group}
                 count={entry.memberIds.length}
-                dragOffset={reorderPlan?.offsets[chipSlotId(entry.group.id)] ?? 0}
                 onToggle={groupActions.toggleCollapsed}
                 onOpenMenu={openGroupMenu}
               />
@@ -928,15 +569,12 @@ function TabBar({
               tab={t}
               position={tabPosition}
               active={t.id === activeId}
-              dragging={t.id === draggingTabId}
-              dragOffset={reorderPlan?.offsets[t.id] ?? 0}
               groupId={entry.group?.id ?? null}
               groupColor={entry.group?.color ?? null}
               groupLast={entry.lastInGroup}
               onSelect={onSelect}
               onRename={onRenameChat}
               onClose={onCloseChat}
-              onReorderDragStart={handleReorderDragStart}
               onContextMenu={onTabContextMenu}
               closeOnMiddleClick={closeOnMiddleClick}
             />
@@ -958,15 +596,12 @@ function TabBar({
               // unreachable by clicking. closeTab no longer enforces a floor.
               canClose
               paneDragHover={t.id === paneHoverTabId}
-              dragging={t.id === draggingTabId}
-              dragOffset={reorderPlan?.offsets[t.id] ?? 0}
               groupId={entry.group?.id ?? null}
               groupColor={entry.group?.color ?? null}
               groupLast={entry.lastInGroup}
               onSelect={onSelect}
               onClose={onClose}
               onTerminalPaneDrop={onTerminalPaneDrop}
-              onReorderDragStart={handleReorderDragStart}
               onPinEditorTab={onPinEditorTab}
               onPinDiffTab={onPinDiffTab}
               onContextMenu={onTabContextMenu}
@@ -1132,14 +767,6 @@ interface TabItemProps {
   // so the parent TabBar hit-tests pointer position against each tab and
   // feeds the result here so the row can still show drop-target styling.
   paneDragHover: boolean;
-  // True while THIS tab is the reorder drag's source. Owned by the strip (not
-  // local state) so a drag that ends without a dragend on this element — the
-  // tab was closed mid-gesture — can still be cleaned up.
-  dragging: boolean;
-  // translateX px the strip's reorder preview assigns this tab, so the row
-  // slides out of the way of the incoming tab instead of the list reflowing in
-  // one discrete jump at drop time. 0 at rest.
-  dragOffset: number;
   // The tab's group, as primitives so React.memo still compares cheaply.
   // groupLast ends the group's colored underline at this tab.
   groupId: string | null;
@@ -1151,8 +778,6 @@ interface TabItemProps {
   onSelect: (id: TabId) => void;
   onClose: (id: TabId) => void;
   onTerminalPaneDrop: (payload: TerminalPaneDragPayload, targetTabId: TabId) => void;
-  // Hands the gesture to the strip, which owns all reorder hit-testing.
-  onReorderDragStart: (id: TabId, event: React.DragEvent) => void;
   onPinEditorTab: (id: TabId) => void;
   onPinDiffTab: (id: TabId) => void;
   // Right-click. The parent owns the menu state so one menu serves the whole
@@ -1171,15 +796,12 @@ const TabItem = React.memo(function TabItem({
   active,
   canClose,
   paneDragHover,
-  dragging,
-  dragOffset,
   groupId,
   groupColor,
   groupLast,
   onSelect,
   onClose,
   onTerminalPaneDrop,
-  onReorderDragStart,
   onPinEditorTab,
   onPinDiffTab,
   onContextMenu,
@@ -1213,12 +835,10 @@ const TabItem = React.memo(function TabItem({
   const tabClass = [
     "spark-tab",
     active && "spark-tab--active",
-    dragging && "spark-tab--dragging",
     (dropActive || paneDragHover) && "spark-tab--drop-target",
   ]
     .filter(Boolean)
     .join(" ");
-  const tabStyle = tabStyleFor(dragOffset, groupColor);
   const openedBy = openedByName(tab);
   const delegated = tab.kind === "terminal" && collectLeaves(tab.root).some(pane => pane.delegated);
   const agents = tab.kind === "terminal" ? terminalTabAgents(tab) : null;
@@ -1235,49 +855,8 @@ const TabItem = React.memo(function TabItem({
       data-group-last={groupLast ? "true" : undefined}
       data-preview-editor={isPreviewEditor ? "true" : undefined}
       className={tabClass}
-      style={tabStyle}
-      draggable
-      // The strip owns the gesture from here: it stamps the tab-specific MIME
-      // (so the terminal-pane drop path ignores this drag) and takes its one
-      // geometry measurement while the layout is still untransformed.
-      onDragStart={(event) => {
-        onReorderDragStart(tab.id, event);
-        // The same gesture doubles as "dock this tab": the strip reads the
-        // reorder MIME, the split grid reads this one. dragover can't call
-        // getData, so the grid tracks the payload through the module-level
-        // channel and only uses the MIME to decide whether to accept a drop.
-        if (canDockTab(tab)) {
-          event.dataTransfer.setData(
-            TAB_DOCK_DRAG_MIME,
-            JSON.stringify({ tabId: tab.id, tabKind: tab.kind, title: tab.title }),
-          );
-          beginTabDockDrag(
-            { tabId: tab.id, tabKind: tab.kind as "preview" | "editor" | "chat", title: tab.title },
-            { clientX: event.clientX, clientY: event.clientY },
-          );
-        }
-      }}
-      onDrag={(event) => {
-        // Native drag events carry the pointer; the grid needs it to hit-test
-        // which cell edge the cursor is over.
-        if (event.clientX === 0 && event.clientY === 0) return;
-        updateTabDockDragPosition({ clientX: event.clientX, clientY: event.clientY });
-      }}
-      onDragEnd={() => {
-        endTabDockDrag();
-        clearHoverActivate();
-      }}
+      style={groupColorStyle(groupColor)}
       onDragEnter={(event) => {
-        const reordered = peekTabReorderDrag();
-        if (reordered && reordered.tabId !== tab.id) {
-          if (!active && hoverActivateTimer.current === null) {
-            hoverActivateTimer.current = window.setTimeout(() => {
-              hoverActivateTimer.current = null;
-              if (peekTabReorderDrag()?.tabId === reordered.tabId) onSelect(tab.id);
-            }, HOVER_ACTIVATE_MS);
-          }
-          return;
-        }
         if (!acceptsPaneDrop(event)) return;
         event.preventDefault();
         event.stopPropagation();
@@ -1293,10 +872,6 @@ const TabItem = React.memo(function TabItem({
         }
       }}
       onDragOver={(event) => {
-        // Reorder drags are deliberately NOT handled here: they bubble to the
-        // strip, which hit-tests them against one cached geometry. Handling
-        // them per-tab is what left the 4px gaps between tabs (and the empty
-        // run past the last one) as dead, drop-cancelling ground.
         if (!acceptsPaneDrop(event)) return;
         event.preventDefault();
         event.stopPropagation();
@@ -1394,10 +969,6 @@ const TabItem = React.memo(function TabItem({
         <button
           type="button"
           className="spark-tab__close"
-          // draggable={false} (plus -webkit-user-drag: none in the stylesheet)
-          // so a press-and-wobble on the × closes the tab instead of dragging
-          // the whole tab out from under the click.
-          draggable={false}
           onMouseEnter={() => setCloseHover(true)}
           onMouseLeave={() => setCloseHover(false)}
           onClick={(e) => {
@@ -1426,15 +997,12 @@ interface ChatTabItemProps {
   tab: ChatTab;
   active: boolean;
   // Same strip-owned reorder and group contract as TabItem; see TabItemProps.
-  dragging: boolean;
-  dragOffset: number;
   groupId: string | null;
   groupColor: TabGroupColor | null;
   groupLast: boolean;
   onSelect: (id: TabId) => void;
   onRename: (id: TabId, title: string) => void;
   onClose: (id: TabId) => void;
-  onReorderDragStart: (id: TabId, event: React.DragEvent) => void;
   onContextMenu: (id: TabId, x: number, y: number) => void;
   closeOnMiddleClick: boolean;
 }
@@ -1443,15 +1011,12 @@ const ChatTabItem = React.memo(function ChatTabItem({
   tab,
   position,
   active,
-  dragging,
-  dragOffset,
   groupId,
   groupColor,
   groupLast,
   onSelect,
   onRename,
   onClose,
-  onReorderDragStart,
   onContextMenu,
   closeOnMiddleClick,
 }: ChatTabItemProps) {
@@ -1494,7 +1059,6 @@ const ChatTabItem = React.memo(function ChatTabItem({
   const className = [
     "spark-tab",
     active && "spark-tab--active",
-    dragging && "spark-tab--dragging",
   ]
     .filter(Boolean)
     .join(" ");
@@ -1509,38 +1073,12 @@ const ChatTabItem = React.memo(function ChatTabItem({
       data-tab-group={groupId ?? undefined}
       data-group-last={groupLast ? "true" : undefined}
       className={className}
-      style={tabStyleFor(dragOffset, groupColor)}
-      // Not draggable while renaming: the text selection inside the input has
-      // to win over the tab gesture.
-      draggable={!editing}
+      style={groupColorStyle(groupColor)}
       onContextMenu={(e) => {
         if (editing) return;
         e.preventDefault();
         e.stopPropagation();
         onContextMenu(tab.id, e.clientX, e.clientY);
-      }}
-      // Reorder drags are hit-tested by the strip (see TabItem) — this row only
-      // starts the gesture and slides when the preview asks it to. The same
-      // gesture doubles as "dock this tab" for the split grid.
-      onDragStart={(event) => {
-        onReorderDragStart(tab.id, event);
-        if (canDockTab(tab)) {
-          event.dataTransfer.setData(
-            TAB_DOCK_DRAG_MIME,
-            JSON.stringify({ tabId: tab.id, tabKind: tab.kind, title: tab.title }),
-          );
-          beginTabDockDrag(
-            { tabId: tab.id, tabKind: "chat", title: tab.title },
-            { clientX: event.clientX, clientY: event.clientY },
-          );
-        }
-      }}
-      onDrag={(event) => {
-        if (event.clientX === 0 && event.clientY === 0) return;
-        updateTabDockDragPosition({ clientX: event.clientX, clientY: event.clientY });
-      }}
-      onDragEnd={() => {
-        endTabDockDrag();
       }}
       onClick={(e) => {
         e.stopPropagation();
@@ -1598,13 +1136,12 @@ const ChatTabItem = React.memo(function ChatTabItem({
           via the .spark-tab:hover .spark-tab__close opacity rule — so the tab's
           width never changes on hover, and a keyboard-focused rename button is
           no longer invisible (see .spark-tab__close:focus-visible).
-          Both opt out of dragging so a press on either never yanks the tab. */}
+          A press on either never drags the tab (useTabDrag). */}
       {!editing && (
         <>
           <button
             type="button"
             className="spark-tab__close"
-            draggable={false}
             {...renameTip}
             aria-label="Rename chat"
             onClick={(e) => {
@@ -1617,7 +1154,6 @@ const ChatTabItem = React.memo(function ChatTabItem({
           <button
             type="button"
             className="spark-tab__close"
-            draggable={false}
             {...closeTip}
             aria-label="Close chat"
             onClick={(e) => {
@@ -1633,26 +1169,11 @@ const ChatTabItem = React.memo(function ChatTabItem({
   );
 });
 
-// Keep reorder motion on the compositor so the strip never reflows mid-drag.
-// An ungrouped tab at rest gets no style object at all.
-function tabStyleFor(
-  dragOffset: number,
-  groupColor: TabGroupColor | null = null,
-): React.CSSProperties | undefined {
-  if (!dragOffset && !groupColor) return undefined;
-  return {
-    ...(dragOffset ? { transform: `translate3d(${dragOffset}px, 0, 0)` } : {}),
-    ...groupColorStyle(groupColor),
-  };
-}
-
 // The strip paints a group in its color through one custom property, whose
 // per-theme values (styles.css, --tab-group-*) keep it readable.
-function groupColorStyle(color: TabGroupColor | null): React.CSSProperties {
-  return color ? ({ "--tab-group-color": `var(--tab-group-${color})` } as React.CSSProperties) : {};
+function groupColorStyle(color: TabGroupColor | null): React.CSSProperties | undefined {
+  return color ? ({ "--tab-group-color": `var(--tab-group-${color})` } as React.CSSProperties) : undefined;
 }
-
-const STRIP_SLOT_SELECTOR = "[data-tab-id], [data-tab-group-chip]";
 
 // Measure in scroll content coordinates. The active tab lifts and scales,
 // but its group line must stay still, including under the curved corners.
@@ -1674,28 +1195,8 @@ function placeGroupLines(strip: HTMLElement) {
   }
 }
 
-function chipSlotId(groupId: string): string {
-  return `group:${groupId}`;
-}
-
 function groupNameDomId(groupId: string): string {
   return `spark-tab-group-name-${groupId}`;
-}
-
-// A strip element as a drag slot, read from the data attributes the tabs and
-// chips render, so the geometry and the group of each box come from one read.
-function stripSlotOf(node: HTMLElement): Omit<StripDropSlot, "start" | "end"> | null {
-  const tabId = node.dataset.tabId;
-  if (tabId) return { id: tabId, chip: false, groupId: node.dataset.tabGroup ?? null, collapsed: false };
-  const groupId = node.dataset.tabGroupChip;
-  if (groupId) {
-    return { id: chipSlotId(groupId), chip: true, groupId, collapsed: node.dataset.collapsed === "true" };
-  }
-  return null;
-}
-
-function groupMemberIds(tabs: readonly Tab[], groupId: string): TabId[] {
-  return tabs.filter((tab) => tab.group?.id === groupId).map((tab) => tab.id);
 }
 
 // Terminal panes a close would stop; a docked cell hosts another tab, not a
@@ -1720,7 +1221,6 @@ const TAB_GROUP_COLOR_LABELS: Record<TabGroupColor, string> = {
 interface TabGroupChipProps {
   group: TabGroup;
   count: number;
-  dragOffset: number;
   onToggle: (groupId: string) => void;
   onOpenMenu: (groupId: string, x: number, y: number) => void;
 }
@@ -1732,7 +1232,6 @@ interface TabGroupChipProps {
 const TabGroupChip = React.memo(function TabGroupChip({
   group,
   count,
-  dragOffset,
   onToggle,
   onOpenMenu,
 }: TabGroupChipProps) {
@@ -1750,11 +1249,7 @@ const TabGroupChip = React.memo(function TabGroupChip({
       aria-haspopup="dialog"
       aria-label={`${label}, ${TAB_GROUP_COLOR_LABELS[group.color]}, ${tabsLabel}`}
       title={`${group.name || "Unnamed group"}: ${tabsLabel}. Click to ${collapsed ? "expand" : "collapse"}; right-click to edit.`}
-      draggable={false}
-      style={{
-        ...groupColorStyle(group.color),
-        ...(dragOffset ? { transform: `translate3d(${dragOffset}px, 0, 0)` } : {}),
-      }}
+      style={groupColorStyle(group.color)}
       onClick={(e) => {
         e.stopPropagation();
         moveGroupNeighbours(e.currentTarget.parentElement, "left");

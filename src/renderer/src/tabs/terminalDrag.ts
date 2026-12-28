@@ -1,9 +1,6 @@
-import { DOCKABLE_KINDS } from "./dock";
 import type { DockableTabKind } from "./types";
 
 export const TERMINAL_PANE_DRAG_MIME = "application/x-spark-terminal-pane";
-export const TAB_REORDER_DRAG_MIME = "application/x-spark-tab-reorder";
-export const TAB_DOCK_DRAG_MIME = "application/x-spark-tab-dock";
 
 export interface TerminalPaneDragPayload {
   tabId: string;
@@ -21,10 +18,6 @@ export interface TerminalPaneDragPoint {
 
 export interface TerminalPaneDragState extends TerminalPaneDragPoint {
   payload: TerminalPaneDragPayload;
-}
-
-export interface TabReorderDragPayload {
-  tabId: string;
 }
 
 export function parseTerminalPaneDrag(dataTransfer: DataTransfer): TerminalPaneDragPayload | null {
@@ -104,140 +97,60 @@ export function peekTerminalPaneDragState(): TerminalPaneDragState | null {
   return activeTerminalPaneDrag;
 }
 
-// Module-level tab-reorder tracker, same reason as the pane tracker above:
-// DataTransfer.getData is empty during dragenter/dragover, but the strip has to
-// know WHICH tab is in flight on every dragover to place the insertion marker,
-// slide the other tabs, and suppress the preview for a drop that wouldn't move
-// anything. The dragged tab stashes its id here at dragstart; the strip clears
-// it at dragend. A drag started in another window leaves this null, so the
-// strip simply declines the reorder instead of guessing.
-let activeTabReorderDrag: TabReorderDragPayload | null = null;
-const tabReorderDragListeners = new Set<(payload: TabReorderDragPayload | null) => void>();
-
-export function subscribeTabReorderDrag(listener: (payload: TabReorderDragPayload | null) => void): () => void {
-  tabReorderDragListeners.add(listener);
-  listener(activeTabReorderDrag);
-  return () => { tabReorderDragListeners.delete(listener); };
-}
-
-export function beginTabReorderDrag(payload: TabReorderDragPayload): void {
-  activeTabReorderDrag = payload;
-  for (const listener of tabReorderDragListeners) listener(payload);
-}
-
-export function endTabReorderDrag(): void {
-  activeTabReorderDrag = null;
-  for (const listener of tabReorderDragListeners) listener(null);
-}
-
-export function peekTabReorderDrag(): TabReorderDragPayload | null {
-  return activeTabReorderDrag;
-}
-
-// ---------------------------------------------------------------------------
-// Tab pill -> split grid.
-//
-// A second tracker rather than a mode on the one above, because the two drags
-// are genuinely different gestures with different sources: pane/cell drags are
-// pointer-driven (started from a drag handle inside the grid), while tab pills
-// are native HTML5 draggables — the strip needs them to stay that way for
-// reordering, and calling preventDefault on pointerdown to convert them would
-// kill dragstart outright.
-//
-// Same reason for the module-level tracker as above: dragover can't read
-// getData, but the grid has to know WHICH tab is inbound to render a live
-// reflow preview under the cursor.
-export interface TabDockDragPayload {
+// A tab pulled out of the strip, over the workspace. Set only while the pointer
+// is outside the strip (useTabDrag.ts), so a tab being reordered never opens
+// the split preview under it.
+export interface TabDragPayload {
   tabId: string;
-  tabKind: DockableTabKind;
-  title: string;
+  /** Null for a tab the split grid cannot host. */
+  tabKind: DockableTabKind | null;
 }
 
-export interface TabDockDragState extends TerminalPaneDragPoint {
-  payload: TabDockDragPayload;
+export interface TabDragState extends TerminalPaneDragPoint {
+  payload: TabDragPayload;
 }
 
-export function parseTabDockDrag(dataTransfer: DataTransfer): TabDockDragPayload | null {
-  if (!Array.from(dataTransfer.types).includes(TAB_DOCK_DRAG_MIME)) return null;
-  try {
-    const raw = dataTransfer.getData(TAB_DOCK_DRAG_MIME);
-    const parsed = JSON.parse(raw) as Partial<TabDockDragPayload>;
-    if (typeof parsed.tabId !== "string") return null;
-    // Validated against the shared set rather than a literal list: a kind that
-    // becomes dockable must not stay silently undraggable here, which is a
-    // failure with no error — the pill just refuses to drop.
-    if (typeof parsed.tabKind !== "string" || !DOCKABLE_KINDS.has(parsed.tabKind)) {
-      return null;
-    }
-    return {
-      tabId: parsed.tabId,
-      tabKind: parsed.tabKind,
-      title: typeof parsed.title === "string" ? parsed.title : "",
-    };
-  } catch {
-    return null;
+/**
+ * `released` is the drop: a target that takes the tab calls endTabDrag(), and
+ * a tab still in flight afterwards goes back to the strip.
+ */
+type TabDragListener = (active: TabDragState | null, released: boolean) => void;
+let activeTabDrag: TabDragState | null = null;
+const tabDragListeners = new Set<TabDragListener>();
+
+function setTabDrag(next: TabDragState | null, released = false): void {
+  activeTabDrag = next;
+  for (const listener of tabDragListeners) {
+    listener(next, released);
+    // A drop target ended the drag from inside its own call.
+    if (activeTabDrag !== next) return;
   }
 }
 
-let activeTabDockDrag: TabDockDragState | null = null;
-type TabDockDragListener = (active: TabDockDragState | null) => void;
-const tabDockDragListeners = new Set<TabDockDragListener>();
-
-function notifyTabDockDragListeners(): void {
-  const active = activeTabDockDrag;
-  for (const listener of tabDockDragListeners) listener(active);
-}
-
-export function subscribeTabDockDrag(listener: TabDockDragListener): () => void {
-  tabDockDragListeners.add(listener);
-  listener(activeTabDockDrag);
+export function subscribeTabDrag(listener: TabDragListener): () => void {
+  tabDragListeners.add(listener);
+  listener(activeTabDrag, false);
   return () => {
-    tabDockDragListeners.delete(listener);
+    tabDragListeners.delete(listener);
   };
 }
 
-export function beginTabDockDrag(
-  payload: TabDockDragPayload,
-  point: TerminalPaneDragPoint = { clientX: 0, clientY: 0 },
-): void {
-  activeTabDockDrag = { payload, ...point };
-  notifyTabDockDragListeners();
+export function peekTabDrag(): TabDragState | null {
+  return activeTabDrag;
 }
 
-export function updateTabDockDragPosition(point: TerminalPaneDragPoint): void {
-  if (!activeTabDockDrag) return;
-  if (
-    activeTabDockDrag.clientX === point.clientX &&
-    activeTabDockDrag.clientY === point.clientY
-  ) {
-    return;
-  }
-  activeTabDockDrag = { ...activeTabDockDrag, ...point };
-  notifyTabDockDragListeners();
+export function moveTabDrag(payload: TabDragPayload, point: TerminalPaneDragPoint): void {
+  setTabDrag({ payload, clientX: point.clientX, clientY: point.clientY });
 }
 
-export function endTabDockDrag(): void {
-  if (!activeTabDockDrag) return;
-  activeTabDockDrag = null;
-  notifyTabDockDragListeners();
+/** Offer the tab to the drop targets. True when one took it. */
+export function releaseTabDrag(): boolean {
+  if (activeTabDrag) setTabDrag(activeTabDrag, true);
+  const taken = !activeTabDrag;
+  endTabDrag();
+  return taken;
 }
 
-export function peekTabDockDrag(): TabDockDragPayload | null {
-  return activeTabDockDrag?.payload ?? null;
-}
-
-export function peekTabDockDragState(): TabDockDragState | null {
-  return activeTabDockDrag;
-}
-
-export function parseTabReorderDrag(dataTransfer: DataTransfer): TabReorderDragPayload | null {
-  if (!Array.from(dataTransfer.types).includes(TAB_REORDER_DRAG_MIME)) return null;
-  try {
-    const raw = dataTransfer.getData(TAB_REORDER_DRAG_MIME);
-    const parsed = JSON.parse(raw) as Partial<TabReorderDragPayload>;
-    if (typeof parsed.tabId !== "string") return null;
-    return { tabId: parsed.tabId };
-  } catch {
-    return null;
-  }
+export function endTabDrag(): void {
+  if (activeTabDrag) setTabDrag(null);
 }

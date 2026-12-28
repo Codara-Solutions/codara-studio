@@ -19,6 +19,7 @@ import { useConversationLinks } from "../Terminal/TerminalLinkMenu";
 import { CatchUpBody, CatchUpInlineText } from "./CatchUpBody";
 import { getAgentBoardSources, useActivePaneOf, useAgentBoardSources, useAgentTabs } from "../agent-board/agentBoardSources";
 import ResultsButton from "./ResultsButton";
+import { useWorkspaceDrop } from "./useWorkspaceDrop";
 import { paneResults, pullRequestStateLabel, resultLinkLabel, WORKSPACE_VIEWS, type WorkspaceView } from "./workspace-views";
 import { TERMINAL_REVEAL_EVENT, type TerminalRevealDetail, type TerminalRevealResult } from "../Terminal/terminalReveal";
 import { catchUpAway, catchUpNewMark, type CatchUpAway, type CatchUpNewMark } from "./catch-up-away";
@@ -77,6 +78,7 @@ export default function CatchUpPanel({
   // An open link menu sits outside the panel, and holds it like the pointer.
   const held = pointerIn || focusIn || links.menuOpen;
   const rootRef = useRef<HTMLDivElement>(null);
+  const dropOver = useWorkspaceDrop(rootRef, !surface);
   // A focused link that goes with the thread it sat in sends no blur, so
   // after each render the hold lets go if focus is no longer inside.
   useEffect(() => {
@@ -327,6 +329,7 @@ export default function CatchUpPanel({
       className={`catch-up${folded ? " is-collapsed" : ""}`}
       ref={rootRef}
       data-testid={surface ? undefined : "catch-up-panel"}
+      data-workspace-drop={dropOver || undefined}
       onPointerEnter={() => setPointerIn(true)}
       onPointerLeave={() => setPointerIn(false)}
       // Keyboard focus holds the panel; a mouse click's focus does not, or it

@@ -83,10 +83,25 @@ test("Catch-up opens as a tab and beside a terminal", async () => {
     await shot("browser-split");
     await chrome.getByRole("button", { name: /^Close/ }).click();
     await expect(chrome).toHaveCount(0);
+    // Dropped on the panel, a Catch-up tab or split pane goes back into it.
     await shortcut("Catch-up");
     await expect(catchUp).toBeVisible();
-    await tab("Catch-up").click({ button: "right" });
-    await page.getByText("Open in split", { exact: true }).dispatchEvent("click");
+    await tab("Catch-up").dragTo(panel);
+    await expect(tab("Catch-up")).toHaveCount(0);
+    await expect(panel).not.toHaveAttribute("data-workspace-drop", "true");
+    const split = async () => {
+      await shortcut("Catch-up");
+      await expect(catchUp).toBeVisible();
+      await tab("Catch-up").click({ button: "right" });
+      await page.getByText("Open in split", { exact: true }).dispatchEvent("click");
+    };
+    await split();
+    await chrome.getByRole("button", { name: "Drag pane" }).dragTo(panel);
+    await expect(chrome).toHaveCount(0);
+    await expect(catchUp).toHaveCount(0);
+    await expect(panel).not.toHaveAttribute("data-workspace-drop", "true");
+    await checkSidebar();
+    await split();
     await expect(addPane).toHaveCount(1);
     await expect(tab("Catch-up")).toHaveCount(0);
     await expect(page.locator("[data-dock-content-id]").filter({ has: catchUp })).toBeVisible();

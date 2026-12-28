@@ -4274,6 +4274,13 @@ export default function App() {
         const tool = current.tabs.find(t => t.id === cell.tabId);
         return tool?.kind === "workspace" ? tool.tool : undefined;
       },
+      dock(view: WorkspaceView) {
+        const current = tabsRef.current;
+        if (id !== current.tabsWorkspaceId) return;
+        const tab = current.tabs.find(t => t.kind === "workspace" && t.tool === view);
+        if (tab) current.closeTab(tab.id);
+        panelsRef.current.revealSection("catchUp");
+      },
     };
   }, [activeWorkspace?.id]);
 
@@ -7154,6 +7161,7 @@ const Workspace = React.memo(function Workspace({
     setLeafKeepAwake,
     flushWorkspaceScrollbackNow,
     moveTabInStrip,
+    moveGroupInStrip,
     createTabGroup,
     addTabToGroup,
     removeTabFromGroup,
@@ -7279,6 +7287,7 @@ const Workspace = React.memo(function Workspace({
   const tabGroupActions = useMemo<TabGroupActions>(
     () => ({
       moveTab: moveTabInStrip,
+      moveGroup: moveGroupInStrip,
       create: createTabGroup,
       add: addTabToGroup,
       remove: removeTabFromGroup,
@@ -7310,6 +7319,7 @@ const Workspace = React.memo(function Workspace({
     }),
     [
       moveTabInStrip,
+      moveGroupInStrip,
       createTabGroup,
       addTabToGroup,
       removeTabFromGroup,

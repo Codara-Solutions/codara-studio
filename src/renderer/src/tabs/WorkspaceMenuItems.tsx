@@ -6,6 +6,7 @@ export const WorkspaceMenuContext = React.createContext<{
   open(view: WorkspaceView, source?: PaneSource): void;
   browse(source: PaneSource): void;
   resolve(tabId: string, paneId?: string): WorkspaceView | undefined;
+  dock(view: WorkspaceView): void;
 } | null>(null);
 
 const icons: Record<WorkspaceView, string> = {

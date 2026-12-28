@@ -9,7 +9,7 @@ import { TerminalPane, type TerminalPaneHandle } from "../components/Terminal/Te
 import { KeepAwakeButton, SleepingPaneChip, SleepNowAnnouncer, SleepNowButton, SleepNowNotice } from "../components/Terminal/AgentSleepControls";
 import { isAgentHibernationRuntime, sleepNowRefusalMessage } from "@shared/agent-hibernation";
 import { requestAgentSleep } from "../lib/requestAgentSleep";
-import type { TerminalLeafHibernation } from "./types";
+import type { DockableTabKind, TerminalLeafHibernation } from "./types";
 import {
   overlayStartupCommand,
   paneOverlaysSnapshot,
@@ -66,14 +66,9 @@ import {
   peekTerminalPaneDrag,
   peekTerminalPaneDragState,
   subscribeTerminalPaneDrag,
-  TAB_DOCK_DRAG_MIME,
-  endTabDockDrag,
-  parseTabDockDrag,
-  peekTabDockDrag,
-  peekTabDockDragState,
-  subscribeTabDockDrag,
-  updateTabDockDragPosition,
-  type TabDockDragState,
+  endTabDrag,
+  subscribeTabDrag,
+  type TabDragPayload,
   updateTerminalPaneDragPosition,
   type TerminalPaneDragPoint,
   type TerminalPaneDragPayload,
@@ -783,10 +778,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
   // A tab pill being dragged in from the strip. Tracked separately from the
   // pane drag because the two gestures come from different input models (see
   // terminalDrag.ts), but they share this tab's hit-testing and reflow preview.
-  const [tabDragState, setTabDragState] = useState<TabDockDragState | null>(() =>
-    peekTabDockDragState(),
-  );
-  const tabDrag = tabDragState?.payload ?? null;
+  const [tabDrag, setTabDrag] = useState<(TabDragPayload & { tabKind: DockableTabKind }) | null>(null);
   const ghostPos = dragState ? dragGhostPosition(dragState) : null;
   const paneOverlays = useSyncExternalStore(subscribePaneOverlays, paneOverlaysSnapshot);
   useSyncExternalStore(subscribeEngineChatPanes, engineChatPanesVersion);
@@ -814,7 +806,6 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
   }, [visible, workerTerminal]);
 
   useEffect(() => subscribeTerminalPaneDrag(setDragState), []);
-  useEffect(() => subscribeTabDockDrag(setTabDragState), []);
 
   const setOwnTabRoot = useCallback(
     (el: HTMLDivElement | null) => {
@@ -837,7 +828,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
   const updateDropIntentAtPoint = useCallback(
     (
       pointLike: { clientX: number; clientY: number },
-      options?: { inboundTab?: boolean },
+      inboundTab = false,
     ): DropIntent | null => {
       const root = tabRootRef.current;
       // Either gesture can be live. An inbound tab has no leaf of its own in
@@ -845,7 +836,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
       // which also means the self-drop suppression simply never fires for it.
       const dragPayload: TerminalPaneDragPayload | null =
         peekTerminalPaneDrag() ??
-        (peekTabDockDrag() || options?.inboundTab
+        (inboundTab
           ? { tabId: "", paneId: TAB_DOCK_PREVIEW_PANE_ID }
           : null);
       const point = terminalDragPointFromClient(pointLike);
@@ -875,6 +866,28 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
     },
     [baseLayout.leaves, tab.id],
   );
+
+  useEffect(() => {
+    if (!visible) return;
+    const unsubscribe = subscribeTabDrag((state, released) => {
+      const kind = state?.payload.tabKind;
+      const intent = state && kind ? updateDropIntentAtPoint(state, true) : null;
+      if (state && released) {
+        if (!intent) return;
+        endTabDrag();
+        onDockTabDrop(state.payload.tabId, tab.id, intent);
+        return;
+      }
+      // Moves keep the same payload, so they set no state here.
+      setTabDrag(state && kind ? (state.payload as TabDragPayload & { tabKind: DockableTabKind }) : null);
+      if (!state) setDropIntent(null);
+    });
+    return () => {
+      unsubscribe();
+      setTabDrag(null);
+      setDropIntent(null);
+    };
+  }, [visible, updateDropIntentAtPoint, onDockTabDrop, tab.id]);
 
   useEffect(() => {
     if (!dragState || !visible) return;
@@ -1062,29 +1075,9 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
       aria-hidden={!visible}
       className="spark-terminal-tab"
       onDragOver={(event) => {
-        if (acceptsTabDock(event)) {
-          // Accept on the MIME alone. The module-level channel only enriches
-          // the live preview; requiring it here would make the grid refuse a
-          // drop whose dragstart this renderer never observed.
-          event.preventDefault();
-          event.dataTransfer.dropEffect = "move";
-          updateTabDockDragPosition({ clientX: event.clientX, clientY: event.clientY });
-          updateDropIntentAtPoint(event, { inboundTab: true });
-          return;
-        }
         if (!acceptsTerminalPane(event)) return;
         event.preventDefault();
         updateTerminalDragPositionFromPoint(event);
-      }}
-      onDrop={(event) => {
-        const payload = parseTabDockDrag(event.dataTransfer);
-        if (!payload) return;
-        event.preventDefault();
-        event.stopPropagation();
-        const intent = updateDropIntentAtPoint(event, { inboundTab: true });
-        setDropIntent(null);
-        endTabDockDrag();
-        if (intent) onDockTabDrop(payload.tabId, tab.id, intent);
       }}
       onDragLeave={(event) => {
         if (
@@ -1514,43 +1507,6 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
           visibility: visible ? "visible" : "hidden",
         }}
       >
-        {/* One drop surface for the whole tab rather than a handler per pane.
-            It only exists while a tab pill is in flight, and it is what makes
-            the drop work over a DOCKED cell at all: that area is covered by
-            another Stack's content (a <webview> swallows drag events outright),
-            so the grid has to own a layer above it. */}
-        {tabDrag ? (
-          <div
-            data-dock-drop-shield
-            style={{ position: "absolute", inset: 0, pointerEvents: "auto", background: "transparent" }}
-            onDragOver={(event) => {
-              if (!Array.from(event.dataTransfer.types).includes(TAB_DOCK_DRAG_MIME)) return;
-              event.preventDefault();
-              event.dataTransfer.dropEffect = "move";
-              updateTabDockDragPosition({ clientX: event.clientX, clientY: event.clientY });
-              updateDropIntentAtPoint(event, { inboundTab: true });
-            }}
-            onDragLeave={(event) => {
-              if (
-                event.relatedTarget instanceof Node &&
-                event.currentTarget.contains(event.relatedTarget)
-              ) {
-                return;
-              }
-              setDropIntent(null);
-            }}
-            onDrop={(event) => {
-              const payload = parseTabDockDrag(event.dataTransfer);
-              if (!payload) return;
-              event.preventDefault();
-              event.stopPropagation();
-              const intent = updateDropIntentAtPoint(event, { inboundTab: true });
-              setDropIntent(null);
-              endTabDockDrag();
-              if (intent) onDockTabDrop(payload.tabId, tab.id, intent);
-            }}
-          />
-        ) : null}
         {dropSlotRect ? (
           <PaneDropSlot rect={dropSlotRect} reducedMotion={reducedMotion} />
         ) : null}
@@ -1874,10 +1830,6 @@ function leafCellClientRect(container: DOMRect, rect: FracRect): DOMRect {
     rect.width * container.width,
     rect.height * container.height,
   );
-}
-
-function acceptsTabDock(event: React.DragEvent): boolean {
-  return Array.from(event.dataTransfer.types).includes(TAB_DOCK_DRAG_MIME);
 }
 
 function acceptsTerminalPane(event: React.DragEvent): boolean {
