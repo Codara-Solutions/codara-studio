@@ -2758,8 +2758,14 @@ function handleProgramStatus(w: PaneWatcher, report: ProgramStatusReport, now: n
     return;
   }
   const app = report.app ?? "";
-  const reported: PublicAgentRuntime | null = app === "codex" ? "codex" : app.startsWith("claude") ? "claude" : null;
-  if (!w.runtime && reported) identifyRuntime(w, reported, "program status");
+  const reported: PublicAgentRuntime | null =
+    app === "codex" || app === "antigravity" ? app : app.startsWith("claude") ? "claude" : null;
+  // The agent's own report outranks a name read off its screen: Antigravity's
+  // "shift+tab to cycle modes" hint reads as Claude Code's mode line.
+  const onlyScreenNamed = w.runtimeFromScreen && !hasTrustedSignals(w);
+  if (reported && reported !== w.runtime && (!w.runtime || onlyScreenNamed)) {
+    identifyRuntime(w, reported, "program status");
+  }
   if (reported && w.runtime && reported !== w.runtime) return;
   if (!w.signals.programStatus) {
     // The report arrives through the terminal like screen text, so the name
@@ -3115,7 +3121,10 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
     // Pi 1.x draws fullscreen and leaves the alternate screen while it keeps
     // running (Ctrl+G opens the editor). Its quit prints the resume line and
     // gives the shell its prompt back, so those two end a Pi session.
-    const altScreenExit = leftAltScreen && !w.codexScreen && w.runtime !== "pi" && w.runtime !== "omp";
+    // Antigravity leaves it when a full-screen view closes; its prompt marker
+    // or process ends the session.
+    const altScreenExit = leftAltScreen && !w.codexScreen && w.runtime !== "pi" && w.runtime !== "omp" &&
+      w.runtime !== "antigravity";
     if (promptReturned || altScreenExit || piQuit) {
       markAgentExited(w, now, piQuit ? "pi exit line" : promptReturned ? "prompt marker" : "alt-screen leave");
     }
@@ -3365,7 +3374,11 @@ function checkAgentProcess(w: PaneWatcher, now: number): boolean {
       if (own.length > 0) {
         if (!w.agentProcSeen) tanLog(`pane=${w.paneId} ${runtime} process seen under pid ${rootPid}`);
         w.agentProcSeen = true;
-        if (outer?.runtime === runtime) w.runtimeFromScreen = false;
+        if (outer?.runtime === runtime && w.runtimeFromScreen) {
+          w.runtimeFromScreen = false;
+          // The renderer kept its own name over the guess; the name is a fact now.
+          if (w.lastEmittedState !== null) sendPaneState(w, w.lastEmittedState);
+        }
         // A restored runtime hint can bypass banner discovery entirely.
         if (w.lastEmittedState === null) {
           emitPaneState(w, w.state === "failed" ? "error" : w.state);
@@ -3482,12 +3495,16 @@ function emitPaneState(w: PaneWatcher, chipState: RuntimeState, shellReturned = 
         ...(!working && w.activity.tool === COMPACTING_CONTEXT ? { tool: null } : {}) },
   );
   tanLog(`pane=${w.paneId} chip-state -> ${chipState} (runtime=${w.runtime})`);
+  sendPaneState(w, chipState, shellReturned);
+}
+
+function sendPaneState(w: PaneWatcher, state: RuntimeState, shellReturned = false): void {
   emitTerminalAgentState({
     workspaceId: w.workspaceId,
     tabId: w.tabId,
     paneId: w.paneId,
     runtime: w.runtime,
-    state: chipState,
+    state,
     runtimeFromScreen: w.runtimeFromScreen,
     ...(shellReturned ? { shellReturned } : {}),
     ...(engineAgents.has(w.paneId) ? { engineChat: true } : {}),

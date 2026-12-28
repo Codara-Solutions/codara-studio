@@ -252,7 +252,7 @@ script.
 
 ```sh
 npm install              # also downloads Electron and rebuilds its native modules
-npm run dev              # hot-reloading development build
+npm run dev              # hot-reloading development build, with its own data folder
 npm run typecheck        # node, web, e2e and Pi extension projects
 npm test                 # the unit suites (scripts/test-*.{cjs,mjs})
 npm test -- hook         # only suites whose name matches a regex

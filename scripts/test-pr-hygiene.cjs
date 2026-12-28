@@ -1,12 +1,12 @@
 // scripts/check-pr-hygiene.cjs against throwaway repositories: the size
-// thresholds and their label, and branches that carry merged pull requests.
+// warning, and branches that carry merged pull requests.
 const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { analyze, parseNumstat, WARN_LINES, FAIL_LINES, LARGE_LABEL } = require("./check-pr-hygiene.cjs");
+const { analyze, parseNumstat, WARN_LINES } = require("./check-pr-hygiene.cjs");
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "pr-hygiene-"));
 process.on("exit", () => fs.rmSync(root, { recursive: true, force: true }));
@@ -61,8 +61,8 @@ function publish(dir, branch) {
   );
 }
 
-// Size: small passes, over the warn line warns, over the fail line fails
-// unless labeled; lockfiles and docs do not count.
+// Size: small passes, over the warn line warns, and no size fails; lockfiles
+// and docs do not count.
 {
   const dir = makeRepo();
   git(dir, "branch", "Cora");
@@ -88,19 +88,10 @@ function publish(dir, branch) {
   assert.equal(result.size.excluded, 8000);
 
   git(dir, "switch", "-q", "-c", "large", "Cora");
-  commit(dir, "src/c.ts", lines(FAIL_LINES + 1), "feat: large");
+  commit(dir, "src/c.ts", lines(WARN_LINES * 10), "feat: large");
   result = analyze({ cwd: dir, base: "origin/Cora", head: "large", headRef: "large" });
-  assert.equal(result.errors.length, 1);
-  assert.match(result.errors[0], /2001 lines/);
-  assert.match(result.errors[0], new RegExp(LARGE_LABEL));
-
-  result = analyze({ cwd: dir, base: "origin/Cora", head: "large", headRef: "large", labels: [LARGE_LABEL] });
   assert.deepEqual(result.errors, []);
   assert.equal(result.warnings.length, 1);
-
-  // A title is not a way around the label.
-  result = analyze({ cwd: dir, base: "origin/Cora", head: "large", headRef: "large", title: "Release 1.4.0" });
-  assert.equal(result.errors.length, 1);
 
   // Promotion: Cora into main carries everything by design.
   result = analyze({ cwd: dir, base: "origin/main", head: "large", headRef: "Cora" });
@@ -204,36 +195,29 @@ function publish(dir, branch) {
   assert.doesNotMatch(result.errors[0], / feature;echo/);
 }
 
-// The CLI prints annotations and exits 1 on failure.
+// The CLI passes a big pull request with a warning, and exits 1 on a wrong base.
 {
   const dir = makeRepo();
   git(dir, "switch", "-q", "-c", "Cora");
+  commit(dir, "src/m.ts", "m\n", "feat(m): m (#140)");
+  publish(dir, "main");
   publish(dir, "Cora");
   git(dir, "switch", "-q", "-c", "big");
-  commit(dir, "src/big.ts", lines(FAIL_LINES + 5), "feat: big");
+  commit(dir, "src/big.ts", lines(2005), "feat: big");
   const summary = path.join(root, "summary.md");
-  let status = 0;
-  let output = "";
-  try {
-    output = execFileSync(process.execPath, [path.join(__dirname, "check-pr-hygiene.cjs"), "--base", "origin/Cora", "--head", "big", "--head-ref", "big"], {
-      cwd: dir,
-      encoding: "utf8",
-      env: { ...process.env, GITHUB_ACTIONS: "true", GITHUB_STEP_SUMMARY: summary, PR_LABELS: "" },
-    });
-  } catch (error) {
-    status = error.status;
-    output = error.stdout;
-  }
-  assert.equal(status, 1);
-  assert.match(output, /^::error title=PR hygiene::This pull request changes 2005 lines/m);
-  assert.match(fs.readFileSync(summary, "utf8"), /\| 2005 \| 0 \| 800 \| 2000/);
-
-  const labeled = execFileSync(process.execPath, [path.join(__dirname, "check-pr-hygiene.cjs"), "--base", "origin/Cora", "--head", "big", "--labels", JSON.stringify([LARGE_LABEL])], {
+  const run = (base) => spawnSync(process.execPath, [path.join(__dirname, "check-pr-hygiene.cjs"), "--base", base, "--head", "big", "--head-ref", "big"], {
     cwd: dir,
     encoding: "utf8",
-    env: { ...process.env, GITHUB_ACTIONS: "true", GITHUB_STEP_SUMMARY: "" },
+    env: { ...process.env, GITHUB_ACTIONS: "true", GITHUB_STEP_SUMMARY: summary },
   });
-  assert.match(labeled, /^::warning title=PR hygiene::/m);
+  const big = run("origin/Cora");
+  assert.equal(big.status, 0);
+  assert.match(big.stdout, /^::warning title=PR hygiene::This pull request changes 2005 lines/m);
+  assert.match(fs.readFileSync(summary, "utf8"), /\| 2005 \| 0 \| 800 \|/);
+
+  const wrongBase = run("origin/main");
+  assert.equal(wrongBase.status, 1);
+  assert.match(wrongBase.stdout, /^::error title=PR hygiene::This branch carries 1 commit/m);
 }
 
 console.log("pr-hygiene: ok");

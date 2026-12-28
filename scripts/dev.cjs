@@ -5,7 +5,8 @@
 // negative" lines removed from stderr (see dev-log-filter.cjs). Only stderr is
 // piped, so stdin and stdout stay on the terminal. A TTY stderr would lose its
 // colours once piped, so FORCE_COLOR keeps them. Exit code and signals pass
-// through. Dev only: packaged builds never run this.
+// through. Dev only: packaged builds never run this. dev-home.cjs picks the data
+// folder.
 //
 // When Studio loses its display connection it leaves a request in the file
 // CODARA_DEV_RELAUNCH_REQUEST names (src/main/session-loss-relaunch.ts), and
@@ -15,6 +16,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { planDevHome } = require("./dev-home.cjs");
 const { createLineFilter } = require("./dev-log-filter.cjs");
 const { runSwitch, switchRequest } = require("./dev-switch.cjs");
 
@@ -32,7 +34,15 @@ if (version !== null) {
 const pkgPath = require.resolve("electron-vite/package.json");
 const pkg = require(pkgPath);
 const bin = path.resolve(path.dirname(pkgPath), typeof pkg.bin === "string" ? pkg.bin : pkg.bin["electron-vite"]);
-const env = { ...process.env };
+let plan;
+try {
+  plan = planDevHome({ env: process.env, args: process.argv.slice(2), root: path.resolve(__dirname, "..") });
+} catch (error) {
+  console.error(`[dev] ${error.message}`);
+  process.exit(1);
+}
+const { env, args, message } = plan;
+process.stderr.write(`[dev] ${message}\n`);
 if (process.stderr.isTTY && !env.NO_COLOR && !env.FORCE_COLOR) env.FORCE_COLOR = "1";
 const requestDir = fs.mkdtempSync(path.join(os.tmpdir(), "codara-dev-"));
 const requestFile = path.join(requestDir, "relaunch-request.json");
@@ -42,7 +52,7 @@ let child = null;
 let stopping = false;
 
 function start() {
-  child = spawn(process.execPath, [bin, "dev", ...process.argv.slice(2)], {
+  child = spawn(process.execPath, [bin, "dev", ...args], {
     stdio: ["inherit", "inherit", "pipe"],
     env,
   });
