@@ -846,6 +846,7 @@ let reportTimer = null;
 // tab loads another page.
 const badges = new Map();
 let reported = "";
+let reportedTabs = new Set();
 
 /** Tell Codara which tabs agents may use. Unshared tabs are never sent, and a blocked one only as blocked. */
 async function reportTabs(tabs) {
@@ -871,6 +872,7 @@ async function reportTabs(tabs) {
   const list = JSON.stringify([shared, state.allowOpen]);
   if (list === reported) return;
   reported = list;
+  reportedTabs = new Set(shared.map((tab) => tab.tabId ?? tab.id));
   link.send({ type: "tabs", tabs: shared, allowOpen: state.allowOpen, session: state.browserSession });
 }
 
@@ -932,8 +934,9 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
   if (change.url === undefined && change.title === undefined && change.status === undefined) return;
   await ready;
   if (change.status === "loading") badges.delete(tabId);
-  // Nothing about a tab agents may not use is shown or sent.
-  if (isTabShared(shareChoice(), tab)) scheduleRefresh();
+  // Nothing about a tab agents may not use is shown or sent. One that was
+  // listed and moved to a page they may not use still has to leave the list.
+  if (isTabShared(shareChoice(), tab) || reportedTabs.has(tabId)) scheduleRefresh();
 });
 chrome.tabGroups?.onRemoved.addListener(async (group) => {
   await ready;

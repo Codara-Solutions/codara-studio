@@ -252,6 +252,13 @@ const CASES = {
     await t.click("#real", { trusted: true });
     assert.deepEqual(await t.log(), ["real press"]);
   },
+  async "a listed tab that moves to a page agents may not use"(t) {
+    if (t.kind === "firefox") return;
+    const url = t.site.url("/rtl");
+    const id = await t.open(url);
+    await t.context.pages().find((page) => page.url() === url).goto("chrome://version");
+    await until(async () => !(await t.tabs()).some((tab) => tab.id === id), "the tab to leave the list", 3_000);
+  },
 };
 
 function tab(rig, site, id) {
