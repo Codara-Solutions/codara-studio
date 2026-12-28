@@ -35,7 +35,7 @@ import { normalizeAgentHibernationMinutes, normalizeAgentHibernationWorkspaces }
 import { RELAY_SENDER_MAX_CHARS } from "@shared/session-relay";
 import { normalizeSessionSearchPreferences } from "@shared/session-search";
 import { normalizeAgentReportMode } from "@shared/agent-reports";
-import { normalizeForecastIdeas } from "@shared/usage-forecast";
+import { normalizeUsageBarLimits } from "@shared/usage-bar";
 import { normalizeRepository } from "@shared/pull-request-watch";
 import { writeFileAtomic } from "./fs-atomic";
 import { codaraHome } from "./codara-home";
@@ -346,15 +346,7 @@ function normalize(
         ? src.keepAgentsInYourChrome
         : DEFAULT_PREFERENCES.keepAgentsInYourChrome,
     chatVisualsNetwork: src.chatVisualsNetwork === "block" ? "block" : "allow",
-    // A value counts only if the user chose it: see usageForecastChosen.
-    usageForecast:
-      src.usageForecastChosen === true && typeof src.usageForecast === "boolean"
-        ? src.usageForecast
-        : DEFAULT_PREFERENCES.usageForecast,
-    ...(src.usageForecastChosen === true ? { usageForecastChosen: true } : {}),
-    ...(src.usageForecastIdeas !== undefined
-      ? { usageForecastIdeas: normalizeForecastIdeas(src.usageForecastIdeas) }
-      : {}),
+    usageBarLimits: normalizeUsageBarLimits(src.usageBarLimits),
     autoOpenPreview:
       typeof src.autoOpenPreview === "boolean"
         ? src.autoOpenPreview
@@ -583,7 +575,6 @@ export async function setPreference<K extends PrefKey>(
     [key]: value,
     ...(key === "machinesEnabled" ? { machinesEnabledChosen: true } : {}),
     ...(key === "githubLiveEvents" ? { githubLiveEventsChosen: true } : {}),
-    ...(key === "usageForecast" ? { usageForecastChosen: true } : {}),
   });
   cache = next;
   for (const listener of preferenceListeners) {

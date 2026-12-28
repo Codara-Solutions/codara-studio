@@ -179,6 +179,17 @@ test("a tip stays clear of the composer, and Settings controls whether tips show
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
     await stubPanes(app);
+    // The tip points at a usage meter, which needs a connected account.
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("antigravity:account");
+      ipcMain.handle("antigravity:account", () => ({
+        state: "signed-in",
+        email: "google@example.com",
+        quotas: [{ group: "Gemini Models", window: "weekly", remaining: 0.5, resetAt: Date.now() + 86_400_000 }],
+      }));
+    });
+    await page.reload();
+    await page.waitForLoadState("domcontentloaded");
     // Narrow, with the right sidebar closed: the composer spans the bottom
     // of the window, where a tip would otherwise go.
     await page.setViewportSize({ width: 900, height: 700 });
@@ -234,7 +245,7 @@ test("a tip stays clear of the composer, and Settings controls whether tips show
     await page.waitForLoadState("domcontentloaded");
     await expect(page.locator(".spark-tabbar")).toBeVisible({ timeout: 30_000 });
     await expect(tip).toBeVisible({ timeout: 8_000 });
-    await page.locator('button[aria-label="Usage analytics"]').click();
+    await page.locator("[data-usage-meter]").click();
     await expect.poll(async () => (await readState(fixture))?.used?.["usage-panel"]).toBeGreaterThan(0);
     await expect(tip).toHaveCount(0);
   } finally {

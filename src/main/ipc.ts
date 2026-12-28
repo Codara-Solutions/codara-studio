@@ -55,6 +55,7 @@ import type { SourceRepoScan } from "@shared/source-repo";
 import type { WorkerActivity, WorkerFeedSnapshot } from "@shared/worker-feed";
 import { MUTE_KEY_PATTERN } from "@shared/notify-center";
 import type { UsageSummaryInput } from "@shared/usage-analytics";
+import type { UsageDayInput } from "@shared/usage-day";
 import type {
   CodaraBoxConnectInfoResult,
   CodaraBoxesListResult,
@@ -1163,11 +1164,9 @@ export function registerIpc(): void {
     await unifiedAccountsReady();
     const { inspectPiSubscriptionUsage } = await import("./orchestration/pi-subscription-usage");
     const overview = await inspectPiSubscriptionUsage(input?.force === true, input?.retryFailed === true);
-    if (getPreferenceCached("usageForecast") === true) {
-      void import("./usage-forecast")
-        .then(({ recordUsageReadings }) => recordUsageReadings(overview))
-        .catch((err: unknown) => logMain("usage", `forecast reading not recorded: ${String(err).slice(0, 200)}`));
-    }
+    void import("./limit-history")
+      .then(({ recordOverview }) => recordOverview(overview))
+      .catch((err: unknown) => logMain("usage", `limit reading not kept: ${String(err).slice(0, 200)}`));
     return overview;
   });
   // Open Codara shells follow "Continue Claude sessions after a switch"
@@ -1182,22 +1181,6 @@ export function registerIpc(): void {
     void import("./claude-follow/claude-follow-service")
       .then(({ refreshClaudeFollowFlag }) => refreshClaudeFollowFlag())
       .catch(() => undefined);
-  });
-  onPreferenceChange((key, prefs) => {
-    if (key !== "usageForecast" || prefs.usageForecast === true) return;
-    void import("./usage-analytics")
-      .then(({ releaseForecastWorker }) => releaseForecastWorker())
-      .catch(() => undefined);
-  });
-  handle("usage-forecast:read", async () => {
-    if (getPreferenceCached("usageForecast") !== true) return null;
-    await unifiedAccountsReady();
-    const [{ inspectPiSubscriptionUsage }, { buildUsageForecastReport }] = await Promise.all([
-      import("./orchestration/pi-subscription-usage"),
-      import("./usage-forecast"),
-    ]);
-    const overview = await inspectPiSubscriptionUsage(false);
-    return buildUsageForecastReport(overview, getPreferenceCached("usageForecastIdeas"));
   });
   // Spends one Codex rate-limit reset of one account, after the user
   // confirmed it in the usage panel. Every window then re-reads that
@@ -1224,6 +1207,10 @@ export function registerIpc(): void {
   handle("usage-analytics:summary", async (_event, input: UsageSummaryInput) => {
     const { readUsageSummary } = await import("./usage-analytics");
     return readUsageSummary(input);
+  });
+  handle("usage-analytics:day", async (_event, input: UsageDayInput) => {
+    const { readUsageDay } = await import("./usage-analytics");
+    return readUsageDay({ day: String(input?.day ?? ""), timeZone: String(input?.timeZone ?? "") });
   });
   // The chat and manager pickers read the same discovered list as the worker
   // models page, so a model the provider lists for the account is pickable

@@ -1,0 +1,124 @@
+.usage-day-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.usage-day-picker input, .usage-day-limit-head select {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+:root[data-theme-mode="light"] .usage-day-picker input { color-scheme: light; }
+.usage-day-limit-head select { max-width: 200px; background: var(--panel); }
+.usage-day-picker .spark-icon-btn { --spark-icon-btn-size: 26px; }
+.usage-day-picker .spark-icon-btn:disabled { opacity: .35; }
+.usage-day-back {
+  appearance: none;
+  margin-left: 4px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 12px;
+}
+.usage-day-back:hover { text-decoration: underline; }
+
+.usage-day {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--rule-soft);
+  border-radius: var(--radius-surface);
+  background: color-mix(in oklab, var(--panel) 55%, transparent);
+}
+.usage-day-limits {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin-top: 6px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule-soft);
+}
+.usage-day-sentence, .usage-day-missing { margin: 0; max-width: 72ch; }
+.usage-day-missing { color: var(--muted); }
+.usage-day-limit { display: grid; gap: 8px; min-width: 0; margin-top: 8px; }
+.usage-day-limit-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.usage-day-limit-head select { margin-left: auto; }
+
+.usage-day-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11.5px; color: var(--ink-dim); }
+.usage-day-key > span { display: inline-flex; align-items: center; gap: 6px; }
+.usage-day-key em { font-style: normal; color: var(--ink); }
+.usage-day-stroke { width: 12px; height: 2px; border-radius: 2px; }
+.usage-day-hatch {
+  flex: 0 0 16px;
+  height: 11px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(-45deg, color-mix(in oklab, var(--ink) 34%, transparent) 0 1.5px, transparent 1.5px 5px);
+}
+
+.usage-day-plot { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 8px; }
+.usage-day-gutter { position: relative; font: 10px var(--font-mono); color: var(--muted); }
+.usage-day-gutter span { position: absolute; right: 0; transform: translateY(-50%); white-space: nowrap; }
+.usage-day-hours { position: relative; min-width: 0; border-radius: 4px; outline-offset: 3px; }
+.usage-day-hours svg { display: block; overflow: visible; }
+.usage-day-column {
+  position: absolute;
+  inset-block: 0;
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+  pointer-events: none;
+}
+.usage-day-axis { position: relative; height: 16px; margin-top: 4px; font: 10px var(--font-mono); color: var(--muted); }
+.usage-day-axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.usage-day-note { font: 10px var(--font-mono); fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+
+.usage-day-rises { position: relative; height: 18px; margin-top: 3px; font-size: 10px; color: var(--ink-dim); }
+.usage-day-rises span { position: absolute; display: flex; justify-content: center; }
+.usage-day-rises b { padding: 0 3px; border: 1px solid transparent; border-radius: 4px; font-weight: 400; line-height: 15px; white-space: nowrap; }
+.usage-day-rises i { font-style: normal; }
+.usage-day-rises [data-usage-rise="elsewhere"] b { border-color: color-mix(in oklab, var(--ink) 45%, transparent); color: var(--ink); font-weight: 600; }
+
+.usage-day-tip {
+  position: absolute;
+  top: 0;
+  z-index: 3;
+  display: grid;
+  gap: 3px;
+  width: max-content;
+  min-width: 170px;
+  max-width: min(250px, 90cqw);
+  padding: 8px 10px;
+  font-size: 11.5px;
+  pointer-events: none;
+}
+.usage-day-tip-title { font-weight: 600; margin-bottom: 2px; }
+.usage-day-tip-row { display: flex; justify-content: space-between; gap: 16px; }
+.usage-day-tip-row > span:first-child { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-dim); }
+.usage-day-tip-total, .usage-day-tip-limit { margin-top: 3px; padding-top: 4px; border-top: 1px solid var(--rule-soft); }
+.usage-day-tip-quiet, .usage-day-tip-row.usage-day-tip-quiet > span { color: var(--muted); }
+.usage-day-dot { width: 7px; height: 7px; border-radius: 2px; }
+
+.usage-day-notes { display: grid; gap: 6px; max-width: 78ch; margin: 0; padding-left: 18px; color: var(--ink-dim); font-size: 12px; }
+
+@container (max-width: 480px) {
+  .usage-day { padding: 12px 10px; }
+  .usage-day-plot { grid-template-columns: 34px minmax(0, 1fr); gap: 6px; }
+  .usage-day-rises { font-size: 9px; }
+  .usage-day-rises b { padding: 0; }
+  /* Neighbours touch at this width and would read as a sum. */
+  .usage-day-rises i { display: none; }
+  .usage-day-limit-head select { margin-left: 0; }
+}
+
+/* The daily chart and the Day table, which open a day. */
+.usage-day-chart { border-radius: 4px; outline-offset: 3px; }
+.usage-day-link { appearance: none; padding: 0; border: none; background: transparent; color: inherit; font: inherit; text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
+.usage-day-link:hover { text-decoration-color: currentColor; }

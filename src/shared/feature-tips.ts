@@ -337,7 +337,7 @@ export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
     name: "Usage and limits",
     used: "The usage panel or the Usage page was opened.",
     signals: {
-      clicks: ['button[aria-label="Usage analytics"]', "[data-usage-hairline]"],
+      clicks: ["[data-usage-meter]"],
       commands: ["usage.open"],
       visible: ["[data-usage-page]"],
     },
@@ -346,9 +346,9 @@ export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
       body: "Usage shows each agent's limits and when they reset, so a long run does not stop by surprise.",
       tour: [
         {
-          target: ".usage-hairlines",
+          target: ".usage-meters",
           title: "Usage",
-          body: "Each meter is a plan: how much is used now, with a faint line to where it ends at the reset. Click it, or open the Usage page with {shortcut:usage.open}.",
+          body: "Each mark is a plan with how much of its limits is used. Click it for when they reset, or open the Usage page with {shortcut:usage.open}.",
           placement: "bottom",
         },
       ],

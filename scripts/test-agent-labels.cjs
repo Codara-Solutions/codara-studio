@@ -27,7 +27,7 @@ const pickerStart = tabBar.indexOf('ariaLabel="New tab"');
 assert.ok(pickerStart > 0, "the tab strip's + menu is gone from TabBar.tsx");
 const picker = tabBar.slice(pickerStart, tabBar.indexOf("</AnchoredMenu>", pickerStart));
 const rows = [...picker.matchAll(/role="menuitem" aria-label="([^"]+)"/g)].map((m) => m[1]);
-assert.deepEqual(rows, ["Terminal", "Browser"], "terminal and browser stay first, separate from agent launchers");
+assert.deepEqual(rows, ["Terminal", "Browser", "Usage"], "terminal and browser stay first, separate from agent launchers");
 assert.doesNotMatch(picker, /New file|FILE_CHOICES/);
 assert.match(picker, /<WorkspaceMenuItems /);
 assert.match(read("src/renderer/src/tabs/TerminalStack.tsx"), /<WorkspaceMenuItems /);
@@ -87,4 +87,4 @@ for (const source of [sessionResume, launchCommands]) {
   assert.doesNotMatch(source, /\+ > \w+ (?:agent|worker)/, "a message points at a removed + menu row");
 }
 
-console.log("PASS New session offers the agents and + only opens a Terminal or Browser");
+console.log("PASS New session offers the agents and + opens a Terminal, a Browser or Usage");

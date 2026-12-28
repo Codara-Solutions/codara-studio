@@ -62,8 +62,8 @@ The **+** menu opens a **Terminal** or **Browser** tab.
 ## Accounts in local sessions
 
 In **Settings > Accounts > Google**, use **Sign in with Google** for
-Antigravity. Its card shows the login on this computer and usage for each
-model group. Choose **Change Google account** or **Remove account** from
+Antigravity. Its card shows the login on this computer and how much of its
+Gemini limits is used. Choose **Change Google account** or **Remove account** from
 the card menu. Confirming either signs out of Antigravity across this
 computer, including other terminals. Switching then opens Google in your
 browser. Cancelling there leaves Antigravity signed out. The Google account

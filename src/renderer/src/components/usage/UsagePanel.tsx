@@ -1,8 +1,8 @@
-// The status bar's usage panel: one provider, no flyout. Each
-// limit as "now → at reset" (or when it runs out first) on a dot-and-circle
-// track, the active account with a Switch menu, a nudge to another account
-// only when a limit runs out and that account has room, and ChatGPT's banked
-// resets with a confirm before one is spent. What it says comes from
+// The status bar's usage panel: one provider, no flyout. Each limit with how
+// much is used and when it resets, the active account with a Switch menu, a
+// nudge to another account only when a limit is nearly used up and that
+// account has room, and ChatGPT's banked resets with a confirm before one is
+// spent. What it says comes from
 // usage-glance.ts; who the accounts are from usage-roster.ts. DESIGN.md,
 // "Usage in the status bar", has the rules.
 //
@@ -17,13 +17,12 @@ import type {
   PiSubscriptionProvider,
   PiUsageOverview,
 } from "@shared/types";
-import { formatClock, type UsageForecastReport } from "@shared/usage-forecast";
 import { AntigravityMark, ClaudeMark, CodexMark, GrokMark } from "../BrandMarks";
 import { openAccountsSettings } from "../chat/account-readiness";
+import { formatClock } from "./format-clock";
 import {
   expiryWords,
   glanceLimits,
-  outlookEnd,
   percentText,
   planCodexReset,
   resetConfirmWords,
@@ -83,71 +82,17 @@ function ipcErrorMessage(error: unknown): string {
     .replace(/^[A-Za-z]*Error:\s*/, "");
 }
 
-/** Ink while fine, warn past 70% used, danger only when it runs out. */
-function nowTone(limit: GlanceLimit): string {
-  if (limit.risk) return "var(--danger)";
-  return limit.usedPercent >= 70 ? "var(--warn)" : "var(--ink)";
-}
-
-function trackTone(limit: GlanceLimit): string {
-  if (limit.risk) return "var(--danger)";
-  return limit.usedPercent >= 70 ? "var(--warn)" : "var(--ink-dim)";
-}
-
-function LimitRow({ limit, nowMs, forecastOn }: { limit: GlanceLimit; nowMs: number; forecastOn: boolean }) {
-  const end = forecastOn ? outlookEnd(limit) : null;
-  const tone = trackTone(limit);
+function LimitRow({ limit, nowMs }: { limit: GlanceLimit; nowMs: number }) {
   const reset = limit.resetsAtMs !== null ? formatClock(limit.resetsAtMs, nowMs) : null;
-  const outlook = limit.outlook;
-  let endCell: React.ReactNode = null;
-  let endWords = "";
-  if (outlook.kind === "end") {
-    endCell = (
-      <>
-        {outlook.endPercent}%<small>at reset</small>
-      </>
-    );
-    endWords = `ends around ${outlook.endPercent}% at reset`;
-  } else if (outlook.kind === "out") {
-    const at = formatClock(outlook.atMs, nowMs);
-    const early = formatResetDuration(outlook.earlyMs);
-    endCell = (
-      <>
-        out {at}
-        <small>{early} early</small>
-      </>
-    );
-    endWords = `runs out ${at}, ${early} before it resets`;
-  } else if (outlook.kind === "used-up") {
-    endCell = (
-      <>
-        used up<small>{reset ? `until ${reset}` : "until it resets"}</small>
-      </>
-    );
-    endWords = "used up";
-  } else if (outlook.kind === "no-history") {
-    endCell = "not enough history yet";
-    endWords = "not enough history yet to forecast";
-  }
-  const endClass =
-    outlook.kind === "out" || outlook.kind === "used-up"
-      ? " is-danger"
-      : outlook.kind === "no-history"
-        ? " is-none"
-        : "";
+  const note = limit.level === "full" ? "used up" : limit.level === "near" ? "almost used up" : null;
   return (
-    <div className="usage-limit" data-limit={limit.windowId} data-outlook={outlook.kind}>
-      <span className="usage-limit__lab">
-        {limit.title}
-        {reset ? <small>resets {reset}</small> : null}
+    <div className="usage-limit" data-limit={limit.windowId} data-level={limit.level}>
+      <span className="usage-limit__lab">{limit.title}</span>
+      <span className="usage-limit__reset">
+        {note ? <b>{note}</b> : null}
+        {reset ? `resets ${reset}` : null}
       </span>
-      <span className="usage-limit__now" style={{ color: nowTone(limit) }}>
-        {percentText(limit.usedPercent)}
-      </span>
-      <span className="usage-limit__arrow" aria-hidden>
-        {forecastOn ? "→" : ""}
-      </span>
-      <span className={`usage-limit__end${endClass}`}>{endCell}</span>
+      <span className="usage-limit__now">{percentText(limit.usedPercent)}</span>
       <span
         className="usage-limit__track"
         role="meter"
@@ -155,23 +100,16 @@ function LimitRow({ limit, nowMs, forecastOn }: { limit: GlanceLimit; nowMs: num
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={limit.usedPercent}
-        aria-valuetext={`${percentText(limit.usedPercent)} used${endWords ? `, ${endWords}` : ""}`}
+        aria-valuetext={[`${percentText(limit.usedPercent)} used`, note].filter(Boolean).join(", ")}
       >
-        {end !== null ? (
-          <b className="usage-limit__ahead" style={{ width: `${end}%`, background: tone, opacity: limit.risk ? 0.45 : 0.28 }} />
-        ) : null}
-        <b style={{ width: `${limit.usedPercent}%`, background: tone }} />
-        <i className="usage-limit__dot" style={{ left: `${Math.max(limit.usedPercent, 0.8)}%`, background: tone }} />
-        {end !== null ? (
-          <i className="usage-limit__ring" style={{ left: `${Math.min(end, 99.2)}%`, borderColor: tone }} />
-        ) : null}
+        <i style={{ width: `${limit.usedPercent}%` }} />
       </span>
     </div>
   );
 }
 
 function ProviderSection({
-  provider, label, email, switchMenu, limits, nowMs, forecastOn, children,
+  provider, label, email, switchMenu, limits, nowMs, children,
 }: {
   provider: MeterProvider;
   label?: string;
@@ -179,7 +117,6 @@ function ProviderSection({
   switchMenu?: React.ReactNode;
   limits: GlanceLimit[];
   nowMs: number;
-  forecastOn: boolean;
   children?: React.ReactNode;
 }) {
   return (
@@ -194,14 +131,8 @@ function ProviderSection({
           {switchMenu ?? (email ? <span className="usage-prov__email">{email}</span> : null)}
         </span>
       </div>
-      <div className="usage-limit usage-limit--head" aria-hidden>
-        <span />
-        <span className="usage-limit__now">now</span>
-        <span />
-        <span className="usage-limit__end">{forecastOn ? "at reset" : ""}</span>
-      </div>
       {limits.map((limit) => (
-        <LimitRow key={limit.windowId} limit={limit} nowMs={nowMs} forecastOn={forecastOn} />
+        <LimitRow key={limit.windowId} limit={limit} nowMs={nowMs} />
       ))}
       {children}
     </section>
@@ -440,7 +371,7 @@ function ProviderLine({ entry, loading, onConnect, onRetry }: {
 }
 
 export interface UsagePanelProps extends ReturnType<typeof useResetRequests> {
-  /** The hairline (or hairline group) it opened from; the panel hangs under it. */
+  /** The meter it opened from; the panel hangs over it. */
   anchor: DOMRect;
   openFrom: MeterProvider;
   usage: PiUsageOverview | null;
@@ -448,14 +379,12 @@ export interface UsagePanelProps extends ReturnType<typeof useResetRequests> {
   usageLoading: boolean;
   accounts: PiSubscriptionOverview | null;
   cli: NativeCliAccountsInspection | null;
-  forecast: UsageForecastReport | null;
-  forecastOn: boolean;
   /** Checks the limits again now. */
   onRetry: () => void;
   onAccounts: (overview: PiSubscriptionOverview) => void;
-  /** Closes the panel; restoreFocus returns focus to the hairline. */
+  /** Closes the panel; restoreFocus returns focus to the meter. */
   onClose: (restoreFocus: boolean) => void;
-  /** Elements that count as inside for click-away (the hairlines). */
+  /** Elements that count as inside for click-away (the meters). */
   ownerRef: React.RefObject<HTMLElement | null>;
   onOpenUsage?: () => void;
 }
@@ -515,8 +444,6 @@ function ProviderPanel({
   usageLoading,
   accounts,
   cli,
-  forecast,
-  forecastOn,
   onRetry,
   onAccounts,
   onClose,
@@ -543,7 +470,7 @@ function ProviderPanel({
     const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
-  useEffect(() => setNowMs(Date.now()), [usage, forecast, antigravity]);
+  useEffect(() => setNowMs(Date.now()), [usage, antigravity]);
 
   useEffect(() => {
     panelRef.current?.focus({ preventScroll: true });
@@ -725,8 +652,7 @@ function ProviderPanel({
       ) : null}
       {roster.filter((entry) => entry.windows.length > 0).map((entry) => {
         const staleReason = entry.usage?.staleReason;
-        const forecasted = forecastOn && staleReason === undefined;
-        const limits = glanceLimits(entry.usage, forecast, forecasted);
+        const limits = glanceLimits(entry.usage);
         const suggestion = switchSuggestion(entry, limits);
         // A Switch menu only when there is somewhere to switch to.
         const several = entry.accounts.some((account) => !account.active && account.action !== null);
@@ -740,7 +666,6 @@ function ProviderPanel({
             email={entry.active?.email}
             limits={limits}
             nowMs={nowMs}
-            forecastOn={forecasted}
             switchMenu={several ? (
               <SwitchMenu
                 entry={entry}
@@ -806,7 +731,6 @@ function ProviderPanel({
           email={antigravity.email}
           limits={antigravity.limits}
           nowMs={nowMs}
-          forecastOn={false}
         >
           {antigravity.staleSince !== undefined ? (
             <div className="usage-stale">

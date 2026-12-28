@@ -6,7 +6,7 @@
 // share one implementation. Each CLI has its own double-counting hazards.
 
 export const USAGE_AGENTS = ["claude", "codex", "grok", "pi", "omp", "antigravity"] as const;
-// Legacy Cora records still feed the subscription forecast.
+// "cora" rows are only in scans saved by older builds.
 export type UsageProviderKind = (typeof USAGE_AGENTS)[number] | "cora";
 
 export interface UsageTokenTotals {
@@ -586,6 +586,8 @@ export interface UsageAggregateOptions {
   sinceDay: string;
   untilDay: string;
   lookup: UsagePriceLookup;
+  /** RECENT_SESSION_LIMIT when unset. */
+  sessionLimit?: number;
 }
 
 /** How many sessions the summary keeps, newest first. */
@@ -795,7 +797,7 @@ export class UsageAggregator {
       );
     const recentSessions: UsageSessionRow[] = [...this.sessions.values()]
       .sort((a, b) => b.lastMs - a.lastMs || a.sessionId.localeCompare(b.sessionId))
-      .slice(0, RECENT_SESSION_LIMIT)
+      .slice(0, this.options.sessionLimit ?? RECENT_SESSION_LIMIT)
       .map((session) => {
         let model = "";
         let best = -1;

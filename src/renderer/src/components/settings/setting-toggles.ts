@@ -73,7 +73,6 @@ export const PREFERENCE_TOGGLES = {
     read: (preferences) => preferences.chatVisualsNetwork !== "block",
     write: (_preferences, next) => ["chatVisualsNetwork", next ? "allow" : "block"],
   },
-  usageForecast: defaultOn("usageForecast"),
   agentCliAutoUpdate: defaultOn("agentCliAutoUpdate"),
 } satisfies Record<string, PreferenceToggle>;
 
