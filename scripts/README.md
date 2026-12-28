@@ -819,7 +819,7 @@ each limit moved, which rises are marked as used elsewhere, Codex's logged
 limits, the worker's scan), `test-usage-day-view` (what the page says about
 that day), `test-limit-history` (the limit recorder: what it keeps, for how
 long, a damaged file), `tests/e2e/usage-day.spec.ts` (Today, picking a day and
-the + menu in the built app),
+the + menu in the built app, a plan without a 5-hour limit),
 `test-antigravity-quota` (shared refresh, Gemini limits only, resets and
 sign-out),
 `test-usage-glance` (what the status bar's meters and the panel say: which

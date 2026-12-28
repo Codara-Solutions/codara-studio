@@ -74,6 +74,7 @@ check("plans that stood still are left out beside one that moved", () => {
   const still = series({ provider: "openai-codex", risePoints: 0 });
   const moved = series({ elsewherePoints: 12 });
   assert.doesNotMatch(m.daySentence(detail([still, moved]), [[still], [moved]]), /Codex/);
+  assert.equal(m.daySentence(detail([moved, moved]), [[moved], [moved]]).split("\n").length, 2);
   assert.equal(m.daySentence(detail([]), []), "");
 });
 

@@ -3,7 +3,7 @@ import type { LimitSeries } from "@shared/limit-day";
 import { totalTokens, type UsageProviderKind } from "@shared/usage-analytics";
 import type { DaySlot, LimitProvider, UsageDaySummary } from "@shared/usage-day";
 import Segmented from "./Segmented";
-import { formatTokens, formatUsd } from "./usage-format";
+import { formatTokens, formatUsdShort } from "./usage-format";
 import { PROVIDER_COLOR, PROVIDER_LABEL, ProviderMark, costText, niceScale, topRoundedBar } from "./usage-look";
 import { PROVIDER_ORDER } from "./usage-derive";
 import {
@@ -31,7 +31,7 @@ import "./usage-day.css";
 // something nobody publishes: no scale would relate it to tokens.
 
 const TOKENS_HEIGHT = 150;
-const LIMIT_HEIGHT = 92;
+const LIMIT_HEIGHT = 84;
 const NARROW = 460;
 
 const LIMIT_AGENT: Record<LimitProvider, UsageProviderKind> = {
@@ -62,7 +62,11 @@ function useWidth(): [(node: HTMLDivElement | null) => void, number] {
   return [setNode, width];
 }
 
-export default function UsageDayView({ detail, rows, metric, onMetric, accountLabels, isToday }: {
+export default function UsageDayView({ detail, rows, metric, onMetric, accountLabels, isToday, side, facts }: {
+  /** The day's total and agents, beside the hours. */
+  side: ReactNode;
+  /** The figures under them. */
+  facts: ReactNode;
   detail: UsageDaySummary;
   rows: HourRow[];
   metric: "tokens" | "cost";
@@ -81,7 +85,6 @@ export default function UsageDayView({ detail, rows, metric, onMetric, accountLa
   }), [detail, chosen]);
   const sentence = daySentence(detail, limits.map((limit) => limit.series));
   const missing = noLimitsText(detail);
-  const agents = PROVIDER_ORDER.filter((provider) => rows.some((row) => row.byProvider.has(provider))).reverse();
   const elsewhere = limits.some((limit) => limit.cells.some((cell) => cell.elsewhere > 0));
 
   const describe = useCallback((index: number): string => {
@@ -90,15 +93,16 @@ export default function UsageDayView({ detail, rows, metric, onMetric, accountLa
     if (row.slot.startMs > nowMs) return `${hours}: not yet`;
     const parts: string[] = [];
     parts.push(row.tokens > 0
-      ? `${formatTokens(row.tokens)} tokens, ${formatTokens(row.totals.cachedInputTokens)} of them read from cache`
+      ? `${formatTokens(row.tokens)} tokens, ${formatTokens(row.totals.cachedInputTokens)} of them read from cache${agentsText(row)}`
       : "no tokens on this computer");
     for (const { group, series, cells } of limits) {
       const cell = cells.find((entry) => index >= entry.fromSlot && index <= entry.toSlot);
-      const level = levelIn(series[0], slots, index);
-      const name = `${limitProviderName(group.provider)} ${limitWindowName(series[0].label)} limit`;
-      if (cell) parts.push(`${name} up ${pointsPhrase(cell.points)}${spanText(cell, slots)}. ${riseCause(cell)}`);
-      else if (level !== null) parts.push(`${name} at ${Math.round(level)}%`);
-      else parts.push(`${name} not read`);
+      series.forEach((entry, at) => {
+        const level = levelIn(entry, slots, index);
+        const name = `${limitProviderName(group.provider)} ${limitWindowName(entry.label)} limit`;
+        if (at === 0 && cell) parts.push(`${name} up ${pointsPhrase(cell.points)}${spanText(cell, slots)}. ${riseCause(cell)}`);
+        else parts.push(level === null ? `${name} not read` : `${name} at ${Math.round(level)}%`);
+      });
     }
     return `${hours}: ${parts.join(". ")}`;
   }, [rows, limits, slots, nowMs]);
@@ -108,42 +112,53 @@ export default function UsageDayView({ detail, rows, metric, onMetric, accountLa
   ) };
 
   return (
-    <section className="usage-day" data-usage-day={detail.day}>
-      <div className="usage-spread">
-        <b>{metric === "cost" ? "API value by hour" : "Tokens by hour"}</b>
-        <Segmented label="Chart metric" options={[
-          { value: "tokens", label: "Tokens" },
-          { value: "cost", label: "API value" },
-        ]} value={metric} onChange={(value) => onMetric(value === "cost" ? "cost" : "tokens")} />
-      </div>
-      <TokensPlot {...plot} rows={rows} metric={metric} />
-      <div className="usage-day-key">
-        {agents.map((provider) => (
-          <span key={provider}>
-            <i aria-hidden style={{ display: "flex", color: PROVIDER_COLOR[provider] }}><ProviderMark provider={provider} size={11} /></i>
-            {PROVIDER_LABEL[provider]}
-          </span>
-        ))}
-        {agents.length === 0 && <span>No agent ran on this computer{isToday ? " yet today" : " that day"}.</span>}
-      </div>
-
-      <div className="usage-day-limits" data-usage-day-limits>
-        <b>How your limits moved</b>
-        {sentence && <p className="usage-day-sentence" data-usage-day-sentence>{sentence}</p>}
-        {!missing && <small>Limits count every device on your account. The numbers under a chart are the points added in that hour.</small>}
-        {missing && <p className="usage-day-missing" data-usage-day-missing>{missing}</p>}
-        {elsewhere && (
-          <div className="usage-day-key">
-            <span><i aria-hidden className="usage-day-hatch" />Used elsewhere: another computer, or the website or phone app</span>
+    <div className="usage-day" data-usage-day={detail.day}>
+      <section className="usage-card" data-usage-stats>
+        <div className="usage-split">
+          {side}
+          <div className="usage-main">
+            <div className="usage-spread">
+              <h2>{metric === "cost" ? "API value by hour" : "Tokens by hour"}</h2>
+              <Segmented label="Chart metric" options={[
+                { value: "tokens", label: "Tokens" },
+                { value: "cost", label: "API value" },
+              ]} value={metric} onChange={(value) => onMetric(value === "cost" ? "cost" : "tokens")} />
+            </div>
+            <TokensPlot {...plot} rows={rows} metric={metric} axis />
           </div>
-        )}
-        {limits.map((limit) => (
+        </div>
+        {facts}
+      </section>
+
+      <section className="usage-card" data-usage-day-limits>
+        <div>
+          <h2>How your limits moved</h2>
+          {sentence && <p className="usage-day-sentence" data-usage-day-sentence>{sentence}</p>}
+          {missing && <p className="usage-day-missing" data-usage-day-missing>{missing}</p>}
+        </div>
+        {limits.map((limit, index) => (
           <LimitPlot key={limit.group.provider} {...plot} limit={limit} isToday={isToday} accountLabels={accountLabels}
+            axis={index === limits.length - 1}
             onAccount={(key) => setChosen((current) => ({ ...current, [limit.group.provider]: key }))} />
         ))}
-      </div>
-    </section>
+        {elsewhere && (
+          <p className="usage-day-key" data-usage-day-key>
+            <i aria-hidden className="usage-day-hatch" />Used elsewhere: the limit rose while no agent on this computer was using it.
+          </p>
+        )}
+      </section>
+    </div>
   );
+}
+
+/** Who used the hour, when it was more than one agent. */
+function agentsText(row: HourRow): string {
+  if (row.byProvider.size < 2) return "";
+  const parts = [...PROVIDER_ORDER].reverse().flatMap((provider) => {
+    const cell = row.byProvider.get(provider);
+    return cell ? [`${PROVIDER_LABEL[provider]} ${formatTokens(totalTokens(cell.totals))}`] : [];
+  });
+  return ` (${parts.join(", ")})`;
 }
 
 function spanText(cell: RiseCell, slots: readonly DaySlot[]): string {
@@ -160,6 +175,8 @@ interface PlotProps {
   describe: (slot: number) => string;
   tooltip: (slot: number) => ReactNode;
   nowMs: number;
+  /** Plots stacked on the same hours name them once, under the last. */
+  axis: boolean;
 }
 
 /** Where a moment falls across the plot, 0 to 1. Every hour is as wide as the
@@ -172,7 +189,7 @@ function fractionAt(slots: readonly DaySlot[], ms: number): number {
   return 1;
 }
 
-function HourPlot({ slots, slot, setSlot, describe, tooltip, nowMs, name, height, ticks, below, children }: PlotProps & {
+function HourPlot({ slots, slot, setSlot, describe, tooltip, nowMs, axis, name, height, ticks, below, children }: PlotProps & {
   name: string;
   height: number;
   ticks: { y: number; label: string }[];
@@ -252,11 +269,13 @@ function HourPlot({ slots, slot, setSlot, describe, tooltip, nowMs, name, height
           {slot !== null && <div className="usage-day-column" aria-hidden style={{ left: `${(slot / count) * 100}%`, width: `${100 / count}%` }} />}
         </div>
         {below}
-        <div className="usage-day-axis" data-usage-day-axis aria-hidden>
-          {slots.map((entry, index) => entry.hour % every === 0 && !entry.repeat && (
-            <span key={entry.startMs} style={{ left: `${(index / count) * 100}%` }}>{hourLabel(entry)}</span>
-          ))}
-        </div>
+        {axis && (
+          <div className="usage-day-axis" data-usage-day-axis aria-hidden>
+            {slots.map((entry, index) => entry.hour % every === 0 && !entry.repeat && (
+              <span key={entry.startMs} style={{ left: `${(index / count) * 100}%` }}>{hourLabel(entry)}</span>
+            ))}
+          </div>
+        )}
         {mine && slot !== null && width > 0 && (
           <div className="spark-menu spark-fade-in usage-day-tip" data-usage-day-tip aria-hidden
             style={left > width / 2 ? { right: width - left + 14 } : { left: left + 14 }}>
@@ -277,7 +296,7 @@ function TokensPlot({ rows, metric, ...plot }: PlotProps & { rows: HourRow[]; me
   const toY = (value: number) => (max === 0 ? TOKENS_HEIGHT - 1 : TOKENS_HEIGHT - 1 - (value / max) * (TOKENS_HEIGHT - 9));
   return (
     <HourPlot {...plot} name={cost ? "API value" : "Tokens"} height={TOKENS_HEIGHT}
-      ticks={ticks.map((tick) => ({ y: toY(tick), label: tick === 0 ? "0" : cost ? formatUsd(tick) : formatTokens(tick) }))}>
+      ticks={ticks.map((tick) => ({ y: toY(tick), label: tick === 0 ? "0" : cost ? formatUsdShort(tick) : formatTokens(tick) }))}>
       {(width) => {
         const step = width / rows.length;
         const bar = Math.min(24, Math.max(2, step - Math.max(2, step * 0.25)));
@@ -323,25 +342,27 @@ function LimitPlot({ limit, isToday, accountLabels, onAccount, ...plot }: PlotPr
   const name = limitProviderName(group.provider);
   const color = (index: number) => (index === 0 ? PROVIDER_COLOR[agent] : "var(--ink-dim)");
   return (
-    <div className="usage-day-limit" data-usage-day-limit={group.provider}>
-      <div className="usage-day-limit-head">
-        <span className="usage-identity">
-          <i aria-hidden style={{ display: "flex", color: PROVIDER_COLOR[agent] }}><ProviderMark provider={agent} size={13} /></i>
-          {name}
-        </span>
-        <div className="usage-day-key">
-          {series.map((entry, index) => {
-            const last = entry.lines[entry.lines.length - 1];
-            const used = last[last.length - 1].used;
-            return (
-              <span key={entry.windowId}>
-                <i aria-hidden className="usage-day-stroke" style={{ background: color(index) }} />
-                {limitWindowName(entry.label) === "weekly" ? "Weekly" : entry.label}
-                <em>{Math.round(used)}% {isToday ? "now" : "at the end"}</em>
-              </span>
-            );
-          })}
+    <div className="usage-split usage-day-limit" data-usage-day-limit={group.provider}>
+      <div className="usage-side">
+        <div className="usage-spread">
+          <span className="usage-identity">
+            <i aria-hidden style={{ display: "flex", color: PROVIDER_COLOR[agent] }}><ProviderMark provider={agent} size={13} /></i>
+            {name}
+          </span>
+          <small>{isToday ? "now" : "at the end"}</small>
         </div>
+        {series.map((entry, index) => {
+          const last = entry.lines[entry.lines.length - 1];
+          return (
+            <div key={entry.windowId} className="usage-spread usage-day-window" data-usage-day-window={entry.label}>
+              <span className="usage-identity">
+                <svg width="14" height="2" aria-hidden><LimitStroke index={index} color={color(index)} /></svg>
+                {limitWindowName(entry.label) === "weekly" ? "Weekly" : entry.label}
+              </span>
+              <b>{Math.round(last[last.length - 1].used)}%</b>
+            </div>
+          );
+        })}
         {group.accounts.length > 1 && (
           <select aria-label={`${name} account`} value={limit.accountKey} onChange={(event) => onAccount(event.target.value)}>
             {group.accounts.map((entry, index) => (
@@ -368,6 +389,16 @@ function LimitPlot({ limit, isToday, accountLabels, onAccount, ...plot }: PlotPr
       </HourPlot>
     </div>
   );
+}
+
+/** The shortest window is in the agent's color, a second in ink, and any
+ * further one dashed: a color of its own would name another agent. */
+function limitDash(index: number): string | undefined {
+  return index > 1 ? (index === 2 ? "5 4" : "2 4") : undefined;
+}
+
+function LimitStroke({ index, color }: { index: number; color: string }) {
+  return <line x1={0} x2={14} y1={1} y2={1} stroke={color} strokeWidth={2} strokeDasharray={limitDash(index)} />;
 }
 
 function LimitMarks({ width, slots, series, cells, color, id }: {
@@ -410,7 +441,7 @@ function LimitMarks({ width, slots, series, cells, color, id }: {
           <circle key={`${index}:${line[0].t}`} cx={toX(line[0].t)} cy={toLimitY(line[0].used)} r={2.5} fill={color(index)} />
         ) : (
           <polyline key={`${index}:${line[0].t}`} data-usage-limit-line={entry.label} fill="none" stroke={color(index)} strokeWidth={2}
-            strokeLinejoin="round" strokeLinecap="round"
+            strokeDasharray={limitDash(index)} strokeLinejoin="round" strokeLinecap={index > 1 ? "butt" : "round"}
             points={line.map((point) => `${toX(point.t).toFixed(1)},${toLimitY(point.used).toFixed(1)}`).join(" ")} />
         )
       )))}
@@ -418,7 +449,7 @@ function LimitMarks({ width, slots, series, cells, color, id }: {
   );
 }
 
-/* What an hour holds, for the pointer, the keyboard and the table */
+/* What an hour holds, for the pointer */
 
 function HourTooltip({ row, index, slots, limits, nowMs, metric }: {
   row: HourRow;
@@ -477,78 +508,5 @@ function HourTooltip({ row, index, slots, limits, nowMs, metric }: {
         </>
       )}
     </>
-  );
-}
-
-/** The charts as a table: every hour with tokens or a limit that rose. */
-export function HourTable({ detail, rows, scroll: Scroll, cell, num, head, table }: {
-  detail: UsageDaySummary;
-  rows: HourRow[];
-  scroll: (props: { children: ReactNode }) => ReactNode;
-  cell: React.CSSProperties;
-  num: React.CSSProperties;
-  head: React.CSSProperties;
-  table: React.CSSProperties;
-}) {
-  const limits = groupLimits(detail.limits).flatMap(({ provider, accounts }) =>
-    accounts.slice(0, 1).map(({ series }) => ({ provider, series: series[0], cells: riseCells(series[0]) })));
-  const shown = rows.flatMap((row, index) =>
-    row.tokens > 0 || limits.some(({ cells }) => cells.some((entry) => entry.toSlot === index)) ? [{ row, index }] : []);
-  if (shown.length === 0) return <p style={{ color: "var(--muted)" }}>Nothing to list for this day.</p>;
-  return (
-    <Scroll>
-      <table style={table} data-usage-hour-table>
-        <thead>
-          <tr>
-            <th style={head}>Hour</th>
-            <th style={{ ...head, textAlign: "right" }}>Tokens</th>
-            {limits.map(({ provider, series }) => (
-              <th key={provider} style={head}>{limitProviderName(provider)} {limitWindowName(series.label)} limit</th>
-            ))}
-            {["New input", "Cache read", "Cache write", "Output"].map((label) => (
-              <th key={label} style={{ ...head, textAlign: "right" }}>{label}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map(({ row, index }) => (
-            <tr key={row.slot.startMs} className="usage-row">
-              <td style={cell} title={hourRangeLabel(row.slot)}>{hourLabel(row.slot)}{row.slot.repeat && " (second time)"}</td>
-              <td style={num}>{formatTokens(row.tokens)}</td>
-              {limits.map(({ provider, series, cells }) => {
-                const rise = cells.find((entry) => entry.toSlot === index);
-                const level = levelIn(series, detail.slots, index);
-                return (
-                  <td key={provider} style={cell}>
-                    {rise ? `+${pointsText(rise.points)}${level === null ? "" : ` to ${Math.round(level)}%`}. ${riseCause(rise)}`
-                      : level === null ? "Not read" : `${Math.round(level)}%`}
-                  </td>
-                );
-              })}
-              {[row.totals.uncachedInputTokens, row.totals.cachedInputTokens, row.totals.cacheCreationTokens, row.totals.outputTokens]
-                .map((value, at) => <td key={at} style={num}>{formatTokens(value)}</td>)}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </Scroll>
-  );
-}
-
-/** What the figures can and cannot say. */
-export function DayNotes({ detail }: { detail: UsageDaySummary }) {
-  const several = groupLimits(detail.limits).some((group) => group.accounts.length > 1);
-  return (
-    <ul className="usage-day-notes">
-      <li>Your limits count everything on your account, on every device. The tokens here are only those agents used on this computer.</li>
-      <li>“Used elsewhere” marks a limit that rose while no agent on this computer used that plan: from 10 minutes before the last reading until 3 minutes after the new one. That leaves room for limits that are updated late.</li>
-      <li>When both happened at once the rise cannot be split, so it may include other devices.</li>
-      <li>Limits come in whole percents. A rise of one point on its own can be rounding and is never marked.</li>
-      <li>Studio reads limits about every five minutes while it is open. While it was closed the line has a gap, and a rise is shown across the hours it covers.</li>
-      <li>Agents on other machines you connected to from here count as elsewhere. So do apps on this computer that keep no session history Studio can read.</li>
-      {several && <li>Limits are kept per account. Sessions do not record which account they used, so a rise is only marked when no account of that plan was in use here.</li>}
-      {detail.limits.series.some((series) => series.fromLogs) && <li>Some Codex readings come from Codex’s own session logs, so they appear only while Codex was running here.</li>}
-      {detail.studioTokens > 0 && <li>Cora’s own runs in Studio used {formatTokens(detail.studioTokens)} more tokens. They count toward your limits but not toward the figures on this page.</li>}
-    </ul>
   );
 }

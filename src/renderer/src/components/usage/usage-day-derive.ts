@@ -181,13 +181,13 @@ function limitSentence(series: LimitSeries, incomplete: boolean): string {
   return `${rose} while ${who} was also in use on this computer.`;
 }
 
-/** The day in one line: each plan's shortest window that was read. */
+/** What moved, a line per plan: each plan's shortest window that was read. */
 export function daySentence(detail: UsageDaySummary, chosen: readonly LimitSeries[][]): string {
   const lines = chosen.flatMap((series) =>
     series.length > 0 ? [limitSentence(series[0], detail.limits.incomplete.includes(series[0].provider))] : []);
   // What moved comes first; plans that stood still add nothing beside it.
   const moved = lines.filter((line) => !line.endsWith("did not rise."));
-  return (moved.length > 0 ? moved : lines.slice(0, 1)).join(" ");
+  return (moved.length > 0 ? moved : lines.slice(0, 1)).join("\n");
 }
 
 /** Why a day shows no limits, or null when it shows some. */

@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { PROVIDER_ORDER, type DayTotals } from "./usage-derive";
-import { formatDayShort, formatTokens, formatUsd, spansYears } from "./usage-format";
+import { formatDayShort, formatTokens, formatUsd, formatUsdShort, spansYears } from "./usage-format";
 import { LABEL, MONO, PROVIDER_COLOR, PROVIDER_LABEL, Swatch, costText, niceScale, topRoundedBar, type UsageMetric } from "./usage-look";
 import "./usage-day.css";
 
@@ -82,15 +82,15 @@ export default function DailyUsageChart({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      <div style={{ display: "flex", gap: 10 }}>
+      <div style={{ display: "flex", gap: 8 }}>
         {/* Axis labels sit outside the SVG: the plot scales non-uniformly to
             the pane width, which would stretch any text inside it. */}
         <div
           style={{
             position: "relative",
-            width: 68,
+            width: 44,
             height: 168,
-            flex: "0 0 68px",
+            flex: "0 0 44px",
           }}
         >
           {ticks.map((tick) => (
@@ -102,11 +102,11 @@ export default function DailyUsageChart({
                 right: 0,
                 top: `${(toY(tick) / VIEW_HEIGHT) * 100}%`,
                 transform: "translateY(-50%)",
-                fontSize: 9,
+                fontSize: 10,
                 color: "var(--muted)",
               }}
             >
-              {tick === 0 ? "0" : format(tick)}
+              {tick === 0 ? "0" : metric === "cost" ? formatUsdShort(tick) : formatTokens(tick)}
             </span>
           ))}
         </div>
@@ -274,9 +274,9 @@ export default function DailyUsageChart({
         style={{
           display: "flex",
           justifyContent: "space-between",
-          paddingLeft: 78,
+          paddingLeft: 52,
           ...MONO,
-          fontSize: 9,
+          fontSize: 10,
           color: "var(--muted)",
         }}
       >

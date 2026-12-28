@@ -14,15 +14,14 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@shared/usage-analytics";
-import { DAY_PATTERN, type UsageDaySummary } from "@shared/usage-day";
+import { DAY_PATTERN } from "@shared/usage-day";
 import Segmented from "./Segmented";
 import { useSubscriptionUsage } from "../SubscriptionUsage";
 import { LiveLimits } from "./LiveLimits";
 import { useAntigravityQuota } from "./useAntigravityQuota";
 import DailyUsageChart from "./DailyUsageChart";
 import DayPicker from "./DayPicker";
-import IntensityGrid from "./IntensityGrid";
-import UsageDayView, { DayNotes, HourTable } from "./UsageDayView";
+import UsageDayView from "./UsageDayView";
 import { buildHourRows, busiestHour, clockLabel, formatDayLong, hourLabel, noLimitsText } from "./usage-day-derive";
 import "./usage-page.css";
 import { useTabViewMemory, type TabViewPatch } from "../../tabs/tabView";
@@ -35,9 +34,10 @@ import {
   formatShare,
   formatTokens,
   formatUsd,
+  formatUsdShort,
   spansYears,
 } from "./usage-format";
-import { CARD, CARD_HINT, CARD_TITLE, LABEL, MONO, PROVIDER_COLOR, PROVIDER_LABEL, ProviderMark, costText, type UsageMetric } from "./usage-look";
+import { LABEL, MONO, PROVIDER_COLOR, PROVIDER_LABEL, ProviderMark, costText, type UsageMetric } from "./usage-look";
 import { useUsageData } from "./useUsageData";
 import {
   buildDailyTotals,
@@ -71,8 +71,6 @@ const TODAY = "today";
 // The page is machine-wide: one record whatever the workspace.
 const USAGE_SCOPE = "usage";
 
-// How many trailing days the intensity grid shows at most.
-const INTENSITY_DAYS = 42;
 const RECENT_SESSIONS_SHOWN = 12;
 
 /**
@@ -99,14 +97,7 @@ function ProviderBadge({
   );
 }
 
-/** "day" lists the days of a range, or the sessions of a single day. */
-type UsageBreakdown = "agent" | "model" | "project" | "day";
-
-const NOTE: React.CSSProperties = {
-  margin: 0,
-  fontSize: 11,
-  color: "var(--muted)",
-};
+type UsageBreakdown = "model" | "project" | "day" | "session";
 
 export default function UsagePage({
   view,
@@ -132,7 +123,7 @@ export default function UsagePage({
   const [metric, setMetric] = useState<UsageMetric>(() => (memory.read()?.metric === "cost" ? "cost" : "tokens"));
   const [breakdown, setBreakdown] = useState<UsageBreakdown>(() => {
     const saved = memory.read()?.breakdown;
-    return saved === "project" || saved === "day" || saved === "model" ? saved : "agent";
+    return saved === "project" || saved === "day" || saved === "session" ? saved : "model";
   });
   // The day shown by the hour: "today", which moves on at midnight, or a date.
   // Null shows the range.
@@ -220,13 +211,10 @@ export default function UsagePage({
     () => daily.filter((day) => day.tokens > 0).reverse(),
     [daily],
   );
-  const providers = PROVIDER_READING_ORDER;
-  const providerCards = useMemo(
-    () => buildProviderCards(buckets, summary?.sources ?? [], totals.tokens)
-      .filter((card) => providers.includes(card.provider)),
-    [buckets, summary, totals.tokens, providers],
+  const agents = useMemo(
+    () => buildProviderCards(buckets, summary?.sources ?? [], totals.tokens).filter((card) => card.records > 0),
+    [buckets, summary, totals.tokens],
   );
-  const intensityDays = useMemo(() => daily.slice(-INTENSITY_DAYS), [daily]);
   const hourRows = useMemo(() => (detail ? buildHourRows(detail.slots, detail.hours) : []), [detail]);
   const peakHour = busiestHour(hourRows);
   const accountLabels = useMemo(
@@ -235,6 +223,45 @@ export default function UsagePage({
   );
   const rangeLabel = windowDays === LONGEST_WINDOW_DAYS ? "the last year" : `${windowDays} days`;
   const recentShown = summary?.recentSessions.slice(0, RECENT_SESSIONS_SHOWN) ?? [];
+  const sessions = detail?.sessionCount ?? sessionCount;
+  // A single day has no days to list: its sessions take their place.
+  const grouping = detail && breakdown === "day" ? "session" : breakdown;
+
+  const side = (
+    <div className="usage-side">
+      <div className="usage-headline" data-usage-stat={metric === "cost" ? "API equivalent" : "Total tokens"}>
+        <small>{metric === "cost" ? "API equivalent" : "Total tokens"}</small>
+        <strong>{metric === "cost" ? shortCost(totals.costUsd, totals.unpricedRecords > 0) : formatTokens(totals.tokens)}</strong>
+        <small>
+          {metric === "cost" ? "Estimate, not your bill"
+            : totals.cachedInputTokens > 0 ? `${formatTokens(totals.tokens - totals.cachedInputTokens)} without cache reads` : "Input and output"}
+        </small>
+      </div>
+      <AgentShares rows={agents} metric={metric} costUsd={totals.costUsd} />
+      {agents.length === 0 && <small>No agent ran on this computer{detail?.day === today ? " yet today" : " that day"}.</small>}
+      {detail && detail.studioTokens > 0 && (
+        <small>Cora used {formatTokens(detail.studioTokens)} more in Studio, not counted here.</small>
+      )}
+    </div>
+  );
+  const facts = totals.records > 0 && (
+    <>
+      <div className="usage-facts">
+        {metric === "cost"
+          ? <Stat label="Total tokens" value={formatTokens(totals.tokens)} note="Input and output" />
+          : <Stat label="API equivalent" value={costText(totals.costUsd, totals.unpricedRecords > 0)}
+            note={totals.unpricedRecords ? "Some prices unavailable" : "Estimate, not your bill"} />}
+        <Stat label="Sessions" value={formatCount(sessions)} note="On this computer" />
+        {detail
+          ? <Stat label="Busiest hour" value={peakHour ? hourLabel(peakHour.slot) : "—"} note={peakHour ? `${formatTokens(peakHour.tokens)} tokens` : ""} />
+          : <Stat label="Busiest day" value={peak ? formatDayShort(peak.day, false) : "—"} note={peak ? `${formatTokens(peak.tokens)} tokens` : ""} />}
+        {!detail && <Stat label="Active days" value={`${activeDays} / ${days.length}`} note={`${formatTokens(perActiveDay)} per active day`} />}
+        <Stat label="Cache hits" value={totals.cacheHitShare === null ? "—" : formatPercent(totals.cacheHitShare)}
+          note={totals.unpricedRecords || totals.cacheSavingsUsd <= 0 ? "Of prompt tokens" : `Saved ${formatUsd(totals.cacheSavingsUsd)}`} />
+      </div>
+      <TokenMix totals={totals} />
+    </>
+  );
 
   return (
     <div
@@ -256,7 +283,7 @@ export default function UsagePage({
           padding: "22px clamp(12px, 3cqw, 26px) 44px",
           display: "flex",
           flexDirection: "column",
-          gap: 18,
+          gap: 14,
         }}
       >
         <header
@@ -277,12 +304,9 @@ export default function UsagePage({
             >
               {summary === null ? (targetDay ? formatDayLong(targetDay, new Date()) : formatDayRange(shownSince, shownUntil))
                 : detail ? formatDayLong(detail.day, new Date()) : formatDayRange(shownSince, shownUntil)}
-              {loading
-                ? " · scanning…"
-                : summary
-                  ? ` · scanned ${formatUpdatedAt(summary.readAt)}`
-                  : ""}
-              {totals.hasUnpriced ? " · some models are unpriced" : ""}
+              {loading ? " · scanning…" : summary && (
+                <> · <span title={foldersText(summary)}>scanned {formatUpdatedAt(summary.readAt)}</span></>
+              )}
             </span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -346,7 +370,7 @@ export default function UsagePage({
             style={{
               display: "flex",
               flexDirection: "column",
-              gap: 18,
+              gap: 14,
               opacity: switching ? 0.55 : 1,
               transition: "opacity var(--motion-fast) var(--ease-out)",
             }}
@@ -359,135 +383,70 @@ export default function UsagePage({
               </>
             ) : (
               <>
-                <section data-usage-stats className="usage-summary">
-                  <Stat label="Total tokens" value={formatTokens(totals.tokens)}
-                    note={detail && totals.cachedInputTokens > 0
-                      ? `${formatTokens(totals.tokens - totals.cachedInputTokens)} without cache reads`
-                      : totals.cacheHitShare === null ? "Input and output" : formatPercent(totals.cacheHitShare) + " prompt cache hits"} />
-                  <Stat label="Sessions" value={formatCount(detail?.sessionCount ?? sessionCount)}
-                    note={detail ? "On this computer" : activeDays === 1 ? "1 active day" : activeDays + " active days"} />
-                  <Stat label="API equivalent" value={costText(totals.costUsd, totals.unpricedRecords > 0)}
-                    note={totals.unpricedRecords ? "Some prices unavailable" : "At model rates"} />
-                  {detail ? (
-                    <Stat label="Busiest hour" value={peakHour ? hourLabel(peakHour.slot) : "—"}
-                      note={peakHour ? formatTokens(peakHour.tokens) + " tokens" : "No recorded tokens"} />
-                  ) : (
-                    <Stat label="Busiest day" value={peak ? formatDayShort(peak.day, false) : "—"}
-                      note={peak ? formatTokens(peak.tokens) + " tokens" : "No recorded tokens"} />
-                  )}
-                </section>
                 {detail ? (
+                  <UsageDayView detail={detail} rows={hourRows} metric={metric} onMetric={setMetric}
+                    accountLabels={accountLabels} isToday={detail.day === today} side={side} facts={facts} />
+                ) : (
                   <>
-                    <UsageDayView detail={detail} rows={hourRows} metric={metric} onMetric={setMetric}
-                      accountLabels={accountLabels} isToday={detail.day === today} />
-                    {totals.records > 0 && <TokenMix totals={totals} />}
-                  </>
-                ) : <div className="usage-overview">
-                  <section style={{ ...CARD, display: "grid", gap: 12 }}>
-                    <div className="usage-spread">
-                      <span><b>Daily usage</b> <small>Select a day to see its hours.</small></span>
-                      <Segmented label="Chart metric" options={[
-                        { value: "tokens", label: "Tokens" },
-                        { value: "cost", label: "API value" },
-                      ]} value={metric} onChange={(value) => setMetric(value as UsageMetric)} />
-                    </div>
-                    <DailyUsageChart days={days} byDay={byDay} metric={metric} onOpenDay={pickDay} />
-                    <Legend providers={providerCards.filter(card => card.records > 0)} />
-                  </section>
-                  {limits}
-                </div>}
-                {totals.records > 0 && <section style={{ ...CARD, display: "flex", flexDirection: "column", gap: 12 }}>
-                  <div className="usage-spread">
-                    <div>
-                      <b>Breakdown</b>
-                      <div style={CARD_HINT}>
-                        {breakdown === "agent" ? "Local history for each agent." : breakdown === "model"
-                          ? "Every model that ran, costliest first."
-                          : breakdown === "project"
-                            ? "Every working directory the agents ran in, costliest first."
-                            : detail ? sessionsHint(detail) : "Each day with activity, newest first. Select a day to see it by the hour."}
+                    <section className="usage-card" data-usage-stats>
+                      <div className="usage-split">
+                        {side}
+                        <div className="usage-main">
+                          <div className="usage-spread">
+                            <h2>{metric === "cost" ? "API value by day" : "Tokens by day"}</h2>
+                            <Segmented label="Chart metric" options={[
+                              { value: "tokens", label: "Tokens" },
+                              { value: "cost", label: "API value" },
+                            ]} value={metric} onChange={(value) => setMetric(value as UsageMetric)} />
+                          </div>
+                          <DailyUsageChart days={days} byDay={byDay} metric={metric} onOpenDay={pickDay} />
+                        </div>
                       </div>
-                    </div>
+                      {facts}
+                    </section>
+                    {limits}
+                  </>
+                )}
+                {totals.records > 0 && <section className="usage-card">
+                  <div className="usage-spread">
+                    <h2>Breakdown</h2>
                     <Segmented
                       label="Breakdown grouping"
                       options={[
-                        { value: "agent", label: "Agent" },
                         { value: "model", label: "Model" },
                         { value: "project", label: "Project" },
-                        { value: "day", label: detail ? "Session" : "Day" },
+                        ...(detail ? [] : [{ value: "day", label: "Day" }]),
+                        { value: "session", label: "Session" },
                       ]}
-                      value={breakdown}
+                      value={grouping}
                       onChange={(value) =>
                         setBreakdown(value as UsageBreakdown)
                       }
                     />
                   </div>
-                  {breakdown === "agent" ? (
-                    <AgentTable rows={providerCards} />
-                  ) : breakdown === "model" ? (
+                  {grouping === "model" ? (
                     <ModelTable rows={modelRows} />
-                  ) : breakdown === "project" ? (
+                  ) : grouping === "project" ? (
                     <ProjectTable rows={projectRows} />
-                  ) : detail ? (
-                    <SessionsTable rows={detail.recentSessions} day />
+                  ) : grouping === "session" ? (
+                    <SessionsTable rows={detail?.recentSessions ?? recentShown} day={detail !== null} />
                   ) : (
                     <DayTable
                       onOpenDay={pickDay}
                       rows={dayRows}
-                      providers={providers}
+                      providers={agents.map((agent) => agent.provider)}
                       withYear={spansYears(shownSince, shownUntil)}
                     />
                   )}
-                  <p style={NOTE}>
-                    API equivalent uses reported costs or estimated model rates. Your subscription bill can differ.
-                    {totals.unpricedRecords > 0 && " Missing rates are excluded. A plus sign marks a partial estimate."}
-                  </p>
+                  {grouping === "session" && (detail?.recentSessions ?? recentShown).length < sessions && (
+                    <small>The latest {formatCount((detail?.recentSessions ?? recentShown).length)} of {formatCount(sessions)} sessions.</small>
+                  )}
+                  {totals.unpricedRecords > 0 && <small>Models without a known price are left out of API value. A plus sign marks a partial estimate.</small>}
                 </section>}
-                {detail ? (
-                  <>
-                    <details className="usage-fold">
-                      <summary>Hour by hour</summary>
-                      <HourTable detail={detail} rows={hourRows} scroll={TableScroll} cell={CELL} num={NUM_CELL} head={HEAD_CELL} table={TABLE} />
-                    </details>
-                    <details className="usage-fold">
-                      <summary>How this is worked out</summary>
-                      <DayNotes detail={detail} />
-                    </details>
-                  </>
-                ) : <>
-                <details className="usage-fold">
-                  <summary>Token mix and cache</summary>
-                  <div className="usage-summary">
-                    <Stat label="Active days" value={activeDays + " / " + days.length} />
-                    <Stat label="Per active day" value={formatTokens(perActiveDay)} />
-                    <Stat label="Cache hits" value={totals.cacheHitShare === null ? "—" : formatPercent(totals.cacheHitShare)} />
-                    <Stat label="Cache saved" value={totals.unpricedRecords ? "—" : formatUsd(totals.cacheSavingsUsd)} />
-                    <Stat label="Output tokens" value={formatTokens(totals.outputTokens)} />
-                  </div>
-                  <div className="usage-mix">
-                    <IntensityGrid days={intensityDays} truncated={daily.length > intensityDays.length} />
-                    <TokenMix totals={totals} />
-                  </div>
-                </details>
-                <details className="usage-fold">
-                  <summary>Recent sessions</summary>
-                  <div>
-                    <div style={CARD_HINT}>
-                      {recentShown.length === 1
-                        ? "The one session with activity in this window."
-                        : `The last ${recentShown.length} sessions with activity in this window.`}
-                    </div>
-                  </div>
-                  <SessionsTable rows={recentShown} />
-                </details>
-                </>}
               </>
             )}
 
-            <details className="usage-fold" open={(totals.records === 0 && detail === null) || summary.sources.some(source => source.status === "error")}>
-              <summary>Local sources</summary>
-              <SourcesFooter summary={summary} providers={providers} />
-            </details>
+            <SourceProblems summary={summary} />
           </div>
         )}
       </div>
@@ -520,25 +479,17 @@ function EmptyWindow({
   return (
     <section
       data-usage-empty
-      style={{
-        ...CARD,
-        padding: "40px 24px",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        gap: 10,
-        textAlign: "center",
-      }}
+      className="usage-card usage-empty"
     >
-      <div style={CARD_TITLE}>
+      <h2>
         {day ? `No usage on ${formatDayLong(day, new Date())}` : `No usage between ${formatDayRange(summary.sinceDay, summary.untilDay)}`}
-      </div>
-      <div style={{ ...CARD_HINT, maxWidth: 460, lineHeight: 1.5 }}>
+      </h2>
+      <small>
         {anyTranscripts
           ? day ? "No agent ran on this computer that day." : "No local agent history shows activity in this period."
           : "No agent history was found on this computer."}
         {limitsNote && ` ${limitsNote}`}
-      </div>
+      </small>
       {anyTranscripts && day === null && windowDays < LONGEST_WINDOW_DAYS && (
         <button
           type="button"
@@ -578,18 +529,16 @@ function formatSessionTime(ms: number): string {
   return `${date.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${time}`;
 }
 
-function sessionsHint({ sessionCount, recentSessions }: UsageDaySummary): string {
-  const shown = recentSessions.length;
-  return shown < sessionCount
-    ? `The latest ${formatCount(shown)} of ${formatCount(sessionCount)} sessions active that day, with that day’s tokens.`
-    : "Every session active that day, latest first, with that day’s tokens.";
-}
-
 function projectLabel(project: string): string {
   if (!project) return "No directory recorded";
   const trimmed = project.replace(/[\\/]+$/, "");
   const parts = trimmed.split(/[\\/]/);
   return parts[parts.length - 1] || trimmed;
+}
+
+/** costText for the narrow column, where a long amount would not fit. */
+function shortCost(cost: number, partial = false): string {
+  return cost < 1000 ? costText(cost, partial) : formatUsdShort(cost) + (partial ? "+" : "");
 }
 
 function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
@@ -630,148 +579,49 @@ function TokenMix({ totals }: { totals: SummaryTotals }) {
     },
   ];
   const total = segments.reduce((sum, segment) => sum + segment.value, 0);
+  const share = (value: number) => (total > 0 ? formatShare(value / total) : "0%");
   return (
-    <section style={CARD}>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "flex-start",
-          justifyContent: "space-between",
-          gap: 12,
-          marginBottom: 12,
-        }}
-      >
-        <div>
-          <div style={CARD_TITLE}>Token mix</div>
-          <div style={CARD_HINT}>
-            Where the tokens went, across every provider.
-          </div>
-        </div>
-        {totals.reasoningTokens > 0 && (
-          <span
-            style={{
-              ...LABEL,
-              padding: "3px 8px",
-              borderRadius: 99,
-              border: "1px solid var(--rule)",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {formatTokens(totals.reasoningTokens)} reasoning
-          </span>
-        )}
-      </div>
-      <div
-        role="img"
-        aria-label={`Token mix: ${segments
-          .map(
-            (segment) =>
-              `${segment.label} ${total > 0 ? formatShare(segment.value / total) : "0%"}`,
-          )
-          .join(", ")}`}
-        style={{
-          display: "flex",
-          height: 10,
-          borderRadius: 99,
-          overflow: "hidden",
-          background: "color-mix(in oklab, var(--ink) 5%, transparent)",
-        }}
-      >
-        {total > 0 &&
-          segments.map((segment) =>
-            segment.value > 0 ? (
-              <span
-                key={segment.key}
-                title={`${segment.label}: ${formatTokens(segment.value)}`}
-                style={{
-                  width: `${(segment.value / total) * 100}%`,
-                  background: segment.fill,
-                }}
-              />
-            ) : null,
-          )}
-      </div>
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-          gap: "8px 14px",
-          marginTop: 12,
-          fontSize: 11,
-        }}
-      >
-        {segments.map((segment) => (
-          <div
-            key={segment.key}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-              whiteSpace: "nowrap",
-            }}
-          >
-            <span
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                color: "var(--ink-dim)",
-              }}
-            >
-              <span
-                aria-hidden
-                style={{
-                  width: 7,
-                  height: 7,
-                  borderRadius: 2,
-                  background: segment.fill,
-                  flex: "0 0 7px",
-                }}
-              />
-              {segment.label}
-            </span>
-            <span style={{ ...MONO, color: "var(--ink-dim)" }}>
-              {formatTokens(segment.value)}
-              <span style={{ color: "var(--muted)", marginLeft: 6 }}>
-                {total > 0 ? formatShare(segment.value / total) : "0%"}
-              </span>
-            </span>
-          </div>
+    <div className="usage-mix">
+      <div className="usage-mix-bar" role="img"
+        aria-label={`Token mix: ${segments.map((segment) => `${segment.label} ${share(segment.value)}`).join(", ")}`}>
+        {segments.map((segment) => segment.value > 0 && (
+          <span key={segment.key} style={{ width: `${(segment.value / total) * 100}%`, background: segment.fill }} />
         ))}
       </div>
-    </section>
+      <div className="usage-mix-key">
+        {segments.map((segment) => (
+          <span key={segment.key} data-usage-mix={segment.label}
+            title={segment.key === "output" && totals.reasoningTokens > 0 ? `${formatTokens(totals.reasoningTokens)} of it reasoning` : undefined}>
+            <i aria-hidden style={{ background: segment.fill }} />
+            {segment.label} <b>{formatTokens(segment.value)}</b> {share(segment.value)}
+          </span>
+        ))}
+      </div>
+    </div>
   );
 }
 
-function AgentTable({ rows }: { rows: ProviderCardData[] }) {
+/** Each agent's part of the total, largest first. Also the chart's key. */
+function AgentShares({ rows, metric, costUsd }: { rows: ProviderCardData[]; metric: UsageMetric; costUsd: number }) {
+  const shareOf = (row: ProviderCardData) => (metric === "cost" ? (costUsd > 0 ? row.costUsd / costUsd : 0) : row.share);
   return (
-    <TableScroll>
-      <table style={TABLE} className="usage-agents">
-        <thead>
-          <tr>{["Agent", "Most used model", "Sessions", "Tokens", "API value"].map((label, index) => (
-            <th key={label} style={{ ...HEAD_CELL, textAlign: index < 2 ? "left" : "right" }}>{label}</th>
-          ))}</tr>
-        </thead>
-        <tbody>
-          {rows.map(row => {
-            const empty = row.source?.status === "error" ? "Couldn’t read history"
-              : row.source?.status === "ok" ? "No activity in range" : "No local history";
-            return (
-              <tr key={row.provider}>
-                <td style={CELL}><span className="usage-identity">
-                  <span aria-hidden style={{ display: "flex", color: PROVIDER_COLOR[row.provider] }}><ProviderMark provider={row.provider} size={15} /></span>{PROVIDER_LABEL[row.provider]}
-                </span></td>
-                <td style={{ ...CELL, color: "var(--muted)" }}>{row.topModel ?? empty}</td>
-                <td style={NUM_CELL}>{row.sessions ? formatCount(row.sessions) : "—"}</td>
-                <td style={NUM_CELL}>{row.records ? formatTokens(row.tokens) : "—"}</td>
-                <td style={NUM_CELL}>{row.records ? costText(row.costUsd, row.hasUnpriced) : "—"}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </TableScroll>
+    <ul className="usage-agents">
+      {[...rows].sort((a, b) => shareOf(b) - shareOf(a)).map((row) => (
+        <li key={row.provider} data-usage-agent={row.provider}>
+          <div className="usage-spread">
+            <span className="usage-identity">
+              <i aria-hidden style={{ display: "flex", color: PROVIDER_COLOR[row.provider] }}><ProviderMark provider={row.provider} size={13} /></i>
+              <span className="usage-agent-name">{PROVIDER_LABEL[row.provider]}</span>
+            </span>
+            <span className="usage-agent-value">
+              {metric === "cost" ? shortCost(row.costUsd, row.hasUnpriced) : formatTokens(row.tokens)}
+              <small>{formatShare(shareOf(row))}</small>
+            </span>
+          </div>
+          <div aria-hidden className="usage-share"><span style={{ width: `${shareOf(row) * 100}%`, background: PROVIDER_COLOR[row.provider] }} /></div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -1062,68 +912,28 @@ function EmptyRow() {
 
 /* ── Sources ─────────────────────────────────────────────────────────────── */
 
-const SOURCE_DOT: Record<string, string> = {
-  ok: "var(--ok)",
-  missing: "var(--muted-2)",
-  error: "var(--danger)",
-};
+/** Where the figures were read from. */
+function foldersText(summary: UsageSummary): string {
+  return summary.sources
+    .filter((source) => source.status === "ok")
+    .map((source) => `${PROVIDER_LABEL[source.provider]}: ${source.dir}`)
+    .join("\n");
+}
 
-function SourcesFooter({ summary, providers }: { summary: UsageSummary; providers: readonly UsageProviderKind[] }) {
+/** Histories that could not be read in full: the figures above miss them. */
+function SourceProblems({ summary }: { summary: UsageSummary }) {
+  const problems = summary.sources.filter((source) =>
+    PROVIDER_READING_ORDER.includes(source.provider) && (source.status === "error" || (source.status === "ok" && source.message)));
+  if (problems.length === 0) return null;
   return (
-    <section style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-      <span style={LABEL}>Sources</span>
-      {summary.sources.filter((source) => providers.includes(source.provider)).map((source) => (
-        <div
-          key={`${source.provider}:${source.dir}`}
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            gap: 8,
-            ...MONO,
-            fontSize: 10,
-            color: "var(--muted)",
-          }}
-        >
-          <span
-            aria-hidden
-            title={source.status}
-            style={{
-              width: 5,
-              height: 5,
-              borderRadius: "50%",
-              flex: "0 0 5px",
-              background: SOURCE_DOT[source.status] ?? "var(--muted-2)",
-            }}
-          />
-          <span style={{ color: "var(--ink-dim)", minWidth: 78 }}>
-            {PROVIDER_LABEL[source.provider]}
-          </span>
-          <span style={{ overflowWrap: "anywhere" }}>{source.dir || "—"}</span>
-          {source.status === "ok" ? (
-            <span>
-              {formatCount(source.scannedFiles)}{" "}
-              {source.scannedFiles === 1 ? "file" : "files"} ·{" "}
-              {formatCount(source.distinctSessions)}{" "}
-              {source.distinctSessions === 1 ? "session" : "sessions"}
-              {source.message ? ` · ${source.message}` : ""}
-            </span>
-          ) : (
-            <span
-              style={{
-                color:
-                  source.status === "error" ? "var(--danger)" : "var(--muted)",
-              }}
-            >
-              {source.message ?? source.status}
-            </span>
-          )}
-        </div>
+    <div className="usage-problems" role="status" data-usage-problems>
+      {problems.map((source) => (
+        <p key={`${source.provider}:${source.dir}`}>
+          {PROVIDER_LABEL[source.provider]}: {source.status === "error" ? "its history could not be read. " : ""}{source.message}
+          {source.dir && <small> {source.dir}</small>}
+        </p>
       ))}
-      <span style={{ ...MONO, fontSize: 10, color: "var(--muted)" }}>
-        Scanned locally in {(summary.scanDurationMs / 1000).toFixed(1)}s
-      </span>
-    </section>
+    </div>
   );
 }
 
@@ -1181,41 +991,6 @@ function RefreshButton({
         <path d="M12.2 1.9v2.6H9.6" />
       </svg>
     </button>
-  );
-}
-
-function Legend({ providers }: { providers: ProviderCardData[] }) {
-  return (
-    <div
-      style={{
-        display: "flex",
-        flexWrap: "wrap",
-        alignItems: "center",
-        gap: "4px 14px",
-      }}
-    >
-      {providers.map(({ provider }) => (
-        <span
-          key={provider}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            fontSize: 11,
-            color: "var(--ink-dim)",
-            whiteSpace: "nowrap",
-          }}
-        >
-          <span
-            aria-hidden
-            style={{ display: "flex", color: PROVIDER_COLOR[provider] }}
-          >
-            <ProviderMark provider={provider} size={11} />
-          </span>
-          {PROVIDER_LABEL[provider]}
-        </span>
-      ))}
-    </div>
   );
 }
 

@@ -4,82 +4,105 @@
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
 }
-.usage-page small {
-  color: var(--muted);
-  font-size: 11.5px;
-}
-.usage-summary, .usage-limits, .usage-fold {
-  background: color-mix(in oklab, var(--panel) 55%, transparent);
-  border: 1px solid var(--rule-soft);
-  border-radius: var(--radius-surface);
+.usage-page small { color: var(--muted); font-size: 11.5px; }
+.usage-page h2 { margin: 0; font-size: 13px; font-weight: 600; }
+
+.usage-card {
+  display: grid;
+  gap: 14px;
   min-width: 0;
   padding: 16px;
+  border: 1px solid var(--rule-soft);
+  border-radius: var(--radius-surface);
+  background: color-mix(in oklab, var(--panel) 55%, transparent);
 }
-.usage-summary {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
-  row-gap: 16px;
-}
-.usage-summary > div {
-  padding: 0 16px;
-  border-inline-start: 1px solid var(--rule-soft);
-}
-.usage-summary > div:first-child {
-  padding-left: 0;
-  border: none;
-}
-.usage-summary strong {
+/* One pair of columns on the whole page, so names line up from card to card
+   and the day's plots share their hours. */
+.usage-split { display: grid; grid-template-columns: 212px minmax(0, 1fr); gap: 14px 24px; min-width: 0; }
+.usage-side { display: grid; align-content: start; gap: 8px; min-width: 0; }
+.usage-main { display: grid; align-content: start; gap: 12px; min-width: 0; }
+.usage-spread, .usage-identity { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.usage-spread { justify-content: space-between; }
+
+.usage-headline strong {
   display: block;
-  font-size: clamp(18px, 2.4cqw, 24px);
-  letter-spacing: -.025em;
-  font-weight: 550;
-  margin: 3px 0;
+  margin: 1px 0 2px;
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -.03em;
   overflow-wrap: anywhere;
 }
-.usage-overview, .usage-mix {
+.usage-headline small { display: block; }
+.usage-agents { display: grid; gap: 10px; margin: 8px 0 0; padding: 0; list-style: none; }
+.usage-agents:empty { display: none; }
+.usage-agent-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage-agent-value { flex: none; }
+.usage-agents small { display: inline-block; min-width: 34px; text-align: right; }
+.usage-share { height: 3px; margin-top: 5px; border-radius: 3px; background: color-mix(in oklab, var(--ink) 6%, transparent); }
+.usage-share > span { display: block; min-width: 2px; height: 100%; border-radius: inherit; }
+
+.usage-facts {
   display: grid;
-  grid-template-columns: minmax(0, 1.85fr) minmax(285px, 1fr);
-  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 14px 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule-soft);
 }
-.usage-mix {
-  margin-top: 12px;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-}
-.usage-overview > section { min-width: 0; align-content: start; }
-.usage-spread, .usage-identity, .usage-limit-row span {
+.usage-facts strong { display: block; font-size: 16px; font-weight: 550; letter-spacing: -.01em; }
+.usage-facts small { display: block; }
+
+.usage-mix { display: grid; gap: 8px; }
+.usage-mix-bar { display: flex; height: 6px; overflow: hidden; border-radius: 6px; background: color-mix(in oklab, var(--ink) 5%, transparent); }
+.usage-mix-key { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 11.5px; color: var(--muted); }
+.usage-mix-key > span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.usage-mix-key i { width: 7px; height: 7px; border-radius: 2px; }
+.usage-mix-key b { font-weight: 400; color: var(--ink-dim); }
+
+.usage-plan + .usage-plan { padding-top: 14px; border-top: 1px solid var(--rule-soft); }
+.usage-plan > .usage-identity { align-self: start; font-weight: 500; }
+/* auto-fill: a bar is as wide on a plan with one limit as on one with three. */
+.usage-plan-windows { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 14px; }
+.usage-limit-bar {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-.usage-spread { justify-content: space-between; flex-wrap: wrap; }
-.usage-limits { display: grid; align-content: start; gap: 16px; }
-.usage-limit-row { min-width: 0; }
-.usage-limit-row span { flex-wrap: wrap; overflow-wrap: anywhere; }
-.usage-limit-row [role=meter] {
-  margin: 7px 0 3px;
-  height: 5px;
-  background: var(--rule);
+  gap: 7px;
+  height: 26px;
+  margin-top: 5px;
+  padding: 0 9px;
+  overflow: hidden;
   border-radius: 6px;
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
+  font-size: 12px;
 }
-.usage-limit-row [role=meter] > div { height: 100%; border-radius: inherit; }
-.usage-fold { padding: 0 16px; }
-.usage-fold > summary { cursor: pointer; padding: 13px 0; color: var(--ink-dim); font-weight: 500; }
-.usage-fold > summary:hover, .usage-fold[open] > summary { color: var(--ink); }
-.usage-fold[open] { padding-bottom: 14px; }
+.usage-limit-bar > i { position: absolute; inset: 0 auto 0 0; opacity: .34; }
+.usage-limit-bar > :not(i) { position: relative; white-space: nowrap; }
+.usage-limit-bar b { font-weight: 600; }
+.usage-limit-bar span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-dim); }
+.usage-limit-bar em { margin-left: auto; font-style: normal; font-size: 11.5px; color: var(--ink-dim); }
+/* An outline, since the fill already names the agent. */
+.usage-limit-bar[data-level="near"] { box-shadow: inset 0 0 0 1px var(--warn); }
+.usage-limit-bar[data-level="full"] { box-shadow: inset 0 0 0 1px var(--danger); }
+
+.usage-empty { justify-items: center; gap: 10px; padding: 40px 24px; text-align: center; }
+.usage-empty small { max-width: 460px; }
+.usage-problems p { margin: 0; color: var(--ink-dim); font-size: 12px; overflow-wrap: anywhere; }
+
 .usage-page [data-usage-table] tbody tr:hover { background: var(--panel-2); }
 .usage-page [data-usage-table] tr:last-child td { border: none !important; }
 .usage-page [data-usage-table] { max-height: 440px; }
 .usage-page [data-usage-table] th { position: sticky; top: 0; background: var(--panel); padding-top: 7px !important; }
 .usage-page [data-usage-table] th:first-child { border-top-left-radius: 5px; }
 .usage-page [data-usage-table] th:last-child { border-top-right-radius: 5px; }
+/* Narrower than this, neighbouring rises under a plot would touch. */
 @container (max-width: 800px) {
-  .usage-overview, .usage-mix { grid-template-columns: minmax(0, 1fr); }
-  .usage-summary { grid-template-columns: repeat(2, minmax(0,1fr)); }
-  .usage-summary > div:nth-child(odd) { padding-left: 0; border: 0; }
+  .usage-split { grid-template-columns: minmax(0, 1fr); }
+  .usage-agents { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 22px; }
 }
 @container (max-width: 480px) {
-  .usage-summary > div { padding: 0 8px; }
+  .usage-card { padding: 12px 10px; }
+  .usage-spread { flex-wrap: wrap; }
   .usage-page [data-usage-table] { font-size: 11px; }
-  .usage-agents :is(th,td):nth-child(2) { display: none; }
   .usage-page [role=group] { max-width: 100%; overflow-x: auto; }
 }

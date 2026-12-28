@@ -343,3 +343,26 @@ console.log("ok - the confirm keeps the account and reset it opened for, and any
   assert.equal(meter(meters.settleUsage(null, throttled, NOW), accounts([row()]))[0].stale, true);
 }
 console.log("ok - only a connected provider has a meter, and it keeps it through slow, failed and unreadable limits");
+
+// The Usage page's bars: what each account reported, never a window it lacks.
+{
+  const { limitPlans, barText, resetText } = loadModule("limit-plans.ts");
+  const profile = (profileId, provider, isDefault, windows) => ({ profileId, provider, label: profileId, isDefault, status: "ok", checkedAt: at(-MINUTE), windows });
+  const five = (used) => win("five_hour", "5-hour", used, at(HOUR));
+  const week = (used) => win("seven_day", "7-day", used, at(3 * DAY));
+  const month = (used) => win("month", "30-day", used, at(20 * DAY));
+  const shown = (profiles, agy = null) => limitPlans({ checkedAt: at(0), providers: [], profiles }, agy, NOW)
+    .map((plan) => [plan.name, plan.windows.map(({ title, bars }) => [title, bars.map((bar) => [bar.account, bar.limit.usedPercent])])]);
+  assert.deepEqual(shown([profile("a", "anthropic", true, [week(5)])]), [["Claude", [["Week", [[null, 5]]]]]]);
+  assert.deepEqual(shown([profile("a", "xai", true, [month(5)])]), [["Grok", [["30-day", [[null, 5]]]]]]);
+  assert.deepEqual(shown([profile("a", "openai-codex", true, [five(5)])]), [["Codex", [["5-hour", [[null, 5]]]]]]);
+  assert.deepEqual(shown([profile("b", "anthropic", false, [five(1), week(3)]), profile("a", "anthropic", true, [month(9), five(2)])]), [
+    ["Claude", [["5-hour", [["a", 2], ["b", 1]]], ["Week", [["b", 3]]], ["30-day", [["a", 9]]]]],
+  ]);
+  assert.deepEqual(shown([profile("a", "anthropic", true, [win("five_hour", "5-hour", 80, at(-MINUTE))])]), []);
+  assert.deepEqual(limitPlans(null, null, NOW), []);
+  assert.equal(resetText(NOW + 20 * DAY, NOW), "Nov 18");
+  const [plan] = limitPlans({ profiles: [profile("a", "anthropic", true, [five(94)])] }, null, NOW);
+  assert.equal(barText(plan.windows[0].bars[0], NOW), "94% used, almost used up, resets 18:00");
+}
+console.log("ok - the Usage page shows a bar for each limit an account reported and no other");
