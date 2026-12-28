@@ -61,10 +61,12 @@ const TURNS = {
     }
   },
   async declined() {
+    // Before the answer: the user's note can arrive in the same read as the refusal.
+    const met = new Promise((resolve) => { joined = resolve; });
     await ask("session/request_permission", { toolCall: { toolCallId: "t4", title: "x" }, options: [{ optionId: "no", name: "No", kind: "reject_once" }] });
     // Grok ends the turn on a refusal; the others go on.
     if (style === "grok") return { stopReason: "cancelled" };
-    await new Promise((resolve) => { joined = resolve; });
+    await met;
   },
   async ask() {
     say(JSON.stringify(await ask("elicitation/create", { mode: "form", message: "Pick", requestedSchema: { type: "object", properties: {

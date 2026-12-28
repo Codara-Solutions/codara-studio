@@ -107,20 +107,29 @@ function world(mod, leaf) {
       const before = w.leaf;
       w.leaf = next(before);
       // The pane's own mount: what useTerminalSession does with these fields.
-      const asked = w.leaf.hibernation?.resumeRequested && !before.hibernation?.resumeRequested;
+      if (w.leaf.hibernation) w.violations.push("the switch marked the pane asleep");
+      const asked = w.leaf.agentSession && w.leaf.engineChat?.handoff === "to-terminal" && w.leaf.agentSession !== before.agentSession;
       const typed = w.leaf.autorun && w.leaf.autorun !== before.autorun;
       if (asked) {
-        w.woke = { session: w.leaf.agentSession, permission: w.leaf.agentPermission, fromChat: w.leaf.hibernation.fromChat };
-        if (w.wake === "ok") setTimeout(() => { startCli(); if (w.leaf) w.leaf = { ...w.leaf, hibernation: null }; }, 50);
-        else if (w.wake === "error") setTimeout(() => { w.leaf = { ...w.leaf, hibernation: { ...w.leaf.hibernation, wakeError: "no transcript", resumeRequested: false } }; }, 50);
-        else if (w.wake === "dies") setTimeout(() => { startCli(); w.leaf = { ...w.leaf, hibernation: null }; setTimeout(() => { w.cli = false; }, 500); }, 50);
-        else if (w.wake === "shell") setTimeout(() => { w.pty = true; w.leaf = { ...w.leaf, hibernation: null }; }, 50);
+        w.woke = { session: w.leaf.agentSession, permission: w.leaf.agentPermission, fromChat: w.leaf.engineChat.settings };
+        if (w.wake === "ok") setTimeout(startCli, 50);
+        else if (w.wake === "error") setTimeout(() => panes.terminalFailed("p1", "no transcript"), 50);
+        else if (w.wake === "dies") setTimeout(() => { startCli(); setTimeout(() => { w.cli = false; }, 500); }, 50);
+        else if (w.wake === "shell") setTimeout(() => { w.pty = true; }, 50);
       } else if (typed) setTimeout(startCli, 50);
     },
     lookUpSession: async () => w.lookup ?? { ok: true, session: w.leaf.agentSession ?? null },
     forgetTerminal: () => { w.forgot += 1; },
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now(),
+  });
+  // EngineChat reads the conversation of the chat it is given, then says so.
+  let shown = null;
+  panes.subscribe(() => {
+    const { mounted, chatId } = panes.view("p1");
+    if (!mounted || !chatId || chatId === shown || w.neverDrawn) return;
+    shown = chatId;
+    setTimeout(() => { if (w.chat?.id === chatId) panes.opened("p1", snapshot()); }, 1);
   });
   w.panes = panes;
   w.view = () => panes.view("p1");
@@ -389,6 +398,50 @@ async function main() {
     });
   }
 
+  await test("the terminal could not start and the user stays there: a clean view with a shell", async () => {
+    const w = await openChat(mod);
+    w.wake = "error";
+    void w.panes.toTerminal("p1");
+    await clock.advance(1_000);
+    const mount = w.view().terminalMount;
+    w.answer("keep");
+    await clock.advance(10);
+    settled(w);
+    assert.ok(!w.leaf.engineChat && !w.leaf.hibernation);
+    assert.equal(w.leaf.agentSession.sessionId, SESSION, "the session can still be resumed");
+    assert.equal(w.view().terminalMount, mount + 1);
+  });
+
+  await test("a switch says one line from the click to the end", async () => {
+    const lines = (w) => {
+      const seen = [];
+      w.panes.subscribe(() => { const text = w.view().switching?.text; if (text && text !== seen.at(-1)) seen.push(text); });
+      return seen;
+    };
+    const w = await openChat(mod);
+    const there = lines(w);
+    void w.panes.toTerminal("p1");
+    await clock.advance(5_000);
+    inTerminal(w);
+    assert.deepEqual(there, ["Opening Claude in Terminal…"]);
+    const back = lines(w);
+    void w.panes.toChat("p1");
+    await clock.advance(1_000);
+    inChat(w);
+    assert.deepEqual(back, ["Opening Claude in Chat…"]);
+  });
+
+  await test("Terminal to Chat ends once the conversation is drawn, or after a while off screen", async () => {
+    const w = await openTerminal(mod);
+    w.neverDrawn = true;
+    void w.panes.toChat("p1");
+    await clock.advance(4_000);
+    assert.equal(w.view().switching.text, "Opening Claude in Chat…");
+    assert.ok(w.chat && w.view().chatId);
+    await clock.advance(2_000);
+    inChat(w);
+  });
+
   await test("the terminal fails, then a retry works in a clean view", async () => {
     const w = await openChat(mod);
     w.wake = "shell";
@@ -396,7 +449,6 @@ async function main() {
     await clock.advance(30_000);
     const mount = w.view().terminalMount;
     w.wake = "ok";
-    w.leaf = { ...w.leaf, hibernation: null };
     w.answer("retry");
     await clock.advance(5_000);
     inTerminal(w);

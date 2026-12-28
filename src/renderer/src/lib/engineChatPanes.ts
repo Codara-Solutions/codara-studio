@@ -62,12 +62,16 @@ const NAMES: Record<AgentSessionRuntime, string> = {
   claude: "Claude", codex: "Codex", grok: "Grok", pi: "Pi", omp: "Oh My Pi", antigravity: "Antigravity",
 };
 const POLL_MS = 400;
+const DRAWN_POLL_MS = 30;
 const STOP_TIMEOUT_MS = 15_000;
 // From the moment the pane has a shell: long enough for a slow CLI to appear.
 const AGENT_START_TIMEOUT_MS = 20_000;
 // On screen without even a shell: the terminal itself could not start.
 const SHELL_TIMEOUT_MS = 40_000;
 const SETTLED_POLLS = 3;
+// How long a switch waits for the opened chat to be drawn. One in a workspace
+// off screen is not mounted, and draws later.
+const DRAWN_TIMEOUT_MS = 5_000;
 // A Codex started without Studio's flags leaves the conversation with its
 // shared daemon, which lets go about a minute after that window closed.
 const HELD_BY_CODEX = /open in another Codex window/;
@@ -91,6 +95,10 @@ interface Pane {
   /** Opens and sleeps run one after the other; a switch waits for them. */
   work: Promise<unknown>;
   answer: ((choice: string | null) => void) | null;
+  /** Why the terminal could not start the session it got from Chat. */
+  startError: string | null;
+  /** EngineChat has this chat's conversation. */
+  drawn: string | null;
 }
 
 function tracked(snapshot: ChatSnapshot): Tracked {
@@ -153,7 +161,16 @@ export class EngineChatPanes {
   opened(paneId: string, snapshot: ChatSnapshot): void {
     const leaf = this.panes.has(paneId) ? this.host.leaf(paneId) : null;
     if (!leaf) void this.closeChat(paneId, snapshot.id);
-    else if (showsEngineChat(leaf)) this.attach(paneId, snapshot);
+    else if (showsEngineChat(leaf)) {
+      this.pane(paneId).drawn = snapshot.id;
+      this.attach(paneId, snapshot);
+    }
+  }
+
+  /** The pane's terminal could not start the session it got from Chat. */
+  terminalFailed(paneId: string, message: string): void {
+    const pane = this.panes.get(paneId);
+    if (pane?.switching) pane.startError = message;
   }
 
   answer(paneId: string, choice: string): void {
@@ -224,7 +241,7 @@ export class EngineChatPanes {
     if (!pane) {
       pane = {
         view: IDLE_VIEW, live: null, switching: false, visible: false,
-        lastUsedAt: this.host.now(), work: Promise.resolve(), answer: null,
+        lastUsedAt: this.host.now(), work: Promise.resolve(), answer: null, startError: null, drawn: null,
       };
       this.panes.set(paneId, pane);
     }
@@ -434,6 +451,11 @@ export class EngineChatPanes {
     this.show(paneId, { switching: { to, text, choices } });
   }
 
+  // One line from the click to the end: the steps behind it are too short to read.
+  private opening(paneId: string, to: SwitchView["to"], runtime: AgentSessionRuntime): void {
+    this.step(paneId, to, `Opening ${NAMES[runtime]} in ${to === "chat" ? "Chat" : "Terminal"}…`);
+  }
+
   private ask(paneId: string, view: SwitchView): Promise<string> {
     const pane = this.panes.get(paneId);
     if (!pane) return Promise.reject(new Cancelled());
@@ -502,7 +524,7 @@ export class EngineChatPanes {
     let queueAccepted = false;
     let modeAccepted: string | null = null;
     for (;;) {
-      this.step(paneId, "terminal", "Closing Chat…");
+      this.opening(paneId, "terminal", started.runtime);
       const snapshot = (await api?.forPane(paneId)) ?? null;
       const { engineChat } = this.leaf(paneId);
       if (!engineChat) return;
@@ -582,15 +604,16 @@ export class EngineChatPanes {
     return `${name} did not stop. Try again in a moment.`;
   }
 
-  // Chat's process is gone. Its CLI starts through the pane's own wake and
-  // launch paths, which own accounts, resume checks and shell integration.
+  // Chat's process is gone. The pane's terminal mounts and starts the CLI
+  // itself (useTerminalSession's `fromChat`, or autorun without a saved
+  // conversation): it owns accounts, resume checks and shell integration.
   private async enterTerminal(paneId: string, chat: TerminalLeafEngineChat): Promise<void> {
-    const name = NAMES[chat.runtime];
     for (;;) {
       this.leaf(paneId);
       this.host.forgetTerminal(paneId);
-      const now = this.host.now();
-      const pointer = sessionPointer(chat, new Date(now).toISOString());
+      const pane = this.pane(paneId);
+      pane.startError = null;
+      const pointer = sessionPointer(chat, new Date(this.host.now()).toISOString());
       const permission = chatPermission(chat);
       this.host.update(paneId, (leaf) => {
         const worker = chatWorker(chat.runtime, paneId, "starting")!;
@@ -606,13 +629,13 @@ export class EngineChatPanes {
           worker,
           agentSession: pointer,
           agentPermission: permission,
-          hibernation: pointer ? { runtime: chat.runtime, sleptAt: now, resumeRequested: true, fromChat: chat.settings } : null,
+          hibernation: null,
           autorun: pointer ? undefined : withChatSettings(
             withAgentPermission(agentLaunchCommand(chat.runtime), chat.runtime, permission), chat.runtime, chat.settings),
         };
       });
       this.show(paneId, { mounted: false, chatId: null, terminalMount: this.view(paneId).terminalMount + 1 });
-      this.step(paneId, "terminal", `Opening ${name} in Terminal…`);
+      this.opening(paneId, "terminal", chat.runtime);
       const error = await this.terminalStarted(paneId, chat.runtime);
       if (!error) {
         this.settleInTerminal(paneId);
@@ -623,6 +646,11 @@ export class EngineChatPanes {
       ]);
       if (choice === "keep") {
         this.settleInTerminal(paneId);
+        // That view stopped before it had a shell.
+        if (pane.startError) {
+          this.host.forgetTerminal(paneId);
+          this.show(paneId, { terminalMount: this.view(paneId).terminalMount + 1 });
+        }
         return;
       }
       // Whatever did start in the pane ends first, so a retry finds no shell
@@ -665,10 +693,9 @@ export class EngineChatPanes {
     for (;;) {
       await this.host.sleep(POLL_MS);
       if (this.panes.get(paneId)?.visible) onScreenMs += POLL_MS;
-      const { hibernation } = this.leaf(paneId);
-      if (hibernation?.wakeError) return `${name} could not open in Terminal: ${hibernation.wakeError}`;
-      // Off screen the pane waits: a terminal resumes only where it can be seen.
-      if (hibernation && onScreenMs < SHELL_TIMEOUT_MS) continue;
+      this.leaf(paneId);
+      const startError = this.panes.get(paneId)?.startError;
+      if (startError) return `${name} could not open in Terminal: ${startError}`;
       const owner = await terminal.terminalOwner(paneId, runtime).catch(() => ({ pty: true, agent: null }));
       if (owner.agent && owner.pty) {
         seen += 1;
@@ -696,7 +723,7 @@ export class EngineChatPanes {
       ...(startsNew ? { startsNew: true } : {}),
     });
     for (;;) {
-      this.step(paneId, "chat", `Closing ${name} in Terminal…`);
+      this.opening(paneId, "chat", runtime);
       let result = await request("check");
       this.leaf(paneId);
       if (result.ok) {
@@ -752,7 +779,7 @@ export class EngineChatPanes {
       if (leaf.engineChat) return;
       const runtime = leaf.hibernation?.runtime ?? (leaf.worker?.runtime as AgentSessionRuntime | undefined) ?? leaf.agentSession?.runtime;
       if (!runtime) return;
-      this.step(paneId, "chat", "Checking this session…");
+      this.opening(paneId, "chat", runtime);
       const saved = leaf.agentSession?.runtime === runtime ? leaf.agentSession : null;
       const found = await this.host.lookUpSession(paneId, saved, runtime);
       this.leaf(paneId);
@@ -780,6 +807,14 @@ export class EngineChatPanes {
     await this.enterChat(paneId, target);
   }
 
+  /** The switch covers the pane until the conversation is there to show. */
+  private async drawn(paneId: string, chatId: string): Promise<void> {
+    const deadline = this.host.now() + DRAWN_TIMEOUT_MS;
+    while (this.panes.has(paneId) && this.panes.get(paneId)?.drawn !== chatId && this.host.now() < deadline) {
+      await this.host.sleep(DRAWN_POLL_MS);
+    }
+  }
+
   // The terminal's process is gone. EngineChat could open by itself, but only
   // an open made here can offer the way back.
   private async enterChat(paneId: string, chat: TerminalLeafEngineChat): Promise<void> {
@@ -787,7 +822,7 @@ export class EngineChatPanes {
     const name = NAMES[chat.runtime];
     this.host.forgetTerminal(paneId);
     this.host.update(paneId, (leaf) => leafInChat(leaf, chat, chatWorker(chat.runtime, paneId, "starting")));
-    this.step(paneId, "chat", `Opening ${name} in Chat…`);
+    this.opening(paneId, "chat", chat.runtime);
     this.listen();
     let held: { until: number; stopped: boolean } | null = null;
     for (;;) {
@@ -803,6 +838,7 @@ export class EngineChatPanes {
         }
         if (held) this.pane(paneId).answer = null;
         this.attach(paneId, result.value);
+        await this.drawn(paneId, result.value.id);
         return;
       }
       if (chat.runtime === "codex" && HELD_BY_CODEX.test(result.error)) {
@@ -846,7 +882,7 @@ export class EngineChatPanes {
         await this.enterTerminal(paneId, chat);
         return;
       }
-      this.step(paneId, "chat", `Opening ${name} in Chat…`);
+      this.opening(paneId, "chat", chat.runtime);
     }
   }
 }

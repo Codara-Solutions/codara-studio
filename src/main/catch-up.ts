@@ -34,6 +34,7 @@ import {
   type CatchUpSeen,
   type CatchUpSession,
 } from "@shared/catch-up";
+import { CATCH_UP_LINE_MAX, CATCH_UP_POINTS_MAX } from "@shared/catch-up-brief";
 import { applyCatchUpAnswer, applyCatchUpAsk, applyCatchUpAskedExpiry, applyCatchUpAskEnded, catchUpAskedAt, catchUpWaitingAsk, validCatchUpAsked } from "@shared/catch-up-asked";
 import { CATCH_UP_EXPLAIN_REPEAT_MS, catchUpExplainText, catchUpReadView, type CatchUpExplainNote, type CatchUpRead } from "@shared/catch-up-notes";
 import { studioTypedMessage } from "@shared/studio-message";
@@ -154,8 +155,10 @@ function cleanPane(pane: CatchUpPane): CatchUpPane {
   }
   if (clean.highlights !== undefined && (!Array.isArray(clean.highlights) || clean.highlights.length > 40 ||
       !clean.highlights.every((line) => line && Number.isFinite(line.at) && (line.kind === "request" || line.kind === "update") &&
-        typeof line.text === "string" && line.text.length <= 320 &&
-        (line.checks === undefined || typeof line.checks === "string" && line.checks.length <= 320)))) {
+        [line.text, line.checks ?? "", ...(line.points === undefined ? [] : Array.isArray(line.points) ? line.points.slice(0, CATCH_UP_POINTS_MAX + 1) : [null])]
+          .every((text) => typeof text === "string" && text.length <= CATCH_UP_LINE_MAX) && (line.points?.length ?? 0) <= CATCH_UP_POINTS_MAX) ||
+      // Stored when extracts were cut short: read from the transcript again.
+      clean.highlights.some((line) => line.text.endsWith("\u2026")))) {
     delete clean.highlights;
   }
   if (clean.pin !== undefined) {

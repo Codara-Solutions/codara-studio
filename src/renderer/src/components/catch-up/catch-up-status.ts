@@ -6,7 +6,8 @@
 // apart from React so scripts/test-catch-up-status.cjs runs it without the app.
 
 import type { AgentLine } from "@shared/agent-status";
-import type { CatchUpLive, CatchUpPane } from "@shared/catch-up";
+import { catchUpAnswerMarkdown, type CatchUpLive, type CatchUpPane } from "@shared/catch-up";
+import { catchUpRequest, catchUpToldToDo } from "@shared/catch-up-brief";
 import { isDefaultTabTitle } from "@shared/agent-session-name";
 import { catchUpIsFiller, catchUpTrivialRequest } from "@shared/catch-up-filler";
 import { catchUpResultText } from "@shared/catch-up-summary";
@@ -18,15 +19,18 @@ export type CatchUpTone = "working" | "asked" | "failed" | "done" | "idle";
 
 export interface CatchUpStatus {
   title: string;
+  /** The rest of that request; null when the title is no request. */
+  parts: string[] | null;
+  /** The tab's or the program's name for the session, when the title is a request instead. */
+  name: string | null;
   state: { tone: CatchUpTone; label: string; /** When it began, or when the turn ended. */ since: number | null; ended: boolean } | null;
-  now: { text: string; /** From the live step: it changes often, so it keeps one line. */ step: boolean } | null;
-  /** What it said it needs; null: Studio knows nothing waits on the user; undefined: unknown. */
+  now: { text: string } | null;
+  /** What it said it needs, or told the user to do; null: Studio knows nothing waits on the user; undefined: unknown. */
   needs: string | null | undefined;
+  /** Every open item, and how many more have no words. */
   left: { items: string[]; more: number } | null;
 }
 
-const LEFT_MAX = 3;
-const OWN_NAMES = new Set(["tab", "program", "program-rename"]);
 // Escaped: String.raw text stays as written in the bundle, which must be ASCII.
 const LEFT_WORDS = String.raw`(?:what(?:'s| is) left|(?:still )?left|remaining|(?:still )?to[- ]?do|pendientes?|(?:lo que |qu\u00e9 )?(?:queda|falta)|por hacer)`;
 const LEFT_RE = new RegExp(String.raw`^\s*(?:#{1,6}\s*|[-*]\s+)?(?:\*\*|__)?${LEFT_WORDS}(?:\s*:)?(?:\*\*|__)?\s*(:?)\s*(.*)$`, "iu");
@@ -78,15 +82,31 @@ function standingReport(pane: CatchUpPane | null): string {
   return "";
 }
 
-export function catchUpTitle(pane: CatchUpPane | null, line: AgentLine | null, tabTitle: string | null | undefined, renamed?: string): string {
-  const named = line?.task && line.taskSource && OWN_NAMES.has(line.taskSource) ? line.task : null;
-  const tab = [tabTitle, line?.tabTitle, pane?.title].find((title) => !isDefaultTabTitle(title));
+/**
+ * A name given to this agent stands. The program's own title comes from the
+ * session's first messages and is never renewed, and a tab opened by resuming
+ * a session takes that title too, so the newest request goes before both and
+ * they are only named beside it.
+ */
+export function catchUpTitle(pane: CatchUpPane | null, line: AgentLine | null, tabTitle: string | null | undefined, renamed?: string): Pick<CatchUpStatus, "title" | "parts" | "name"> {
+  const chosen = renamed || (line?.taskSource === "program-rename" && line.task) || null;
+  const label = (line?.taskSource === "tab" || line?.taskSource === "program" ? line.task : null) ||
+    [tabTitle, line?.tabTitle, pane?.title].find((title) => !isDefaultTabTitle(title)) || null;
   const requests = [
-    ...(pane?.highlights ?? []).filter((entry) => entry.kind === "request").map((entry) => ({ text: entry.text, at: entry.at })),
-    ...(pane?.asked ?? []).filter((turn) => turn.prompts > 0).map((turn) => ({ text: turn.headline, at: turn.at })),
+    ...(pane?.highlights ?? []).filter((entry) => entry.kind === "request").map(({ text, points = [], at }) => ({ text, points, at })),
+    ...(pane?.asked ?? []).filter((turn) => turn.prompts > 0).map((turn) => ({ ...catchUpRequest(turn.text), at: turn.at })),
   ].sort((a, b) => a.at - b.at);
-  const request = requests.findLast((entry) => entry.text.trim() && !catchUpTrivialRequest(entry.text) && !catchUpIsFiller(entry.text))?.text;
-  return renamed || named || tab || request || (pane?.runtime ? SESSION_SEARCH_AGENT_LABEL[pane.runtime] : line?.name) || "Agent";
+  const request = requests.findLast((entry) => entry.text.trim() && !catchUpTrivialRequest(entry.text) && !catchUpIsFiller(entry.text));
+  const title = chosen || request?.text || label || (pane?.runtime ? SESSION_SEARCH_AGENT_LABEL[pane.runtime] : line?.name) || "Agent";
+  return { title, parts: request?.text === title ? request.points : null, name: !chosen && label !== title ? label : null };
+}
+
+/** What the newest answer told the user to do. An ask it made is a card of its own, or was dismissed. */
+function toldToDo(pane: CatchUpPane | null): string | null {
+  const turn = pane?.asked?.at(-1);
+  if (turn?.state !== "answered") return null;
+  const update = turn.updates?.at(-1);
+  return (update && !update.asks && catchUpToldToDo(update.line)) || (turn.answer ? catchUpToldToDo(catchUpAnswerMarkdown(turn.answer)) : null);
 }
 
 export function catchUpStatus({ pane, line, live, note, asks, blocked, tabTitle, renamed }: {
@@ -115,16 +135,16 @@ export function catchUpStatus({ pane, line, live, note, asks, blocked, tabTitle,
   const said = (noteLeft ? noteText.slice(0, noteLeft.index) : noteText).trim();
 
   const needsYou = asks > 0 || (own === "needs-you" && !line?.fromOpenQuestion);
-  const waits = current?.status === "blocked" && !needsYou ? said || noteText : null;
+  const waits = needsYou ? null : current?.status === "blocked" ? said || noteText : !working && !blocked ? toldToDo(pane) : null;
   const known = !!line && !!pane?.runtime && pane.runtime !== "antigravity" && own !== "needs-you" && (working || !!last);
 
   const active = plan?.items.find((item) => item.state === "active" && (item.active || item.text));
   const step = live.find((entry) => entry.kind === "running" && entry.step);
   let now: CatchUpStatus["now"] = null;
   if (working && !waits) {
-    if (said && !catchUpIsFiller(said) && !(active && plan!.at > current!.updatedAt)) now = { text: said, step: false };
-    else if (active) now = { text: active.active || active.text, step: false };
-    else if (step) now = { text: step.text, step: true };
+    if (said && !catchUpIsFiller(said) && !(active && plan!.at > current!.updatedAt)) now = { text: said };
+    else if (active) now = { text: active.active || active.text };
+    else if (step) now = { text: step.text };
   }
 
   const open = plan?.items.filter((item) => item.state === "open" || (item.state === "active" && !working)) ?? [];
@@ -139,7 +159,6 @@ export function catchUpStatus({ pane, line, live, note, asks, blocked, tabTitle,
     items = catchUpReportLeft(standingReport(pane));
     total = items.length;
   }
-  const shown = items.slice(0, LEFT_MAX);
 
   let state: CatchUpStatus["state"] = null;
   if (needsYou || waits) state = { tone: "asked", label: "Needs you", since: null, ended: false };
@@ -150,10 +169,10 @@ export function catchUpStatus({ pane, line, live, note, asks, blocked, tabTitle,
     state = { tone: answer === "failed" ? "failed" : "done", label: CATCH_UP_STATE_LABELS[answer], since: newest?.at ?? last.doneAt ?? null, ended: true };
   }
   return {
-    title: catchUpTitle(pane, line, tabTitle, renamed),
+    ...catchUpTitle(pane, line, tabTitle, renamed),
     state,
     now,
     needs: waits ?? (known && !needsYou && !blocked ? null : undefined),
-    left: total ? { items: shown, more: total - shown.length } : null,
+    left: total ? { items, more: total - items.length } : null,
   };
 }

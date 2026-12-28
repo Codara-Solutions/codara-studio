@@ -85,11 +85,18 @@ export default function EngineChatPane({ leaf, workspaceId, visible, active, pan
   const onOpenInTerminal = useCallback(() => void engineChatPanes()?.toTerminal(paneId), [paneId]);
   const forked = useCallback((nativeSessionId: string) => onForked(leaf, nativeSessionId), [leaf, onForked]);
 
+  // Behind it the terminal starts or ends, or Chat reads its conversation. A
+  // question shows the pane again: a failed terminal says there what went wrong.
+  const switching = view?.switching;
+  // Chat unmounts with the view and leaves with the leaf, not in one render.
+  const covered = switching && switching.choices.length === 0 && engineChat &&
+    (switching.to === "chat" || engineChat.handoff === "to-terminal" || !view.mounted);
+
   return (
     <>
       {shown && (
         <div className="engine-chat-pane">
-          {opening && view ? (
+          {opening && view && (
             <React.Suspense fallback={null}>
               <EngineChat
                 chatId={view.chatId}
@@ -104,10 +111,11 @@ export default function EngineChatPane({ leaf, workspaceId, visible, active, pan
                 initialDraft={leaf.chatDraft}
               />
             </React.Suspense>
-          ) : paneControls}
+          )}
         </div>
       )}
-      {view?.switching && <SwitchBar paneId={paneId} view={view.switching} />}
+      {covered && <div className="engine-chat-cover" data-testid="chat-switch-cover" />}
+      {switching && <SwitchBar paneId={paneId} view={switching} />}
     </>
   );
 }

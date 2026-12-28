@@ -456,7 +456,10 @@ test("a brief puts the decision first, opens earlier updates on demand and jumps
   assert.equal(await page.getByTestId("catch-up-exchange").count(), 0);
   assert.match(await brief.innerText(), /Six sizes passed\./);
   const pairs = brief.locator(".catch-up__pair");
-  assert.match(await pairs.first().innerText(), /Please include the split pane[\s\S]*The last row now fits/);
+  // The newest request heads the panel; its reply opens the brief.
+  const title = page.locator(".catch-up__title h2");
+  assert.equal(await title.textContent(), "Please include the split pane.");
+  assert.match(await pairs.first().innerText(), /The last row now fits/);
   assert.match(await pairs.nth(1).innerText(), /Check the layout[\s\S]*Found a clipped row/);
   assert.doesNotMatch(await brief.innerText(), /old page/);
   assert.ok(await page.getByTestId("catch-up-move").evaluate((node) =>
@@ -469,7 +472,7 @@ test("a brief puts the decision first, opens earlier updates on demand and jumps
   await brief.getByText("Renamed parseRow to readRow in four files.").waitFor({ timeout: 5000 });
   assert.doesNotMatch(await brief.innerText(), /clipped row|split pane/);
   await page.evaluate(() => window.__focus("pane-a"));
-  assert.match(await brief.innerText(), /Please include the split pane\./);
+  assert.equal(await title.textContent(), "Please include the split pane.");
   await brief.getByRole("button", { name: "Show 1 earlier request" }).click();
   await brief.getByText("Check the old page.").waitFor({ timeout: 5000 });
   await page.close();
@@ -529,6 +532,7 @@ test("a repeat request awaiting an answer never inherits the previous answer or 
     results: [{ index: 0, requestAt: highlights[0].at, at: highlights[1].at, items, request: "Run again." }] }]);
   const pairs = page.locator(".catch-up__pair");
   await pairs.nth(1).waitFor({ timeout: 5000 });
+  assert.match(await pairs.first().innerText(), /No reply yet/);
   assert.doesNotMatch(await pairs.first().innerText(), /passed|#42/);
   assert.match(await pairs.nth(1).innerText(), /passed/);
   // The session's pull requests have their own row, with no state Studio does not know.
@@ -849,15 +853,18 @@ const RESUMED = {
 };
 const SEEN_A = { [JSON.stringify(["ws-1", "claude", "session-a"])]: now - 219 * MIN };
 
-test("status first: the session's name, what it does, that nothing needs him and what is left", async (browser, directory) => {
+test("status first: the newest request, what the agent does and what is left, with no row for nothing", async (browser, directory) => {
   const page = await openPage(browser, directory, [RESUMED]);
   page.setDefaultTimeout(5000);
   await page.evaluate(entry => window.__setLines([entry]), named("working"));
   const rows = page.getByTestId("catch-up-rows");
   await rows.getByText("Rerunning 2 tests that failed").waitFor();
-  assert.deepEqual(await rows.locator("dt").allTextContents(), ["Now", "Needs you", "Left"]);
-  assert.deepEqual(await rows.locator("dd").allTextContents(), ["Rerunning 2 tests that failed", "Nothing right now", "Full test suite · Open the PR · Clean up · +1 more"]);
-  assert.equal(await page.locator(".catch-up__title h2").textContent(), "New Chat for Codara Studio");
+  assert.deepEqual(await rows.locator("dt").allTextContents(), ["Now", "Left"]);
+  assert.equal(await rows.locator("dd").first().textContent(), "Rerunning 2 tests that failed");
+  assert.deepEqual(await rows.locator("li").allTextContents(), ["Full test suite", "Open the PR", "Clean up", "Write notes"]);
+  assert.equal(await page.locator(".catch-up__title h2").textContent(), "Finish the New Chat screen.");
+  assert.match(await page.locator(".catch-up__identity").textContent(), /^New Chat for Codara Studio · Claude/);
+  assert.equal(await page.locator(".catch-up__title .spark-sr-only").textContent(), "Nothing needs you right now");
   assert.match(await page.getByTestId("catch-up-status").textContent(), /^Working · 4m$/);
   // "resume!" and "Resuming." are nowhere: the last useful update stays.
   const brief = page.getByTestId("catch-up-brief");
@@ -870,6 +877,33 @@ test("status first: the session's name, what it does, that nothing needs him and
   assert.equal(await page.getByTestId("catch-up-status").textContent(), "Needs you");
   assert.equal(await page.getByText("Nothing right now").count(), 0);
   assert.ok(await page.getByTestId("catch-up-move").evaluate(node => node.getBoundingClientRect().top < document.querySelector(".catch-up__rows").getBoundingClientRect().top));
+  await page.close();
+});
+
+test("the brief says enough to read: the points of the answer, the turn so far, nothing cut, more when it is tall", async (browser, directory) => {
+  const points = Array.from({ length: 9 }, (_, i) => `Point ${i + 1} says one whole thing about the drawer and how it opens on a narrow screen.`);
+  const step = "Finding the reference picture and installing the new home page layout that goes with it on every screen width";
+  const entry = { ...pane("a", []), runtime: "claude", highlights: [
+    { kind: "request", text: "1 the drawer does not open", points: ["2 it says asleep while it works"], at: now - 9 * MIN },
+    { kind: "update", text: "The drawer is not done yet.", points: ["The click closes it again."], at: now - 8 * MIN },
+    { kind: "update", text: "Two causes are confirmed.", points, checks: "12 checks pass.", at: now - 2 * MIN },
+  ] };
+  const page = await openPage(browser, directory, [entry]);
+  page.setDefaultTimeout(5000);
+  await page.evaluate(([row, text]) => window.__setLines([{ ...row, step: text }]), [named("working"), step]);
+  const panel = page.getByTestId("catch-up-panel");
+  await panel.getByText(step).waitFor();
+  const text = await panel.innerText();
+  for (const said of ["1 the drawer does not open", "2 it says asleep while it works", "Two causes are confirmed.", points[8], "12 checks pass.", "The drawer is not done yet.", "The click closes it again."]) assert.ok(text.includes(said), said);
+  assert.doesNotMatch(text, /\u2026|Nothing right now|Nothing running/);
+  const cut = await panel.locator("h2, dd, .catch-up__extract, .catch-up__identity").evaluateAll(nodes => nodes.filter(node => getComputedStyle(node).overflow !== "visible" && (node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1)).map(node => node.textContent));
+  assert.deepEqual(cut, [], "no line is clipped");
+  // A short panel folds the rest at a point, and opens it in place.
+  await page.evaluate(() => { document.getElementById("root").style.height = "300px"; });
+  await panel.getByRole("button", { name: "Show 4 more" }).click();
+  await panel.getByText(points[8]).waitFor();
+  await panel.getByText(points[8]).click();
+  assert.deepEqual((await page.evaluate(() => window.__reveals)).at(-1), ["pane-a", [points[8]]]);
   await page.close();
 });
 

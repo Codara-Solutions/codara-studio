@@ -89,6 +89,7 @@ const WhereLaunch = React.lazy(() => import("../components/machines/WhereLaunch"
 
 // Only a sleeping pane shows it, so it stays out of the startup bundle.
 const SleepingPaneCard = React.lazy(() => import("../components/Terminal/SleepingPaneCard"));
+const MoreMenu = React.lazy(() => import("../components/chat-engine/MoreMenu").then((module) => ({ default: module.MoreMenu })));
 
 // TerminalStack hosts every terminal tab in the workspace. Each tab carries a
 // recursive PaneNode tree — leaves are PTY-backed panes, splits are
@@ -1196,22 +1197,26 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
         // leaf is in displayRoot unless it's the removed drag source); guard
         // anyway so a transient mismatch parks rather than throws.
         const placeOffScreen = isParkedDragged || (!flowRect && !isZoomed);
-        const paneControls = !placeOffScreen && !workerTerminal ? (
+        const keepAwake = leaf.agentSession?.sessionId || workerChip || engineChat
+          ? { pinned: leaf.keepAwake === true, onToggle: () => bundle.onKeepAwake(leaf.keepAwake !== true) }
+          : null;
+        const paneControls = placeOffScreen || workerTerminal ? null : engineChat ? (
+          <ChatPaneMenu
+            source={{ tabId: tab.id, paneId: leaf.paneId }}
+            paneCwd={leaf.cwd}
+            visible={visible && !isHiddenByZoom}
+            onSmartAdd={bundle.onSmartAdd}
+            onSplitRight={bundle.onSplitRight}
+            onSplitDown={bundle.onSplitDown}
+            zoom={renderLeaves.length > 1 ? { on: isZoomed, toggle: bundle.onToggleZoom } : null}
+            keepAwake={keepAwake}
+            worker={leaf.hibernation ? null : workerChip}
+            onClose={bundle.onClose}
+          />
+        ) : (
           <PaneToolbar
             dragPayload={{ tabId: tab.id, paneId: leaf.paneId }}
-            viewSwitch={engineChat ? {
-              chat: true,
-              // The composer has its own "Open in Terminal".
-              hidden: engineView?.mounted === true,
-              busy: switching,
-              agents: null,
-              worker: workerChip,
-              toggle: () => {
-                bundle.onActivate();
-                void engineChatPanes()?.toTerminal(leaf.paneId);
-              },
-            } : agentRuntime ? {
-              chat: false,
+            viewSwitch={agentRuntime ? {
               busy: switching,
               agents: !leaf.hibernation && !remote && visible && !isHiddenByZoom && (sessionId || agentRuntime === "antigravity" || agentRuntime === "grok")
                 ? { paneId: leaf.paneId, sessionId, runtime: agentRuntime } : null,
@@ -1230,18 +1235,16 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             onToggleZoom={bundle.onToggleZoom}
             isZoomed={isZoomed}
             visible={visible && !isHiddenByZoom}
-            keepAwake={
-              leaf.agentSession?.sessionId || workerChip || engineChat
-                ? { pinned: leaf.keepAwake === true, onToggle: () => bundle.onKeepAwake(leaf.keepAwake !== true) }
-                : null
-            }
+            keepAwake={keepAwake}
             sleepNow={sleepNowFor(leaf, bundle)}
           />
-        ) : null;
-        const sleepCard = !workerTerminal && !overlay && leaf.hibernation ? (
+        );
+        // On its way to Chat it is not asleep any more.
+        const sleepMark = !workerTerminal && !leaf.engineChat ? leaf.hibernation : null;
+        const sleepCard = !overlay && sleepMark ? (
           <React.Suspense fallback={null}>
             <SleepingPaneCard
-              hibernation={leaf.hibernation}
+              hibernation={sleepMark}
               onResume={bundle.onResumeRequest}
               onResumeKeepRunning={bundle.onResumeKeepRunning}
             />
@@ -1419,6 +1422,8 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               onAsleep={bundle.onAsleep}
               onResumeRequest={bundle.onResumeRequest}
               onWakeFailed={bundle.onWakeFailed}
+              fromChat={leaf.engineChat?.handoff === "to-terminal" ? leaf.engineChat.settings ?? {} : null}
+              onFromChatFailed={(message) => engineChatPanes()?.terminalFailed(leaf.paneId, message)}
               // Hidden under an overlay: it keeps its size and buffer but can
               // neither take the keyboard nor refit, and revealing it again
               // when the overlay's command exits hands the focus back, but
@@ -1490,8 +1495,8 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 />
               </div>
             ) : null}
-            {!placeOffScreen && !workerTerminal && leaf.hibernation ? (
-              <SleepingPaneChip hibernation={leaf.hibernation} waking={leaf.hibernation.resumeRequested === true} />
+            {!placeOffScreen && sleepMark ? (
+              <SleepingPaneChip hibernation={sleepMark} waking={sleepMark.resumeRequested === true} />
             ) : !placeOffScreen && !workerTerminal && !agentRuntime && !engineChat && workerChip ? (
               <WorkerChip worker={workerChip} />
             ) : null}
@@ -2555,7 +2560,7 @@ const SLEEP_NOW_NOTICE_MS = 6_000;
 interface PaneToolbarProps {
   // The switch closes this side and reopens the session on the other. No
   // `toggle`: this pane's agent stays in its terminal.
-  viewSwitch: { chat: boolean; hidden?: boolean; busy: boolean; agents: import("@shared/pane-agent").PaneAgentTarget | null; worker: TerminalLeafWorker | null; toggle: (() => void) | null } | null;
+  viewSwitch: { busy: boolean; agents: import("@shared/pane-agent").PaneAgentTarget | null; worker: TerminalLeafWorker | null; toggle: (() => void) | null } | null;
   dragPayload: TerminalPaneDragPayload;
   onSmartAdd: (autorun?: string, agentSession?: TerminalAgentSession | null, cwd?: string) => void;
   /** The pane's folder, so the Where picker knows which machine it is on. */
@@ -2614,132 +2619,37 @@ function PaneToolbar({
       });
   }, []);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const plusRef = useRef<HTMLButtonElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-  const moreRef = useRef<HTMLButtonElement | null>(null);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const chat = viewSwitch?.chat;
-
   useEffect(() => {
-    if (!visible) {
-      setMenuOpen(false);
-      setMoreOpen(false);
-    }
+    if (!visible) setMenuOpen(false);
   }, [visible]);
 
-  useLayoutEffect(() => {
-    if (!menuOpen) {
-      setMenuPosition(null);
-      return;
-    }
-    const updatePosition = () => {
-      const anchor = plusRef.current?.getBoundingClientRect();
-      if (!anchor) return;
-      const menuWidth = menuRef.current?.offsetWidth ?? 198;
-      const menuHeight = menuRef.current?.offsetHeight ?? 140;
-      const gap = 6;
-      const margin = 8;
-      const maxLeft = Math.max(margin, window.innerWidth - menuWidth - margin);
-      const left = Math.min(Math.max(margin, anchor.right - menuWidth), maxLeft);
-      const below = anchor.bottom + gap;
-      const top = below + menuHeight <= window.innerHeight - margin
-        ? below
-        : Math.max(margin, anchor.top - menuHeight - gap);
-      setMenuPosition({ top, left });
-    };
-    updatePosition();
-    const frame = window.requestAnimationFrame(updatePosition);
-    const observer = new ResizeObserver(updatePosition);
-    if (menuRef.current) observer.observe(menuRef.current);
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      observer.disconnect();
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
-    };
-  }, [menuOpen, Boolean(menuPosition)]);
-
-  // Close on outside click / Escape. The menu is portaled out of the floating
-  // toolbar, so both DOM islands count as inside.
-  useEffect(() => {
-    if (!menuOpen && !moreOpen) return;
-    const onDown = (e: Event) => {
-      if (
-        e.target instanceof Node &&
-        !wrapRef.current?.contains(e.target) &&
-        !moreRef.current?.contains(e.target) &&
-        !menuRef.current?.contains(e.target)
-      ) {
-        setMenuOpen(false);
-        setMoreOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (menuOpen) {
-        setMenuOpen(false);
-        plusRef.current?.focus();
-      } else {
-        setMoreOpen(false);
-        moreRef.current?.focus();
-      }
-    };
-    document.addEventListener("pointerdown", onDown, true);
-    if (moreOpen) document.addEventListener("focusin", onDown, true);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onDown, true);
-      document.removeEventListener("focusin", onDown, true);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [menuOpen, moreOpen]);
-
-  const switchButton = viewSwitch?.toggle && !viewSwitch.hidden && (
+  const switchButton = viewSwitch?.toggle && (
     <span role="group" aria-label="Agent view" className="pane-view-switch" style={{ display: "flex", alignItems: "center" }}>
       <ToolbarButton
-        title={viewSwitch.busy ? "Switching…" : viewSwitch.chat ? "Open in Terminal" : "Open in Chat"}
+        title={viewSwitch.busy ? "Switching…" : "Open in Chat"}
         onClick={viewSwitch.busy ? () => undefined : viewSwitch.toggle}
       >
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
           strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.35" aria-hidden>
-          {viewSwitch.chat ? (
-            <>
-              <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
-              <path d="m4.5 6 2 2-2 2m4.5 0h2.5" />
-            </>
-          ) : <path d="M5 12.25 1.75 14V5A2.5 2.5 0 0 1 4.25 2.5h7.5a2.5 2.5 0 0 1 2.5 2.5v4.75a2.5 2.5 0 0 1-2.5 2.5Z" />}
+          <path d="M5 12.25 1.75 14V5A2.5 2.5 0 0 1 4.25 2.5h7.5a2.5 2.5 0 0 1 2.5 2.5v4.75a2.5 2.5 0 0 1-2.5 2.5Z" />
         </svg>
       </ToolbarButton>
     </span>
   );
   return (
-    <div className={chat ? "chat-pane-tools" : "spark-pane-controls"}>
-      {!chat && <AnswerToggle />}
-      {viewSwitch?.worker && <PaneAgentStatus worker={viewSwitch.worker} paneId={dragPayload.paneId} announceOnly={chat} />}
+    <div className="spark-pane-controls">
+      <AnswerToggle />
+      {viewSwitch?.worker && <PaneAgentStatus worker={viewSwitch.worker} paneId={dragPayload.paneId} />}
       {viewSwitch?.agents && <React.Suspense fallback={null}>
         <PaneAgents key={JSON.stringify(viewSwitch.agents)} {...viewSwitch.agents} />
       </React.Suspense>}
-      {chat && <>
-        {switchButton}
-        <button ref={moreRef} type="button" className="spark-icon-btn" title="More pane actions"
-          aria-label="More pane actions" aria-expanded={moreOpen}
-          onClick={() => { setMenuOpen(false); setMoreOpen(open => !open); }}>
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-            <circle cx="3" cy="8" r="1.25" /><circle cx="8" cy="8" r="1.25" /><circle cx="13" cy="8" r="1.25" />
-          </svg>
-        </button>
-      </>}
-      {(!chat || moreOpen) && <div
+      <div
         ref={wrapRef}
         onMouseDown={stop}
         onPointerDown={stop}
-        role={chat ? "group" : undefined}
-        aria-label={chat ? "Pane actions" : undefined}
-        className={chat ? "chat-pane-actions spark-glass--strong spark-overlay-surface" : "spark-pane-toolbar"}
+        className="spark-pane-toolbar"
         data-menu-open={menuOpen ? "true" : undefined}
       >
         <PaneDragHandle payload={dragPayload} />
@@ -2752,7 +2662,7 @@ function PaneToolbar({
             background: "color-mix(in oklab, var(--rule-soft) 70%, transparent)",
           }}
         />
-        {!chat && switchButton}
+        {switchButton}
         <ToolbarButton
           ref={plusRef}
           title="Add pane…"
@@ -2794,34 +2704,46 @@ function PaneToolbar({
         <ToolbarButton title="Close pane" onClick={onClose} danger>
           <CloseIcon size={12} />
         </ToolbarButton>
-        {menuOpen && menuPosition && createPortal(
-          <AddPaneMenu
-            ref={menuRef}
-            source={dragPayload}
-            close={() => setMenuOpen(false)}
-            position={menuPosition}
-            paneCwd={paneCwd}
-            onPick={(command, cwd) => {
-              setMenuOpen(false);
-              const runtime = workerSessionsRuntime(command);
-              if (runtime && !isRemotePath(cwd ?? paneCwd)) {
-                offerWorkerSessions({
-                  runtime,
-                  cwd: cwd ?? paneCwd ?? null,
-                  placement: "pane",
-                  startNew: () => onSmartAdd(command, undefined, cwd),
-                });
-              } else {
-                onSmartAdd(command, undefined, cwd);
-              }
-            }}
-          />,
-          document.body,
-        )}
-      </div>}
-      {refusal && !sleeping ? <SleepNowNotice message={refusal} above={chat} onDismiss={() => setRefusal(null)} /> : null}
+        {menuOpen && <AddPanePopover anchorRef={plusRef} source={dragPayload} paneCwd={paneCwd} onSmartAdd={onSmartAdd} close={() => setMenuOpen(false)} />}
+      </div>
+      {refusal && !sleeping ? <SleepNowNotice message={refusal} onDismiss={() => setRefusal(null)} /> : null}
       <SleepNowAnnouncer message={sleeping ? null : refusal} />
     </div>
+  );
+}
+
+/** A pane in Chat has no toolbar over it: its actions are the last button of the composer's row. */
+function ChatPaneMenu({ source, paneCwd, visible, onSmartAdd, onSplitRight, onSplitDown, zoom, keepAwake, worker, onClose }: {
+  source: TerminalPaneDragPayload;
+  paneCwd?: string;
+  visible: boolean;
+  onSmartAdd: PaneToolbarProps["onSmartAdd"];
+  onSplitRight: () => void;
+  onSplitDown: () => void;
+  /** Null for a pane that already fills its tab. */
+  zoom: { on: boolean; toggle: () => void } | null;
+  keepAwake: PaneToolbarProps["keepAwake"];
+  worker: TerminalLeafWorker | null;
+  onClose: () => void;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const [adding, setAdding] = useState(false);
+  useEffect(() => {
+    if (!visible) setAdding(false);
+  }, [visible]);
+  return (
+    <React.Suspense fallback={null}>
+      {worker && <PaneAgentStatus worker={worker} paneId={source.paneId} announceOnly />}
+      <MoreMenu label="More pane actions" buttonRef={button} actions={[
+        { id: "add", label: "Add pane…", run: () => setAdding(true) },
+        { id: "split-right", label: "Split right", run: onSplitRight },
+        { id: "split-down", label: "Split down", run: onSplitDown },
+        ...(zoom ? [{ id: "zoom", label: zoom.on ? "Restore pane" : "Zoom pane", run: zoom.toggle }] : []),
+        ...(keepAwake ? [{ id: "keep-awake", label: "Keep running", checked: keepAwake.pinned, run: keepAwake.onToggle }] : []),
+        { id: "close", label: "Close pane", run: onClose },
+      ]} />
+      {adding && <AddPanePopover anchorRef={button} above source={source} paneCwd={paneCwd} onSmartAdd={onSmartAdd} close={() => setAdding(false)} />}
+    </React.Suspense>
   );
 }
 
@@ -2888,6 +2810,97 @@ export function PaneDragHandle({ payload }: { payload: TerminalPaneDragPayload }
   );
 }
 
+/** The Add pane menu at the button that opened it, clear of the window's edges. */
+function AddPanePopover({ anchorRef, above, source, paneCwd, onSmartAdd, close }: {
+  anchorRef: React.RefObject<HTMLButtonElement | null>;
+  above?: boolean;
+  source: TerminalPaneDragPayload;
+  paneCwd?: string;
+  onSmartAdd: PaneToolbarProps["onSmartAdd"];
+  close: () => void;
+}) {
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
+  const closeRef = useRef(close);
+  closeRef.current = close;
+
+  useLayoutEffect(() => {
+    const updatePosition = () => {
+      const anchor = anchorRef.current?.getBoundingClientRect();
+      if (!anchor) return;
+      const menuWidth = menuRef.current?.offsetWidth ?? 198;
+      const menuHeight = menuRef.current?.offsetHeight ?? 140;
+      const gap = 6;
+      const margin = 8;
+      const maxLeft = Math.max(margin, window.innerWidth - menuWidth - margin);
+      const left = Math.min(Math.max(margin, anchor.right - menuWidth), maxLeft);
+      const below = anchor.bottom + gap;
+      const top = !above && below + menuHeight <= window.innerHeight - margin
+        ? below
+        : Math.max(margin, anchor.top - menuHeight - gap);
+      setPosition({ top, left });
+    };
+    updatePosition();
+    const frame = window.requestAnimationFrame(updatePosition);
+    const observer = new ResizeObserver(updatePosition);
+    if (menuRef.current) observer.observe(menuRef.current);
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [anchorRef, above, Boolean(position)]);
+
+  // The menu is portaled out of the pane, so its button counts as inside:
+  // that button's own click closes it.
+  useEffect(() => {
+    const onDown = (event: Event) => {
+      if (event.target instanceof Node && !anchorRef.current?.contains(event.target) && !menuRef.current?.contains(event.target)) {
+        closeRef.current();
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      closeRef.current();
+      anchorRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [anchorRef]);
+
+  return position && createPortal(
+    <AddPaneMenu
+      ref={menuRef}
+      source={source}
+      close={close}
+      position={position}
+      paneCwd={paneCwd}
+      onPick={(command, cwd) => {
+        close();
+        const runtime = workerSessionsRuntime(command);
+        if (runtime && !isRemotePath(cwd ?? paneCwd)) {
+          offerWorkerSessions({
+            runtime,
+            cwd: cwd ?? paneCwd ?? null,
+            placement: "pane",
+            startNew: () => onSmartAdd(command, undefined, cwd),
+          });
+        } else {
+          onSmartAdd(command, undefined, cwd);
+        }
+      }}
+    />,
+    document.body,
+  );
+}
+
 const AddPaneMenu = React.forwardRef<
   HTMLDivElement,
   {
@@ -2899,13 +2912,22 @@ const AddPaneMenu = React.forwardRef<
   }
 >(function AddPaneMenu({ onPick, close, position, paneCwd, source }, ref) {
   const [choosing, setChoosing] = useState(false);
-  const agentButton = useRef<HTMLButtonElement>(null);
+  const agentFocused = useRef(false);
   const back = useRef<HTMLButtonElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (choosing) (grid.current?.querySelector<HTMLButtonElement>("button:enabled") ?? back.current)?.focus();
-    else agentButton.current?.focus();
+    if (!choosing) return;
+    agentFocused.current = false;
+    (grid.current?.querySelector<HTMLButtonElement>("button:enabled") ?? back.current)?.focus();
   }, [choosing]);
+  // Disabled while the launch places are read, at first and again when they
+  // change. A disabled button takes no focus, and drops the one it had. Passed
+  // as a new ref each time, so React calls it whenever the rows change.
+  const focusAgent = (button: HTMLButtonElement | null) => {
+    if (!button || button.disabled || (agentFocused.current && document.activeElement !== document.body)) return;
+    agentFocused.current = true;
+    button.focus();
+  };
 
   const launchRows = (pick?: () => void, detail?: string, disabled = true) => <>
     <button type="button" className="spark-menu-item" role="menuitem" disabled={disabled}
@@ -2916,7 +2938,7 @@ const AddPaneMenu = React.forwardRef<
       </svg>
       <span>New shell</span>
     </button>
-    <button type="button" ref={agentButton} disabled={!pick} className="spark-menu-item" role="menuitem"
+    <button type="button" ref={(button) => focusAgent(button)} disabled={!pick} className="spark-menu-item" role="menuitem"
       onKeyDown={event => { if (event.key === "ArrowRight") setChoosing(true); }}
       onClick={() => setChoosing(true)}>
       <svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor"

@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
-import { applyCatchUpPrompt, catchUpExternalQuestion, catchUpLeadSentence, catchUpNoResult, catchUpRoutine, FINISHED_MAX,
-  parseCatchUpReport, type CatchUpHighlight, type CatchUpPane } from "@shared/catch-up";
-import { catchUpResultText } from "@shared/catch-up-summary";
-import { catchUpWithoutFiller } from "@shared/catch-up-filler";
+import { applyCatchUpPrompt, catchUpExternalQuestion, FINISHED_MAX, type CatchUpHighlight, type CatchUpPane } from "@shared/catch-up";
+import { catchUpAnswerBrief, catchUpRequest } from "@shared/catch-up-brief";
 import { sessionResults } from "@shared/session-results";
-import { applyCatchUpAsk, catchUpAskedAt, catchUpAskedHeadline, catchUpIsOwnPrompt } from "@shared/catch-up-asked";
+import { applyCatchUpAsk, catchUpAskedAt, catchUpIsOwnPrompt } from "@shared/catch-up-asked";
 import { foldPlan } from "./pane-plan";
 import type { IndexedMessage } from "./session-search/transcript-parsers";
 import type { PaneTranscript } from "./pane-transcript";
 
+const LINES_MAX = 40;
+/** How many of the newest keep their points. */
+const DETAILED = 16;
 const mark = (m: IndexedMessage) => m.at + ":" + m.role[0] + ":" +
   createHash("sha256").update(m.text).digest("base64url").slice(0, 16);
 
@@ -42,32 +43,24 @@ function rewindAt(pane: CatchUpPane, transcript: PaneTranscript, ids: string[], 
   return cut;
 }
 
-function excerpt(text: string): string {
-  const words = catchUpResultText(text);
-  const chars = Array.from(words);
-  return chars.length <= 160 ? words : chars.slice(0, 159).join("").replace(/\s+\S{0,30}$/, "") + "…";
-}
-
 // Native reports close turns and own the questions. This index can advance
 // several times inside one turn without answering a question or ending work.
 function highlightsFor(tail: IndexedMessage[]): CatchUpHighlight[] {
   const lines: CatchUpHighlight[] = [];
+  let request = "";
   for (const { role, text, at } of tail) {
     if (!at) continue;
     if (role === "user") {
       if (!catchUpIsOwnPrompt(text)) continue;
-      const title = catchUpAskedHeadline(text.replace(/\.{2,}(?=\s)/g, "…"));
-      if (title) lines.push({ kind: "request", text: title, at });
+      request = text;
+      const { points, text: ask } = catchUpRequest(text);
+      if (ask) lines.push({ kind: "request", text: ask, at, ...(points.length ? { points } : {}) });
       continue;
     }
-    const prose = catchUpWithoutFiller(text.slice(0, 6000).replace(/```[\s\S]*?(?:```|$)/g, " "));
-    if (!prose || catchUpNoResult(prose)) continue;
-    const report = parseCatchUpReport(prose);
-    const checks = excerpt(report.md.verified[0] ?? "");
-    const lead = report.structured ? report.finished[0] : catchUpLeadSentence(prose);
-    const title = excerpt(lead || checks);
-    if (!title || catchUpRoutine(title)) continue;
-    lines.push({ kind: "update", text: title, at, ...(checks && checks !== title ? { checks } : {}) });
+    const brief = catchUpAnswerBrief(text.slice(0, 6000), request);
+    if (!brief) continue;
+    const { points, ...said } = brief;
+    lines.push({ kind: "update", at, ...said, ...(points.length ? { points } : {}) });
   }
   return lines;
 }
@@ -170,7 +163,14 @@ export function projectTranscript(
   // A clipped read can lose the start of a turn while tools fill the log.
   const prefix = !transcript.complete && !rewind
     ? before?.highlights?.filter((line) => line.at < (tail[0]?.at ?? Infinity)) ?? [] : [];
-  const highlights = [...prefix, ...highlightsFor(tail)].slice(-40);
+  // A long turn can push its own request out of the tail: the brief keeps it.
+  const asked = tail.some((m) => m.role === "user") ? undefined : [...recent].reverse().find((m) => m.role === "user" && catchUpIsOwnPrompt(m.text));
+  const lines = [...prefix.filter((line) => line.at !== asked?.at), ...highlightsFor(asked ? [asked, ...tail] : tail)];
+  const opening = lines.map((line) => line.kind).lastIndexOf("request");
+  const kept = opening >= 0 && opening < lines.length - LINES_MAX ? [lines[opening], ...lines.slice(1 - LINES_MAX)] : lines.slice(-LINES_MAX);
+  // Older entries show as one line each, so only the newest keep their points.
+  const highlights = kept.map(({ points, ...line }, index) =>
+    (points && (index >= kept.length - DETAILED || line.at === lines[opening]?.at) ? { ...line, points } : line));
   const changed = JSON.stringify(before?.highlights ?? []) !== JSON.stringify(highlights);
   return { pane: { ...next, transcriptMarks: marks, highlights, results, plan, ...(turnChanged ? { running: [] } : {}) },
     rewind, visible: visible || changed || resultsChanged || planChanged };

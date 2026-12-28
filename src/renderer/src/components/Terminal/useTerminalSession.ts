@@ -71,6 +71,7 @@ import {
 } from "../../workers/launch-commands";
 import { antigravityConversationsNamedElsewhere } from "../../workers/antigravity-panes";
 import { antigravityWakeRefusal } from "../../workers/session-resume";
+import type { ChatSettings } from "@shared/chat-engine";
 import type { TerminalAgentSession, TerminalLeafHibernation } from "../../tabs/types";
 import { isAgentHibernationRuntime, isSleepResumeKey } from "@shared/agent-hibernation";
 import { isSafeSessionId } from "@shared/session-search";
@@ -291,6 +292,18 @@ async function fetchSessionStartHeal(
 async function neverPrompted(paneId: string, sessionId: string): Promise<boolean> {
   const start = await Promise.resolve(window.spark.agentSession.latestStart?.(paneId)).catch(() => null);
   return start?.runtime === "claude" && start.sessionId === sessionId && start.unprompted === true;
+}
+
+// Two agy processes must never write one conversation: one opened it meanwhile
+// (another tab, a terminal outside Codara) keeps this pane from starting it,
+// and so does a pointer that names no conversation, which would reopen agy's
+// latest instead.
+async function antigravityHeldElsewhere(conversationId: string, paneId: string): Promise<string | null> {
+  const held =
+    conversationId && conversationId !== ANTIGRAVITY_CONTINUE_SESSION_ID
+      ? ((await window.spark.antigravity?.conversationHeld(conversationId).catch(() => null)) ?? null)
+      : null;
+  return antigravityWakeRefusal(conversationId, antigravityConversationsNamedElsewhere(paneId), held);
 }
 
 // Decide how to (re)start a saved Claude/Codex session: probe the transcript,
@@ -691,6 +704,12 @@ interface Options {
   onResumeRequest?: () => void;
   // The resume did not happen; the card says why and offers it again.
   onWakeFailed?: (message: string) => void;
+  // Set while the user moves this pane's session here from Chat: the mount
+  // starts its CLI at once, with Chat's model and effort, whatever the
+  // restore preference says.
+  fromChat?: ChatSettings | null;
+  // That start did not happen, and no shell was started in its place.
+  onFromChatFailed?: (message: string) => void;
 }
 
 export interface TerminalSessionApi {
@@ -766,6 +785,8 @@ export function useTerminalSession({
   onAsleep,
   onResumeRequest,
   onWakeFailed,
+  fromChat = null,
+  onFromChatFailed,
 }: Options): TerminalSessionApi {
   const hibernated = Boolean(hibernation);
   const resumeRequested = hibernation?.resumeRequested === true;
@@ -843,6 +864,10 @@ export function useTerminalSession({
   onResumeRequestRef.current = onResumeRequest;
   const onWakeFailedRef = useRef(onWakeFailed);
   onWakeFailedRef.current = onWakeFailed;
+  const fromChatRef = useRef(fromChat);
+  fromChatRef.current = fromChat;
+  const onFromChatFailedRef = useRef(onFromChatFailed);
+  onFromChatFailedRef.current = onFromChatFailed;
 
   const detectedRef = useRef<string | null>(null);
   // Latest-callback refs so the effect can run exactly once per `sessionId`
@@ -3455,17 +3480,8 @@ export function useTerminalSession({
               agentSessionRef.current = session;
               onResumeFallbackRef.current?.(session);
             }
-            // Two agy processes must never write one conversation: one opened
-            // it meanwhile (another tab, a terminal outside Codara) keeps the
-            // pane asleep, and so does a pointer that names no conversation,
-            // which would reopen agy's latest instead.
-            const conversationId = session.sessionId;
-            const held =
-              conversationId && conversationId !== ANTIGRAVITY_CONTINUE_SESSION_ID
-                ? ((await window.spark.antigravity?.conversationHeld(conversationId).catch(() => null)) ?? null)
-                : null;
+            const refusal = await antigravityHeldElsewhere(session.sessionId, sessionId);
             if (disposed) return;
-            const refusal = antigravityWakeRefusal(conversationId, antigravityConversationsNamedElsewhere(sessionId), held);
             if (refusal) throw new Error(refusal);
           }
           const plan = session ? await computeResumePlan(session, sessionId, agentPermissionRef.current) : null;
@@ -3473,10 +3489,7 @@ export function useTerminalSession({
           if (session && plan) session = adoptPlanSession(session, plan);
           // A failed check leaves the pane asleep: its card offers Resume again.
           if (plan?.keepPointer) throw new Error(plan.fallbackNotice ?? "the session could not be checked");
-          const fromChat = hibernationRef.current?.fromChat;
-          const command = session && plan?.resumeCommand && fromChat
-            ? withChatSettings(plan.resumeCommand, session.runtime, fromChat)
-            : plan?.resumeCommand ?? null;
+          const command = plan?.resumeCommand ?? null;
           logRestore(`pane=${sessionId} waking from sleep (${session?.runtime ?? "no session"}) cmd=${command ?? "none"}`);
           if (session && command && !plan?.resumeIsFreshFallback) {
             term.write(`\x1b[2m[waking up: resuming the ${session.runtime} session]\x1b[0m\r\n`);
@@ -3674,6 +3687,11 @@ export function useTerminalSession({
       };
       let bootSession = agentSession;
       let registryBootResume = false;
+      // A remount after the CLI was started attaches to it like any other.
+      const chatSettings =
+        !remote && !cmd && !readOnlyRef.current && !inputBlockedRef.current && bootSession?.sessionId && !autorunFiredSessions.has(sessionId)
+          ? fromChatRef.current
+          : null;
       // A pane that mounts while its agent sleeps (agent hibernation) has no
       // pty to spawn or attach to: it shows its saved output and waits for
       // wakeFromSleep, which resumes the session once the user asks.
@@ -3687,7 +3705,7 @@ export function useTerminalSession({
       // pointer: after a reload the leaf has lost its runtime-only mark, and
       // can have lost its pointer too, and a plain spawn here would bring the
       // pane back as a shell without its agent.
-      if (!remote && !readOnlyRef.current && !inputBlockedRef.current) {
+      if (!remote && !chatSettings && !readOnlyRef.current && !inputBlockedRef.current) {
         const asleep = await window.spark.agentHibernation
           ?.sleepingPane?.(sessionId, { freshView: !liveSnapshot })
           .catch(() => null);
@@ -3735,7 +3753,7 @@ export function useTerminalSession({
       const spawnOrSleep: typeof window.spark.pty.spawn = sleepingAtMount
         ? async (args) => ({ id: args.id, pid: 0, attached: true, startupCommandHandled: false })
         : window.spark.pty.spawn;
-      if (!remote && !sleepingAtMount && !cmd && !readOnlyRef.current && !inputBlockedRef.current && !autorunFiredSessions.has(sessionId)) {
+      if (!remote && !chatSettings && !sleepingAtMount && !cmd && !readOnlyRef.current && !inputBlockedRef.current && !autorunFiredSessions.has(sessionId)) {
         const start = await window.spark.agentSession.latestStart?.(sessionId).catch(() => null);
         if (start?.restoreOnBoot && start.active) {
           const healed = mergeSessionStart(bootSession, start);
@@ -3747,7 +3765,25 @@ export function useTerminalSession({
           registryBootResume = bootSession?.runtime === start.runtime && bootSession.sessionId === start.sessionId;
         }
       }
-      if (
+      if (chatSettings && bootSession) {
+        // Chat closed this session a moment ago, so its id is the newest there
+        // is: nothing to heal.
+        let refusal = bootSession.runtime === "antigravity" ? await antigravityHeldElsewhere(bootSession.sessionId, sessionId) : null;
+        if (disposed) return;
+        const plan = refusal ? null : await computeResumePlan(bootSession, sessionId, agentPermissionRef.current);
+        if (disposed) return;
+        if (plan?.keepPointer) refusal = plan.fallbackNotice ?? "the session could not be checked";
+        if (refusal || !plan) {
+          onFromChatFailedRef.current?.(refusal ?? "the session could not be checked");
+          return;
+        }
+        const session = adoptPlanSession(bootSession, plan);
+        resumeCommand = plan.resumeCommand && withChatSettings(plan.resumeCommand, session.runtime, chatSettings);
+        resumeIsFreshFallback = plan.resumeIsFreshFallback;
+        fallbackNotice = plan.fallbackNotice;
+        fallbackSession = plan.fallbackSession;
+        logRestore(`pane=${sessionId} opens from Chat (${session.runtime})`);
+      } else if (
         !remote &&
         !sleepingAtMount &&
         (bootResume === true || registryBootResume) &&
@@ -3935,6 +3971,7 @@ export function useTerminalSession({
       } catch (err) {
         term.write(`\r\n\x1b[31mfailed to spawn: ${(err as Error).message}\x1b[0m\r\n`);
         releaseAntigravityClaim();
+        if (chatSettings && !disposed) onFromChatFailedRef.current?.((err as Error).message);
         if (!disposed) {
           onAgentStateRef.current?.({ runtime: null, running: false, exitConfirmed: true });
         }
