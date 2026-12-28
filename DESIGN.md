@@ -2126,9 +2126,10 @@ no line says that there is nothing.
 
 **Rules:**
 
-- A line is one short statement, with at most one muted line under it. Nothing
-  is guessed or predicted, no model is called, nothing is fetched. The rules
-  are in `catch-up-story.ts`.
+- A line is one short statement of at most two lines on screen, with at most
+  one muted line under it. Both end after a whole word; hover has the full
+  words. Nothing is guessed or predicted, no model is called, nothing is
+  fetched. The rules are in `catch-up-story.ts`.
 - The name is a rename, else a title that fits, else the first few words of
   the main request. A question, an addition ("also ...") or "resume!" does not
   rename the work. The state keeps its age.
@@ -2141,10 +2142,21 @@ no line says that there is nothing.
   this stretch of work or its live step.
 - Done is outcomes, never talk about the work ("I'll review it once they
   finish", "still running"). Finished list items and ended subagents
-  (`pane-plan.ts`, `pane-agent-runs.ts`) speak for a request; its messages
-  only where there are none, plus the report that closed it. Two lines merge
-  only when they are the same item. A failure has a red mark. Five show, then
-  "N more from earlier" opens in place.
+  (`pane-plan.ts`, `pane-agent-runs.ts`) speak for a request, then the
+  milestones the agent noted on the rail; its messages only where there are
+  none, plus the report that closed it. Two lines merge only when they are the
+  same item, or notes in a row about one thing. A failure has a red mark. Five
+  show, then "N more from earlier" opens in place.
+- A line of Done names a thing that changed or was found, so it reads well
+  days later (the user, 28 Dec 2026, was shown "It's fixed, please try
+  again"). Talk to the user, "it's fixed" with no subject and a sentence that
+  announces a list are dropped, and a better sentence of the same message
+  takes the place; fewer lines beat vague ones (`catch-up-statement.ts`).
+- Of a rail note only the finished part is Done; what goes on is Now, and what
+  is left is Next. The last 20 stay with the session.
+- An automatic title is kept even when the work has moved on. Its words often
+  differ from the user's (or are in another language), so no rule here can
+  tell, and a name that follows each request would jump around.
 - "Since you looked" counts what came while the tab was not in front. What
   arrives while the user watches does not turn the list into news.
 - Next is the open items of the list, else the "left" part of the note or the

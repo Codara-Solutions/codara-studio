@@ -1716,6 +1716,41 @@ test("an old rollback does not erase older notes or replay when the same prompt 
   assert.equal(store.list()[0].pin.text, "Surviving note");
 });
 
+test("rail notes stay with their session: bounded, on disk, back on resume, never another session's", ({ store: mod, temp }) => {
+  const file = path.join(temp, "catch-up.json");
+  const changed = [];
+  const open = () => {
+    const store = new mod.CatchUpStore({ file, subscribe: () => () => {}, now: () => 100 * MIN, changed: (id) => changed.push(id) });
+    store.setEnabled(true);
+    return store;
+  };
+  const bind = (store, paneId, sessionId) => store.sync("ws", [{ paneId, tabId: "t", tabTitle: "Garden", catchUpSession: { runtime: "codex", sessionId } }]);
+  const texts = (store) => store.list("ws")[0]?.notes?.map((note) => note.text);
+  const store = open();
+  store.note("a", "ws", "Nobody is here", MIN);
+  assert.deepEqual(store.list(), [], "a pane with no agent session keeps none");
+  bind(store, "a", "garden");
+  for (let n = 1; n <= 23; n += 1) store.note("a", "ws", `Planted bed ${n}`, n * MIN);
+  assert.deepEqual([texts(store).length, texts(store)[0], texts(store).at(-1)], [20, "Planted bed 4", "Planted bed 23"]);
+  const before = changed.length;
+  store.note("a", "ws", "Planted bed 23", 24 * MIN);
+  store.note("a", "other", "Not this workspace", 24 * MIN);
+  assert.equal(changed.length, before, "the same note again, or one from elsewhere, changes nothing");
+  bind(store, "a", "second");
+  assert.equal(texts(store), undefined, "a new session in the pane starts with none");
+  const again = open();
+  bind(again, "b", "garden");
+  assert.equal(texts(again).length, 20, "a resumed session has its own after a restart");
+  again.forgetSession("codex", "garden");
+  assert.doesNotMatch(fs.readFileSync(file, "utf8"), /Planted/);
+  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+  fs.writeFileSync(file, JSON.stringify({ ...saved, saved: [{ paneId: "x", workspaceId: "ws", tabId: "t", title: "Garden", runtime: "codex", sessionId: "bad", questions: [], finished: [], running: [], updatedAt: 90 * MIN, notes: [{ at: "x", text: 4 }] }] }));
+  const damaged = open();
+  bind(damaged, "c", "bad");
+  assert.equal(damaged.list("ws").length, 1);
+  assert.equal(texts(damaged), undefined, "a damaged list is dropped");
+});
+
 test("a closed pane takes its entries with it", ({ store: mod, temp }) => {
   const fx = storeFixture(mod, temp);
   fx.store.setEnabled(true);

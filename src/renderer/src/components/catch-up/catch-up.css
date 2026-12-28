@@ -73,10 +73,6 @@
   font-weight: 600;
   line-height: 19px;
   overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .catch-up__status {
@@ -131,7 +127,8 @@
 .catch-up__more,
 button.catch-up__line { cursor: pointer; }
 .catch-up__more { color: var(--muted); }
-.catch-up__detail { display: block; color: var(--muted); }
+.catch-up__fit { display: block; overflow: hidden; }
+.catch-up__detail { color: var(--muted); }
 
 .catch-up__line time {
   color: var(--muted);

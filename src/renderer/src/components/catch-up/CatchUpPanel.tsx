@@ -415,7 +415,7 @@ function Title({ story, held }: { story: CatchUpStory; held: boolean }) {
   useNowTick(30_000, !held && !!state?.since);
   const span = state?.since ? formatAgentSpan(Date.now() - state.since) : "";
   return <header className="catch-up__title">
-    <h2 dir="auto" title={story.request ?? story.title}>{story.title}</h2>
+    <h2 dir="auto" title={story.request ?? story.title}><Fit text={story.title} lines={2} /></h2>
     {state && <span className={`catch-up__status is-${state.tone}`} data-testid="catch-up-status">
       <span className={`catch-up__dot is-${state.tone}`} aria-hidden />
       {state.label}{span && ` · ${span}${state.ended ? " ago" : ""}`}
@@ -434,6 +434,37 @@ function needlesOf(texts: string[]): string[] {
   });
 }
 
+/** Words that take at most `lines` lines: past that they end after a whole word, which CSS line-clamp does not do. */
+function Fit({ text, lines, className = "" }: { text: string; lines: number; className?: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const box = ref.current!;
+    let width = -1;
+    const fit = () => {
+      if (box.clientWidth === width) return;
+      width = box.clientWidth;
+      box.textContent = text;
+      if (box.scrollHeight <= box.clientHeight) return;
+      const words = text.split(" ");
+      let low = 1;
+      let high = words.length - 1;
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        box.textContent = cut(words, middle);
+        if (box.scrollHeight <= box.clientHeight) low = middle;
+        else high = middle - 1;
+      }
+      box.textContent = cut(words, low);
+    };
+    const cut = (words: string[], count: number) => words.slice(0, count).join(" ").replace(/[\s.,;:\u2026-]+$/, "") + "\u2026";
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [text]);
+  return <span ref={ref} className={"catch-up__fit " + className} style={{ maxHeight: `${lines}lh` }} />;
+}
+
 interface LineProps { now: number; hint: RevealHint | null; reveal: Reveal; openPanel: (id: string) => string | null }
 
 function Line({ line, mark, now, hint, reveal, openPanel }: LineProps & { line: CatchUpStoryLine; mark: "now" | "done" | "next" | null }) {
@@ -442,11 +473,13 @@ function Line({ line, mark, now, hint, reveal, openPanel }: LineProps & { line: 
     getAgentBoardSources().navigate?.(target);
     return target.type === "terminal" ? target.paneId ?? null : null;
   } : line.needles.length ? () => reveal(line.key, needlesOf(line.needles)) : null;
+  const goes = !press ? "" : panel ? "Open it beside this session" : target ? "Open its tab" : "Show in conversation";
+  const whole = line.full ?? [line.text, line.detail].filter(Boolean).join("\n");
   return <li>
-    <div className="catch-up__line" {...(press ? { ...pressable(press), title: panel ? "Open it beside this session" : target ? "Open its tab" : "Show in conversation" } : {})}>
+    <div className="catch-up__line" title={goes ? `${whole}\n\n${goes}` : whole} {...(press ? pressable(press) : {})}>
       {mark && <span className={`catch-up__mark is-${line.failed ? "failed" : mark}`} role={line.failed ? "img" : undefined}
         aria-label={line.failed ? "Failed" : undefined} aria-hidden={!line.failed}>{line.failed ? "!" : mark === "done" ? "✓" : ""}</span>}
-      <span dir="auto">{line.text}{line.detail && <span className="catch-up__detail">{line.detail}</span>}</span>
+      <span dir="auto"><Fit text={line.text} lines={2} />{line.detail && <Fit text={line.detail} lines={1} className="catch-up__detail" />}</span>
       {!!line.at && <time title={new Date(line.at).toLocaleString()}>{catchUpClock(line.at, now)}</time>}
     </div>
     {hint?.key === line.key && <Hint of={hint} />}

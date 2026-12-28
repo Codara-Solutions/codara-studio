@@ -190,6 +190,14 @@ export interface CatchUpPlan {
   items: CatchUpPlanItem[];
 }
 
+/** One milestone the agent noted on the rail (codara_workspace_status). */
+export interface CatchUpNote {
+  at: number;
+  text: string;
+}
+
+export const CATCH_UP_NOTES_MAX = 20;
+
 export interface CatchUpPane {
   paneId: string;
   workspaceId: string;
@@ -207,6 +215,8 @@ export interface CatchUpPane {
   plan?: CatchUpPlan;
   /** The subagents that ended, oldest first, in memory only like `results`. */
   agents?: CatchUpAgentRun[];
+  /** This session's rail notes, oldest first, at most CATCH_UP_NOTES_MAX; the rail itself shows only the newest. */
+  notes?: CatchUpNote[];
   /** One replaceable, session-local note, never included in the agent's read tool. */
   pin?: CatchUpPin;
   /** The session identified by the CLI or its restore pointer. */

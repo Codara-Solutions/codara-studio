@@ -1791,12 +1791,12 @@ function buildInstructions() {
   }
   if (listed.has("codara_notify_user")) {
     parts.push(
-      "After a task that took over a minute, or when blocked waiting for the user, call codara_notify_user once with a one-line summary.",
+      "After a task over a minute, or blocked on the user, call codara_notify_user once with one line.",
     );
   }
   if (listed.has("codara_workspace_status")) {
     parts.push(
-      "Your line in the rail shows by itself whether you are working, need the user or are done. Keep your own task list current: short items, plain words. At each milestone note with codara_workspace_status: what you are on or why you are blocked. For any worktree, set worktree to its path: the note shows on its row. Use in_review for PRs, blocked for user input.",
+      "Your line in the rail shows by itself whether you are working, need the user or are done. Keep your own task list current: short items, plain words. At each milestone note with codara_workspace_status: what you finished, named (\"Fixed tab search\", not \"it's fixed\"), what is left or why you are blocked. For a worktree, set worktree to its path: the note shows on its row. in_review: PRs, blocked: user input.",
     );
   }
   if (listed.has("codara_html_render")) {
@@ -1822,7 +1822,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_preview_navigate") || listed.has("codara_terminal_create")) {
     parts.push(
-      "Give the tabs and terminals of one task the same group, a short task name; a name in use in your workspace joins that group.",
+      "Give the tabs and terminals of one task the same group, a short task name; a name already in use joins that group.",
     );
   }
   if (listed.has("codara_terminal_run")) {

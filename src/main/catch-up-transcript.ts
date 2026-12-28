@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { applyCatchUpPrompt, catchUpExternalQuestion, FINISHED_MAX, type CatchUpHighlight, type CatchUpPane } from "@shared/catch-up";
-import { catchUpAnswerBrief, catchUpRequest } from "@shared/catch-up-brief";
+import { catchUpAnswerBrief, catchUpRequest, catchUpSentences } from "@shared/catch-up-brief";
+import { catchUpStatement } from "@shared/catch-up-statement";
 import { sessionResults } from "@shared/session-results";
 import { applyCatchUpAsk, catchUpAskedAt, catchUpIsOwnPrompt } from "@shared/catch-up-asked";
 import { foldAgentRuns } from "./pane-agent-runs";
@@ -95,6 +96,7 @@ export function projectTranscript(
     next.closed = before.closed?.filter((q) => q.lastAt < floor);
     next.finished = before.finished.filter((item) => item.at < floor);
     next.asked = before.asked?.filter((q) => (q.doneAt ?? q.lastAt) < floor);
+    next.notes = before.notes?.filter((note) => note.at < cut);
   }
   if (rewind || append || !before) {
     for (const [index, m] of tail.entries()) {
@@ -171,9 +173,12 @@ export function projectTranscript(
   const lines = [...prefix.filter((line) => line.at !== asked?.at), ...highlightsFor(asked ? [asked, ...tail] : tail)];
   const opening = lines.map((line) => line.kind).lastIndexOf("request");
   const kept = opening >= 0 && opening < lines.length - LINES_MAX ? [lines[opening], ...lines.slice(1 - LINES_MAX)] : lines.slice(-LINES_MAX);
-  // Older entries show as one line each, so only the newest keep their points.
+  // Older entries show as one line each, so only the newest keep their points,
+  // but for a message whose opening names nothing: its line comes from them.
   const highlights = kept.map(({ points, ...line }, index) =>
-    (points && (index >= kept.length - DETAILED || line.at === lines[opening]?.at) ? { ...line, points } : line));
+    (points && (index >= kept.length - DETAILED || line.at === lines[opening]?.at) ? { ...line, points }
+      : points && line.kind === "update" && !catchUpSentences(line.text).some((sentence) => catchUpStatement(sentence)?.weak === false) ? { ...line, points: points.slice(0, 3) }
+        : line));
   const changed = JSON.stringify(before?.highlights ?? []) !== JSON.stringify(highlights);
   return { pane: { ...next, transcriptMarks: marks, highlights, results, plan, agents, ...(turnChanged ? { running: [] } : {}) },
     rewind, visible: visible || changed || resultsChanged || planChanged };

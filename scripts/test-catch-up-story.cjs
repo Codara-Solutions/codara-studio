@@ -16,6 +16,8 @@ const ROOT = path.resolve(__dirname, "..");
 const { outputFiles } = esbuild.buildSync({
   stdin: {
     contents: `export * from "./src/shared/catch-up-filler";
+      export * from "./src/shared/catch-up-statement";
+      export { catchUpAnswerBrief, catchUpRequest } from "./src/shared/catch-up-brief";
       export * from "./src/renderer/src/components/catch-up/catch-up-story";
       export * from "./src/main/pane-plan";
       export * from "./src/main/pane-agent-runs";
@@ -197,6 +199,97 @@ test("with no list and no subagent, the outcomes its messages state are the list
   assert.deepEqual([told.now, told.next.items, told.fresh], [[], [], 0]);
   // Nothing is made up where the messages state nothing.
   assert.deepEqual(story({ pane: pane({ highlights: [request("Fix it", T), update("Working on it.", T + MIN)] }) }).done, []);
+});
+
+test("a line of Done names a thing: talk to the user, a bare \"it's fixed\" and a coming list do not", () => {
+  const named = (text) => mod.catchUpStatement(text)?.text ?? null;
+  for (const text of ["It's fixed, please try again", "Yes, it's ready to try", "Done.", "All set!", "Everything is green.", "Go in this order, most important first", "Here's the list", "Three things to try",
+    "You were right about the leak", "I can also add a dark icon", "If you want, I can merge it", "Restart the app to see it", "There was nothing for you to press",
+    "Ya est\u00e1 listo, puedes probarlo", "Est\u00e1 arreglado", "Todo listo", "Aqu\u00ed tienes la lista"]) assert.equal(named(text), null, text);
+  for (const [text, line] of [
+    ["It's fixed: the drawer opens on phones again", "The drawer opens on phones again"], ["The drawer is fixed, please try again", "The drawer is fixed"], ["Yes, the export works now", "The export works now"],
+    ["All parts are in one build, and the full test is running on it", "All parts are in one build"], ["You're in the new version, it started fine, and your notes were backed up first", "Your notes were backed up first"],
+    ["Est\u00e1 arreglado: el men\u00fa ya se abre", "El men\u00fa ya se abre"], ["No tests failed", "No tests failed"], ["This page fits at 320 px", "This page fits at 320 px"], ["Check marks now show in the list", "Check marks now show in the list"],
+    ["The cache lives in src/store.ts", "The cache lives in src/store.ts"],
+  ]) assert.equal(named(text), line, text);
+  assert.deepEqual(["The test run is finished", "All 48 tests pass", "The printer test passes on its own"].map((text) => mod.catchUpStatement(text).weak), [true, true, false]);
+});
+
+test("a rail note: what is done apart from what goes on", () => {
+  for (const [note, done, doing] of [
+    ["Fixed the tab search; tests pass, opening a PR", ["Fixed the tab search", "tests pass"], "opening a PR"], ["Reader built and now testing it", ["Reader built"], "now testing it"],
+    ["Export done; blocked on the signing key", ["Export done"], "blocked on the signing key"], ["Import no longer crashes on empty files", ["Import no longer crashes on empty files"], ""],
+    ["Exportaci\u00f3n terminada; esperando la revisi\u00f3n", ["Exportaci\u00f3n terminada"], "esperando la revisi\u00f3n"], ["Arregl\u00e9 el buscador - falta probar en Linux", ["Arregl\u00e9 el buscador"], "falta probar en Linux"],
+    ...["Checking CI", "Needs the approved key", "Parser rewrite", "Not merged yet", "Started the export"].map((text) => [text, [], text]),
+  ]) assert.deepEqual(mod.catchUpNoteParts(note), { done, doing }, note);
+});
+
+// "r" a request, "m" a message, "n" a rail note, each with its minute.
+function session(rows, extra = {}) {
+  const highlights = [];
+  const notes = [];
+  let asked = "";
+  for (const [kind, text, minute] of rows) {
+    const when = T + minute * MIN;
+    if (kind === "n") notes.push({ at: when, text });
+    else if (kind === "r") highlights.push({ kind: "request", ...mod.catchUpRequest(asked = text), at: when });
+    else highlights.push({ kind: "update", ...mod.catchUpAnswerBrief(text, asked), at: when });
+  }
+  const last = notes.at(-1);
+  const note = last ? { note: last.text, status: null, updatedAt: last.at } : null;
+  return story({ line: idle, pane: pane({ highlights, notes, ...extra }), note });
+}
+const told = (one) => one.done.map((entry) => [entry.text, ...(entry.detail ? [entry.detail] : [])]);
+
+test("Claude in Chat with no list: each line stands alone, and a vague message gives its better sentence or none", () => {
+  const chat = session([
+    ["r", "Put the pieces together in one version I can try", 0],
+    ["m", "All eight parts are now in one combined build, and the full test is running on it. It covers the whole app, including more than 50 test files that use it in the background, so it will take a while.", 10],
+    ["r", "is it finished?", 20],
+    ["m", "The test run is finished. The printer test passes on its own; it failed because other tests were using the printer at the same time.", 25],
+    ["r", "can I try it?", 30], ["m", "Yes, it's ready to try. Test results: 512 of 516 quick tests passed.", 31],
+    ["r", "the command shows a question but no button", 40], ["m", "It's fixed, please try again. There was nothing for you to press: my command's message was wrong.", 45],
+    ["r", "and now?", 46], ["m", "It's fixed, please try again.", 47],
+    ["r", "done! what should we test?", 50], ["m", "You're in the new version, it started without errors, and your notes were backed up first. Go in this order, most important first:\n\n1. Open a chat\n2. Add a picture", 52],
+  ]);
+  assert.deepEqual(told(chat), [
+    ["Your notes were backed up first"], ["My command's message was wrong"], ["512 of 516 quick tests passed"],
+    ["The printer test passes on its own", "It failed because other tests were using the printer at the same time"],
+    ["All eight parts are now in one combined build"],
+  ]);
+  assert.equal(chat.done.some((entry) => entry.failed), false, "why it failed before is no failure now");
+  assert.match(chat.done.at(-1).full, /the full test is running on it\.$/, "the whole sentence is on hover");
+});
+
+test("Claude in Terminal with a list: the list speaks, not its notes or \"both are in\"", () => {
+  const plan = { at: T + 39 * MIN, items: [{ id: "1", text: "Read old recipe files", state: "done", doneAt: T + 20 * MIN }, { id: "2", text: "Add the print view", state: "done", doneAt: T + 38 * MIN }, { id: "3", text: "Write the docs", state: "open" }] };
+  const terminal = session([["r", "Make the recipe importer read old files and add a print view", 0], ["m", "I'll start with the importer.", 1], ["n", "Importer reads old files; left: print view, docs", 21], ["m", "Done! Both are in. You can try it now.", 40]], { plan });
+  assert.deepEqual([told(terminal), words(terminal.next.items)], [[["Add the print view"], ["Read old recipe files"]], ["Write the docs"]]);
+});
+
+test("Codex with neither: what it changed and what it found, in both languages", () => {
+  assert.deepEqual(told(session([
+    ["r", "Why is the garden map slow, and fix it", 0], ["m", "I'm looking at the map first.", 1],
+    ["m", "I found the cause: the map redraws every plant when you move the pointer.", 8],
+    ["m", "Good news! It's much faster now. I changed the map to draw only the plants on screen, which cut a redraw from 90 ms to 6 ms.", 20],
+    ["r", "y en el m\u00f3vil?", 30], ["m", "Ya est\u00e1 listo, puedes probarlo. El mapa ahora cabe en pantallas de 320 px. Las 48 pruebas pasan.", 40],
+  ])), [
+    ["El mapa ahora cabe en pantallas de 320 px", "Las 48 pruebas pasan"],
+    ["Changed the map to draw only the plants on screen", "Which cut a redraw from 90 ms to 6 ms"],
+    ["Found the cause: the map redraws every plant when you move the pointer"],
+  ]);
+});
+
+test("rail notes are the lines where there is no list: one per thing, only what is done, and what goes on is Now", () => {
+  const rows = [
+    ["r", "Tidy the settings window and fix tab search", 0], ["n", "Looking for the tab search bug", 2], ["n", "Found why tab search skips pinned tabs; fixing it", 6], ["n", "Fixed the tab search; tests pass, opening a PR", 12],
+    ["m", "The tab search works again.", 13], ["n", "Tab search merged; left: settings window", 20], ["m", "It's merged.", 21], ["n", "Grouped the settings into three tabs; needs your pick of icons", 40],
+  ];
+  const noted = session(rows);
+  assert.deepEqual(told(noted), [["Grouped the settings into three tabs"], ["Tab search merged"]]);
+  const during = story({ pane: pane({ notes: [{ at: T + MIN, text: rows[3][1] }] }), note: { note: rows[3][1], status: null, updatedAt: T + MIN } });
+  assert.deepEqual([words(during.now), told(during)], [["Opening a PR"], [["Fixed the tab search", "Tests pass"]]]);
+  assert.deepEqual(told(session([["r", "Fix the export", 0], ["n", "Fixed the export of empty beds", 5], ["m", "The Linux build failed: a missing font.", 9]])), [["The Linux build failed: a missing font"], ["Fixed the export of empty beds"]], "a failure is never hidden by a note");
 });
 
 test("Done since you looked: only when something came while the user was away", () => {
