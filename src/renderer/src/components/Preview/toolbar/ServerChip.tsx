@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
-import type { DevServerStatus } from "@shared/servers";
 import AnchoredMenu from "../../chat/composer/AnchoredMenu";
 import { serverForUrl, serverUrl } from "./address";
+import { serverRuns, useDevServers } from "./useDevServers";
 import { ChevronDownIcon } from "./icons";
 import { BROWSER_MENU_Z } from "../fullScreen";
 
@@ -15,39 +15,15 @@ import { BROWSER_MENU_Z } from "../fullScreen";
 interface Props {
   workspaceId: string | null;
   url: string;
+  /** Its tab is on screen. */
+  shown: boolean;
   onOpen: (url: string) => void;
 }
 
-function running(server: DevServerStatus): boolean {
-  return server.state === "running" || server.state === "pane" || server.health === "up";
-}
-
-export default function ServerChip({ workspaceId, url, onOpen }: Props) {
-  const [servers, setServers] = useState<DevServerStatus[]>([]);
+export default function ServerChip({ workspaceId, url, shown, onOpen }: Props) {
+  const servers = useDevServers(workspaceId, shown).filter(serverRuns);
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement | null>(null);
-
-  useEffect(() => {
-    const api = window.spark?.servers;
-    if (!api || !workspaceId) return;
-    let cancelled = false;
-    const load = () => {
-      void api
-        .status(workspaceId)
-        .then((snapshot) => {
-          if (!cancelled) setServers(snapshot.servers.filter((server) => running(server) && serverUrl(server)));
-        })
-        .catch(() => {});
-    };
-    load();
-    const off = api.onChanged((change) => {
-      if (change.workspaceId === workspaceId) load();
-    });
-    return () => {
-      cancelled = true;
-      off();
-    };
-  }, [workspaceId]);
 
   if (servers.length === 0) return null;
   const current = serverForUrl(servers, url);
@@ -73,7 +49,7 @@ export default function ServerChip({ workspaceId, url, onOpen }: Props) {
       <AnchoredMenu
         zIndex={BROWSER_MENU_Z}
         anchorRef={anchorRef}
-        open={open}
+        open={open && shown}
         onClose={() => setOpen(false)}
         className="spark-menu bp-menu"
         role="menu"
@@ -82,7 +58,6 @@ export default function ServerChip({ workspaceId, url, onOpen }: Props) {
         menuItems
       >
         <div style={{ width: 300 }}>
-          <div className="bp-menu__head">Dev servers in this workspace</div>
           {servers.map((server) => {
             const target = serverUrl(server)!;
             return (
@@ -103,7 +78,6 @@ export default function ServerChip({ workspaceId, url, onOpen }: Props) {
               </button>
             );
           })}
-          <div className="bp-menu__note">Type a port such as 3000 in the address bar to open any other local server.</div>
         </div>
       </AnchoredMenu>
     </>

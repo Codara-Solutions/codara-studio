@@ -1,16 +1,15 @@
-// Inspects elements on any BrowserTarget for pointing at the page: runs the
+// Inspects elements on any BrowserTarget for codara_preview_inspect: runs the
 // page probe (src/shared/preview-point.ts), maps its source hints to files in
 // the workspace (through source maps when the page only knows served code),
 // falls back to a workspace search, and crops each element out of one
-// viewport capture. The picker, comments on the page and
-// codara_preview_inspect all go through inspectPage.
+// viewport capture.
 
 import { promises as fs } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { PointInspection, ResolvedSource, InspectedElement, InspectedRegion, PointCrop } from "../../../shared/point-format";
-import { pointProbe, type PointProbeArgs, type PointProbeResult, type PointSourceHint, type PointRegionInput } from "../../../shared/preview-point";
+import type { PointInspection, ResolvedSource, InspectedElement, PointCrop } from "../../../shared/point-format";
+import { pointProbe, type PointProbeArgs, type PointProbeResult, type PointSourceHint } from "../../../shared/preview-point";
 import { writeBrowserArtifact } from "../artifacts";
 import { runLocator } from "../locator";
 import { cssRectToImage, nativeImageCodec, outputSize, type ImageCodec } from "../screenshot";
@@ -18,8 +17,7 @@ import type { BrowserTarget } from "../targets";
 import { SourceMapResolver, type TextFetcher } from "./source-map";
 import { locateSourceFile, nodeWorkspaceFiles, searchWorkspaceSources, sourcePathFromUrl, type WorkspaceFiles } from "./source-files";
 
-export const MAX_INSPECTED_ELEMENTS = 12;
-export const MAX_REGIONS = 20;
+const MAX_INSPECTED_ELEMENTS = 12;
 const MAX_CROPS = 6;
 const MAX_SEARCHES = 4;
 const CROP_PADDING = 8;
@@ -28,9 +26,6 @@ const MAX_SCRIPT_BYTES = 15 * 1024 * 1024;
 
 export interface PointInspectRequest {
   selectors?: string[];
-  regions?: PointRegionInput[];
-  /** An attribute the picker set on the elements; the probe removes it. */
-  clearAttribute?: string;
   /** "data" returns the crops' bytes, "file" saves them, "both" does both. Default none. */
   crops?: "none" | "data" | "file" | "both";
   /** The workspace folder, for resolving and searching sources; null skips both. */
@@ -168,8 +163,7 @@ async function crops(
 
 export async function inspectPage(target: BrowserTarget, request: PointInspectRequest, deps: PointInspectDeps = {}): Promise<PointInspection> {
   const selectors = (request.selectors ?? []).filter((value) => typeof value === "string" && value.trim()).slice(0, MAX_INSPECTED_ELEMENTS);
-  const regions = (request.regions ?? []).slice(0, MAX_REGIONS);
-  const args: PointProbeArgs = { selectors, regions, ...(request.clearAttribute ? { clearAttribute: request.clearAttribute } : {}) };
+  const args: PointProbeArgs = { selectors };
   const probe = await runLocator(target, pointProbe, args);
   const root = request.workspaceRoot ?? null;
   const resolver = deps.resolver ?? defaultResolver(root);
@@ -192,17 +186,6 @@ export async function inspectPage(target: BrowserTarget, request: PointInspectRe
     elements.push({ ...element, rules, source, sources, candidates, ...(crop ? { crop } : {}) });
   }
 
-  const inspectedRegions: InspectedRegion[] = [];
-  for (const region of probe.regions) {
-    const resolved = [];
-    for (const element of region.elements) {
-      const { sources, ...rest } = element;
-      const mapped = await resolveHints(sources, root, resolver);
-      resolved.push({ ...rest, source: best(mapped) });
-    }
-    inspectedRegions.push({ ...region, elements: resolved });
-  }
-
   return {
     tabId: target.ref,
     url: probe.url,
@@ -211,7 +194,6 @@ export async function inspectPage(target: BrowserTarget, request: PointInspectRe
     scroll: probe.scroll,
     devicePixelRatio: probe.devicePixelRatio,
     elements,
-    regions: inspectedRegions,
     missing: probe.missing,
   };
 }

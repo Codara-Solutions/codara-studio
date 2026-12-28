@@ -72,6 +72,7 @@ import { startEmulationRelease } from "./browser/emulation-release";
 import { subscribeToEvents } from "./orchestration/event-log";
 import { registerPreviewTargets } from "./browser/preview-target";
 import { forwardGuestChords } from "./browser/guest-chords";
+import { resolveHistorySrc } from "./browser/tab-lifecycle";
 import { registerAgentDelivery } from "./agent-delivery-live";
 import { startChromeLink } from "./browser/chrome";
 import { startKeepAwake } from "./keep-awake";
@@ -1246,6 +1247,7 @@ function createWindow(): void {
         delete params.preload;
       }
     }
+    resolveHistorySrc(params);
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {

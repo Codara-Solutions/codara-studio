@@ -106,7 +106,7 @@ function inner(wrapped) {
     }
   }
   const point = read("src/shared/point-format.ts");
-  for (const name of ["formatPickText", "formatCommentText", "formatTabReference"]) {
+  for (const name of ["formatTabReference"]) {
     const fn = point.slice(point.indexOf(`export function ${name}`));
     assert.match(fn.slice(0, fn.indexOf("\n}\n")), /return plainTerminalText\(/, `${name} returns plain text`);
   }

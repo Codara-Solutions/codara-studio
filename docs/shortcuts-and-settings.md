@@ -163,8 +163,6 @@ On a layout without [ and ] keys, rebind back and forward in Keybindings.
 | Reset zoom | Mod+0 | `view.zoomReset` |
 | Toggle markdown preview | Mod+Shift+V | `markdown.togglePreview` |
 | Toggle word wrap in the editor | Alt+Z (Cmd+Option+Z on macOS) | `editor.toggleWordWrap` |
-| Point at an element to send to an agent (browser tab) | Mod+Shift+E | `browser.pickElement` |
-| Comment on the browser page | Mod+Shift+X | `browser.comment` |
 
 ### Tabs
 
@@ -684,8 +682,7 @@ while a debugger is attached, unless set to `1`), `CODARA_CRASH_REPORTER=0`
 ### Feature tips
 
 Now and then Codara shows one short tip about a feature you have not tried
-yet, such as splitting a terminal, pointing at a page element for an agent,
-or the notification center. A tip appears at most once a day and once per
+yet, such as splitting a terminal or the notification center. A tip appears at most once a day and once per
 session, a few minutes after Codara opens, and only at a calm moment: while
 the Codara window is in front, not while you type, click, scroll or move the
 pointer, not while a page in the Codara browser has the keyboard, not while a

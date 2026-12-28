@@ -503,15 +503,14 @@ down to the agent's timeout and stays put if the user is mid-task.
 
 ## Browser pane (2026-10)
 
-**Chosen:** variant A of four built on the real pane (labelled toolbar,
-command palette, bottom dock, minimal chrome), with C's Video or GIF choice
-before recording. The frequent tools sit in the toolbar with words (Point,
-Comment, Record); the rare ones moved into More (phone, tablet and desktop
-sizes, full screen, copy tab id for an agent, copy id, URL and session, open
-in the system browser, developer tools). A chip at the right shows how many
-browser tabs are open and the memory they use, and opens a view of every
-browser tab in every workspace where a tab can be put to sleep, woken or
-closed.
+**Chosen (2026-12):** one calm row. Back, forward and reload, the address
+with the workspace's dev server at its left end, the zoom, and the View menu.
+Everything used now and then is a row in that menu: Record (Video or GIF
+first), sizes, full screen, the tab id for an agent, find, developer tools,
+and "Browser tabs and memory", which lists every browser tab in every
+workspace to sleep, wake or close. It replaces the first choice, a labelled
+toolbar with Record and a tabs chip always on it, whose count and megabytes
+moved all day beside the page.
 
 **Why:** the toolbar was a row of unlabelled icons whose meaning had to be
 learned, PORTS and the tab id took space every time for something needed
@@ -527,27 +526,43 @@ Simple Browser (a browser that belongs to the editor), the Vercel toolbar
 
 - Menus and popovers over a page are solid (`.spark-menu.bp-menu`), never
   glass: the page behind them is unknown and would make the text unreadable.
-- A tool used most days has a word next to its icon; a tool used rarely goes
-  in the View menu (since 2026-12 the same menu every viewer has, see
+- A tool used rarely goes in the View menu (since 2026-12 the same menu every viewer has, see
   "Viewer bar and View menu"; full screen is in it, and the zoom control
-  sits before its "..." button). When the pane is narrower than 700px the
-  words go and every icon stays, with its name as the tooltip and accessible
-  name; under 620px the zoom keeps its level and drops minus and plus.
+  sits before its "..." button). When the pane is narrower than 620px the
+  zoom keeps its level and drops minus and plus. Record comes to the row
+  only while it runs, with the time and Stop.
+- An empty tab offers what Studio already knows: the workspace's dev servers
+  with a dot when they run, then the last pages looked at here. The list
+  stays on this computer, can be cleared, and never keeps a logged-out tab's
+  page or an address that carries a sign-in secret. It asks the network
+  nothing.
+- A page on its way shows a thin line, and Reload turns to Stop. A page that
+  failed or crashed covers the pane with one plain sentence, one button and
+  Chromium's own words small below it.
 - The tabs view and Settings > Browser share a timer for idle tabs. The
   choices match those for agents (Off, 15 min, 30 min, 1 hour, 2 hours).
   The default is 30 minutes. Leaving a tab, an agent using it, and playback
   or recording ending each restart its timer.
-- A tab stays awake while on screen, playing media or recording, within ten
+- A tab stays awake while on screen, playing sound or video, recording,
+  downloading, waiting on a page dialog or open in developer tools, within ten
   minutes of an agent's call, or when it has its own private session. A page
   that reports an edit stays awake until the next full navigation because
   Codara cannot tell whether the site saved the change. These protections
   also apply when putting tabs to sleep by hand.
-- A sleeping tab keeps its title, URL and last picture. Its page process
-  goes away and the page loads again when shown or when an agent calls it.
+- A sleeping tab keeps its title, URL, last picture, history and scroll
+  position. Its page process goes away and the page loads again when shown or
+  when an agent calls it; the picture stays up until the page is there.
+- A hidden page is slowed by Chromium as a background tab in a browser is,
+  except while it plays, records, is debugged or an agent uses it. Nothing in
+  the pane polls: memory is read only while the tabs view is open, and one
+  timer waits for the next tab that is due to sleep.
 - Full screen fills Codara's window; F11 again takes the whole display. Esc
   always leaves, from the toolbar or from inside the page, and so does
   switching tabs. Only the user's own keys count; an agent's Esc stays in
   the page.
+- No pointing at elements and no drawing on the page (removed 2026-12): the
+  owner takes a normal screenshot and draws on it in another app. Agents keep
+  `codara_preview_inspect` and every other page tool.
 - No dock: a bar along the bottom of the page would sit over the area the
   agent's cursor works in and split the tools between two edges.
 

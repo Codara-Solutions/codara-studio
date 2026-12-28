@@ -1,20 +1,13 @@
-import type { ElementDescription, LocatorBox } from "./preview-locator";
+import type { ElementDescription } from "./preview-locator";
 import type { createPreviewLocator } from "./preview-locator";
 
-// Pointing at the page: what an agent needs about an element the user picked
-// (or an agent inspects) to change it in the source. Two probes run in the
-// page's main world, where framework dev data lives (React fibers, Vue
+// What an agent needs about an element it inspects to change it in the
+// source: locator fields, box model, the styles that matter for layout and
+// look, the CSS rules that set them, the DOM path, component names and source
+// hints, which main maps to files (src/main/browser/point/). pointProbe runs
+// in the page's main world, where framework dev data lives (React fibers, Vue
 // instances, Svelte metadata are expando properties an isolated world cannot
-// see):
-//
-//   pointProbe  the full description: locator fields, box model, the styles
-//               that matter for layout and look, the CSS rules that set them,
-//               the DOM path, component names and source hints. Main maps
-//               the hints to files (src/main/browser/point/).
-//   hoverProbe  a small installable helper the picker overlay calls on every
-//               pointer move: the hovered element's boxes and label.
-//
-// Both are stringified, so everything they use lives inside them.
+// see). It is stringified, so everything it uses lives inside it.
 
 export type PointEdges = [number, number, number, number];
 
@@ -60,27 +53,8 @@ export interface PointElement extends ElementDescription {
   hints: { classes: string[]; text: string; id?: string; testId?: string; label?: string };
 }
 
-export interface PointRegionInput {
-  /** Viewport CSS pixels. */
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface PointRegionHit {
-  index: number;
-  /** Viewport and page CSS pixels of the region. */
-  box: { x: number; y: number; width: number; height: number; pageX: number; pageY: number };
-  /** The smallest element that holds the region, then the elements inside it. */
-  elements: Array<Pick<PointElement, "ref" | "selector" | "tag" | "role" | "name" | "components" | "sources"> & { box: LocatorBox; contains: boolean }>;
-}
-
 export interface PointProbeArgs {
   selectors?: string[];
-  regions?: PointRegionInput[];
-  /** An attribute the picker set on elements; removed once they are found. */
-  clearAttribute?: string;
 }
 
 export interface PointProbeResult {
@@ -90,7 +64,6 @@ export interface PointProbeResult {
   scroll: { x: number; y: number };
   devicePixelRatio: number;
   elements: PointElement[];
-  regions: PointRegionHit[];
   /** Selectors that matched nothing, with the reason. */
   missing: Array<{ selector: string; error: string }>;
 }
@@ -484,68 +457,6 @@ export function pointProbe(args: PointProbeArgs, locator: ReturnType<typeof crea
     };
   }
 
-  function regionHit(region: PointRegionInput, index: number): PointRegionHit {
-    const x = Math.max(0, region.x);
-    const y = Math.max(0, region.y);
-    const right = Math.min(innerWidth, region.x + region.width);
-    const bottom = Math.min(innerHeight, region.y + region.height);
-    const box = { x: region.x, y: region.y, width: region.width, height: region.height, pageX: region.x + scrollX, pageY: region.y + scrollY };
-    const seen = new Set<Element>();
-    if (right > x && bottom > y) {
-      for (const fx of [0.5, 0.15, 0.85]) {
-        for (const fy of [0.5, 0.15, 0.85]) {
-          const hit = locator.at(x + (right - x) * fx, y + (bottom - y) * fy);
-          if (hit) seen.add(hit);
-        }
-      }
-    }
-    const area = Math.max(1, region.width * region.height);
-    const overlap = (rect: DOMRect) => {
-      const w = Math.min(rect.right, region.x + region.width) - Math.max(rect.left, region.x);
-      const h = Math.min(rect.bottom, region.y + region.height) - Math.max(rect.top, region.y);
-      return w > 0 && h > 0 ? w * h : 0;
-    };
-    const skip = (el: Element) => el === document.documentElement || el === document.body;
-    // The innermost element holding (nearly) the whole region.
-    let container: Element | null = null;
-    for (const hit of seen) {
-      for (let node: Element | null = hit; node; node = node.parentElement) {
-        if (skip(node)) break;
-        if (overlap(node.getBoundingClientRect()) >= area * 0.9) {
-          const rect = node.getBoundingClientRect();
-          const best = container?.getBoundingClientRect();
-          if (!best || rect.width * rect.height < best.width * best.height) container = node;
-          break;
-        }
-      }
-    }
-    // Elements mostly inside the region, largest first.
-    const inside: Element[] = [];
-    for (const hit of seen) {
-      for (let node: Element | null = hit; node && !skip(node); node = node.parentElement) {
-        const rect = node.getBoundingClientRect();
-        const own = Math.max(1, rect.width * rect.height);
-        if (overlap(rect) >= own * 0.6 && node !== container && !inside.includes(node)) inside.push(node);
-      }
-    }
-    inside.sort((a, b) => {
-      const ra = a.getBoundingClientRect();
-      const rb = b.getBoundingClientRect();
-      return rb.width * rb.height - ra.width * ra.height;
-    });
-    const top = inside.filter((el, i) => !inside.slice(0, i).some((outer) => outer.contains(el))).slice(0, 3);
-    const light = (el: Element, contains: boolean) => {
-      const base = locator.describe(el);
-      const { sources, components } = provenance(el);
-      return { ref: base.ref, selector: base.selector, tag: base.tag, role: base.role, name: clean(base.name, 80), box: base.box, components: components.slice(-2), sources: sources.slice(0, 1), contains };
-    };
-    return {
-      index,
-      box,
-      elements: [...(container ? [light(container, true)] : []), ...top.map((el) => light(el, false))],
-    };
-  }
-
   const found: Element[] = [];
   const missing: Array<{ selector: string; error: string }> = [];
   for (const selector of args.selectors ?? []) {
@@ -555,9 +466,6 @@ export function pointProbe(args: PointProbeArgs, locator: ReturnType<typeof crea
       missing.push({ selector, error: error instanceof Error ? error.message : String(error) });
     }
   }
-  if (args.clearAttribute) {
-    for (const el of Array.from(document.querySelectorAll(`[${args.clearAttribute}]`))) el.removeAttribute(args.clearAttribute);
-  }
   return {
     url: location.href,
     title: document.title,
@@ -565,147 +473,6 @@ export function pointProbe(args: PointProbeArgs, locator: ReturnType<typeof crea
     scroll: { x: Math.round(scrollX), y: Math.round(scrollY) },
     devicePixelRatio: devicePixelRatio || 1,
     elements: found.map(describe),
-    regions: (args.regions ?? []).map(regionHit),
     missing,
   };
-}
-
-/** What the picker overlay draws for the element under the pointer. */
-export interface HoverInfo {
-  ref: string;
-  label: string;
-  /** CSS pixels of the page viewport. */
-  rect: { x: number; y: number; width: number; height: number };
-  margin: PointEdges;
-  border: PointEdges;
-  padding: PointEdges;
-  /** Page viewport CSS pixels per host pixel, for mapping back onto the overlay. */
-  scale: number;
-}
-
-export type HoverProbeCall =
-  | { op: "at"; x: number; y: number; hostWidth: number }
-  | { op: "ref"; ref: string; hostWidth: number }
-  | { op: "parent"; ref: string; hostWidth: number }
-  | { op: "child"; ref: string; hostWidth: number }
-  | { op: "scroll"; x: number; y: number; dx: number; dy: number; hostWidth: number };
-
-/**
- * Installs window.__codaraPointHover once per document and returns it. The
- * overlay calls the helper on every pointer move, so the large factory text
- * crosses the process boundary only after a navigation drops it.
- */
-export function installHoverProbe(createLocator: typeof createPreviewLocator, createDOM: Parameters<typeof createPreviewLocator>[0]) {
-  const host = window as unknown as { __codaraPointHover?: (call: HoverProbeCall) => HoverInfo | null };
-  if (host.__codaraPointHover) return host.__codaraPointHover;
-  const locator = createLocator(createDOM);
-  const px = (value: string) => {
-    const n = parseFloat(value);
-    return Number.isFinite(n) ? n : 0;
-  };
-  const sides = (style: CSSStyleDeclaration, prefix: string, suffix = "") =>
-    ["top", "right", "bottom", "left"].map((side) => px(style.getPropertyValue(`${prefix}-${side}${suffix}`))) as PointEdges;
-  const info = (el: Element | null, scale: number): HoverInfo | null => {
-    if (!el || el === document.documentElement) return null;
-    const rect = el.getBoundingClientRect();
-    const style = getComputedStyle(el);
-    const classes = Array.from(el.classList).filter((name) => /^[A-Za-z][\w-]{0,40}$/.test(name)).slice(0, 2);
-    const label = el.tagName.toLowerCase() + (el.id ? `#${el.id}` : "") + (classes.length ? `.${classes.join(".")}` : "");
-    return {
-      ref: locator.ref(el),
-      label,
-      rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
-      margin: sides(style, "margin"),
-      border: sides(style, "border", "-width"),
-      padding: sides(style, "padding"),
-      scale,
-    };
-  };
-  const scaleFor = (hostWidth: number) => (hostWidth > 0 ? innerWidth / hostWidth : 1);
-  const find = (ref: string): Element | null => {
-    try {
-      return locator.dom.find(ref, true);
-    } catch {
-      return null;
-    }
-  };
-  const helper = (call: HoverProbeCall): HoverInfo | null => {
-    const scale = scaleFor(call.hostWidth);
-    if (call.op === "at") return info(locator.at(call.x * scale, call.y * scale), scale);
-    if (call.op === "scroll") {
-      let node: Element | null = locator.at(call.x * scale, call.y * scale);
-      while (node && node !== document.documentElement) {
-        const style = getComputedStyle(node);
-        const scrollable = /(auto|scroll|overlay)/.test(style.overflowY + style.overflowX) &&
-          (node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1);
-        if (scrollable) break;
-        node = node.parentElement;
-      }
-      if (node && node !== document.documentElement) node.scrollBy({ left: call.dx * scale, top: call.dy * scale, behavior: "instant" as ScrollBehavior });
-      else scrollBy({ left: call.dx * scale, top: call.dy * scale, behavior: "instant" as ScrollBehavior });
-      return info(locator.at(call.x * scale, call.y * scale), scale);
-    }
-    const el = find(call.ref);
-    if (call.op === "ref") return info(el, scale);
-    if (call.op === "parent") return info(el?.parentElement && el.parentElement !== document.documentElement ? el.parentElement : el, scale);
-    return info(el?.firstElementChild ?? el, scale);
-  };
-  host.__codaraPointHover = helper;
-  return helper;
-}
-
-/** One row of the picker's outline: an element worth pointing at, indented under the rows that hold it. */
-export interface OutlineRow {
-  ref: string;
-  depth: number;
-  /** tag#id.class, as the hover label shows it. */
-  label: string;
-  role: string;
-  name: string;
-}
-
-/**
- * The page as a short tree for picking without the mouse: landmarks,
- * headings, controls, images, list items, elements with an id or their own
- * text, and named containers (a hand-written class around several elements,
- * like a card). Elements the user cannot see are skipped with their subtree.
- */
-export function outlineProbe(args: { max?: number }, locator: ReturnType<typeof createPreviewLocator>): { rows: OutlineRow[]; truncated: boolean } {
-  const max = Math.max(1, Math.min(1000, args.max ?? 400));
-  const rows: OutlineRow[] = [];
-  let truncated = false;
-  const clean = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim();
-  const skip = /^(SCRIPT|STYLE|NOSCRIPT|META|LINK|TEMPLATE|svg|path)$/i;
-  const notable = /^(header|nav|main|aside|footer|section|article|form|dialog|h[1-6]|a|button|input|select|textarea|label|img|video|canvas|li|table|figure|summary)$/;
-  // Hashed names from CSS modules and CSS-in-JS say nothing about the element.
-  const named = (name: string) =>
-    /^[A-Za-z][\w-]{1,40}$/.test(name) &&
-    !/\d{3}|^(css|sc|jsx|svelte|emotion)-|__[a-zA-Z0-9]{5,}$|[_-](?=[a-z]*\d)(?=\d*[a-z])[a-z0-9]{5,}$/i.test(name);
-  const walk = (el: Element, depth: number) => {
-    if (truncated || skip.test(el.tagName)) return;
-    const style = getComputedStyle(el);
-    if (style.display === "none" || style.visibility === "hidden") return;
-    const tag = el.tagName.toLowerCase();
-    const ownText = clean(Array.from(el.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join(" "));
-    const include = locator.dom.visible(el) &&
-      (notable.test(tag) || el.id !== "" || el.hasAttribute("role") || el.hasAttribute("data-testid") || ownText.length > 0 ||
-        (el.children.length > 1 && Array.from(el.classList).some(named)));
-    if (include) {
-      if (rows.length >= max) {
-        truncated = true;
-        return;
-      }
-      const classes = Array.from(el.classList).filter((name) => /^[A-Za-z][\w-]{0,40}$/.test(name)).slice(0, 2);
-      rows.push({
-        ref: locator.ref(el),
-        depth,
-        label: tag + (el.id ? `#${el.id}` : "") + (classes.length ? `.${classes.join(".")}` : ""),
-        role: locator.role(el),
-        name: (locator.accessibleName(el) || ownText).slice(0, 80),
-      });
-    }
-    for (const child of Array.from(el.children)) walk(child, depth + (include ? 1 : 0));
-  };
-  walk(document.body, 0);
-  return { rows, truncated };
 }

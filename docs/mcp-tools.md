@@ -163,7 +163,7 @@ workspace on screen.
 | `codara_preview_audit` | Audits the page: `kind: "accessibility"` (axe-core) or `kind: "quality"` (performance, best-practice and SEO checks). |
 | `codara_preview_performance` | Core Web Vitals, traced page loads and interactions, and memory with heap snapshots. |
 | `codara_preview_inspect` | Describes one element (an `@reference`, a unique selector, or `x`,`y` in viewport CSS pixels) for editing it: selector, role, name and text, box model, the computed styles that matter, the CSS rules that set them with their stylesheet, the DOM path, the component names and the source file and line, and a cropped image (also saved as a file, its `path` returned). |
-| `codara_preview_inbox` | Reads what the user queued for this agent from Codara (picked elements, page comments, screenshots): text, source tab and URL, and attached file paths. Read items are removed, except when a Cora run reads the workspace's items: those stay for the agent the user works with. |
+| `codara_preview_inbox` | Reads what the user queued for this agent from Codara (a git problem to fix): the text and any attached file paths. Read items are removed, except when a Cora run reads the workspace's items: those stay for the agent the user works with. |
 | `codara_preview_run` | Runs a fixed list of the steps above in one call. |
 | `codara_browser_use` | Runs JavaScript against a Playwright-style browser API in a persistent session, so one call can drive a whole flow, branch on what the page shows and return only what matters. Includes the tab's network log and DevTools protocol access. See [Code mode](#code-mode). |
 | `codara_preview_chrome` | The user's own browser through the Codara extension: `status` (connected browsers and their shared `chrome:` tabs), `open` a URL in a new tab (in a Chrome tab group with `group`), `close` a tab an agent opened or the user shared, `activate` a shared tab. |
@@ -243,33 +243,10 @@ return await tab.snapshot({ diff: true });
 
 Design and measurements: [browser-code-mode.md](browser-code-mode.md).
 
-### Pointing at the page
+### Where an element comes from
 
-The user can show an agent what they mean instead of describing it:
-
-- **Point at an element** (the crosshair button, or Ctrl/Cmd+Shift+E). Hovering
-  draws the element's box model (margin, border, padding, content) and its
-  tag. A click picks it; Shift-click picks several; Up and Down walk to the
-  parent and the first child; the Outline button lists the page as a tree to
-  pick from without the mouse. The popover shows each element's crop and its
-  source file, takes a note, and sends to any agent pane, a Cora chat or the
-  inbox.
-- **Comment on the page** (the speech-bubble button, or Ctrl/Cmd+Shift+X).
-  Boxes, arrows and freehand marks over the live page, or over a frozen
-  screenshot of it, each with its own note.
-
-The agent receives plain text that reads the same in every runtime, with the
-images as files: a pick gives one block per element (selector, source
-`file:line`, box, styles, rules, text, `@reference`) and the path of a JSON
-file with everything the blocks summarize (every style, each rule's
-declarations, all source candidates), a comment gives each
-mark's page coordinates, its note and the elements under it, and one
-annotated screenshot whose numbers match the list. A send to a terminal pane
-is a bracketed paste into the agent's prompt; **Paste** leaves it unsent for
-the user to add to, **Send** also presses Enter. A send to the inbox waits
-for `codara_preview_inbox`.
-
-Where a source file comes from, in order: React's `_debugSource` (React 18 and
+`codara_preview_inspect` names the source file, from the first of these that
+answers: React's `_debugSource` (React 18 and
 earlier), React 19 owner stacks mapped through the dev server's source maps,
 Vue's component `__file`, Svelte's `__svelte_meta`, Angular's
 `ng.getOwningComponent`, `data-*` attributes that dev plugins add

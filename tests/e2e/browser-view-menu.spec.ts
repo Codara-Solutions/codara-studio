@@ -214,14 +214,13 @@ test("the browser pane's bar and View menu: every old action is a row that works
     const heldBar = page.locator(`[data-tab-content="${heldTab}"]`).getByTestId("preview-toolbar");
     const heldChip = heldBar.getByTestId("viewer-zoom-level");
     const heldView = heldBar.locator(".viewer-bar__view");
-    const heldTabsChip = heldBar.getByTestId("preview-tabs-chip");
     await expect(heldChip).toHaveText("100%");
     expect(await guestZoom(app, "Held page")).toBeNull();
-    const barBefore = [(await heldView.boundingBox())!.x, (await heldTabsChip.boundingBox())!.x];
+    const barBefore = (await heldView.boundingBox())!.x;
     fixture.release();
     await expect.poll(() => guestZoom(app, "Held page"), { timeout: 20_000 }).toBe(1);
     await expect(heldChip).toHaveText("100%");
-    expect([(await heldView.boundingBox())!.x, (await heldTabsChip.boundingBox())!.x]).toEqual(barBefore);
+    expect((await heldView.boundingBox())!.x).toBe(barBefore);
 
     const other = await openBrowserTab(fixture, "other", "Other page");
     const tabId = await openBrowserTab(fixture, "", TITLE);
@@ -271,17 +270,14 @@ test("the browser pane's bar and View menu: every old action is a row that works
       }
     };
 
-    // The bar: the tools stay with their words, More and the full screen
-    // button are gone, the level shows 100%.
-    for (const word of ["Point", "Comment", "Record"]) {
-      await expect(toolbar.locator(".bp-tool__label", { hasText: word })).toBeVisible();
-    }
-    await expect(toolbar.locator(".bp-tool__label", { hasText: "More" })).toHaveCount(0);
+    // The bar: the zoom and View, and no tool that is used rarely.
+    await expect(toolbar.locator(".bp-tool__label")).toHaveCount(0);
+    await expect(toolbar.getByTestId("preview-record")).toHaveCount(0);
     await expect(toolbar.getByTestId("preview-fullscreen")).toHaveCount(0);
     await expect(chip).toHaveText("100%");
-    // Order on the bar: Record, the chip, View, then the tabs chip.
+    // Order on the bar: the zoom, then View.
     const xs: number[] = [];
-    for (const part of [toolbar.getByTestId("preview-record"), chip, view, toolbar.getByTestId("preview-tabs-chip")]) {
+    for (const part of [chip, view]) {
       xs.push((await part.boundingBox())!.x);
     }
     expect(xs).toEqual([...xs].sort((a, b) => a - b));
@@ -303,9 +299,11 @@ test("the browser pane's bar and View menu: every old action is a row that works
       "Copy tab id for an agent",
       "Copy id, URL and session",
       "Open in system browser",
+      "Record this tab",
       "Find",
       "Reload without cache",
       "Developer tools",
+      "Browser tabs and memory",
     ]);
     // Keys where they are bound today; none on Reload without cache.
     await expect(row("Full screen")).toHaveAttribute("aria-keyshortcuts", "F11");
@@ -480,7 +478,7 @@ test("the browser pane's bar and View menu: every old action is a row that works
     await expect(page.locator(".view-menu")).toHaveCount(0);
     expect(other).not.toBe(tabId);
 
-    // A 480 px pane: the words drop, View is its eye and arrow, every tool stays.
+    // A 480 px pane: minus and plus go, the level and View stay.
     // The window narrows until the pane is that wide, so the page inside
     // resizes as it does in a split.
     const narrow = async (width: number | null) => {
@@ -492,18 +490,17 @@ test("the browser pane's bar and View menu: every old action is a row that works
       }
     };
     await narrow(480);
-    await expect(toolbar.locator(".bp-tool__label").first()).toBeHidden();
+    await expect(toolbar.getByRole("button", { name: "Zoom in" })).toBeHidden();
     await expect(view).toBeVisible();
     expect((await view.boundingBox())!.width).toBeGreaterThan(20);
     await expect(chip).toBeVisible();
-    await expect(toolbar.getByTestId("preview-tabs-chip")).toBeVisible();
     await openMenu();
     const menuBox = (await menu.boundingBox())!;
     const paneBox = (await pane.boundingBox())!;
     expect(menuBox.x).toBeGreaterThanOrEqual(paneBox.x);
     await page.keyboard.press("Escape");
     await narrow(null);
-    await expect(toolbar.locator(".bp-tool__label").first()).toBeVisible();
+    await expect(toolbar.getByRole("button", { name: "Zoom in" })).toBeVisible();
 
     // A crashed page keeps the chip and the zoom row at the tab's level; a
     // click resets the level the page takes once it is back.
@@ -521,7 +518,7 @@ test("the browser pane's bar and View menu: every old action is a row that works
         [TITLE, action] as const,
       );
     expect(await onGuest("crash")).toBe(true);
-    await expect(pane.getByText("Preview renderer exited", { exact: false })).toBeVisible();
+    await expect(pane.getByText("This page crashed")).toBeVisible();
     await expect(chip).toHaveText("125%");
     await pickZoom(page, "100%");
     await expect(chip).toHaveText("100%");

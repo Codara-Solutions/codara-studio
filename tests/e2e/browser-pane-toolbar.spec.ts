@@ -5,6 +5,7 @@ import { mkdirSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { openRecordChoice, openTabsView } from "./browser-view-row";
 
 // The browser pane's toolbar (DESIGN.md, "Browser pane (2026-10)"), end to
 // end in the real app: the labelled tools and each menu (dev servers, Record,
@@ -136,7 +137,7 @@ function pane(page: Page, tabId: string) {
 async function sleepFromTabsView(page: Page, shown: string, tabId: string) {
   const row = page.getByTestId("preview-tabs-view").locator(`[data-testid="preview-tab-row"][data-tab-id="${tabId}"]`);
   await expect(async () => {
-    if (!(await row.isVisible())) await pane(page, shown).getByTestId("preview-tabs-chip").click();
+    if (!(await row.isVisible())) await openTabsView(pane(page, shown));
     if ((await row.getAttribute("data-asleep")) !== "true") await row.getByRole("button", { name: /^Sleep / }).click({ timeout: 2_000 });
     await expect(row).toHaveAttribute("data-asleep", "true", { timeout: 2_000 });
   }).toPass({ timeout: 20_000 });
@@ -178,14 +179,10 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
     const current = await openBrowserTab(fixture, "");
     const toolbar = pane(page, current).getByTestId("preview-toolbar");
 
-    // Labelled tools: the word next to each icon, the full description as its name.
-    for (const word of ["Point", "Comment", "Record"]) {
-      await expect(toolbar.locator(".bp-tool__label", { hasText: word })).toBeVisible();
-    }
-    await expect(toolbar.getByRole("button", { name: /Point at an element to send to an agent/ })).toBeEnabled();
-    await expect(toolbar.getByRole("button", { name: /^Comment on the page/ })).toBeEnabled();
-    // The chip counts memory as soon as the pages have loaded, not a poll later.
-    await expect(toolbar.getByTestId("preview-tabs-chip")).toContainText("MB", { timeout: 5_000 });
+    // The row holds navigation, the address, the zoom and View; the rest is in the menu.
+    expect(await toolbar.locator(".bp-toolbar__row").getByRole("button").evaluateAll((all) => all.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title")))).toEqual([
+      "Back", "Forward", expect.stringMatching(/^Reload/), expect.any(String), "Zoom out", expect.stringMatching(/^Zoom /), "Zoom in", "View",
+    ]);
     // Focused, the address bar is one field: the pill's ring and no second box inside it.
     const addressInput = toolbar.getByPlaceholder("http://localhost:3000");
     await addressInput.focus();
@@ -202,7 +199,7 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
     await expect(viewMenu.getByRole("menuitemcheckbox", { name: "Phone, tablet and desktop" })).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect(viewMenu.getByRole("menuitem", { name: /^Full screen/ })).toBeFocused();
-    for (const item of [/^Copy tab id for an agent/, /^Copy id, URL and session/, /^Open in system browser/, /^Find/, /^Reload without cache/, /^Developer tools/]) {
+    for (const item of [/^Copy tab id for an agent/, /^Copy id, URL and session/, /^Open in system browser/, /^Record this tab/, /^Find/, /^Reload without cache/, /^Developer tools/, /^Browser tabs and memory/]) {
       await expect(viewMenu.getByRole("menuitem", { name: item })).toBeVisible();
     }
     // Solid over the page, whatever the glass setting.
@@ -231,7 +228,8 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
 
     // Record: Video or GIF first, then Start.
     const record = toolbar.getByTestId("preview-record");
-    await record.click();
+    await expect(record).toHaveCount(0);
+    await openRecordChoice(pane(page, current));
     const chooser = page.getByRole("dialog", { name: "Record this tab" });
     await expect(chooser.getByRole("radio", { name: "Video" })).toHaveAttribute("aria-checked", "true");
     await expect(page.getByTestId("preview-record-start")).toBeFocused();
@@ -239,7 +237,6 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
     await expect(chooser.getByText(/Plays inline in GitHub/)).toBeVisible();
     await shot(page, "record-chooser", await paneClip(page, current));
     await page.getByTestId("preview-record-start").click();
-    await expect(record).toHaveAttribute("aria-pressed", "true");
     await expect(record).toHaveAttribute("data-format", "gif");
     await expect(record).toHaveClass(/is-recording/);
     await page.waitForTimeout(1_500);
@@ -250,15 +247,13 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
     await saved.getByRole("button", { name: "Dismiss" }).click();
 
     // The tabs and memory view: every tab, the memory each page uses.
-    const chip = toolbar.getByTestId("preview-tabs-chip");
-    await expect(chip).toContainText("3");
-    await expect.poll(async () => (await chip.textContent()) ?? "", { timeout: 30_000 }).toMatch(/3·\d+ MB/);
+    const chip = { click: () => openTabsView(pane(page, current)) };
     await chip.click();
     const view = page.getByTestId("preview-tabs-view");
     await expect(view).toBeVisible();
     const row = (id: string) => view.locator(`[data-testid="preview-tab-row"][data-tab-id="${id}"]`);
     await expect(view.getByTestId("preview-tab-row")).toHaveCount(3);
-    await expect(view).toContainText("Acme web · this workspace");
+    await expect(view.getByRole("region")).toHaveAttribute("aria-label", "Acme web");
     for (const id of [first, second, current]) {
       await expect.poll(async () => (await row(id).locator(".bp-tab__mem").textContent()) ?? "", { timeout: 20_000 }).toMatch(/^[1-9]\d* MB$/);
     }
@@ -278,7 +273,6 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
     await expect(row(first).locator(".bp-tab__mem")).toHaveText("0 MB");
     await expect(pane(page, first).locator("webview")).toHaveCount(0);
     await expect.poll(() => memoryOf(first)).toBeNull();
-    await expect(chip).toContainText("3");
     const listed = await request("preview.list", {});
     expect(listed.tabs.find((tab: { id: string }) => tab.id === first)).toMatchObject({ asleep: true });
     await shot(page, "tabs-view-asleep", await paneClip(page, current));
@@ -410,21 +404,19 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
     await expect.poll(windowFull).toBe(false);
     await page.setViewportSize({ width: 1400, height: 900 });
 
-    // A narrow pane drops the words and keeps every tool.
+    // A narrow pane drops minus and plus and keeps the level.
     // The pane fills the window here, so narrow the pane itself, as a split would.
     await toolbar.evaluate((el) => {
-      (el as HTMLElement).style.width = "640px";
+      (el as HTMLElement).style.width = "600px";
     });
-    await expect(toolbar.locator(".bp-tool__label").first()).toBeHidden();
+    await expect(toolbar.getByRole("button", { name: "Zoom in" })).toBeHidden();
     await expect(viewButton).toBeVisible();
-    await expect(toolbar.getByRole("button", { name: /^Record this tab/ })).toBeVisible();
-    await expect(toolbar.getByTestId("preview-tabs-chip")).toBeVisible();
     await expect(toolbar.getByTestId("viewer-zoom-level")).toBeVisible();
     await shot(page, "narrow", await paneClip(page, current, 260));
     await toolbar.evaluate((el) => {
       (el as HTMLElement).style.width = "";
     });
-    await expect(toolbar.locator(".bp-tool__label").first()).toBeVisible();
+    await expect(toolbar.getByRole("button", { name: "Zoom in" })).toBeVisible();
 
     // Auto-sleep: on by default and remembered; a tab unseen for 30 minutes
     // sleeps at the next check (a tab switch is one).
@@ -508,7 +500,7 @@ test("idle browser tabs sleep on the timer while edits, playback and recent agen
       await video.play();
     })()`);
     const shown = await openBrowserTab(fixture, "dashboard");
-    await pane(page, shown).getByTestId("preview-tabs-chip").click();
+    await openTabsView(pane(page, shown));
     const view = page.getByTestId("preview-tabs-view");
     const sleep = (id: string) => view.locator(`[data-tab-id="${id}"]`).getByRole("button", { name: /^Sleep / });
     await expect(view.getByRole("group", timer).getByRole("button", { name: "15 min" })).toHaveAttribute("aria-pressed", "true");
@@ -548,7 +540,7 @@ test("agent calls on a sleeping tab: the URL checks come first, agent input neve
   try {
     const blog = await openBrowserTab(fixture, "blog");
     const current = await openBrowserTab(fixture, "");
-    const chip = pane(page, current).getByTestId("preview-tabs-chip");
+    const chip = { click: () => openTabsView(pane(page, current)) };
     // An agent's call keeps a tab awake for ten minutes; the page clock skips them.
     let skipped = 0;
     const ensureAsleep = async () => {
@@ -600,7 +592,7 @@ test("a navigate on a sleeping tab keeps its dialog guard, and an agent call wai
   try {
     const tab = await openBrowserTab(fixture, "slow");
     const current = await openBrowserTab(fixture, "");
-    const chip = pane(page, current).getByTestId("preview-tabs-chip");
+    const chip = { click: () => openTabsView(pane(page, current)) };
     const row = () => page.getByTestId("preview-tabs-view").locator(`[data-testid="preview-tab-row"][data-tab-id="${tab}"]`);
     let skipped = 0;
     const ensureAsleep = async () => {
@@ -656,7 +648,7 @@ test("navigates on an agent's sleeping tab: url-only reuses and guards it, group
     }, fixture.cwd);
     const { tabId } = (await request("preview.navigate", { runId, url: `${fixture.url}blog` })) as { tabId: string };
     await page.locator(`[data-tab-id="${current}"][role="tab"]`).click();
-    const chip = pane(page, current).getByTestId("preview-tabs-chip");
+    const chip = { click: () => openTabsView(pane(page, current)) };
     const row = () => page.getByTestId("preview-tabs-view").locator(`[data-testid="preview-tab-row"][data-tab-id="${tabId}"]`);
     let skipped = 0;
     const ensureAsleep = async () => {

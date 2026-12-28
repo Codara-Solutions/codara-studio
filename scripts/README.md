@@ -441,9 +441,9 @@ build).
 `test-preview-*` (auto-open, capture-paint, input-references, keyboard,
 navigation, registry, workspace, tools-routing: every tool's socket method has
 one handler, `chrome:` ids are gated, every tab tool has a Chrome handler and
-results name the tab they acted on; point: the element probe, source maps,
-source files and the workspace search, crops, regions under comments and the
-text agents receive), `test-browser-pane-webview-liveness`,
+results name the tab they acted on; point: the element probe behind
+`codara_preview_inspect`, source maps, source files and the workspace search,
+and crops), `test-browser-pane-webview-liveness`,
 `test-browser-storage-boundary`, `test-guest-popups`, `test-browser-targets`
 (tab ids and target backends), `test-browser-cdp-session` (the shared
 DevTools protocol session and its console and network recorders),
@@ -479,15 +479,19 @@ X display with `ffmpeg` into `test-results/agent-presence/`.
 
 The browser pane's toolbar and tabs view (`components/Preview/toolbar/`,
 `components/Preview/tabs-memory/`): `test-browser-pane` checks when a tab may
-sleep and why not (on screen, playing media, recording, edited, recently
-used by an agent, its own session), the saved idle time, the memory and "asleep
+sleep and why not (on screen, playing media, recording, downloading, edited,
+recently used by an agent, its own session), when a hidden page is slowed, why
+a page failed, what the recent pages keep, the saved idle time, the memory and "asleep
 for" texts, the full screen steps of the button, F11 and Esc, and the address
 bar's short forms (`5173`, `:3000/admin`). `tests/e2e/browser-pane-toolbar.spec.ts`
-drives the built app: labelled tools, the More menu by keyboard, the Video or
+drives the built app: the View menu by keyboard, the Video or
 GIF chooser, the tabs view with real memory, sleep and wake by hand and by an
 agent call, the timer with a live video and a draft, full screen in the window and on
 the display, Esc from the page, and the narrow toolbar. It saves screenshots
 in both themes to `test-results/browser-pane/`.
+`tests/e2e/browser-page-states.spec.ts` covers the empty tab, a failed and a
+crashed page with their retry, and that a slept tab comes back with its
+history and scroll position.
 
 What agents do on a page: `test-preview-key-chords` (chord notation, the case
 and codes of chord keys, and which of the user's chords stay in the page),
@@ -757,8 +761,7 @@ These suites bundle renderer modules without React where they can:
 `test-chat-*`, `test-composer-fast-mode`, `test-model-effort-shortcuts`,
 `test-agent-labels` (the agents you open as tabs read "<Name> agent" in both
 + menus, the commands and the status bar; "worker" stays Cora's word),
-`test-agent-destinations` (where a pick, a comment or a tab reference from a
-browser tab can be sent, and the default),
+`test-agent-destinations` (where a send to an agent can go, and the default),
 `test-dock-layout`, `test-split-drop`, `test-tab-reorder`, `test-tab-groups`
 (group membership, naming, colors, collapse, drops into and out of a group,
 saved groups), `test-session-tab-group` (the group a session gets when its

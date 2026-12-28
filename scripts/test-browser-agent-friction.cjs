@@ -31,6 +31,7 @@ const STUBS = {
     export function isTabAsleep() { return false; }
     export function isTabWaking() { return false; }
     export function takeWakeUrl() { return null; }
+    export function noteGuestUse() {}
     export function wakeTab() {}`,
   isolatedTabs: `export async function openIsolatedTab() {} export async function closeIsolatedTab() {}`,
   pageDialogs: `export function showPageDialog() {} export function closePageDialog() {}`,

@@ -1,7 +1,7 @@
 import { DevToolsIcon, ExternalLinkIcon, ReloadIcon, SunIcon } from "../icons";
-import { DevicesIcon } from "../Preview/capture/icons";
+import { DevicesIcon, RecordIcon } from "../Preview/capture/icons";
 import { SCHEME_CHOICES, type SchemeChoice } from "../Preview/capture/responsiveScheme";
-import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
+import { CopyIcon, ExitFullScreenIcon, FullScreenIcon, TabsIcon } from "../Preview/toolbar/icons";
 import type { Chord } from "../../shortcuts/chord";
 import { SearchIcon } from "./icons";
 import { ESCAPE, type MenuItemRow, type ViewMenuSpec } from "./menuModel";
@@ -36,6 +36,8 @@ export interface BrowserMenuInput {
     find: () => void;
     hardReload: () => void;
     devTools: () => void;
+    record: () => void;
+    tabs: () => void;
   };
 }
 
@@ -104,6 +106,7 @@ export function browserViewMenu(input: BrowserMenuInput): ViewMenuSpec {
   });
 
   const tools: MenuItemRow[] = [
+    { id: "record", icon: <RecordIcon size={13} active={false} />, label: "Record this tab", disabled: noPage, onSelect: run.record },
     { id: "find", icon: <SearchIcon />, label: "Find", chord: input.findChord, disabled: noPage, onSelect: run.find },
     {
       id: "hard-reload",
@@ -120,6 +123,7 @@ export function browserViewMenu(input: BrowserMenuInput): ViewMenuSpec {
       disabled: noPage,
       onSelect: run.devTools,
     },
+    { id: "tabs", icon: <TabsIcon size={13} />, label: "Browser tabs and memory", onSelect: run.tabs },
   ];
 
   return {

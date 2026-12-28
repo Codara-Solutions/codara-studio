@@ -333,7 +333,7 @@ function ResponsiveFrame({
     const host = hostRef.current;
     if (!host) return;
     const webview = document.createElement("webview") as FrameWebview;
-    webview.setAttribute("webpreferences", "contextIsolation=yes,backgroundThrottling=no,transparent=no");
+    webview.setAttribute("webpreferences", "contextIsolation=yes,transparent=no");
     webview.setAttribute("data-responsive-frame", frameKey);
     webview.style.width = "100%";
     webview.style.height = "100%";

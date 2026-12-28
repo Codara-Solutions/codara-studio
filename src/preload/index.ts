@@ -68,7 +68,6 @@ import { devUpdateApi } from "./areas/dev-update";
 import { agentCliUpdatesApi } from "./areas/agent-cli-updates";
 import { gitFixApi } from "./areas/git-fix";
 import { diagnosticsApi } from "./areas/diagnostics";
-import { pointApi } from "./areas/point";
 import { reviewApi } from "./areas/review";
 import { featureTipsApi } from "./areas/feature-tips";
 import { guestSessionsApi } from "./areas/guest-sessions";
@@ -646,10 +645,6 @@ const api = {
   attachments: {
     savePastedImage: (input: { dataUrl: string; name?: string }): Promise<string> =>
       ipcRenderer.invoke("attachments:savePastedImage", input),
-  },
-  drawing: {
-    save: (input: { dataUrl: string }): Promise<string> =>
-      ipcRenderer.invoke("drawing:save", input),
   },
   fs: {
     list: (dir: string): Promise<FsEntry[]> => ipcRenderer.invoke("fs:list", dir),
@@ -1498,6 +1493,12 @@ const api = {
     /** Tells main a tab went full screen, so Escape in its page leaves and "display" fills the screen. */
     fullScreen: (request: BrowserFullScreenRequest): Promise<boolean> =>
       ipcRenderer.invoke("preview-bridge:full-screen", request),
+    /** Lets Chromium slow a tab's page while it is hidden, or not. */
+    throttleTab: (request: { webContentsId: number; on: boolean }): Promise<void> =>
+      ipcRenderer.invoke("preview-bridge:throttle-tab", request),
+    /** Main keeps the tab's history while it sleeps; without a page, main forgets it. */
+    parkTab: (request: { tabId: string; webContentsId: number | null }): Promise<boolean> =>
+      ipcRenderer.invoke("preview-bridge:park-tab", request),
   },
   // codara-studio MCP terminal bridge: main forwards terminal.create requests
   // here, the renderer mints an agent-tinted terminal tab via useTabs and sends
@@ -1627,7 +1628,6 @@ const api = {
   devUpdate: devUpdateApi,
   agentCliUpdates: agentCliUpdatesApi,
   capture: captureApi,
-  point: pointApi,
   workspaceStatus: workspaceStatusApi,
   pullRequestWatch: pullRequestWatchApi,
   cosTasks: cosTasksApi,

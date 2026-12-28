@@ -77,8 +77,6 @@ export type CommandId =
   | "chat.stop"
   | "markdown.togglePreview"
   | "editor.toggleWordWrap"
-  | "browser.pickElement"
-  | "browser.comment"
   | "browser.fullScreen"
   | "browser.devTools";
 
@@ -554,21 +552,6 @@ export const COMMANDS: Command[] = [
         ? mod("z", { alt: true })
         : { ctrl: false, meta: false, alt: true, shift: false, key: "z" },
     ],
-  },
-  {
-    // Mod+Shift+E sits next to Mod+E (new browser tab) and is otherwise free.
-    // The focused browser tab, or the one docked in the focused cell, reacts.
-    id: "browser.pickElement",
-    label: "Point at an element to send to an agent",
-    group: "View",
-    defaultChords: [mod("e", { shift: true })],
-  },
-  {
-    // Mod+Shift+X ("mark"): Alt chords are dead keys on macOS layouts.
-    id: "browser.comment",
-    label: "Comment on the browser page",
-    group: "View",
-    defaultChords: [mod("x", { shift: true })],
   },
   {
     // F11 and F12 as in a browser. Bare keys, so they only act while a

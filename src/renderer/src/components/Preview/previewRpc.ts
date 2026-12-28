@@ -27,7 +27,7 @@ import { snapshotProbe } from "./domSnapshot";
 import { clickProbe, fingerProbe, locateProbe, typeProbe, pressKeyProbe } from "./domActions";
 import { assertDriverAllowed, moveAgentCursor, noteDriving, readDriver, type Box, type CursorMove } from "./agent-presence/store";
 import { closeIsolatedTab, openIsolatedTab } from "./isolatedTabs";
-import { isTabAsleep, isTabWaking, takeWakeUrl, wakeTab } from "./tabs-memory/browserTabs";
+import { noteGuestUse, isTabAsleep, isTabWaking, takeWakeUrl, wakeTab } from "./tabs-memory/browserTabs";
 import type { LoadOutcome } from "./BrowserPane";
 import { closePageDialog, showPageDialog, type PageDialogView } from "./pageDialogs";
 import {
@@ -61,6 +61,7 @@ type PreviewOpName =
   | "dialog_hide"
   | "open_isolated"
   | "close_isolated"
+  | "tab_use"
   | "close";
 
 interface BridgeRequest {
@@ -198,6 +199,9 @@ async function dispatch(req: BridgeRequest): Promise<unknown> {
       const tabId = dialog?.tabId || (typeof dialog?.webContentsId === "number" ? findPreviewTabByWebContentsId(dialog.webContentsId)?.id : undefined);
       return tabId ? showPageDialog({ ...dialog, tabId }) : null;
     }
+    case "tab_use":
+      noteGuestUse(req.params.webContentsId, req.params);
+      return { ok: true };
     case "dialog_hide":
       closePageDialog(readString(req.params, "id") ?? "");
       return { ok: true };

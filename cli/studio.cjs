@@ -191,7 +191,7 @@ async function main(argv) {
 
     case "inbox":
       if (rest[0] === "add") return require("./commands/tasks.cjs").inboxAdd(rest.slice(1));
-    // falls through: `cora inbox` alone reads the preview inbox
+    // falls through: `cora inbox` alone reads the agent inbox
     case "inspect": {
       const point = require("./commands/point.cjs");
       const parsed = point.parsePointArgs(rest);

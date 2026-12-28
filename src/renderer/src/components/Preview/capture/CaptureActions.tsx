@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import type { CaptureRecordFormat, CaptureRecordingResult } from "@shared/capture";
 import AnchoredMenu from "../../chat/composer/AnchoredMenu";
@@ -8,10 +8,10 @@ import { setTabRecording } from "../tabs-memory/browserTabs";
 import { RecordIcon } from "./icons";
 import { BROWSER_MENU_Z } from "../fullScreen";
 
-// The browser pane's Record tool. Record opens a small choice of Video or GIF
-// (the last one picked is preselected) and starts on Start, so a click never
-// records in a format the user did not see. While recording, the button shows
-// the time and stops. A recording started by an agent on this tab shows here
+// The browser pane's Record tool. Its row in the View menu opens a small
+// choice of Video or GIF (the last one picked is preselected) that starts on
+// Start, so a click never records in a format the user did not see. While
+// recording, a button in the bar shows the time and stops. A recording started by an agent on this tab shows here
 // too (the same tab session). The pane also keeps its guest painting while
 // main captures it in the background (src/main/browser/capture/paint.ts).
 
@@ -20,6 +20,10 @@ interface Props {
   visible: boolean;
   tabId?: string;
   workspaceId?: string | null;
+  /** The View button, which the choice hangs under. */
+  anchorRef: RefObject<HTMLElement | null>;
+  open: boolean;
+  onClose: () => void;
   getWebview: () => (HTMLElement & { getWebContentsId?: () => number }) | null;
 }
 
@@ -54,9 +58,8 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(err);
 }
 
-export default function CaptureActions({ url, visible, tabId, workspaceId, getWebview }: Props) {
+export default function CaptureActions({ url, visible, tabId, workspaceId, anchorRef, open: chooserOpen, onClose, getWebview }: Props) {
   const keyRef = useRef<string | null>(null);
-  const recordRef = useRef<HTMLButtonElement | null>(null);
   const startRef = useRef<HTMLButtonElement | null>(null);
   const [since, setSince] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -66,7 +69,6 @@ export default function CaptureActions({ url, visible, tabId, workspaceId, getWe
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [format, setFormat] = useState<PickedFormat>(storedFormat);
-  const [chooserOpen, setChooserOpen] = useState(false);
   const recording = since !== null;
   const saving = busy && !recording;
 
@@ -194,6 +196,11 @@ export default function CaptureActions({ url, visible, tabId, workspaceId, getWe
     }
   };
 
+  // An agent may have started a recording: the bar's Stop is the control then.
+  useEffect(() => {
+    if (chooserOpen && (recording || saving)) onClose();
+  }, [chooserOpen, onClose, recording, saving]);
+
   // Start takes the focus, so Enter records in the preselected format.
   useEffect(() => {
     if (!chooserOpen) return;
@@ -219,45 +226,37 @@ export default function CaptureActions({ url, visible, tabId, workspaceId, getWe
 
   const fileName = result ? result.path.split(/[\\/]/).pop() : "";
   const current = FORMATS.find((entry) => entry.format === format) ?? FORMATS[0];
-  const recordLabel = recording ? "Stop recording" : "Record this tab";
   return (
     <span style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
-      <button
-        ref={recordRef}
-        type="button"
-        className={`bp-tool${recording ? " is-recording" : ""}`}
-        data-testid="preview-record"
-        data-format={format}
-        title={recording ? "Stop recording and save the file" : `Record this tab as a video or a GIF (last: ${current.label})`}
-        aria-label={recordLabel}
-        aria-pressed={recording}
-        aria-haspopup={recording || saving ? undefined : "dialog"}
-        aria-expanded={recording || saving ? undefined : chooserOpen}
-        disabled={!url || saving}
-        onClick={() => {
-          if (recording) void toggleRecording(format);
-          else setChooserOpen((open) => !open);
-        }}
-      >
-        <RecordIcon size={13} active={recording} />
-        {recording ? (
-          <>
-            <span className="bp-tool__time">{formatElapsed(now - (since ?? now))}</span>
-            <span className="bp-tool__label">Stop</span>
-          </>
-        ) : saving ? (
-          <span className="bp-tool__time" data-testid="preview-record-progress" style={{ color: "var(--muted)" }}>
-            {progress === null ? "saving" : `saving ${Math.round(progress * 100)}%`}
-          </span>
-        ) : (
-          <span className="bp-tool__label">Record</span>
-        )}
-      </button>
+      {recording || saving ? (
+        <button
+          type="button"
+          className={`bp-tool${recording ? " is-recording" : ""}`}
+          data-testid="preview-record"
+          data-format={format}
+          title="Stop recording and save the file"
+          aria-label="Stop recording"
+          disabled={saving}
+          onClick={() => void toggleRecording(format)}
+        >
+          <RecordIcon size={13} active={recording} />
+          {recording ? (
+            <>
+              <span className="bp-tool__time">{formatElapsed(now - (since ?? now))}</span>
+              <span className="bp-tool__label">Stop</span>
+            </>
+          ) : (
+            <span className="bp-tool__time" data-testid="preview-record-progress" style={{ color: "var(--muted)" }}>
+              {progress === null ? "saving" : `saving ${Math.round(progress * 100)}%`}
+            </span>
+          )}
+        </button>
+      ) : null}
       <AnchoredMenu
         zIndex={BROWSER_MENU_Z}
-        anchorRef={recordRef}
-        open={chooserOpen}
-        onClose={() => setChooserOpen(false)}
+        anchorRef={anchorRef}
+        open={chooserOpen && !recording && !saving}
+        onClose={onClose}
         className="spark-menu bp-menu"
         role="dialog"
         ariaLabel="Record this tab"
@@ -300,7 +299,7 @@ export default function CaptureActions({ url, visible, tabId, workspaceId, getWe
             className="bp-record__start"
             data-testid="preview-record-start"
             onClick={() => {
-              setChooserOpen(false);
+              onClose();
               void toggleRecording(format);
             }}
           >

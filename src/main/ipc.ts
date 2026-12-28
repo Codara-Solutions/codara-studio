@@ -5,7 +5,7 @@ import { registerSavedNotesIpc } from "./saved-notes";
 import { promises as fs } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { isSecretFileOnDisk } from "./secret-file-check";
 import { readMarkdownImage } from "./markdown-image";
 import { readSqlitePreview } from "./sqlite-preview";
@@ -488,7 +488,6 @@ import type { PaneAgentDelegate, PaneAgentTarget } from "@shared/pane-agent";
 import { registerCaptureIpc } from "./browser/capture/ipc";
 import { registerPreviewTabsIpc } from "./browser/preview-tabs";
 import { registerChromeLinkIpc } from "./browser/chrome";
-import { registerPointIpc } from "./browser/point";
 import { laneBaseDeps } from "./lane-base";
 import { registerReviewIpc } from "./review";
 import { registerGitFixIpc } from "./git-fix-ipc";
@@ -1505,32 +1504,6 @@ export function registerIpc(): void {
       await fs.mkdir(dir, { recursive: true });
       const path = join(dir, `${Date.now()}-${randomUUID()}-${pastedImageStem(input?.name)}${ext}`);
       await fs.writeFile(path, parsed.buffer, { flag: "wx" });
-      return path;
-    },
-  );
-
-  // Save a draw-mode screenshot (page capture + freehand annotation, both
-  // already composited in the renderer) under <tmp>/spark-drawings as a PNG.
-  // Returning the path — not the base64 bytes — keeps the chat message small
-  // and lets Claude Code use its native image-read tool on the file. Inputs
-  // are validated as a `data:image/png;base64,...` URL; everything else is
-  // rejected so a compromised webview can't drop arbitrary bytes on disk.
-  handle(
-    "drawing:save",
-    async (_e, input: { dataUrl?: unknown }): Promise<string> => {
-      const value = input?.dataUrl;
-      if (typeof value !== "string") throw new Error("Missing drawing data.");
-      const match = value.match(/^data:image\/png;base64,([A-Za-z0-9+/=\s]+)$/);
-      if (!match) throw new Error("Drawing must be a PNG data URL.");
-      const buffer = Buffer.from(match[1].replace(/\s/g, ""), "base64");
-      if (buffer.byteLength === 0) throw new Error("Drawing is empty.");
-      if (buffer.byteLength > MAX_PASTED_IMAGE_BYTES) {
-        throw new Error("Drawing is too large.");
-      }
-      const dir = join(tmpdir(), "spark-drawings");
-      await fs.mkdir(dir, { recursive: true });
-      const path = join(dir, `${Date.now()}-${randomUUID()}.png`);
-      await fs.writeFile(path, buffer, { flag: "wx" });
       return path;
     },
   );
@@ -4048,7 +4021,6 @@ export function registerIpc(): void {
   registerChromeLinkIpc(handle);
   registerCaptureIpc(handle);
   registerPreviewTabsIpc(handle);
-  registerPointIpc(handle);
   registerWorkspaceStatusIpc(handle);
   registerPullRequestWatchIpc(handle);
   registerCosTasksIpc(handle);

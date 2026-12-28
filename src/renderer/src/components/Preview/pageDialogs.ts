@@ -51,14 +51,18 @@ export function answerPageDialog(id: string, answer: { accept: boolean; promptTe
   changed();
 }
 
-function subscribe(listener: () => void): () => void {
+export function hasPageDialog(tabId: string): boolean {
+  return snapshot.some((view) => view.tabId === tabId);
+}
+
+export function subscribePageDialogs(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
 /** The oldest dialog open on a tab: the page shows one at a time. */
 export function usePageDialog(tabId: string | undefined): PageDialogView | null {
-  const all = useSyncExternalStore(subscribe, () => snapshot);
+  const all = useSyncExternalStore(subscribePageDialogs, () => snapshot);
   if (!tabId) return null;
   return all.find((view) => view.tabId === tabId) ?? null;
 }
