@@ -24,6 +24,7 @@ import HomeComposer from "./HomeComposer";
 import "../session-search/session-launcher.css";
 import "./home.css";
 
+const FirstTask = lazy(() => import("../onboarding/FirstTask"));
 const HomeWidgets = lazy(() => import("./HomeWidgets"));
 
 const LABELS = { ...SESSION_SEARCH_AGENT_LABEL, ...AGENT_CLI_LABELS };
@@ -51,12 +52,13 @@ function useIdle(): boolean {
 const Line = ({ d }: { d: string }) => <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor"
   strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" aria-hidden><path d={d} /></svg>;
 
-export default function HomePage({ workspace, hints, onStart, onGuestResume, onShell }: {
+export default function HomePage({ workspace, hints, onStart, onGuestResume, onShell, onFirstTaskDone }: {
   workspace: Workspace | null;
   hints: PickerHints;
   onStart: (start: HomeSessionStart) => void;
   onGuestResume: (agent: GuestSessionAgent, ticket: string, workspaceId: string) => void;
   onShell: () => void;
+  onFirstTaskDone?: () => void;
 }) {
   const hostId = workspace?.remote?.hostId ?? null;
   const cwd = workspace && !hostId ? workspace.cwd : null;
@@ -142,6 +144,8 @@ export default function HomePage({ workspace, hints, onStart, onGuestResume, onS
           {cwd && agents.length > 0 && <HomeComposer agents={agents} cwd={cwd} draftKey={`home:${workspace?.id}`} place={place}
             onSend={([, command], settings, message) => onStart({ command, view: "chat", settings, message })}
             onTerminal={([, command]) => onStart({ command, view: "terminal", settings: {} })} />}
+          {cwd && agents.length > 0 && onFirstTaskDone && <Suspense fallback={null}>
+            <FirstTask draftKey={`home:${workspace?.id}`} onDone={onFirstTaskDone} /></Suspense>}
           {cwd && !installed && <div className="home-waiting" role="status"><span>{status}</span></div>}
           {!agents.length && !(cwd && !installed) && <p className="home-under" role="status">{status}
             {hostId && state && state !== "connecting" && <button type="button" className="home-link" onClick={retry}>{offline ? "Connect" : "Refresh"}</button>}</p>}

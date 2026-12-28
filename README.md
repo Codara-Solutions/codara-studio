@@ -178,7 +178,7 @@ and setting it touches.
 ## Quick start
 
 1. [Download the app](https://studio.codarasolutions.com/download) and open it.
-   A short guide checks your tools, connects an account and helps you pick a
+   A short guide finds or installs an agent, signs you in and asks for a
    project folder.
 2. Choose **New session**, then **Chat** or **Terminal**, then an agent. For a
    plain shell, press Cmd+T on Mac or Ctrl+T on Windows and Linux.

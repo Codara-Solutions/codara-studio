@@ -385,7 +385,7 @@ export const Composer = forwardRef<ComposerHandle, {
         open={open === "permissions"} setOpen={next => setOpen(next ? "permissions" : null)} returnFocus={textarea} />}
       {!props.place && <span className="ce-grow" />}
       {snapshot && <UsageMeter usage={snapshot.usage} compact={props.compact} canCompact={!!capabilities?.compact && !working && !props.compacting} />}
-      {props.delegate && <button type="button" className="ce-strip-btn" aria-label="Delegate" aria-expanded={open === "delegate"}
+      {props.delegate && <button type="button" className="ce-strip-btn" data-feature-tip="delegate" aria-label="Delegate" aria-expanded={open === "delegate"}
         title={agentsAtWork.length ? `${agentsAtWork.length} working${agentsWaiting ? `, ${agentsWaiting} waiting for you` : ""}` : "Give a task to another agent"}
         onClick={() => setOpen(open === "delegate" ? null : "delegate")}><Icon name="subagent" size={14} />
         <span>Delegate</span>{!!agentsAtWork.length && <b>{agentsAtWork.length}</b>}{!!agentsWaiting && <i className="ce-waiting-dot" />}</button>}

@@ -24,35 +24,36 @@ seconds of being published.
 
 ## The first-run guide
 
-On a fresh install (no workspaces yet) Codara opens a short guide. You can
-leave with **Finish later** at any point and come back from Settings,
-General, **Getting started**. Your place in the guide is saved in
-`~/.codarastudio/onboarding.json`; nothing you type into it, such as
-credentials, is stored there. Workspaces you already have are never touched.
+On a fresh install (no workspaces yet) Codara opens one small screen with the
+two things a first session needs. Both are optional: **Skip for now** or
+Escape leaves at any point, and nothing is installed or signed in to until you
+press for it.
 
-| Step | What happens |
+1. **Choose an agent.** Codara looks for agents on this computer. One that is
+   installed and signed in shows **Ready** and needs nothing. Otherwise its row
+   offers **Install** or **Sign in**. A login you already use in your terminal
+   counts.
+2. **Choose a folder.** Your project, or an empty folder. Files stay where they
+   are. With an agent ready, this press also closes the guide.
+
+The home page then points at its message box, with two example tasks to start
+from. The hint goes away once something is in the box.
+
+If you quit halfway, the guide opens again next time. Later, open it from
+Settings, General, **Setup guide**. `~/.codarastudio/onboarding.json` only
+notes whether it is done.
+
+### Agents and tools
+
+**More agents and tools** shows the optional ones too:
+
+| Tool | What it is for |
 |---|---|
-| 1. Welcome | A one-screen introduction. |
-| 2. Your tools | Codara checks the command-line tools it works with and offers to install missing ones. |
-| 3. Connect an account | Sign in with Claude or ChatGPT, or with Grok or Google once that agent is installed. You can skip this and do it later. |
-| 4. Your workspace | Pick the project folder you want to work in. |
-| 5. Explore Studio | A guided tour of the main surfaces. |
-| 6. Your first idea | A readiness check and a suggestion for a small first task. |
-
-### Your tools
-
-The guide checks these by running each one's version command:
-
-| Tool | Why Codara wants it |
-|---|---|
-| Git | Checkpoints, source control and copy-branch workspaces. |
+| Claude Code, Codex, Grok, Antigravity | The agents, for a Claude, ChatGPT, Grok or Google account. |
+| Pi, Oh My Pi | Open source agents that work with many providers. |
+| Git | Source control and worktrees (separate copies of a project). |
 | Python 3 | Runs the hook that lets Codara follow Claude Code activity. |
 | Node.js | Runs JavaScript projects and their tools. |
-| Claude Code | Anthropic's terminal agent, if you use Claude. |
-| Codex | OpenAI's terminal agent, if you use ChatGPT. |
-| Grok | xAI's terminal agent, if you use Grok. |
-| Antigravity | Google's terminal agent, if you use Google. |
-| Pi, Oh My Pi | Optional open source agents, folded under **Optional: more agents**. |
 
 A tool only counts as installed when it actually runs: a Python 2 binary, or
 the Windows Store placeholder for Python, does not pass. An agent that is there
@@ -68,7 +69,7 @@ on the home page and in New session:
 | Agents, any platform | The vendor's own installer (`curl ... \| bash`, or PowerShell on Windows). It needs neither Homebrew nor npm. |
 | Git, Python, Node.js on macOS | Homebrew |
 | Git, Python, Node.js on Windows | WinGet |
-| Anything else | A link to the official setup page, and a **recheck** button |
+| Anything else | A link to the official setup page. Studio looks again when you come back, or press **Check again**. |
 
 Only one installer runs at a time, and you can leave the guide while it does.
 Its output is under **Details**. A failure says what went wrong and offers
@@ -76,11 +77,10 @@ Its output is under **Details**. A failure says what went wrong and offers
 also when its folder (such as `~/.local/bin`) is not on your `PATH`.
 Terminals that were already open may need to be reopened to see it.
 
-### Connect an account
+### Signing in
 
-Sign in with Claude or ChatGPT in your browser. The guide uses the same
-sign-in as Settings, Agents, so everything in [accounts.md](./accounts.md)
-applies.
+**Sign in** opens your browser. It is the same sign-in as Settings, Accounts,
+so everything in [accounts.md](./accounts.md) applies.
 
 Studio discovers tools you have installed. Its updater skips missing tools
 and waits for active sessions to finish. Pi uses your installed CLI. Studio
@@ -152,7 +152,8 @@ Keyboard shortcuts are in
 
 - The guide's code is `src/renderer/src/components/onboarding/` (UI),
   `src/main/onboarding.ts` (tool checks and installers) and
-  `src/shared/onboarding.ts` (steps, tool catalog, tour).
+  `src/shared/onboarding.ts` (saved progress, tool catalog). Its agent list is
+  `AccountsSettings` with `guided`.
 - Renderer hot reload does not reload the main process. After adding an
   onboarding IPC handler, stop and restart `npm run dev`; until then the
   guide shows a restart notice and can still be closed.

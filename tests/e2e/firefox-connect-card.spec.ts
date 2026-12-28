@@ -53,10 +53,9 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
     try {
       const codara: Page = await app.firstWindow();
       await codara.setViewportSize({ width: 1280, height: 860 });
-      const guide = codara.getByRole("dialog", { name: /Your next idea/ });
+      const guide = codara.getByRole("dialog", { name: "Welcome to Codara Studio" });
       await expect(guide).toBeVisible({ timeout: 30_000 });
-      await codara.getByRole("button", { name: "Let's get started" }).click();
-      await codara.getByRole("button", { name: "Finish later" }).click();
+      await codara.getByRole("button", { name: "Skip for now" }).click();
       await expect(guide).toBeHidden();
       const settings = codara.getByRole("dialog", { name: "Settings" });
       await expect(async () => {

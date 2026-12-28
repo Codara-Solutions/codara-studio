@@ -61,7 +61,7 @@ const EMPTY: AgentBoardSources = {
 let sources: AgentBoardSources = EMPTY;
 const listeners = new Set<() => void>();
 
-function subscribe(listener: () => void): () => void {
+export function subscribeAgentBoardSources(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
@@ -81,7 +81,7 @@ export function publishAgentBoardSources(next: AgentBoardSources | null): void {
 }
 
 export function useAgentBoardSources(): AgentBoardSources {
-  return useSyncExternalStore(subscribe, snapshot);
+  return useSyncExternalStore(subscribeAgentBoardSources, snapshot);
 }
 
 /**
@@ -89,10 +89,10 @@ export function useAgentBoardSources(): AgentBoardSources {
  * null. Only a change of that pane re-renders the caller (the Catch-up panel).
  */
 export function useActivePaneOf(workspaceId: string): string | null {
-  return useSyncExternalStore(subscribe, () => (sources.activeWorkspaceId === workspaceId ? sources.activePaneId : null));
+  return useSyncExternalStore(subscribeAgentBoardSources, () => (sources.activeWorkspaceId === workspaceId ? sources.activePaneId : null));
 }
 
 /** Catch-up follows a pane's current session even when the pane ID stays the same. */
 export function useAgentTabs(workspaceId: string): readonly Tab[] | undefined {
-  return useSyncExternalStore(subscribe, () => sources.layouts.find((layout) => layout.workspaceId === workspaceId)?.tabs);
+  return useSyncExternalStore(subscribeAgentBoardSources, () => sources.layouts.find((layout) => layout.workspaceId === workspaceId)?.tabs);
 }

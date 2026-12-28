@@ -1,5 +1,4 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { OnboardingProgress, StudioTourFeature } from "@shared/onboarding";
 import type {
   AppSettings,
   AppState,
@@ -583,7 +582,9 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsLink, setSettingsLink] = useState<{ section: string; anchor?: string }>();
   const [onboardingOpen, setOnboardingOpen] = useState(false);
-  const [onboardingProgress, setOnboardingProgress] = useState<OnboardingProgress>({ version: 1, step: "welcome", dismissed: false });
+  // After the first run, until the first message is written: the hint on Home.
+  const [firstTask, setFirstTask] = useState(false);
+  const endFirstTask = useCallback(() => setFirstTask(false), []);
   const [remoteConnectOpen, setRemoteConnectOpen] = useState(false);
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [capabilitiesInitialTab, setCapabilitiesInitialTab] = useState<"mcp" | "skills">("mcp");
@@ -1309,8 +1310,9 @@ export default function App() {
         setBooted(true);
         void window.spark.onboarding?.load().then((progress) => {
           if (cancelled) return;
-          setOnboardingProgress(progress);
-          if (!progress.dismissed && (state.workspaces.length === 0 || progress.step !== "welcome")) setOnboardingOpen(true);
+          if (progress.dismissed || (state.workspaces.length > 0 && progress.step !== "setup")) return;
+          setOnboardingOpen(true);
+          return window.spark.onboarding.save({ version: 1, step: "setup", dismissed: false });
         }).catch((error) => console.warn("[onboarding] Could not load progress", error));
       } catch (err) {
         setBootError((err as Error).message);
@@ -4832,20 +4834,6 @@ export default function App() {
     [newPreviewTab, setPreviewUrl, setActiveTabStable, tabs.tabs, tabs.tabsWorkspaceId],
   );
 
-  const exploreOnboardingFeature = useCallback((feature: StudioTourFeature) => {
-    const current = tabsRef.current;
-    if (feature === "chat") openLauncher();
-    else if (feature === "terminal") current.newTerminalTab();
-    else if (feature === "browser") current.newPreviewTab("https://studio.codarasolutions.com/");
-    else {
-      const side: PanelSide = panelsRef.current.sections.left.includes("explorer") ? "left" : "right";
-      if (compactWorkbenchRef.current) setCompactPanel(side);
-      else if (side === "left") setShowLeft(true);
-      else setShowRight(true);
-      panelsRef.current.revealSection("explorer");
-    }
-  }, [openLauncher]);
-
   useEffect(() => {
     const handler = (event: Event) => {
       const detail = (
@@ -6656,6 +6644,7 @@ export default function App() {
                 onNewChat={openLauncher}
                 onStartSession={startHomeSession}
                 onHomeShell={openHomeShell}
+                onFirstTaskDone={firstTask && !onboardingOpen ? endFirstTask : undefined}
                 onGuestResume={resumeGuestSession}
                 onRenameChat={handleRenameChatTab}
                 onCloseChat={handleCloseChatTab}
@@ -6805,12 +6794,18 @@ export default function App() {
         {onboardingOpen && (
           <Suspense fallback={null}>
             <OnboardingDialog
-              progress={onboardingProgress}
               workspaceName={activeWorkspace?.name}
-              onProgress={setOnboardingProgress}
-              onClose={() => setOnboardingOpen(false)}
-              onCreateWorkspace={createWs}
-              onExplore={exploreOnboardingFeature}
+              onChooseFolder={async () => {
+                const path = await window.spark.dialog.openDirectory(home);
+                if (path) await openFolderAsWorkspace(path);
+                return !!path;
+              }}
+              onClose={(skipped) => {
+                setOnboardingOpen(false);
+                setFirstTask(!skipped);
+                void window.spark.onboarding?.save({ version: 1, step: "setup", dismissed: true })
+                  .catch((error) => console.warn("[onboarding] Could not save", error));
+              }}
             />
           </Suspense>
         )}
@@ -7081,6 +7076,8 @@ interface WorkspaceProps {
   onOpenHome: () => void;
   onStartSession: (start: HomeSessionStart) => void;
   onHomeShell: () => void;
+  /** Set while Home should show where to start, after the first run. */
+  onFirstTaskDone?: () => void;
   onGuestResume: (agent: GuestSessionAgent, ticket: string, workspaceId: string) => void;
   onRenameChat: (id: TabId, title: string) => void;
   onCloseChat: (id: TabId) => void;
@@ -7135,6 +7132,7 @@ const Workspace = React.memo(function Workspace({
   onNewChat,
   onStartSession,
   onHomeShell,
+  onFirstTaskDone,
   onGuestResume,
   onRenameChat,
   onCloseChat,
@@ -7581,6 +7579,7 @@ const Workspace = React.memo(function Workspace({
               onStart={onStartSession}
               onGuestResume={onGuestResume}
               onShell={workspace ? onHomeShell : onNewTerminalTab}
+              onFirstTaskDone={onFirstTaskDone}
               hints={pickerHints}
             />
           </Suspense>

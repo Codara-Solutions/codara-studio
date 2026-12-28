@@ -43,9 +43,9 @@ export interface SettingsSearchEntry {
 }
 
 export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
-  { tab: "general", title: "Setup and guided tour", desc: "Set up local tools, connect an account and take the tour.", section: "Getting started", keywords: "onboarding tour welcome install guide help" },
-  { tab: "general", title: "Feature tips", desc: "Now and then, a short tip about a feature you have not tried.", section: "Getting started", keywords: "tips hints tour discover learn help dont show tips disable turn off" },
-  { tab: "general", title: "Tips you have seen", desc: "Let tips you already saw come back.", section: "Getting started", keywords: "tips reset again show hints" },
+  { tab: "general", title: "Setup guide", desc: "Install or sign in to an agent and pick a folder.", section: "Getting started", keywords: "onboarding tour welcome install guide help" },
+  { tab: "general", title: "Feature tips", desc: "A short tip when a feature could help.", section: "Getting started", keywords: "tips hints tour discover learn help dont show tips disable turn off" },
+  { tab: "general", title: "All tips", desc: "Every feature tip in one list.", section: "Getting started", keywords: "tips reset again show hints features seen", reveal: "All tips" },
   { tab: "appearance", title: "Theme", desc: "The colors of the whole app, dark or light.", section: "Theme", keywords: "dark light mode colors palette appearance dracula catppuccin github rose pine one dark graphite daylight" },
   { tab: "appearance", title: "Color only the selected workspace icon", desc: "Keep other workspace icons neutral. Folder colors stay visible.", section: "Theme", keywords: "sidebar colours colors inactive group tint monochrome", toggle: "selectedWorkspaceIconOnly" },
   { tab: "appearance", title: "Liquid glass", desc: "Translucent glass for menus, popovers, toasts and dialogs.", section: "Glass", keywords: "transparency translucent frosted blur opaque glass solid", toggle: "glassEffects" },

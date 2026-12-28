@@ -329,6 +329,7 @@ export default function CatchUpPanel({
       className={`catch-up${folded ? " is-collapsed" : ""}`}
       ref={rootRef}
       data-testid={surface ? undefined : "catch-up-panel"}
+      data-feature-tip={surface ? undefined : "catch-up-panel"}
       data-workspace-drop={dropOver || undefined}
       onPointerEnter={() => setPointerIn(true)}
       onPointerLeave={() => setPointerIn(false)}

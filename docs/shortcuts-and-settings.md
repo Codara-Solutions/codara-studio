@@ -337,7 +337,7 @@ The pages:
 
 | Tab | What lives there |
 |---|---|
-| General | Getting started (reopens the first-run guide, turns feature tips on or off, and lets tips you have seen come back), Window (keep running in the background when the window is closed, middle-click to close tabs, the workspace switch badge, and drawing with the graphics card; see [Draw with the graphics card](#draw-with-the-graphics-card)), Sleep (keep the computer awake while agents work, always or never, and on a Linux laptop with the lid closed; see [Keep the computer awake](#keep-the-computer-awake)). |
+| General | Getting started (reopens the setup guide, turns feature tips on or off, and lists every tip), Window (keep running in the background when the window is closed, middle-click to close tabs, the workspace switch badge, and drawing with the graphics card; see [Draw with the graphics card](#draw-with-the-graphics-card)), Sleep (keep the computer awake while agents work, always or never, and on a Linux laptop with the lid closed; see [Keep the computer awake](#keep-the-computer-awake)). |
 | Appearance | Theme, and Glass (liquid glass for menus, popovers, toasts and dialogs, on or off). |
 | Notifications | In the app (toast and how long it stays), On your computer (native OS notification, sound, dock badge and taskbar flash). |
 | Editor | Code editor (Vim mode, word wrap, autosave), and how files open: whether a file comes back with the view it was left with, and whether Markdown and HTML open in Preview or Edit. |
@@ -683,25 +683,19 @@ while a debugger is attached, unless set to `1`), `CODARA_CRASH_REPORTER=0`
 
 ### Feature tips
 
-Now and then Codara shows one short tip about a feature you have not tried
-yet, such as splitting a terminal, pointing at a page element for an agent,
-or the notification center. A tip appears at most once a day and once per
-session, a few minutes after Codara opens, and only at a calm moment: while
-the Codara window is in front, not while you type, click, scroll or move the
-pointer, not while a page in the Codara browser has the keyboard, not while a
-dialog, menu, popover or the first-run guide is open, and only when the
-feature's control is on screen. It never covers the chat composer, a dialog
-or the title bar, and steps aside while one is open.
+Codara shows a short tip at the moment a feature could help: when an agent
+waits for you in another tab, when two agents work in the same folder, when
+one finishes while you are elsewhere. The card points at the real control.
 
-- **Show me** starts a short tour: the guide card from the first-run tour
-  points at the real control with a ring around it. Click the control, or
-  **Done**, to finish; Escape ends the tour.
-- **Got it** or Escape closes the tip. That tip does not come back. Using
-  the feature also closes it.
-- **Don't show tips** turns tips off. Turn them back on with **Feature tips**
-  in Settings, General, Getting started. **Tips you have seen** with
-  **Show them again** lets shown tips come back (greyed out until a tip has
-  been shown).
+One tip at a time, each one once ever, at least two hours apart, and none
+about a feature you already used. Nothing shows in the first minutes after
+Codara opens, for 15 minutes after the setup guide, while you type or move the
+pointer, or while a dialog or menu is open.
+
+- **Got it**, Escape or using the control closes the tip.
+- **Turn off tips** stops them all. **Feature tips** in Settings, General turns
+  them back on.
+- **All tips**, in the same place, lists every one to read when you like.
 
 To choose what is worth a tip, Codara notes which features you have used, the
 first time you use each one, in `feature-tips.json` in the Codara home

@@ -1668,7 +1668,7 @@ a { color: inherit; }
 @media (prefers-reduced-motion: no-preference) {
   .spark-pane-toolbar { transition: opacity var(--motion-fast) var(--ease-out); }
 }
-.spark-pane-toolbar:is(:hover, :has(:focus-visible, [data-feature-tour-target]), [data-menu-open="true"]) {
+.spark-pane-toolbar:is(:hover, :has(:focus-visible, [data-pointer-target]), [data-menu-open="true"]) {
   opacity: 1;
   --pane-tools-opacity: 1;
   --pane-tools-events: auto;

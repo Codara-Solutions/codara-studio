@@ -224,7 +224,7 @@ export default function HomeWidgets({ page, workspaceCwd, agents, onAsk }: {
             <button type="button" role="menuitem" className="spark-menu-item" disabled={standing && !own} onClick={() => chooseDefault("studio")}>Reset to Codara’s default</button>
           </AnchoredMenu>
           <button type="button" className="spark-btn is-primary" onClick={finish}>Done</button>
-        </> : <button type="button" className="home-link" onClick={() => setEditing(true)}>Edit widgets</button>}
+        </> : <button type="button" className="home-link" data-feature-tip="home-widget" onClick={() => setEditing(true)}>Edit widgets</button>}
       </footer>
       {editing && note && <p className="home-default-note" role="status">{note}</p>}
       {adding && <WidgetLibrary entries={widgetLibrary(shown, limits.connected, custom ?? [])} workspaceCwd={workspaceCwd}
