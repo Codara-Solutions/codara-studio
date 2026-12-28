@@ -243,22 +243,6 @@ export function applyCatchUpAskEnded(pane: CatchUpPane, at: number): CatchUpPane
   return waiting ? withAsked(pane, swap(pane.asked ?? [], waiting, { ...waiting, state: "ended", doneAt: at })) : pane;
 }
 
-/** The quiet line a closed row shows under the question. */
-export function catchUpAskedLine(entry: CatchUpAsked): string {
-  switch (entry.state) {
-    case "answered":
-      return entry.answerLine ?? "";
-    case "stopped":
-      return "Stopped before it answered";
-    case "ended":
-      return "The session ended before it answered";
-    case "silent":
-      return "The turn ended with no written answer";
-    default:
-      return "";
-  }
-}
-
 const STATES = new Set<CatchUpAsked["state"]>(["waiting", "answered", "stopped", "ended", "silent"]);
 
 /** A question read back from the state file, or null when it is malformed. */

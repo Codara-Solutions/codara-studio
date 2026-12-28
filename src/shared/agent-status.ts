@@ -90,6 +90,8 @@ export interface AgentLine {
   tabTitle?: string;
   /** What its newest tool call of the turn does, in words; set while it works and its hooks say. */
   step?: string;
+  /** What still runs in the background of a terminal agent whose own turn ended ("2 shells running"). */
+  background?: string;
   /** When the agent entered its state; 0 when unknown. */
   since: number;
   target: NavigationTarget | null;
@@ -289,6 +291,7 @@ export function buildAgentLines(input: AgentLinesInput): Record<string, AgentLin
       ...(card.nameSource ? { taskSource: card.nameSource } : {}),
       ...(card.tabTitle ? { tabTitle: card.tabTitle } : {}),
       ...(card.step ? { step: card.step } : {}),
+      ...(card.source === "terminal" && card.detail ? { background: card.detail } : {}),
       since: card.since,
       // A background agent's own workspace shows nothing of it.
       target: card.origin?.target ?? card.target,

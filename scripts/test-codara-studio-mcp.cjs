@@ -361,8 +361,8 @@ function sortedEqual(actual, expected, label) {
     assert.match(studio.init.instructions, /awaiting-approval waits for the user to approve its commands; never run them, or the terminal commands in \.codara\/worktree\.json, yourself/);
     assert.match(
       studio.init.instructions,
-      /Your line in the rail shows by itself whether you are working, need the user or are done\. At each milestone add a one-line note to it with codara_workspace_status/,
-      "a terminal agent learns its state is shown for it and it only adds milestone notes",
+      /Your line in the rail shows by itself whether you are working, need the user or are done\. Keep your own task list current: short items, plain words\. At each milestone note with codara_workspace_status/,
+      "a terminal agent learns its state is shown for it, and Catch-up reads its list and its notes",
     );
     assert.match(
       studio.init.instructions,

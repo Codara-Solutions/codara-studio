@@ -7,8 +7,7 @@
 // Your move cards, then one exchange per question oldest first, two prompts
 // before the answer as one question, one answer per exchange with its state
 // label and its first sentence as the verdict, a wake-up as a "+ New" line on
-// that answer, a quiet wake-up only counted, and what still runs. Every text
-// here is invented. Temporary files only.
+// that answer. Every text here is invented. Temporary files only.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -89,7 +88,6 @@ test("a wake-up adds a + New line to the same answer, and the label flips from W
   assert.equal(view.items.length, 1, "no second answer");
   assert.equal(view.items[0].answer.state, "done");
   assert.deepEqual(view.items[0].answer.updates.map((update) => update.line), ["Version 2.4 is live and healthy: three checks pass."]);
-  assert.equal(view.quiet, 0);
 });
 
 test("the + New line that turned the answer to Failed is marked, the green ones before it are not", ({ store, thread, temp }) => {
@@ -118,19 +116,6 @@ test("the + New line that turned the answer to Failed is marked, the green ones 
   answer = thread.catchUpThread(fx.pane(), [], fx.now.at).items[1].answer;
   assert.equal(answer.state, "failed");
   assert.equal(answer.failedBy, null);
-});
-
-test("a quiet wake-up only raises the count", ({ store, thread, temp }) => {
-  const fx = fixture(store, temp);
-  fx.ask("Rename parseRow to readRow everywhere.");
-  fx.say("Renamed parseRow to readRow in four files; the tests pass.");
-  fx.say("Nothing new since the last report.");
-  fx.say("Still waiting on CI for the rename.");
-  const view = thread.catchUpThread(fx.pane(), [], fx.now.at);
-  assert.equal(view.items.length, 1);
-  assert.deepEqual(view.items[0].answer.updates, []);
-  assert.equal(view.items[0].answer.state, "done");
-  assert.equal(view.quiet, 2);
 });
 
 test("a turn that ended with no message still shows the wake-up that came after it", ({ store, thread, temp }) => {
@@ -169,7 +154,6 @@ test("Your move: one card per open ask, its question and the rest of its own wor
   const [, card] = view.moves;
   assert.deepEqual(card.lines, ["It restarts the service once, about a minute.", "(a) release now", "(b) wait for tonight"]);
   assert.equal(card.pick, "My pick: (a).");
-  assert.equal(card.meta, "asked just now");
   // The answer leaves the ask out: it is on the card. Under its title, its first line is the verdict.
   const [first] = view.items;
   assert.equal(first.answer.state, "asked");
@@ -185,6 +169,42 @@ test("Your move: one card per open ask, its question and the rest of its own wor
   assert.equal(after.items[0].answer.state, "done");
 });
 
+test("an ask's card holds the whole ask, its options and the agent's pick", ({ ask: { catchUpAskLines: lines } }) => {
+  const ask = (text, body) => ({ text, ...(body ? { body } : {}) });
+  const asks = [
+    ask(
+      "Approve #182 (seed export): merge now, or wait for the second review? ((a) Merge now: the export is behind a flag; (b) Wait for the second review; My pick: (a))",
+      "**Approve #182** (seed export): merge now, or wait for the second review?\n- (a) Merge now: the export is behind a [flag](https://example.com/flags)\n- (b) Wait for the second review, about an hour\n- My pick: (a)",
+    ),
+    ask("Bucket name for the nightly backups: almanac-nightly or backups-eu? My pick: backups-eu, it says where the data lives.", "**Bucket name** for the nightly backups: `almanac-nightly` or `backups-eu`? My pick: `backups-eu`, it says where the data lives."),
+    ask("Ship on Friday?"),
+    ask("Which disk gets the archive?", "Which disk gets the archive?\n\n1. Disk A\n2. Disk B\n3. Disk C\n4. Disk D\n5. Disk E\n6. Disk F\n\nI'd go with Disk B: it is the emptiest."),
+  ].map(lines);
+  assert.deepEqual(asks[0], {
+    head: "Approve #182 (seed export): merge now, or wait for the second review?",
+    options: ["(a) Merge now: the export is behind a flag", "(b) Wait for the second review, about an hour"],
+    more: 0,
+    pick: "My pick: (a)",
+  });
+  assert.deepEqual(asks[1], {
+    head: "Bucket name for the nightly backups: almanac-nightly or backups-eu?",
+    options: [],
+    more: 0,
+    pick: "My pick: backups-eu, it says where the data lives.",
+  });
+  assert.deepEqual(asks[2], { head: "Ship on Friday?", options: [], more: 0, pick: null });
+  assert.deepEqual(asks[3], { head: "Which disk gets the archive?", options: ["Disk A", "Disk B", "Disk C", "Disk D"], more: 2, pick: "I'd go with Disk B: it is the emptiest." });
+});
+
+test("an address stops at an invisible format character", ({ body }) => {
+  const links = (line) => body.parseCatchUpInline(line).filter((part) => part.kind === "link").map((part) => part.href);
+  assert.deepEqual(links("see https://example.com/files/\u202Egpj.exe now"), ["https://example.com/files/"], "a right-to-left override ends it");
+  assert.deepEqual(links("see https://exa\u200Bmple.com/a"), ["https://exa"], "so does a zero-width space");
+  const guide = body.parseCatchUpInline("[the guide](https://example.com/\u202Eabc)").filter((part) => part.kind === "link");
+  assert.deepEqual(guide.map((part) => [part.text, part.href]), [["https://example.com/", "https://example.com/"]], "a Markdown link holding one is no link: only the address up to it, shown as it opens");
+  assert.deepEqual(links("see https://example.com/a_(b) and https://example.com/c."), ["https://example.com/a_(b)", "https://example.com/c"], "plain addresses as before");
+});
+
 test("an answer that opens with a section title: its first line under it is the verdict, the rest stays", ({ thread }) => {
   assert.deepEqual(thread.catchUpTitledOpening("**Changed**\n- Renamed parseRow to readRow\n- Updated the docs"), { lead: "Renamed parseRow to readRow", after: "- Updated the docs" });
   assert.deepEqual(thread.catchUpTitledOpening("## Summary\nThe build is green. The docs are updated.\n\n## Next\n- Tag the release"), {
@@ -193,17 +213,6 @@ test("an answer that opens with a section title: its first line under it is the 
   });
   assert.equal(thread.catchUpTitledOpening("**Yes.** It passed."), null, "bold that opens a sentence is no title");
   assert.equal(thread.catchUpTitledOpening("Merged it.\n\n## Next\n- Tag"), null);
-});
-
-test("what still runs in this tab: the live line, else the last report's Still running", ({ store, thread, temp }) => {
-  const fx = fixture(store, temp);
-  fx.ask("Fix the failing upload test.");
-  assert.deepEqual(thread.catchUpThread(fx.pane(), [working(fx.now.at - 2 * MIN, "Fixing the upload test")], fx.now.at).running, { text: "Fixing the upload test", since: fx.now.at - 2 * MIN, count: 1 });
-  fx.say("**Changed**\n- Fixed the upload test\n\n**Still running**\n- The nightly build\n- The docs deploy");
-  assert.deepEqual(thread.catchUpThread(fx.pane(), [], fx.now.at).running, { text: "2 things running in this tab", since: null, count: 2 });
-  fx.say("**Changed**\n- The nightly build passed");
-  assert.equal(thread.catchUpThread(fx.pane(), [], fx.now.at).running, null);
-  assert.deepEqual(thread.catchUpThread(null, [], fx.now.at), { moves: [], items: [], running: null, quiet: 0 });
 });
 
 test("a working line the answer already ended is not Working; an unknown start shows no age", ({ store, thread, temp }) => {
@@ -215,60 +224,15 @@ test("a working line the answer already ended is not Working; an unknown start s
   // The rail holds the turn's working line for up to a minute after it ends.
   let view = thread.catchUpThread(fx.pane(), [working(started, "Checking the build")], fx.now.at);
   assert.equal(view.items[0].answer.state, "done");
-  assert.equal(view.running, null);
   // A stretch that began after the answer is real work.
   view = thread.catchUpThread(fx.pane(), [working(fx.now.at + 1_000, "Checking the build")], fx.now.at + 2_000);
   assert.equal(view.items[0].answer.state, "working");
   fx.ask("And the docs build?");
   view = thread.catchUpThread(fx.pane(), [working(0)], fx.now.at);
   assert.equal(view.items[1].answer.label, "Working");
-  assert.deepEqual(view.running, { text: "Running the test suite", since: null, count: 1 });
 });
 
-test("While you were away: only after more than 10 minutes, at most five lines, an ask and a failure first", ({ store, away, temp }) => {
-  const fx = fixture(store, temp);
-  const left = fx.now.at;
-  fx.ask("Ship the docs site.");
-  fx.now.at += 2 * MIN;
-  fx.say("Deployed the docs site.");
-  fx.now.at += 2 * MIN;
-  fx.say("The link check failed on two pages.");
-  fx.now.at += 2 * MIN;
-  fx.say("Fixed both links and deployed again.");
-  fx.now.at += 2 * MIN;
-  fx.say("**Need from you**\n1. Turn on the search index for the docs site?");
-  // Back after exactly 10 minutes: nothing is said.
-  assert.equal(away.catchUpAway(fx.pane(), left, left + 10 * MIN), null);
-  assert.equal(away.catchUpAway(fx.pane(), null, left + 60 * MIN), null, "never looked: no summary");
-  const back = left + 14 * MIN;
-  const summary = away.catchUpAway(fx.pane(), left, back);
-  assert.equal(summary.span, "14 min");
-  assert.deepEqual(
-    summary.lines.map((line) => [line.state, line.text]),
-    [
-      ["asked", "Turn on the search index for the docs site?"],
-      ["failed", "The link check failed on two pages."],
-      ["done", "Fixed both links and deployed again."],
-      ["done", "Deployed the docs site."],
-    ],
-    "the ask, the failure, then the newest",
-  );
-  // A result named mid-turn counts, filler and a repeated line do not.
-  const at = left + 3 * MIN;
-  const update = (text) => ({ kind: "update", text, at });
-  const told = away.catchUpAway({ ...fx.pane(), questions: [], highlights: [
-    update("#712 merged."), update("Resuming."), update("Deployed the docs site."), update("Reading the config."), update("#713 merged."), update("#714 merged."),
-  ] }, left, back);
-  assert.equal(told.lines.length, 5);
-  assert.equal(new Set(told.lines.map((line) => line.text)).size, 5);
-  assert.ok(told.lines.some((line) => line.text === "#712 merged."));
-  assert.ok(!told.lines.some((line) => /Resuming|Reading/.test(line.text)));
-  // What came after he was back is not "while you were away".
-  assert.equal(away.catchUpAway(fx.pane(), left - 5 * MIN, left + 7 * MIN).lines.some((line) => line.text.startsWith("Turn on")), false);
-  assert.equal(away.catchUpAway(fx.pane(), left, back + 3 * 60 * MIN).span, "3h 14m");
-});
-
-test("New since you looked: before the first answer or + New line that came after", ({ store, thread, away, temp }) => {
+test("New since you looked: before the first answer or + New line that came after", ({ store, thread, temp }) => {
   const fx = fixture(store, temp);
   fx.ask("Did the nightly build pass?");
   fx.say("Yes, all tests pass.");
@@ -279,15 +243,15 @@ test("New since you looked: before the first answer or + New line that came afte
   fx.now.at += 5 * MIN;
   fx.say("Version 2.5 is live.");
   let view = thread.catchUpThread(fx.pane(), [], fx.now.at);
-  assert.deepEqual(away.catchUpNewMark(view, looked), { key: view.items[1].key, update: 0 }, "inside the older answer, before its + New line");
-  assert.equal(away.catchUpNewMark(view, fx.now.at), null, "nothing came since");
-  assert.equal(away.catchUpNewMark(view, null), null);
+  assert.deepEqual(thread.catchUpNewMark(view, looked), { key: view.items[1].key, update: 0 }, "inside the older answer, before its + New line");
+  assert.equal(thread.catchUpNewMark(view, fx.now.at), null, "nothing came since");
+  assert.equal(thread.catchUpNewMark(view, null), null);
   fx.now.at += MIN;
   fx.ask("Tag it too.");
   fx.now.at += MIN;
   fx.say("Tagged v2.5.");
   view = thread.catchUpThread(fx.pane(), [], fx.now.at);
-  assert.deepEqual(away.catchUpNewMark(view, fx.now.at - 30_000), { key: view.items[2].key, update: null }, "before the exchange whose answer is new");
+  assert.deepEqual(thread.catchUpNewMark(view, fx.now.at - 30_000), { key: view.items[2].key, update: null }, "before the exchange whose answer is new");
 });
 
 test("a press finds a unique excerpt across wraps, or leaves repeated text alone", ({ reveal }) => {
@@ -670,14 +634,15 @@ async function build(dir, entry, name) {
   try {
     const store = await build(out, path.join(ROOT, "src", "main", "catch-up.ts"), "store");
     const thread = await build(out, path.join(ROOT, "src", "renderer", "src", "components", "catch-up", "catch-up-thread.ts"), "thread");
-    const away = await build(out, path.join(ROOT, "src", "renderer", "src", "components", "catch-up", "catch-up-away.ts"), "away");
+    const ask = await build(out, path.join(ROOT, "src", "renderer", "src", "components", "catch-up", "catch-up-ask.ts"), "ask");
+    const body = await build(out, path.join(ROOT, "src", "shared", "catch-up-body.ts"), "body");
     const reveal = await build(out, path.join(ROOT, "src", "renderer", "src", "components", "Terminal", "terminalReveal.ts"), "reveal");
     const viewport = await build(out, path.join(ROOT, "src", "renderer", "src", "components", "Terminal", "terminalViewport.ts"), "viewport");
     const press = await build(out, path.join(ROOT, "src", "renderer", "src", "components", "catch-up", "catch-up-press.ts"), "press");
     for (const { name, fn } of TESTS) {
       const temp = fs.mkdtempSync(path.join(out, "case-"));
       try {
-        await fn({ store, thread, away, reveal, press, viewport, temp });
+        await fn({ store, thread, ask, body, reveal, press, viewport, temp });
         console.log(`ok - ${name}`);
       } catch (err) {
         failed += 1;

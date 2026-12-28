@@ -163,7 +163,7 @@ test("the line is one line: controls, line breaks and bidi or zero-width charact
   assert.equal(notes.catchUpExplainText({ kind: "ask", text: "​\n", at }), "Explain more, simply, your ask from 09:30.");
 });
 
-test("Explain more names the kind and its time: an ask's last asking, a report's, a subject line's newest report", async ({ store, summary, temp }) => {
+test("Explain more names the kind and its time: an ask's last asking, a report's", async ({ store, temp }) => {
   const fx = fixture(store, temp);
   const start = new Date(2026, 4, 12, 12, 5).getTime();
   fx.clock.now = start;
@@ -176,18 +176,15 @@ test("Explain more names the kind and its time: an ask's last asking, a report's
   await fx.store.explainMore("ws-1", { paneId: "pane-1", key: archive.key });
   assert.equal(fx.typed[0].line, 'Explain more, simply, your ask from 12:12: "Approve the move of the seed archive?"');
 
-  // A subject line with several updates sends its newest report's key.
   fx.clock.now = start + 20 * MIN;
   fx.emit({ kind: "report", message: "**Changed**\n- #12 merged: the frost dates are in." });
   fx.clock.now = start + 30 * MIN;
   const [entry] = fx.store.list("ws-1");
-  const sum = summary.catchUpFinishedSummary([entry]);
-  const subject = sum.subjects.find((line) => line.reports.length === 2);
-  assert.ok(subject, JSON.stringify(sum.subjects.map((line) => line.text)));
-  await fx.store.explainMore("ws-1", { paneId: "pane-1", key: subject.reports[0].item.key });
+  const [newest, older] = entry.finished.filter((item) => item.text.includes("#12")).sort((a, b) => b.at - a.at);
+  await fx.store.explainMore("ws-1", { paneId: "pane-1", key: newest.key });
   assert.equal(fx.typed[1].line, 'Explain more, simply, your report from 12:25: "#12 merged: the frost dates are in."');
   // An older report on its own names its own time.
-  await fx.store.explainMore("ws-1", { paneId: "pane-1", key: subject.reports[1].item.key });
+  await fx.store.explainMore("ws-1", { paneId: "pane-1", key: older.key });
   assert.equal(fx.typed[2].line, 'Explain more, simply, your report from 12:12: "See #12: the seed list now sorts by sowing week."');
 });
 
@@ -219,7 +216,7 @@ test("Explain more's own prompt answers no ask; the mark stays until the next re
   fx.emit({ kind: "prompt", prompt: fx.typed[1].line });
   let [after] = fx.store.list("ws-1");
   assert.equal(mod.catchUpListedQuestions(after).length, 2, "both asks stay open");
-  assert.equal(mod.catchUpExplainPending(after, after.questions[0]), true, "asked to explain");
+  assert.equal(after.questions[0].explainAt > after.updatedAt, true, "asked to explain");
   // The user's own message answers them, as before.
   fx.emit({ kind: "prompt", prompt: "Use disk B." });
   [after] = fx.store.list("ws-1");
@@ -229,12 +226,12 @@ test("Explain more's own prompt answers no ask; the mark stays until the next re
   await fx.store.explainMore("ws-1", { paneId: "pane-1", key: after.finished[0].key });
   fx.emit({ kind: "prompt", prompt: fx.typed[2].line });
   [after] = fx.store.list("ws-1");
-  assert.equal(mod.catchUpExplainPending(after, after.finished[0]), true);
+  assert.equal(after.finished[0].explainAt > after.updatedAt, true);
   fx.clock.now += MIN;
   fx.emit({ kind: "report", message: "**Changed**\n- Sowing week is the week the seed goes in." });
   [after] = fx.store.list("ws-1");
   const older = after.finished.find((item) => item.key === entry.finished[0].key);
-  assert.equal(mod.catchUpExplainPending(after, older), false, "a newer report clears the mark");
+  assert.equal(older.explainAt > after.updatedAt, false, "a newer report clears the mark");
 });
 
 test("two Explain more lines queued behind one turn and sent as one prompt answer no ask; the user's words with them do", async ({ mod, store, temp }) => {
@@ -477,11 +474,10 @@ async function build(dir, entry, name) {
     const notes = await build(out, path.join(ROOT, "src", "shared", "catch-up-notes.ts"), "notes");
     const store = await build(out, path.join(ROOT, "src", "main", "catch-up.ts"), "store");
     const tool = await build(out, path.join(ROOT, "src", "main", "preview-tools", "catch-up.ts"), "tool");
-    const summary = await build(out, path.join(ROOT, "src", "shared", "catch-up-summary.ts"), "summary");
     for (const { name, fn } of TESTS) {
       const temp = fs.mkdtempSync(path.join(out, "case-"));
       try {
-        await fn({ mod, notes, store, tool, summary, temp });
+        await fn({ mod, notes, store, tool, temp });
         console.log(`ok - ${name}`);
       } catch (err) {
         failed += 1;

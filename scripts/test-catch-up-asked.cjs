@@ -226,7 +226,6 @@ test("no message, an ended session, a nested session", ({ store: mod, temp, aske
   // A Stop with no words.
   fx.emit({ kind: "report", message: null });
   assert.equal(fx.pane().asked[0].state, "silent");
-  assert.equal(asked.catchUpAskedLine(fx.pane().asked[0]), "The turn ended with no written answer");
   fx.ask("Is the cold frame shut?");
   // A `claude -p` run inside the pane answers nothing.
   fx.emit({ kind: "report", message: "one-shot output", sessionId: "s-nested" });
@@ -236,7 +235,6 @@ test("no message, an ended session, a nested session", ({ store: mod, temp, aske
   assert.equal(fx.pane(), undefined, "a shell shows no old session");
   fx.store.sync("ws-1", [{ paneId: "pane-1", tabId: "tab-1", tabTitle: "Garden", catchUpSession: { runtime: "claude", sessionId: "s-1" } }]);
   assert.equal(fx.pane().asked[1].state, "ended");
-  assert.equal(asked.catchUpAskedLine(fx.pane().asked[1]), "The session ended before it answered");
 });
 
 test("Got it: the note's own takes it; the foot's takes answered ones, never a waiting one", ({ store: mod, temp }) => {

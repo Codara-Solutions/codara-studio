@@ -81,3 +81,21 @@ const TRIVIAL_REQUEST_RE = new RegExp(String.raw`^(?:${words(
 export function catchUpTrivialRequest(request: string): boolean {
   return TRIVIAL_REQUEST_RE.test(request.trim());
 }
+
+// Talk about the work instead of what came of it: "I'll review it once they
+// finish", "Two builders are still running", "Voy a revisarlo cuando terminen".
+const PROGRESS_RES = [
+  /^(?:(?:now|next|then|so|and|also|meanwhile|first|but),?\s+)*(?:(?:i|we)(?:'ll| will|'m| am|'re| are) (?!done\b|finished\b|sorry\b)|let me\b|let's\b|(?:once|when|as soon as|after) (?:they|it|that|those|these|the|all|both|every)\b.*\b(?:finish|land|complete|report|return|done|ready|back|green)|waiting\b|next(?:,| (?:up|i|is|comes)\b))/i,
+  /\bstill (?:running|waiting|working|going|building|pending|in progress|in flight|to come)\b|\bin progress\b|\bin flight\b|\bunder ?way\b|\bon (?:its|their) way\b|\bnothing new\b|\b(?:once|when|until) (?:they|it|that|those|these)(?:'s|'re| is| are| has| have)? (?:\w+ )?(?:finish|land|complete|done|ready|back|report)/i,
+  /^\w+ of (?:the )?\w+ (?:\w+ )?(?:is|are) (?:back|in|done|finished|ready)$/i,
+  /\b(?:not|isn't|aren't|hasn't|haven't|no) (?:[\w-]+ ){0,4}yet\b/i,
+  /^(?!(?:nothing|everything|something|anything|during|string|spring|king|ring|thing)\b)[a-z-]+ing\b(?!.*\b(?:is|are|was|were|now|works?|worked|passes|passed|fails|failed|no longer|takes)\b)/i,
+  /^(?:(?:ahora|luego|y|pero|mientras tanto|primero|despu\u00e9s),?\s+)*(?:voy a|vamos a|d\u00e9jame|estoy|estamos|sigo|seguimos|esperando|a la espera|(?!cuando\b)\p{L}+(?:ando|iendo)(?!\p{L})|\p{L}+r\u00e9(?!\p{L})|(?:cuando|en cuanto) (?:\p{L}+ )?(?:termin|acab|llegu))/iu,
+  /\bsiguen? (?:en marcha|en curso|corriendo|trabajando|esperando|pendientes?)|\b(?:cuando|en cuanto) (?:termin|acab)en?|\ben (?:curso|marcha)\b|(?:todav\u00eda|a\u00fan) (?:no|est\u00e1n?|siguen?|queda)/iu,
+];
+
+/** Whether a sentence only says how the work goes: never a thing done. */
+export function catchUpIsProgress(sentence: string): boolean {
+  const plain = sentence.replace(/\*\*|__|`/g, "").replace(/[\u2019]/g, "'").trim();
+  return catchUpIsFiller(plain) || PROGRESS_RES.some((re) => re.test(plain));
+}

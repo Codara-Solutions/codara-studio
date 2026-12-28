@@ -1796,7 +1796,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_workspace_status")) {
     parts.push(
-      "Your line in the rail shows by itself whether you are working, need the user or are done. At each milestone add a one-line note to it with codara_workspace_status: what you are on, what is left or why you are blocked. For any worktree, set worktree to its path: the note shows on its row. Use in_review for PRs, blocked for user input.",
+      "Your line in the rail shows by itself whether you are working, need the user or are done. Keep your own task list current: short items, plain words. At each milestone note with codara_workspace_status: what you are on or why you are blocked. For any worktree, set worktree to its path: the note shows on its row. Use in_review for PRs, blocked for user input.",
     );
   }
   if (listed.has("codara_html_render")) {

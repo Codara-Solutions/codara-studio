@@ -192,6 +192,16 @@ async function launch(env: Record<string, string>): Promise<{ app: ElectronAppli
   return { app, page };
 }
 
+/** The whole conversation, from the foot of the summary. */
+async function openThread(page: Page): Promise<void> {
+  const panel = page.getByTestId("catch-up-panel");
+  const thread = panel.getByRole("button", { name: "Full thread" });
+  await expect(panel.getByTestId("catch-up-asked")).toBeVisible({ timeout: 30_000 });
+  if (!(await thread.isVisible())) await panel.getByRole("button", { name: /^What you asked/ }).click();
+  await thread.click();
+  await letGo(page);
+}
+
 // The pointer and the keyboard leave the panel, so it takes what came in.
 async function letGo(page: Page): Promise<void> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -288,7 +298,7 @@ test("an agent in a terminal keeps its controls clear of its text and shares its
     await input.pressSequentially("Check project order.");
     await input.press("Enter");
     await expect.poll(() => readFile(join(home, "heard.log"), "utf8").catch(() => "")).toBe("Check project order.\n");
-    await expect(page.getByTestId("catch-up-status").locator(".is-working")).toBeVisible();
+    await expect(page.getByTestId("catch-up-status")).toContainText("Working");
     const paneId = (await page.locator("[data-terminal-pane-id]:visible").first().getAttribute("data-terminal-pane-id"))!;
     const latest = () => page.evaluate(async (id) => (await window.spark.agentSession.latestStart(id))?.sessionId, paneId);
     const hooks = join(home, "hooks");
@@ -311,10 +321,9 @@ test("an agent in a terminal keeps its controls clear of its text and shares its
     const clipboard = () => app.evaluate(({ clipboard }) => clipboard.readText());
     const panel = page.getByTestId("catch-up-panel");
     await expect(panel).toContainText("Check the thread", { timeout: 15_000 });
-    const brief = panel.getByTestId("catch-up-brief");
-    await expect(panel).toContainText("Check project order.");
-    await expect(brief).toContainText("Both checks passed.");
-    await brief.getByText("Both checks passed.", { exact: true }).click();
+    const done = panel.getByTestId("catch-up-done");
+    await expect(panel).toContainText("Check project order");
+    await done.getByText("Both checks passed", { exact: true }).click();
     await expect(page.locator(".terminal-reveal-flash")).toHaveCount(1);
     await expect(panel.getByTestId("catch-up-exchange")).toHaveCount(0);
     await expect(panel.getByTestId("catch-up-pin")).toContainText("Pinned by Claude");
@@ -341,30 +350,27 @@ test("an agent in a terminal keeps its controls clear of its text and shares its
     await input.focus();
     await input.pressSequentially("Check the empty state.");
     await input.press("Enter");
-    await expect(panel).toContainText("Check the empty state.");
+    await expect(panel).toContainText("What you asked · 2");
     await letGo(page);
     // Let the submit read finish, then feed progress with no Stop event or
     // keystroke to help Catch-up.
     await page.waitForTimeout(1200);
     await appendFile(transcript, JSON.stringify({
       type: "assistant", sessionId: parent, timestamp: new Date().toISOString(),
-      message: { role: "assistant", content: [{ type: "text", text: "Found a missing placeholder." }] },
+      message: { role: "assistant", content: [{ type: "text", text: "Fixed a missing placeholder." }] },
     }) + "\n");
-    await expect(brief).toContainText("Found a missing placeholder.", { timeout: 15_000 });
+    await expect(done).toContainText("Fixed a missing placeholder", { timeout: 15_000 });
     await writeFile(join(home, "release.tmp"), "No items yet.");
     await rename(join(home, "release.tmp"), join(home, "release"));
-    await expect(brief).toContainText("No items yet.");
-    await expect(panel).toContainText("Check the empty state.");
     await expect(panel).toContainText("Check the thread");
     await letGo(page);
     await writeFile(transcript + ".tmp", first);
     await rename(transcript + ".tmp", transcript);
     await input.press("Escape");
-    await expect(panel).not.toContainText("Check the empty state.");
-    await expect(brief).not.toContainText("Found a missing placeholder.");
-    await expect(brief.getByRole("button", { name: /earlier update/ })).toHaveCount(0);
+    await expect(panel).toContainText("What you asked · 1");
+    await expect(done).not.toContainText("missing placeholder");
     await expect(panel).not.toContainText("Check the thread");
-    await expect(panel).toContainText("Check project order.");
+    await expect(panel).toContainText("Check project order");
     expect(await latest()).toBe(parent);
 
     await page.keyboard.press(process.platform === "darwin" ? "Meta+d" : "Control+Shift+d");
@@ -437,8 +443,7 @@ test("the focused tab's thread: one answer per question, + New for a wake-up, Yo
     await test.step("the brief's answer starts the thread, with no prompt of his", async () => {
       await page.getByRole("tab", { name: /Release helper/ }).click();
       await letGo(page);
-      await panel.getByRole("button", { name: "Turn details" }).click({ timeout: 30_000 });
-      await letGo(page);
+      await openThread(page);
       await expect(answers).toHaveCount(1, { timeout: 30_000 });
       await expect(panel.getByTestId("catch-up-prompt")).toHaveCount(0);
       await expect(answers.first().locator(".catch-up__verdict strong")).toHaveText("Read the checklist: the release has four steps.");
@@ -453,7 +458,7 @@ test("the focused tab's thread: one answer per question, + New for a wake-up, Yo
       await expect(answers.nth(1).locator(".catch-up__verdict strong")).toHaveText("Yes, it passed.");
     });
 
-    await test.step("two prompts before the answer are one question; a wake-up is a + New line, a quiet one a count", async () => {
+    await test.step("two prompts before the answer are one question; a wake-up is a + New line, a quiet one nothing", async () => {
       await type("Rename parseRow to readRow.");
       await type("and update the docs too");
       await letGo(page);
@@ -467,7 +472,6 @@ test("the focused tab's thread: one answer per question, + New for a wake-up, Yo
       await expect(answers.last().getByTestId("catch-up-new")).toHaveText("UpdateRenamed parseRow to readRow in four files; the docs follow the new name.", { timeout: 20_000 });
       await expect(answers).toHaveCount(3);
       await expect(answers.last()).toHaveAttribute("data-state", "done");
-      await expect(panel.getByTestId("catch-up-quiet")).toHaveText("1 quiet update");
     });
     await shot(page, "1-plus-new");
 
@@ -484,7 +488,7 @@ test("the focused tab's thread: one answer per question, + New for a wake-up, Yo
       await expect(answers.last().locator(".catch-up__verdict strong")).toHaveText("Built version 2.5 and ran the checks");
       await expect(panel.getByRole("button", { name: "Dismiss reminder" })).toHaveCount(1);
       await expect(panel.locator(".catch-up__move button:not(.catch-up__dismiss), .catch-up__body textarea, .catch-up__body input")).toHaveCount(0);
-      await expect(panel.getByRole("button", { name: "Back to brief" })).toHaveCount(1);
+      await expect(panel.getByRole("button", { name: "Back to the summary" })).toHaveCount(1);
     });
     await shot(page, "2-open-ask");
 
@@ -516,7 +520,7 @@ test("the focused tab's thread: one answer per question, + New for a wake-up, Yo
       await letGo(page);
       await expect(answers.last()).toHaveAttribute("data-state", "done", { timeout: 20_000 });
       await expect(answers).toHaveCount(5);
-      await expect(panel.getByTestId("catch-up-calm")).toContainText("Nothing needs you in this tab.");
+      await expect(panel.getByTestId("catch-up-needs")).toHaveCount(0);
     });
     await shot(page, "4-nothing-needs-you");
     await test.step("a completed cleanup leaves no reminder anywhere", async () => {
@@ -562,8 +566,7 @@ test("back after a while: what came meanwhile, New since you looked, and a press
 
     await page.getByRole("tab", { name: /Release helper/ }).click();
     await letGo(page);
-    await panel.getByRole("button", { name: "Turn details" }).click({ timeout: 30_000 });
-    await letGo(page);
+    await openThread(page);
     await expect(answers).toHaveCount(1, { timeout: 30_000 });
     const input = page.locator("[data-terminal-pane-id]:visible .xterm-helper-textarea").first();
     await input.focus();
@@ -582,13 +585,13 @@ test("back after a while: what came meanwhile, New since you looked, and a press
       await page.clock.setFixedTime(Date.now() + 12 * 60_000);
       await page.getByRole("tab", { name: /Release helper/ }).click();
       await letGo(page);
-      await expect(panel.getByTestId("catch-up-brief")).toContainText("Version 2.5 is live");
-      await panel.getByRole("button", { name: "Turn details" }).click();
+      // The thread was left open: it is still open, and the summary is one press away.
+      await panel.getByRole("button", { name: "Back to the summary" }).click();
       await letGo(page);
-      const away = panel.getByTestId("catch-up-away");
-      await expect(away).toBeVisible({ timeout: 20_000 });
-      await expect(away.locator(".catch-up__away-title")).toHaveText(/^While you were away · 1[23] min$/);
-      await expect(away.locator(".catch-up__away-line")).toHaveText(["Delete the 2.4 release branch?", "Version 2.5 is live; three checks pass."]);
+      await expect(panel.getByTestId("catch-up-move")).toContainText("Delete the 2.4 release branch?", { timeout: 20_000 });
+      await expect(panel.getByTestId("catch-up-done")).toContainText("Done since you looked");
+      await expect(panel.getByTestId("catch-up-done").locator("li").first()).toContainText("Version 2.5 is live");
+      await openThread(page);
       await expect(panel.getByTestId("catch-up-since")).toHaveCount(1);
       await expect(answers.last().getByTestId("catch-up-since")).toHaveCount(1);
     });
