@@ -3,7 +3,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-test("Workspace views retain tasks and notebook outputs between visits", async () => {
+test("Workspace views retain tasks between visits", async () => {
   const home = await mkdtemp(join(tmpdir(), "studio-views-"));
   await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ theme: "dracula" }));
   await writeFile(join(home, "spark-state.json"), JSON.stringify({
@@ -19,7 +19,6 @@ test("Workspace views retain tasks and notebook outputs between visits", async (
     await page.setViewportSize({ width: 1720, height: 900 });
     const panel = page.getByTestId("catch-up-panel");
     const board = page.locator('[data-workspace-tool="board"]');
-    const notebook = page.locator('[data-workspace-tool="notebook"]');
     const tab = (name: string) => page.locator("[data-tab-id]").filter({ hasText: name });
     const checkSidebar = async () => expect(panel.getByText("Catch-up", { exact: true })).toBeVisible();
     const shot = async (name: string) => {
@@ -32,9 +31,9 @@ test("Workspace views retain tasks and notebook outputs between visits", async (
     };
     await newTab.click();
     const menu = page.getByRole("menu", { name: "New tab" });
-    await expect(menu.getByRole("menuitem")).toHaveCount(8);
+    await expect(menu.getByRole("menuitem")).toHaveCount(7);
     await expect(menu).not.toContainText(/New file|Jupyter notebook|Markdown|CSV table/);
-    for (const name of ["Home", "Terminal", "Browser", "Board", "Notebook", "Results", "Catch-up", "Usage"]) {
+    for (const name of ["Home", "Terminal", "Browser", "Board", "Results", "Catch-up", "Usage"]) {
       await expect(menu.getByRole("menuitem", { name, exact: true })).toBeVisible();
     }
     if (process.env.VIEWER_BAR_SHOTS) {
@@ -97,17 +96,6 @@ test("Workspace views retain tasks and notebook outputs between visits", async (
     // A folder without a repo has no trusted checks to close this card.
     await expect(lane("needs_you").getByText("Polish notebook cells")).toBeVisible();
     await expect(lane("done").locator("[data-card]")).toHaveCount(0);
-    await shortcut("Notebook");
-    await notebook.getByLabel("Note 1").fill("Weekly review");
-    await notebook.getByRole("button", { name: "Add chart" }).click();
-    await notebook.getByLabel("Code 2").press("Shift+Enter");
-    const chart = notebook.getByRole("img", { name: /Bar chart/ });
-    await expect(chart).toBeVisible();
-    await expect(notebook.getByText("Saved", { exact: true })).toBeVisible();
-    await checkSidebar();
-    await expect(tab("Notebook")).toBeVisible();
-    await page.reload();
-    await expect(chart).toBeVisible();
     await shortcut("Results");
     await expect(page.getByTestId("workspace-results")).toBeVisible();
     await app.evaluate(({ ipcMain }) => {
@@ -175,15 +163,6 @@ test("Workspace views retain tasks and notebook outputs between visits", async (
     await expect(panel).not.toHaveAttribute("data-workspace-drop", "true");
     await shot("board-docked");
     await restore.click();
-    await checkSidebar();
-    await shortcut("Notebook");
-    await tab("Notebook").dragTo(panel);
-    await expect(panel.getByLabel("Note 1")).toHaveValue("Weekly review");
-    await expect(notebook).toHaveCount(0);
-    await page.reload();
-    await expect(panel.getByLabel("Note 1")).toHaveValue("Weekly review");
-    await shortcut("Notebook");
-    await expect(chart).toBeVisible();
     await checkSidebar();
   } finally { await app.close(); }
 });

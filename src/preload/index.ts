@@ -59,6 +59,7 @@ import type { ClaudeFollowStatus } from "@shared/claude-follow";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "@shared/agent-delivery";
 import type { PaneAgentChild, PaneAgentDelegate, PaneAgentTarget, RemoteAgentBrief } from "@shared/pane-agent";
 import { agentBoardApi } from "./areas/agent-board";
+import type { SavedNotebook, SavedNotesCopy } from "@shared/saved-notes";
 import type { NotebookRunRequest, NotebookRunResult, NotebookSessionRequest } from "@shared/notebook-execution";
 import { catchUpApi } from "./areas/catch-up";
 import { chatVisualsApi } from "./areas/chat-visuals";
@@ -1390,6 +1391,10 @@ const api = {
   notebook: {
     run: (request: NotebookRunRequest): Promise<NotebookRunResult> => ipcRenderer.invoke("notebook:run", request),
     stop: (request: NotebookSessionRequest): Promise<void> => ipcRenderer.invoke("notebook:stop", request),
+  },
+  savedNotes: {
+    pending: (): Promise<boolean> => ipcRenderer.invoke("saved-notes:pending"),
+    copy: (notebooks: SavedNotebook[]): Promise<SavedNotesCopy | null> => ipcRenderer.invoke("saved-notes:copy", notebooks),
   },
   catchUp: catchUpApi,
   chatVisuals: chatVisualsApi,

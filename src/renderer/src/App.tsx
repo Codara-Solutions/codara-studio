@@ -6014,6 +6014,10 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => preloadWhenIdle([
+    async () => (await import("./lib/saved-notes")).copySavedNotesOnce(),
+  ]), []);
+
   // A user may close or move a bridge-created pane before main later sends its
   // destroy notification. Keep the process-lifetime placement registry aligned
   // with the live layouts: update a moved pane's current tab, and forget an

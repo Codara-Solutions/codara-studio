@@ -51,9 +51,6 @@ Stack the lanes in narrow panes. Use quiet cards with priority, owner or
 Start agent in the footer. Expand in place for criteria and evidence.
 Dragging to Working opens the picker. Dragging to Done offers checks.
 Only passing repository checks can finish the task.
-Notebook keeps notes and small calculation cells on this device. A formula
-or chart runs only on Run or Shift+Enter. Keep the saved result until
-the cell is edited.
 Results shows the latest file or link per open session. Open it for the
 other results, earlier requests and comparisons in the existing viewer.
 
@@ -1266,7 +1263,7 @@ across conversation titles and messages. The scope starts at Workspace, with
 Project and All alongside it. Auto opens the automation list directly.
 
 The tab strip's plus menu has four groups and no headings: Home, then
-Terminal and Browser, then Board, Notebook, Results and Catch-up, then Usage.
+Terminal and Browser, then Board, Results and Catch-up, then Usage.
 A thin line separates them; a group's name is for screen readers only.
 
 Chat starts under the tabs. Prompts sit on the right and replies use the open

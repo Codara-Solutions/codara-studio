@@ -38,7 +38,6 @@ import "./workspace-views.css";
 
 const RemoteBrief = lazy(() => import("./RemoteBrief"));
 const WorkspaceBoard = lazy(() => import("./WorkspaceBoard"));
-const WorkspaceNotebook = lazy(() => import("../notebook/WorkspaceNotebook").then(module => ({ default: module.WorkspaceNotebook })));
 
 export function WorkspaceTool({ workspaceId, view, visible }: {
   workspaceId: string; view: WorkspaceView; visible: boolean;
@@ -48,7 +47,6 @@ export function WorkspaceTool({ workspaceId, view, visible }: {
   return <section className="catch-up workspace-tool" data-workspace-tool={view} aria-label={WORKSPACE_VIEWS[view]}>
     <Suspense fallback={null}>
       {view === "board" ? <WorkspaceBoard key={workspaceId} workspaceId={workspaceId} routes={routes} />
-        : view === "notebook" ? <WorkspaceNotebook workspaceId={workspaceId} />
         : visible && <CatchUpPanel workspaceId={workspaceId} workspaceName="" surface={view}
           collapsed={false} onToggleCollapse={() => {}} headerDrag={{}} onEmptyChange={() => {}} />}
     </Suspense>
@@ -385,9 +383,6 @@ export default function CatchUpPanel({
       />}
       {!folded && view === "board" && <Suspense fallback={<span role="status">Loading tasks…</span>}>
         <WorkspaceBoard key={workspaceId} workspaceId={workspaceId} routes={routes} />
-      </Suspense>}
-      {!folded && view === "notebook" && <Suspense fallback={<span role="status">Opening notebook…</span>}>
-        <WorkspaceNotebook workspaceId={workspaceId} />
       </Suspense>}
       {!folded && view === "results" && (
         <WorkspaceResults workspaceId={workspaceId} panes={latest} routes={routes} names={names} />

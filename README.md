@@ -80,9 +80,9 @@ A task moves to **Done** only when the checks in your repository pass. You list
 those checks in `.codara/verify.json` on the base branch. Without that file, a
 finished task waits in **Needs you** for your decision.
 
-Use **+** on the tab strip to open the board, workspace notebook or results
+Use **+** on the tab strip to open the board or results
 in a tab. Use **+** in a terminal to open one alongside your session.
-Keep notes in the workspace notebook and check recent replies in **Catch-up**.
+Check recent replies in **Catch-up**.
 
 ## Review before you commit
 
@@ -211,7 +211,7 @@ been merged.
 |---|---|
 | Start or resume an agent | Press Cmd+Option+N on Mac or Ctrl+Alt+N elsewhere. |
 | Jump to any workspace, tab or agent | Press Cmd+J on Mac or Ctrl+Shift+J elsewhere. |
-| Open the board, notebook, results or Catch-up | Click **+** in the tab strip. |
+| Open the board, results or Catch-up | Click **+** in the tab strip. |
 | Review changes | Click the review button at the top of Source Control. |
 | Open automations | Press Cmd+Shift+A on Mac or Ctrl+Shift+A elsewhere. |
 | See token use and cost | Press Cmd+Shift+U on Mac or Ctrl+Shift+U elsewhere. |

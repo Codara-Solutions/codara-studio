@@ -12,7 +12,7 @@
   box-sizing: border-box;
 }
 
-.workspace-tool :is(.notebook, .workspace-view) { font-size: 13px; }
+.workspace-tool .workspace-view { font-size: 13px; }
 
 .workspace-view {
   font-size: 12px;

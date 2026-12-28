@@ -4213,8 +4213,7 @@ export function useTabs(
     return id;
   }, []);
 
-  // A workspace has one editable notebook. Move the existing surface so a
-  // second editor cannot overwrite changes from the first.
+  // A workspace has one tab per tool. Opening it again moves that tab.
   const openWorkspaceTab = useCallback((tool: WorkspaceView, source?: { tabId: string; paneId: string }) => {
     const current = tabsRef.current;
     const existing = current.find(t => t.kind === "workspace" && t.tool === tool);
