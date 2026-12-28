@@ -215,10 +215,9 @@ test("the browser pane's bar and View menu: every old action is a row that works
     const heldBar = page.locator(`[data-tab-content="${heldTab}"]`).getByTestId("preview-toolbar");
     const heldChip = heldBar.getByTestId("viewer-zoom-level");
     const heldView = heldBar.locator(".viewer-bar__view");
-    const heldTabsChip = heldBar.getByTestId("preview-tabs-chip");
     await expect(heldChip).toHaveText("100%");
     expect(await guestZoom(app, "Held page")).toBeNull();
-    const barBefore = [(await heldView.boundingBox())!.x, (await heldTabsChip.boundingBox())!.x];
+    const barBefore = (await heldView.boundingBox())!.x;
     await heldView.click();
     await expect(menu.getByRole("menuitem", { name: "Zoom 100%, reset" })).toBeVisible();
     await page.keyboard.press("Escape");
@@ -226,7 +225,7 @@ test("the browser pane's bar and View menu: every old action is a row that works
     fixture.release();
     await expect.poll(() => guestZoom(app, "Held page"), { timeout: 20_000 }).toBe(1);
     await expect(heldChip).toHaveText("100%");
-    expect([(await heldView.boundingBox())!.x, (await heldTabsChip.boundingBox())!.x]).toEqual(barBefore);
+    expect((await heldView.boundingBox())!.x).toBe(barBefore);
 
     const other = await openBrowserTab(fixture, "other", "Other page");
     const tabId = await openBrowserTab(fixture, "", TITLE);
@@ -277,19 +276,14 @@ test("the browser pane's bar and View menu: every old action is a row that works
       }
     };
 
-    // The bar: the tools stay with their words, More and the full screen
-    // button are gone, the chip shows 100% and View has its word.
-    for (const word of ["Point", "Comment", "Record", "View"]) {
-      await expect(toolbar.locator(".bp-tool__label", { hasText: word })).toBeVisible();
-    }
-    await expect(toolbar.locator(".bp-tool__label", { hasText: "More" })).toHaveCount(0);
-    await expect(toolbar.getByTestId("preview-fullscreen")).toHaveCount(0);
+    // The bar: the zoom chip and View, and no tool that is used rarely.
+    await expect(toolbar.locator(".bp-tool__label")).toHaveText(["View"]);
     await expect(chip).toHaveText("100%");
     // A browser tab has no file to go back to: a click resets to 100%.
     await expect(chip).toHaveAttribute("title", "Zoom. Ctrl + wheel, Ctrl + and Ctrl −. Click to reset to 100%");
-    // Order on the bar: Record, the chip, View, then the tabs chip.
+    // Order on the bar: the chip, then View.
     const xs: number[] = [];
-    for (const part of [toolbar.getByTestId("preview-record"), chip, view, toolbar.getByTestId("preview-tabs-chip")]) {
+    for (const part of [chip, view]) {
       xs.push((await part.boundingBox())!.x);
     }
     expect(xs).toEqual([...xs].sort((a, b) => a - b));
@@ -315,9 +309,11 @@ test("the browser pane's bar and View menu: every old action is a row that works
       "Copy tab id for an agent",
       "Copy id, URL and session",
       "Open in system browser",
+      "Record this tab",
       "Find",
       "Reload without cache",
       "Developer tools",
+      "Browser tabs and memory",
     ]);
     // Keys where they are bound today; none on Reload without cache.
     await expect(row("Full screen")).toHaveAttribute("aria-keyshortcuts", "F11");
@@ -522,7 +518,6 @@ test("the browser pane's bar and View menu: every old action is a row that works
     await expect(view).toBeVisible();
     expect((await view.boundingBox())!.width).toBeGreaterThan(30);
     await expect(chip).toBeVisible();
-    await expect(toolbar.getByTestId("preview-tabs-chip")).toBeVisible();
     await openMenu();
     const menuBox = (await menu.boundingBox())!;
     const paneBox = (await pane.boundingBox())!;
@@ -549,7 +544,7 @@ test("the browser pane's bar and View menu: every old action is a row that works
         [TITLE, action] as const,
       );
     expect(await onGuest("crash")).toBe(true);
-    await expect(pane.getByText("Preview renderer exited", { exact: false })).toBeVisible();
+    await expect(pane.getByText("This page crashed")).toBeVisible();
     await expect(chip).toHaveText("125%");
     await openMenu();
     await expect(menu.getByRole("menuitem", { name: "Zoom 125%, reset" })).toBeVisible();

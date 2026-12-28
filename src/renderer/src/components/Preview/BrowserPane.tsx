@@ -20,13 +20,14 @@ import { openingLevel } from "./site-zoom";
 import { captureFrameDataUrl, holdPreviewCapturePaint, withPreviewCapturePaint } from "./capturePaint";
 import AgentPresence from "./agent-presence/AgentPresence";
 import PageDialogOverlay from "./PageDialogOverlay";
+import { EmptyTab, FailedPage, LoadingPage } from "./PageStates";
+import { crashFailure, loadFailure, type PageFailure } from "./pageFailure";
+import { noteRecentPage } from "./recentPages";
 import { CpuDrawingHint, useCpuDrawingHint } from "./CpuDrawingHint";
 import { PaneStrip } from "./PaneStrip";
 import AddressBar, { type AddressBarHandle } from "./AddressBar";
 import CaptureActions from "./capture/CaptureActions";
 import ResponsiveView from "./capture/ResponsiveView";
-import { GlobeIcon } from "../icons";
-import { MoonIcon } from "../Terminal/AgentSleepControls";
 import { browserFullScreen, setBrowserFullScreen, stepBrowserFullScreen, useBrowserFullScreen } from "./fullScreen";
 import {
   forgetBrowserTab,
@@ -75,6 +76,7 @@ type CapturedImage = {
 type WebviewMethods = {
   loadURL: (url: string) => Promise<void>;
   reload: () => void;
+  stop: () => void;
   reloadIgnoringCache: () => void;
   goBack: () => void;
   goForward: () => void;
@@ -198,7 +200,8 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   const [domReady, setDomReady] = useState(false);
   const [canGoBack, setCanGoBack] = useState(false);
   const [canGoForward, setCanGoForward] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<PageFailure | null>(null);
+  const [loading, setLoading] = useState(false);
   const [currentUrl, setCurrentUrl] = useState(url);
   const [responsive, setResponsive] = useState(savedResponsive);
   const [notice, setNotice] = useState<string | null>(null);
@@ -308,6 +311,11 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   const appliedUrlRef = useRef<string | null>(null);
   const tabIdRef = useRef(tabId);
   tabIdRef.current = tabId;
+  // The page on screen goes into the empty tab's list of recent pages.
+  const recentRef = useRef<(url: string, title: string) => void>(() => {});
+  recentRef.current = (page, title) => {
+    if (visible && !isFreshPartition(partition)) noteRecentPage({ url: page, title, workspaceId });
+  };
 
   // Cache the inspector preload's file:// URL once at mount and feed it into
   // the webview's `preload` attribute. The path lives on disk under
@@ -430,7 +438,6 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       } catch {
         setCurrentUrl(urlRef.current);
       }
-      setError(null);
       // Announce the guest webContents id so main can wire computer-use console
       // capture from first paint. Best-effort; fires again on every full load.
       try {
@@ -444,13 +451,21 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       setCurrentUrl(e.url);
       setCanGoBack(wv.canGoBack?.() ?? false);
       setCanGoForward(wv.canGoForward?.() ?? false);
-      setError(null);
+      setFailure(null);
       if (e.url) onUrlChangeRef.current(e.url);
       if (tabIdRef.current && e.url) noteTabPage(tabIdRef.current, { url: e.url });
     };
     const onTitle = (e: { title?: string }) => {
       if (tabIdRef.current) noteTabPage(tabIdRef.current, { title: e.title ?? "" });
+      try {
+        const live = wv.getURL?.();
+        if (live) recentRef.current(live, e.title ?? "");
+      } catch {
+        /* not attached */
+      }
     };
+    const onLoadStart = () => setLoading(true);
+    const onLoadStop = () => setLoading(false);
     const onDidNavigateInPage = (e: { url: string; isMainFrame: boolean }) => {
       if (!e.isMainFrame) return;
       setCurrentUrl(e.url);
@@ -471,7 +486,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       // -3 ABORTED is fired when the user navigates before the previous
       // load finishes — not actually an error.
       if (e.errorCode === -3) return;
-      setError(`${e.errorDescription} (${e.errorCode})`);
+      setFailure(loadFailure(e.errorCode, e.errorDescription, e.validatedURL));
     };
     const onRenderProcessGone = (e: {
       details?: { reason?: string; exitCode?: number };
@@ -481,12 +496,8 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       setDomReady(false);
       setCanGoBack(false);
       setCanGoForward(false);
-      const reason = e.details?.reason?.trim();
-      setError(
-        reason
-          ? `Preview renderer exited (${reason})`
-          : "Preview renderer exited",
-      );
+      setLoading(false);
+      setFailure(crashFailure(e.details?.reason?.trim(), urlRef.current));
     };
 
     // Host-shortcut forwarding for keystrokes while focus is inside the
@@ -502,6 +513,8 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
     wv.addEventListener("did-fail-load", onDidFailLoad);
     wv.addEventListener("render-process-gone", onRenderProcessGone);
     wv.addEventListener("page-title-updated", onTitle);
+    wv.addEventListener("did-start-loading", onLoadStart);
+    wv.addEventListener("did-stop-loading", onLoadStop);
 
     return () => {
       // Detach our listeners; intentionally do NOT remove the webview
@@ -513,6 +526,8 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       wv.removeEventListener("did-fail-load", onDidFailLoad);
       wv.removeEventListener("render-process-gone", onRenderProcessGone);
       wv.removeEventListener("page-title-updated", onTitle);
+      wv.removeEventListener("did-start-loading", onLoadStart);
+      wv.removeEventListener("did-stop-loading", onLoadStop);
     };
   }, [hasUrl, preloadReady, inspectorPreloadUrl, asleep]);
 
@@ -553,6 +568,21 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
     const timer = setTimeout(() => setNotice(null), 3200);
     return () => clearTimeout(timer);
   }, [notice]);
+
+  // A failed or crashed page has no document to reload in the usual way: a
+  // crashed guest is not "live", yet reload brings its process back.
+  const retry = useCallback(() => {
+    const wv = webviewRef.current;
+    if (!wv || !failure) return;
+    setFailure(null);
+    setLoading(true);
+    try {
+      if (failure.kind === "crash") wv.reload?.();
+      else void wv.loadURL?.(failure.url)?.catch(() => {});
+    } catch {
+      wv.src = failure.url;
+    }
+  }, [failure]);
 
   const copyTabReference = useCallback(
     async (detail: "id" | "full") => {
@@ -624,6 +654,8 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       setCanGoBack(false);
       setCanGoForward(false);
       setResponsive(false);
+      setLoading(false);
+      setFailure(null);
       wv.remove();
     })();
     return () => {
@@ -674,6 +706,23 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
     window.addEventListener("spark:browser-action", onAction);
     return () => window.removeEventListener("spark:browser-action", onAction);
   }, [getLiveWebview, tabId]);
+
+  const openUrl = (next: string) => {
+    if (!next) return;
+    // A page that crashed takes no load until its process is back.
+    const wv = getLiveWebview() ?? (failure ? webviewRef.current : null);
+    setFailure(null);
+    if (wv?.loadURL) {
+      // The url effect would load it a second time, into the history twice.
+      appliedUrlRef.current = next;
+      try {
+        void wv.loadURL(next)?.catch(() => {});
+      } catch {
+        wv.src = next;
+      }
+    }
+    onUrlChange(next);
+  };
 
   useImperativeHandle(
     ref,
@@ -884,20 +933,13 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
         onToggleFullScreen={() => {
           if (tabId) stepBrowserFullScreen(tabId, "button");
         }}
-        onSubmit={(next) => {
-          if (!next) return;
-          const wv = getLiveWebview();
-          if (wv?.loadURL) {
-            try {
-              wv.loadURL(next);
-            } catch {
-              const live = getLiveWebview();
-              if (live) live.src = next;
-            }
-          }
-          onUrlChange(next);
+        loading={loading && !failure}
+        onStop={() => {
+          try { webviewRef.current?.stop?.(); } catch { /* not attached */ }
         }}
+        onSubmit={openUrl}
         onReload={({ ignoreCache }) => {
+          if (failure) return retry();
           const wv = getLiveWebview();
           if (!wv) return;
           try {
@@ -946,15 +988,16 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
             </Suspense>
           ) : null
         }
-        recordTool={
+        recordTool={(menu) => (
           <CaptureActions
+            {...menu}
             url={asleep ? "" : currentUrl || url}
             visible={visible}
             tabId={tabId}
             workspaceId={workspaceId}
             getWebview={getLiveWebview}
           />
-        }
+        )}
       />
       {isFreshPartition(partition) ? (
         <PaneStrip eyebrow="Logged out" data-preview-isolated>
@@ -962,117 +1005,20 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
         </PaneStrip>
       ) : null}
       {cpuHint ? <CpuDrawingHint onClose={closeCpuHint} /> : null}
-      {error ? (
-        <div
-          style={{
-            flex: "0 0 auto",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "6px 12px",
-            background: "var(--danger-soft)",
-            color: "var(--ink)",
-            fontFamily: "var(--font-mono)",
-            fontSize: 11,
-            borderBottom: "1px solid var(--rule-soft)",
-            // A thin danger edge carries the status; the band tint stays calm.
-            boxShadow: "inset 3px 0 0 var(--danger)",
-          }}
-        >
-          <span
-            aria-hidden
-            style={{
-              flex: "0 0 auto",
-              width: 6,
-              height: 6,
-              borderRadius: 999,
-              background: "var(--danger)",
-            }}
-          />
-          <span
-            className="spark-eyebrow"
-            style={{ color: "var(--danger)", flex: "0 0 auto" }}
-          >
-            Load failed
-          </span>
-          <span
-            style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-            title={error}
-          >
-            {error}
-          </span>
-        </div>
-      ) : null}
       <div
         ref={containerRef}
         style={{
           flex: 1,
           minHeight: 0,
           minWidth: 0,
-          background: "white",
+          background: url ? "white" : "var(--bg)",
           position: "relative",
-          // Recess the webview under the chrome: a 1px soft hairline along the
-          // top edge makes the dark-chrome-to-white-page seam read as
-          // intentional depth rather than a raw cut.
-          boxShadow: "inset 0 1px 0 var(--rule-soft)",
         }}
       >
-        {!url ? <EmptyState onFocusAddress={() => addressRef.current?.focus()} /> : null}
-        {url && !domReady && !error && !asleep ? (
-          <>
-            {/* Safari-style loading hairline: a 2px accent bar pinned to the
-                top seam of the webview, shimmering left-to-right while the page
-                loads. Replaces the centered pulsing "Loading" word. The
-                shimmer animation collapses to a static bar under
-                prefers-reduced-motion via the global reduced-motion rule. */}
-            <div
-              aria-hidden
-              style={{
-                position: "absolute",
-                top: 0,
-                left: 0,
-                right: 0,
-                height: 2,
-                zIndex: 1,
-                pointerEvents: "none",
-                background:
-                  "linear-gradient(90deg, var(--accent-soft) 0%, var(--accent) 50%, var(--accent-soft) 100%)",
-                backgroundSize: "220% 100%",
-                animation: "spark-shimmer 1.1s linear infinite",
-              }}
-            />
-            <div
-              role="status"
-              aria-label="Loading"
-              style={{
-                position: "absolute",
-                inset: 0,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                background: "var(--bg)",
-                pointerEvents: "none",
-              }}
-            >
-              <span
-                className="spark-eyebrow"
-                style={{
-                  color: "var(--muted)",
-                  animation: "spark-pulse 1.4s ease-in-out infinite",
-                }}
-              >
-                Loading
-              </span>
-            </div>
-          </>
-        ) : null}
-        {asleep && tabId ? (
-          <SleepingView
-            snapshot={tabRecord?.snapshot ?? null}
-            title={tabRecord?.title || currentUrl || url}
-            onWake={() => wakeTab(tabId)}
-          />
-        ) : null}
+        {!url ? <EmptyTab workspaceId={workspaceId} visible={visible} onOpen={openUrl} /> : null}
+        {url && !domReady && !failure ? <LoadingPage url={url} snapshot={tabRecord?.snapshot ?? null} /> : null}
+        {failure ? <FailedPage failure={failure} onRetry={retry} /> : null}
+        {loading && !failure && visible ? <div className="bp-progress" aria-hidden /> : null}
         {fullScreen !== "off" ? <FullScreenHint mode={fullScreen} /> : null}
         <AgentPresence tabId={tabId} visible={visible} pageRef={webviewRef} />
         {url ? (
@@ -1126,25 +1072,6 @@ async function shrinkSnapshot(dataUrl: string): Promise<string | null> {
   return canvas.toDataURL("image/jpeg", 0.72);
 }
 
-function SleepingView({ snapshot, title, onWake }: { snapshot: string | null; title: string; onWake: () => void }) {
-  return (
-    <div className="bp-asleep" data-testid="preview-asleep" onClick={onWake}>
-      {snapshot ? <img className="bp-asleep__picture" src={snapshot} alt="" /> : null}
-      <div className="bp-asleep__card">
-        <span className="bp-asleep__title">
-          <MoonIcon size={13} /> This tab is asleep
-        </span>
-        <span>
-          Its page was closed to free memory. {title ? <>Wake it to load <strong>{title}</strong> again.</> : "Wake it to load the page again."}
-        </span>
-        <button type="button" className="spark-btn" onClick={onWake}>
-          Wake
-        </button>
-      </div>
-    </div>
-  );
-}
-
 function FullScreenHint({ mode }: { mode: "window" | "display" }) {
   const [gone, setGone] = useState(false);
   useEffect(() => {
@@ -1163,67 +1090,6 @@ function FullScreenHint({ mode }: { mode: "window" | "display" }) {
           <span className="spark-kbd">Esc</span> to leave full screen
         </>
       )}
-    </div>
-  );
-}
-
-function EmptyState({ onFocusAddress }: { onFocusAddress: () => void }) {
-  return (
-    <div
-      className="spark-empty"
-      style={{
-        position: "absolute",
-        inset: 0,
-        justifyContent: "center",
-        gap: 12,
-        background: "var(--bg)",
-      }}
-    >
-      {/* A quiet globe glyph anchors the empty state — the same security/scheme
-          icon family used in the address pill, reading as "the web, nothing
-          loaded yet". */}
-      <span
-        aria-hidden
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          width: 40,
-          height: 40,
-          borderRadius: "var(--radius-surface, 7px)",
-          border: "1px solid var(--rule-soft)",
-          background: "var(--panel)",
-          color: "var(--muted)",
-          boxShadow: "var(--lift-hi)",
-        }}
-      >
-        <GlobeIcon size={20} />
-      </span>
-      <div
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          gap: 6,
-        }}
-      >
-        <div className="spark-eyebrow">Browser</div>
-        <div style={{ color: "var(--ink)", fontSize: 14, fontWeight: 600 }}>
-          Nothing to show yet
-        </div>
-      </div>
-      <div className="spark-empty__body" style={{ maxWidth: 360 }}>
-        Type a URL, or a port such as 3000 for a local server. Links your
-        terminals print open in a browser tab here.
-      </div>
-      <button
-        type="button"
-        className="spark-btn"
-        onClick={onFocusAddress}
-        style={{ marginTop: 4 }}
-      >
-        Enter a URL
-      </button>
     </div>
   );
 }

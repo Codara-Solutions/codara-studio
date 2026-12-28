@@ -6,6 +6,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { openRecordChoice } from "./browser-view-row";
 
 // Browser recordings as the user and agents make them, judged against a
 // lossless screenshot of the same page: the record button's MP4 (the
@@ -198,7 +199,8 @@ test("recordings: a sharp MP4 from the button, a clean GIF from its menu, an age
     await request("preview.wait_for", { tabId, selector: "#photo" });
     await selectTab(page, new URL(fixture.url).host);
     const record = page.getByTestId("preview-record");
-    await expect(record).toBeVisible();
+    const browser = page.locator(`[data-tab-content="${tabId}"]`);
+    await expect(browser.getByTestId("preview-toolbar")).toBeVisible();
     await expect.poll(async () => (await request("preview.evaluate", { tabId, code: "document.getElementById('photo').complete" })).value).toBe(true);
     // The pane settles into the larger window before anything is measured.
     const viewportHeight = async () => (await request("preview.evaluate", { tabId, code: "innerHeight" })).value as number;
@@ -237,10 +239,10 @@ test("recordings: a sharp MP4 from the button, a clean GIF from its menu, an age
     });
 
     // The button asks Video or GIF first: a video by default.
-    await expect(record).toHaveAttribute("data-format", "mp4");
-    await record.click();
+    await openRecordChoice(browser);
     await page.getByTestId("preview-record-start").click();
-    await expect(record).toHaveAttribute("aria-pressed", "true");
+    await expect(record).toHaveClass(/is-recording/);
+    await expect(record).toHaveAttribute("data-format", "mp4");
     await page.waitForTimeout(4_000);
     let stoppedAt = Date.now();
     await record.click();
@@ -270,7 +272,7 @@ test("recordings: a sharp MP4 from the button, a clean GIF from its menu, an age
     // The choice: a GIF, remembered for the next recording.
     // The keyboard picks it: Start has the focus, the arrows switch the
     // format, and Enter on Start records.
-    await record.click();
+    await openRecordChoice(browser);
     const chooser = page.getByRole("dialog", { name: "Record this tab" });
     await expect(chooser.getByRole("radiogroup", { name: "Recording format" })).toBeVisible();
     const start = page.getByTestId("preview-record-start");
@@ -281,7 +283,7 @@ test("recordings: a sharp MP4 from the button, a clean GIF from its menu, an age
     await expect(chooser.getByRole("radio", { name: "GIF" })).toHaveAttribute("aria-checked", "true");
     await start.focus();
     await page.keyboard.press("Enter");
-    await expect(record).toHaveAttribute("aria-pressed", "true");
+    await expect(record).toHaveClass(/is-recording/);
     await expect(record).toHaveAttribute("data-format", "gif");
     await page.waitForTimeout(4_000);
     stoppedAt = Date.now();
@@ -292,7 +294,9 @@ test("recordings: a sharp MP4 from the button, a clean GIF from its menu, an age
     expect(gifPath).toMatch(/\.gif$/);
     keep("gif-menu", { path: gifPath, format: "gif" });
     await saved.getByRole("button", { name: "Dismiss" }).click();
-    await expect(record).toHaveAttribute("data-format", "gif");
+    await openRecordChoice(browser);
+    await expect(chooser.getByRole("radio", { name: "GIF" })).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press("Escape");
 
     // An agent: a WebM, and the default GIF.
     for (const [name, options] of [["webm-agent", { format: "webm" }], ["gif-agent", {}]] as const) {

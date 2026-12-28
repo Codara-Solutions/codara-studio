@@ -2,8 +2,11 @@
 // The browser pane's pure rules (DESIGN.md, "Browser pane (2026-10)"):
 // - which tabs may sleep (src/renderer/src/components/Preview/tabs-memory/
 //   sleepPolicy.ts): never one on screen, recording, used by an agent in the
-//   last 10 minutes, logged out, edited or playing media. Auto-sleep after
-//   the selected time since last use, and nothing when it is off.
+//   last 10 minutes, logged out, edited, playing, downloading, asking or
+//   debugged. Auto-sleep after the selected time since last use, and nothing
+//   when it is off;
+// - when a hidden page may be slowed, and that no timer runs without need;
+// - the reasons a page did not load, and what the list of recent pages keeps.
 // - the words of the tabs view: memory, "asleep 25 min", short URLs;
 // - full screen steps: the button and F11 fill the window, F11 again takes
 //   the display, Esc always leaves;
@@ -31,6 +34,7 @@ function bundle(contents) {
     platform: "node",
     format: "cjs",
     logLevel: "silent",
+    loader: { ".css": "empty" },
     alias: { "@shared": path.join(ROOT, "src/shared") },
   });
   const mod = { exports: {} };
@@ -40,6 +44,8 @@ function bundle(contents) {
 
 const lib = bundle(`
   export * from "./tabs-memory/sleepPolicy";
+  export * from "./pageFailure";
+  export { historySrc, parseHistorySrc } from "@shared/browser-tabs";
   export { isLoadableUrl, normalizeUrl, serverForUrl, serverUrl } from "./toolbar/address";
   export { localFilePath } from "@shared/local-file-address";
 `);
@@ -63,7 +69,7 @@ const NOW = 1_800_000_000_000;
 
 function tab(id, extra = {}) {
   return { id, asleep: false, visible: false, lastSeenAt: NOW - 31 * MIN, isolated: false,
-    recording: false, playing: false, edited: false, agentActiveAt: null, ...extra };
+    recording: false, playing: false, edited: false, downloading: false, dialog: false, devTools: false, agentActiveAt: null, ...extra };
 }
 
 function blockers() {
@@ -77,7 +83,10 @@ function blockers() {
   assert.equal(sleepBlocker(tab("a", { visible: true, recording: true }), NOW), "visible", "the first reason wins");
   assert.equal(sleepBlocker(tab("a", { playing: true }), NOW), "media");
   assert.equal(sleepBlocker(tab("a", { edited: true }), NOW), "edited");
-  for (const reason of ["visible", "recording", "agent", "isolated", "media", "edited"]) assert.ok(sleepBlockerText(reason).length > 0);
+  assert.equal(sleepBlocker(tab("a", { downloading: true }), NOW), "download");
+  assert.equal(sleepBlocker(tab("a", { dialog: true }), NOW), "dialog");
+  assert.equal(sleepBlocker(tab("a", { devTools: true }), NOW), "devtools");
+  for (const reason of ["visible", "recording", "agent", "isolated", "media", "edited", "download", "dialog", "devtools"]) assert.ok(sleepBlockerText(reason).length > 0);
 }
 
 function autoSleep() {
@@ -264,7 +273,106 @@ function waking() {
   }
 }
 
+function resting() {
+  const { mayThrottle, nextCheckAt } = lib;
+  assert.equal(mayThrottle(tab("a"), NOW), true);
+  for (const busy of [{ recording: true }, { playing: true }, { devTools: true }, { agentActiveAt: NOW - 9 * MIN }]) {
+    assert.equal(mayThrottle(tab("a", busy), NOW), false, JSON.stringify(busy));
+  }
+  const after = 30 * MIN;
+  assert.equal(nextCheckAt(tab("a", { lastSeenAt: NOW }), NOW, after), NOW + after);
+  assert.equal(nextCheckAt(tab("a", { agentActiveAt: NOW - 2 * MIN }), NOW, after), NOW + 8 * MIN, "first when the agent's hold ends");
+  assert.equal(nextCheckAt(tab("a", { lastSeenAt: NOW - 40 * MIN, agentActiveAt: NOW - 12 * MIN }), NOW, after), NOW + 18 * MIN);
+  for (const still of [{ visible: true }, { edited: true }, { asleep: true }]) {
+    assert.equal(nextCheckAt(tab("a", still), NOW, after), null, `nothing to wait for: ${JSON.stringify(still)}`);
+  }
+  assert.equal(nextCheckAt(tab("a"), NOW, 0), null, "off sets no timer");
+}
+
+// Sound and downloads are only seen by main, which knows the page's id; the
+// page is told to rest or not, once per change.
+function guestUse() {
+  const told = [];
+  const parked = [];
+  globalThis.window = {
+    localStorage: { getItem: () => null, setItem() {} },
+    spark: { previewBridge: { throttleTab: async (r) => void told.push(r.on), parkTab: async (r) => void parked.push(r) } },
+  };
+  const tabs = bundle(`export * from "./tabs-memory/browserTabs";`);
+  const page = Object.assign(new EventTarget(), { isConnected: true, getWebContentsId: () => 7 });
+  tabs.noteBrowserTab("p", { workspaceId: "ws", url: "http://localhost:3000/", isolated: false });
+  tabs.watchTabActivity("p", page);
+  try {
+    page.dispatchEvent(new Event("dom-ready"));
+    assert.deepEqual(told, [true]);
+    tabs.noteGuestUse(8, { audible: true });
+    assert.equal(tabs.tabSleepBlocker("p"), null, "another page's sound");
+    tabs.noteGuestUse(7, { audible: true });
+    assert.equal(tabs.tabSleepBlocker("p"), "media");
+    tabs.noteGuestUse(7, { audible: false });
+    tabs.noteGuestUse(7, { downloads: 1 });
+    assert.equal(tabs.tabSleepBlocker("p"), "download");
+    tabs.noteGuestUse(7, { downloads: 0 });
+    assert.equal(tabs.tabSleepBlocker("p"), null);
+    assert.deepEqual(told, [true, false, true], "sound lifts the rest, silence brings it back");
+    tabs.setTabHistory("p", true);
+    assert.equal(tabs.takeTabHistory("p"), true);
+    assert.equal(tabs.takeTabHistory("p"), false, "a history is used once");
+    tabs.setTabHistory("p", true);
+  } finally {
+    tabs.forgetBrowserTab("p");
+  }
+  assert.deepEqual(parked, [{ tabId: "p", webContentsId: null }], "closing a sleeping tab drops its history");
+}
+
+function historyAddress() {
+  const { historySrc, parseHistorySrc } = lib;
+  const url = "https://example.com/a?b=%20#c";
+  assert.deepEqual(parseHistorySrc(historySrc("tab-1", url)), { tabId: "tab-1", url });
+  for (const src of ["https://example.com/", "about:blank", "about:blank#codara-history=%", "about:blank#codara-history=%5B1%5D", undefined]) {
+    assert.equal(parseHistorySrc(src), null, String(src));
+  }
+}
+
+function failures() {
+  const { loadFailure, crashFailure } = lib;
+  const text = (code, url) => loadFailure(code, "ERR", url).text;
+  assert.match(text(-102, "http://localhost:4000/"), /Nothing answers at localhost:4000/);
+  assert.match(text(-102, "https://example.com/"), /example\.com refused/);
+  assert.match(text(-105, "https://nope.invalid/"), /No site was found/);
+  assert.match(text(-106, "https://example.com/"), /offline/);
+  assert.match(text(-118, "https://example.com/"), /too long/);
+  assert.match(text(-202, "https://example.com/"), /not secure/);
+  assert.match(text(-6, "file:///tmp/a.html"), /not there/);
+  assert.match(text(-999, "garbage"), /could not be opened/);
+  assert.equal(loadFailure(-102, "ERR_CONNECTION_REFUSED", "http://localhost:1/").detail, "ERR_CONNECTION_REFUSED (-102)");
+  assert.match(crashFailure("oom", "https://example.com/").text, /ran out of memory/);
+}
+
+function recentPages() {
+  let stored = JSON.stringify([{ url: "http://localhost:1/", title: "Old", workspaceId: "a" }, { nonsense: true }]);
+  globalThis.window = { localStorage: { getItem: () => stored, setItem: (_, value) => { stored = value; } } };
+  const recent = bundle(`export * from "./recentPages";`);
+  const kept = () => JSON.parse(stored).map((page) => `${page.workspaceId}:${page.title}`);
+  recent.noteRecentPage({ url: "http://localhost:2/", title: "Two", workspaceId: "a" });
+  assert.deepEqual(kept(), ["a:Two", "a:Old"], "a broken entry is dropped");
+  recent.noteRecentPage({ url: "http://localhost:1/", title: "One", workspaceId: "a" });
+  recent.noteRecentPage({ url: "http://localhost:1/", title: "One", workspaceId: "b" });
+  assert.deepEqual(kept(), ["b:One", "a:One", "a:Two"], "the last one first, once per workspace");
+  for (const url of ["https://a.example/cb?code=1", "https://a.example/#access_token=1", "https://me:pw@a.example/", "about:blank", "data:text/html,x"]) {
+    assert.equal(recent.mayRemember(url), false, url);
+  }
+  assert.equal(recent.mayRemember("https://a.example/search?q=keyboard"), true);
+  recent.clearRecentPages("a");
+  assert.deepEqual(kept(), ["b:One"], "clearing is for this workspace");
+}
+
 blockers();
+resting();
+guestUse();
+historyAddress();
+failures();
+recentPages();
 autoSleep();
 sleepPreferences();
 pageActivity();
@@ -272,4 +380,4 @@ words();
 fullScreen();
 address();
 waking();
-console.log("browser pane: sleep blockers, idle times, edits and media, tabs view words, full screen steps, address pill, waking ends within 15 s");
+console.log("browser pane: sleep blockers, resting pages, history, failures, recent pages, idle times, edits and media, tabs view words, full screen steps, address pill, waking ends within 15 s");

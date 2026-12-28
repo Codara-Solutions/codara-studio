@@ -68,6 +68,8 @@ async function main() {
       find: () => calls.push("find"),
       hardReload: () => calls.push("hard-reload"),
       devTools: () => calls.push("devtools"),
+      record: () => calls.push("record"),
+      tabs: () => calls.push("tabs"),
     },
     ...over,
   });
@@ -81,14 +83,14 @@ async function main() {
       "zoom",
       "view: responsive fullscreen",
       "share: copy-tab-id copy-tab-reference open-external",
-      "tools: find hard-reload devtools",
+      "tools: record find hard-reload devtools tabs",
     ]);
   });
 
   test("each row runs its action", () => {
     const spec = M.browserViewMenu(input({ responsive: true }));
     calls.length = 0;
-    for (const id of ["responsive", "fullscreen", "copy-tab-id", "copy-tab-reference", "open-external", "find", "hard-reload", "devtools"]) {
+    for (const id of ["responsive", "fullscreen", "copy-tab-id", "copy-tab-reference", "open-external", "record", "find", "hard-reload", "devtools", "tabs"]) {
       rowOf(spec, id).onSelect();
     }
     rowOf(spec, "scheme").options.find((o) => o.id === "dark").onSelect();
@@ -98,9 +100,11 @@ async function main() {
       "copy:id",
       "copy:full",
       "external",
+      "record",
       "find",
       "hard-reload",
       "devtools",
+      "tabs",
       "scheme:dark",
     ]);
   });
@@ -125,9 +129,9 @@ async function main() {
 
   test("an empty tab offers only what works without a page", () => {
     const spec = M.browserViewMenu(input({ hasPage: false, responsive: true }));
-    const disabled = ["responsive", "open-external", "find", "hard-reload", "devtools"];
+    const disabled = ["responsive", "open-external", "record", "find", "hard-reload", "devtools"];
     for (const id of disabled) assert.equal(rowOf(spec, id).disabled, true, id);
-    assert.ok(!rowOf(spec, "fullscreen").disabled);
+    for (const id of ["fullscreen", "tabs"]) assert.ok(!rowOf(spec, id).disabled, id);
     assert.equal(rowOf(spec, "scheme"), undefined);
   });
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, type RefObject } from "react";
 
 import { tabLink } from "@shared/tab-links";
 import AnchoredMenu from "../../chat/composer/AnchoredMenu";
@@ -7,7 +7,6 @@ import { MoonIcon } from "../../Terminal/AgentSleepControls";
 import { presenceState } from "../agent-presence/store";
 import { closePreviewTab } from "../registry";
 import { openTabLink } from "../../../tabs/tabLinkBridge";
-import { TabsIcon } from "../toolbar/icons";
 import BrowserSleepPicker from "./BrowserSleepPicker";
 import {
   appMemory,
@@ -23,14 +22,17 @@ import {
 import { AGENT_ACTIVE_MS, formatAsleepFor, formatMemory, shortUrl, sleepBlockerText } from "./sleepPolicy";
 import { BROWSER_MENU_Z } from "../fullScreen";
 
-// The toolbar's "7 · 348 MB" chip and the view it opens: every browser tab in
-// every workspace with the memory its page uses, a way to put it to sleep or
-// close it, and the idle time picker. A sleeping tab keeps its title, URL
-// and last picture and loads again when it is shown.
+// The view "Browser tabs and memory" in the View menu opens: every browser
+// tab in every workspace with the memory its page uses, a way to put it to
+// sleep or close it, and the idle time picker. Memory is read only while it
+// is open. A sleeping tab keeps its title, URL and last picture and loads
+// again when it is shown.
 
 interface Props {
   tabId: string | null;
   workspaceId: string | null;
+  anchorRef: RefObject<HTMLElement | null>;
+  onClose: () => void;
 }
 
 function tabTitle(tab: BrowserTabRecord): string {
@@ -59,15 +61,12 @@ export function totalMemory(tabs: readonly BrowserTabRecord[]): number {
   return tabs.reduce((sum, tab) => sum + (tab.asleep ? 0 : tab.memoryBytes ?? 0), 0);
 }
 
-export default function TabsChip({ tabId, workspaceId }: Props) {
+export default function TabsView({ tabId, workspaceId, anchorRef, onClose }: Props) {
   const tabs = useBrowserTabs();
-  const [open, setOpen] = useState(false);
-  const anchorRef = useRef<HTMLButtonElement | null>(null);
 
-  useEffect(() => (open ? watchTabMemory() : undefined), [open]);
+  useEffect(() => watchTabMemory(), []);
 
   const total = totalMemory(tabs);
-  const asleep = tabs.filter((tab) => tab.asleep).length;
   const groups = useMemo(() => {
     const byWorkspace = new Map<string | null, BrowserTabRecord[]>();
     for (const tab of tabs) {
@@ -82,99 +81,73 @@ export default function TabsChip({ tabId, workspaceId }: Props) {
   // Nothing until the first reading, rather than "0 MB".
   const measured = tabs.some((tab) => tab.memoryBytes !== null);
   const memoryText = measured ? formatMemory(total) : "";
-  const summary = `${tabs.length} browser tab${tabs.length === 1 ? "" : "s"}${asleep ? `, ${asleep} asleep` : ""}${memoryText ? `, ${memoryText}` : ""}`;
 
   return (
-    <>
-      <button
-        ref={anchorRef}
-        type="button"
-        className="bp-chip"
-        data-testid="preview-tabs-chip"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label={`Browser tabs and memory: ${summary}`}
-        title={`${summary}. Manage tabs and choose when idle tabs sleep.`}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <TabsIcon size={13} />
-        <span>{tabs.length}</span>
-        {memoryText ? (
-          <>
-            <span className="bp-chip__dot">·</span>
-            <span className="bp-chip__memory">{memoryText}</span>
-          </>
-        ) : null}
-      </button>
-      <AnchoredMenu
-        zIndex={BROWSER_MENU_Z}
-        anchorRef={anchorRef}
-        open={open}
-        onClose={() => setOpen(false)}
-        className="spark-menu bp-menu"
-        role="dialog"
-        ariaLabel="Browser tabs and memory"
-        placement="below"
-        align="end"
-      >
-        <div className="bp-tabs" data-testid="preview-tabs-view">
-          <div className="bp-tabs__list">
-            {groups.length === 0 ? <div className="bp-tabs__empty">No browser tabs are open.</div> : null}
-            {groups.map(([group, list]) => (
-              <section key={group ?? "none"} aria-label={browserWorkspaceName(group)}>
-                <div className="bp-tabs__group">
-                  <span className="bp-tabs__group-name">
-                    {browserWorkspaceName(group)}
-                    {group === workspaceId ? " · this workspace" : ""}
-                  </span>
-                  <span>{formatMemory(totalMemory(list))}</span>
-                </div>
-                {list.map((tab) => (
-                  <TabRow
-                    key={tab.id}
-                    tab={tab}
-                    current={tab.id === tabId}
-                    agent={agentName(tab.id, now)}
-                    now={now}
-                    onOpen={() => {
-                      setOpen(false);
-                      if (tab.workspaceId) openTabLink(tabLink(tab.workspaceId, tab.id));
-                    }}
-                  />
-                ))}
-              </section>
-            ))}
-          </div>
-          {othersAwake || appMemory() ? (
-            <div className="bp-tabs__extra">
-              <span>{appMemory() ? `Codara uses ${formatMemory(appMemory())} in all` : ""}</span>
-              {othersAwake ? (
-                <button type="button" className="spark-btn" data-testid="preview-sleep-others" onClick={() => sleepTabsOutside(workspaceId)}>
-                  <MoonIcon size={11} /> Sleep other workspaces
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-          <div className="bp-tabs__foot">
-            <MoonIcon size={12} />
-            <span className="bp-tabs__foot-label">Sleep idle tabs after</span>
-            <span className="bp-tabs__total">{memoryText}</span>
-            <BrowserSleepPicker />
-          </div>
+    <AnchoredMenu
+      zIndex={BROWSER_MENU_Z}
+      anchorRef={anchorRef}
+      open
+      onClose={onClose}
+      className="spark-menu bp-menu"
+      role="dialog"
+      ariaLabel="Browser tabs and memory"
+      placement="below"
+      align="end"
+    >
+      <div className="bp-tabs" data-testid="preview-tabs-view">
+        <div className="bp-tabs__list">
+          {groups.length === 0 ? <div className="bp-tabs__empty">No browser tabs are open.</div> : null}
+          {groups.map(([group, list]) => (
+            <section className="bp-tabs__section" key={group ?? "none"} aria-label={browserWorkspaceName(group)}>
+              {list.map((tab) => (
+                <TabRow
+                  key={tab.id}
+                  tab={tab}
+                  workspace={group === workspaceId ? null : browserWorkspaceName(group)}
+                  current={tab.id === tabId}
+                  agent={agentName(tab.id, now)}
+                  now={now}
+                  onOpen={() => {
+                    onClose();
+                    if (tab.workspaceId) openTabLink(tabLink(tab.workspaceId, tab.id));
+                  }}
+                />
+              ))}
+            </section>
+          ))}
         </div>
-      </AnchoredMenu>
-    </>
+        {othersAwake || appMemory() ? (
+          <div className="bp-tabs__extra">
+            <span>{appMemory() ? `Codara uses ${formatMemory(appMemory())} in all` : ""}</span>
+            {othersAwake ? (
+              <button type="button" className="spark-btn" data-testid="preview-sleep-others" onClick={() => sleepTabsOutside(workspaceId)}>
+                <MoonIcon size={11} /> Sleep other workspaces
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        <div className="bp-tabs__foot">
+          <MoonIcon size={12} />
+          <span className="bp-tabs__foot-label">Sleep idle tabs after</span>
+          <span className="bp-tabs__total">{memoryText}</span>
+          <BrowserSleepPicker />
+        </div>
+      </div>
+    </AnchoredMenu>
   );
 }
 
 function TabRow({
   tab,
+  workspace,
   current,
   agent,
   now,
   onOpen,
 }: {
   tab: BrowserTabRecord;
+  /** The other workspace it is in; null in this one. */
+  workspace: string | null;
   current: boolean;
   agent: string | null;
   now: number;
@@ -193,7 +166,7 @@ function TabRow({
         <span className="bp-tab__letter" aria-hidden>{tabLetter(tab)}</span>
         <span className="bp-tab__text">
           <span className="bp-tab__title">{title}</span>
-          <span className="bp-tab__url">{shortUrl(tab.url)}</span>
+          <span className="bp-tab__url">{workspace ? `${workspace} · ` : ""}{shortUrl(tab.url)}</span>
         </span>
       </button>
       {agent && !tab.asleep ? <span className="bp-tab__badge is-agent">{agent} is using</span> : null}

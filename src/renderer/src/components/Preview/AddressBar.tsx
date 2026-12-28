@@ -22,7 +22,7 @@ import { browserResetHint, browserViewMenu } from "../viewer-bar/browserMenu";
 import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
 import { zoomPercent } from "../zoom/zoom-math";
 import ServerChip from "./toolbar/ServerChip";
-import TabsChip from "./tabs-memory/TabsChip";
+import TabsView from "./tabs-memory/TabsView";
 import { isLoadableUrl, normalizeUrl } from "./toolbar/address";
 import { chooseResponsiveScheme, useResponsiveScheme } from "./capture/responsiveScheme";
 import { BROWSER_MENU_Z } from "./fullScreen";
@@ -45,10 +45,10 @@ function askHomeDir(): void {
 
 // AddressBar is the browser pane's toolbar (DESIGN.md, "Browser pane"):
 // back, forward and reload; the address pill with the workspace's dev
-// servers at its left end; Record; the page's zoom chip and the View menu
-// every viewer has (DESIGN.md, "Viewer bar and View menu"), which holds the
-// rest, full screen included; and the tabs and memory chip. In a narrow pane
-// the words drop and the icons, tooltips and accessible names stay.
+// servers at its left end; the page's zoom chip; and the View menu every
+// viewer has (DESIGN.md, "Viewer bar and View menu"), which holds the rest,
+// Record and the tabs and memory view included. While the tab records, the
+// bar shows the time and Stop.
 
 export interface AddressBarHandle {
   focus: () => void;
@@ -80,8 +80,11 @@ interface Props {
   onCopyTabId: (detail: "id" | "full") => void;
   /** Chromium's find in page, as Ctrl+F opens it. */
   onFind: () => void;
-  /** The Record tool. */
-  recordTool?: React.ReactNode;
+  /** The page is on its way: Reload becomes Stop. */
+  loading: boolean;
+  onStop: () => void;
+  /** Record: its choice of format, and a button in the bar while it runs. */
+  recordTool?: (menu: { anchorRef: React.RefObject<HTMLElement | null>; open: boolean; onClose: () => void }) => React.ReactNode;
   /** What keeps the page's zoom (it draws nothing on the bar). */
   zoomTool?: React.ReactNode;
   /** The tab's zoom while it has an address, ready page or not: the chip and the menu's zoom row. */
@@ -111,6 +114,8 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
     onToggleFullScreen,
     onCopyTabId,
     onFind,
+    loading,
+    onStop,
     recordTool,
     zoomTool,
     zoom,
@@ -126,6 +131,13 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
   // draft is shown so the user can edit the full string.
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  // What the View menu opened under its button.
+  const [panel, setPanel] = useState<"record" | "tabs" | null>(null);
+  const closePanel = () => setPanel(null);
+  useEffect(() => {
+    if (!shown) setPanel(null);
+  }, [shown]);
 
   // Parse the resting URL into scheme / host / rest so the unfocused pill can
   // dim the scheme and emphasize the host (the Safari "emphasized domain"
@@ -158,6 +170,8 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
       openExternal: () => onOpenExternal(url),
       find: onFind,
       hardReload: () => onReload({ ignoreCache: true }),
+      record: () => setPanel("record"),
+      tabs: () => setPanel("tabs"),
       devTools: onOpenDevTools,
     },
   });
@@ -204,11 +218,7 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
   return (
     <div className="bp-toolbar" data-testid="preview-toolbar">
       <div className="bp-toolbar__row">
-        {/* Navigation cluster: back / forward / reload grouped inside one
-            subtly-bordered, recessed affordance so the three nav controls
-            read as a unit (Safari toolbar idiom) rather than three loose
-            boxes. */}
-        <Cluster>
+        <div className="bp-nav">
           <ChromeButton
             label={<BackIcon size={13} />}
             title="Back"
@@ -221,12 +231,16 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
             disabled={!canGoForward}
             onClick={onForward}
           />
-          <ChromeButton
-            label={<ReloadIcon size={13} />}
-            title="Reload (Shift+click for hard reload, ignore cache)"
-            onClick={(e) => onReload({ ignoreCache: e.shiftKey })}
-          />
-        </Cluster>
+          {loading ? (
+            <ChromeButton label={<CloseIcon size={12} />} title="Stop loading" onClick={onStop} />
+          ) : (
+            <ChromeButton
+              label={<ReloadIcon size={13} />}
+              title="Reload (Shift+click for hard reload, ignore cache)"
+              onClick={(e) => onReload({ ignoreCache: e.shiftKey })}
+            />
+          )}
+        </div>
 
         {/* Address pill — the single highest-leverage "reads as a browser"
             element. Leading security glyph (lock for https, globe for http),
@@ -257,10 +271,10 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
             gap: 7,
             height: 28,
             padding: "0 10px",
-            background: "var(--bg)",
+            background: "var(--panel)",
             border: `1px solid ${focused ? "var(--accent-edge)" : "var(--rule-soft)"}`,
             borderRadius: "var(--radius-surface, 7px)",
-            boxShadow: focused ? "var(--focus-ring)" : "var(--well)",
+            boxShadow: focused ? "var(--focus-ring)" : "none",
             cursor: "text",
             transition:
               "border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out)",
@@ -269,6 +283,7 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
           <ServerChip
             workspaceId={workspaceId}
             url={url}
+            shown={shown}
             onOpen={(target) => {
               setNotice(null);
               setDraft(target);
@@ -379,7 +394,7 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
         </div>
 
         {zoomTool}
-        {recordTool}
+        {recordTool?.({ anchorRef: moreRef, open: panel === "record", onClose: closePanel })}
         {zoom ? (
           <ZoomChip
             text={zoomPercent(zoom.level)}
@@ -391,49 +406,12 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
             }}
           />
         ) : null}
-        <ViewMenuButton menu={menu} boundsRef={boundsRef} menuZIndex={BROWSER_MENU_Z} shown={shown} />
-        <span className="bp-sep" aria-hidden />
-        <TabsChip tabId={tabId} workspaceId={workspaceId} />
+        <ViewMenuButton menu={menu} viewButtonRef={moreRef} boundsRef={boundsRef} menuZIndex={BROWSER_MENU_Z} shown={shown} />
+        {panel === "tabs" ? <TabsView tabId={tabId} workspaceId={workspaceId} anchorRef={moreRef} onClose={closePanel} /> : null}
       </div>
       {notice ? (
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "5px 8px 5px 12px",
-            background: "var(--info-soft)",
-            color: "var(--ink-dim)",
-            fontFamily: "var(--font-mono)",
-            fontSize: 10,
-            borderTop: "1px solid var(--rule-soft)",
-            // A thin info edge carries the status; the band itself stays a
-            // calm tint rather than a loud full wash.
-            boxShadow: "inset 3px 0 0 var(--info)",
-          }}
-        >
-          <span
-            aria-hidden
-            style={{
-              flex: "0 0 auto",
-              width: 6,
-              height: 6,
-              borderRadius: 999,
-              background: "var(--info)",
-            }}
-          />
-          <span
-            className="spark-eyebrow"
-            style={{ color: "var(--info)", flex: "0 0 auto" }}
-          >
-            Note
-          </span>
-          <span
-            style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-            title={notice}
-          >
-            {notice}
-          </span>
+        <div className="bp-strip" role="status">
+          <span className="bp-strip__text" title={notice}>{notice}</span>
           <button
             type="button"
             className="spark-icon-btn"
@@ -449,31 +427,6 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
     </div>
   );
 });
-
-// Groups a small run of ChromeButtons into one bordered, recessed affordance —
-// the Safari "toolbar cluster" idiom. The cluster carries the single hairline
-// + well; the buttons inside stay transparent at rest, so the row reads as two
-// clean affordances instead of eight loose boxes.
-function Cluster({ children }: { children: React.ReactNode }) {
-  return (
-    <div
-      style={{
-        flex: "0 0 auto",
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 2,
-        height: 28,
-        padding: "0 3px",
-        border: "1px solid var(--rule-soft)",
-        borderRadius: "var(--radius-surface, 7px)",
-        background: "var(--bg)",
-        boxShadow: "var(--well)",
-      }}
-    >
-      {children}
-    </div>
-  );
-}
 
 function ChromeButton({
   label,
