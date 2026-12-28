@@ -4,6 +4,7 @@ import { pathToFileUrl } from "../../lib/pathToFileUrl";
 import { isRemotePath } from "@shared/remote";
 import { useFileTabBar } from "../viewer-bar/fileTabBar";
 import { typeAndSize } from "../viewer-bar/mediaMenus";
+import FileNotice from "./FileNotice";
 import MediaPreview from "./MediaPreview";
 
 // Heavy pdf.js / docx-preview chunks stay out of the eager bundle — same
@@ -231,9 +232,7 @@ export default function FilePreview({
     return (
       <div style={{ ...hostStyle, overflow: "hidden" }}>
         {loadFailed ? (
-          <span style={{ margin: "auto", color: "var(--muted)", fontSize: 12 }}>
-            This {kind === "svg" ? "SVG" : "image"} could not be rendered.
-          </span>
+          <FileNotice path={path} size={stat?.size} title="This picture can't be shown" detail="The file may be damaged." />
         ) : (
           <Suspense fallback={null}>
             <ImagePreview

@@ -23,6 +23,8 @@ async function load() {
         'export * from "./menuModel";',
         'export * from "./documentMenus";',
         'export { pageAt, clampPage, parsePage } from "./documentPager";',
+        'export { fileNoticeText } from "../file-preview/FileNotice";',
+        'export { safeLink } from "../file-preview/pdfParts";',
         'export { ctrl } from "../../shortcuts/chord";',
       ].join("\n"),
       resolveDir: BAR,
@@ -140,6 +142,32 @@ async function main() {
     copyText: async () => "Page 1",
     ...over,
   });
+  test("Outline heads View only for a PDF that has one", () => {
+    let toggled = 0;
+    const spec = M.documentViewMenu(input({ document: handle({ outline: { shown: true, toggle: () => (toggled += 1) } }) }));
+    assert.deepEqual(ids(spec).view, ["outline", "whole-page", "fullscreen"]);
+    assert.equal(spec.view[0].checked, true);
+    spec.view[0].onSelect();
+    assert.equal(toggled, 1);
+  });
+
+  test("a PDF link opens a web or mail address and nothing else", () => {
+    assert.equal(M.safeLink("https://example.com/a"), "https://example.com/a");
+    assert.equal(M.safeLink("MAILTO:a@example.com"), "MAILTO:a@example.com");
+    for (const bad of ["file:///etc/passwd", "javascript:alert(1)", "smb://host/x", " https://x", undefined, 3]) {
+      assert.equal(M.safeLink(bad), null, String(bad));
+    }
+  });
+
+  test("a file Studio cannot show is named in plain words", () => {
+    assert.deepEqual(M.fileNoticeText("/w/Plan.v2.DOC", 2048), {
+      name: "Plan.v2.DOC",
+      facts: "Older Word document \u00b7 DOC \u00b7 2 KB",
+      hint: "Save it as .docx to see it here.",
+    });
+    assert.deepEqual(M.fileNoticeText("C:\\w\\a.constructor"), { name: "a.constructor", facts: "CONSTRUCTOR", hint: "" });
+  });
+
   test("a PDF's rows: Whole page first in View, Copy text first in Share", () => {
     const spec = M.documentViewMenu(input({ document: handle({}) }));
     assert.deepEqual(ids(spec), {

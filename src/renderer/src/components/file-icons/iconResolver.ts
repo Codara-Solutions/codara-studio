@@ -3,10 +3,13 @@ import { EXT_TO_LANGUAGE_ID } from "./extToLang";
 import * as fileIconsMod from "./fileIcons";
 import * as folderIconsMod from "./folderIcons";
 
-const catFileNames = fileIconsMod.fileNames as Record<string, string>;
-const catFileExtensions = fileIconsMod.fileExtensions as Record<string, string>;
-const catLanguageIds = fileIconsMod.languageIds as Record<string, string>;
-const catFolderNames = folderIconsMod.folderNames as Record<string, string>;
+// Without a prototype: a file or folder named "constructor" is not on any list.
+const own = (names: Record<string, string>): Record<string, string> => Object.assign(Object.create(null), names);
+const catFileNames = own(fileIconsMod.fileNames);
+const catFileExtensions = own(fileIconsMod.fileExtensions);
+const catLanguageIds = own(fileIconsMod.languageIds);
+const catFolderNames = own(folderIconsMod.folderNames);
+const languageOf = own(EXT_TO_LANGUAGE_ID);
 
 type IconifySet = {
   icons: Record<string, { body: string }>;
@@ -80,7 +83,7 @@ export function fileIconUrl(name: string): string {
       const url = buildDataUrl(iconName);
       if (url) return url;
     }
-    const langId = EXT_TO_LANGUAGE_ID[ext];
+    const langId = languageOf[ext];
     if (langId) {
       const iconByLang = catLanguageIds[langId];
       if (iconByLang) {

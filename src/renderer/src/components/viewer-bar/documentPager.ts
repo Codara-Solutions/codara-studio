@@ -169,6 +169,7 @@ export function usePublishDocumentRows({
   unit = "page",
   copyText,
   copyMarkdown,
+  outline,
 }: {
   ready: boolean;
   zoom: { zoom: number; wholePage: boolean; fitPage: () => void; apply: (action: "reset") => void; stopScrollRestore: ScrollRestore };
@@ -176,6 +177,7 @@ export function usePublishDocumentRows({
   unit?: DocumentViewHandle["unit"];
   copyText?: () => Promise<string>;
   copyMarkdown?: () => Promise<string>;
+  outline?: DocumentViewHandle["outline"];
 }): void {
   const pagerRef = useRef(pager);
   pagerRef.current = pager;
@@ -212,8 +214,8 @@ export function usePublishDocumentRows({
     if (page > 0) requestAnimationFrame(() => pagerRef.current.go(page));
   }, [wholePage, fitPage, apply]);
   const handle = useMemo<DocumentViewHandle | undefined>(
-    () => (ready ? { unit, wholePage, toggleWholePage, copyText, copyMarkdown } : undefined),
-    [ready, unit, wholePage, toggleWholePage, copyText, copyMarkdown],
+    () => (ready ? { unit, wholePage, toggleWholePage, copyText, copyMarkdown, outline } : undefined),
+    [ready, unit, wholePage, toggleWholePage, copyText, copyMarkdown, outline],
   );
   usePublishViewerControl("document", handle);
 }

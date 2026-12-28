@@ -4,9 +4,9 @@ import { copyFile, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// Opening a .pptx from the tree renders the slides instead of the "Binary
-// file" banner the null-byte sniff in fs:readEx used to produce for decks.
-test("pptx files open in the slide viewer instead of the binary banner", async () => {
+// Opening a .pptx from the tree renders the slides instead of the
+// "can't show this file" page the null-byte sniff in fs:readEx used to produce for decks.
+test("pptx files open in the slide viewer instead of the notice for unknown files", async () => {
   test.setTimeout(120_000);
   const root = await mkdtemp(join(tmpdir(), "codara-pptx-preview-"));
   const userDataDir = join(root, "user-data");
@@ -69,8 +69,7 @@ test("pptx files open in the slide viewer instead of the binary banner", async (
 
     await expect(page.getByRole("tab", { name: "sample-deck.pptx" })).toBeVisible();
     // The regression this feature exists to kill.
-    await expect(page.getByText("Binary file")).toHaveCount(0);
-    await expect(page.getByText("preview not supported")).toHaveCount(0);
+    await expect(page.getByTestId("file-notice")).toHaveCount(0);
 
     // Every slide rendered, not just the first.
     const slides = page.locator(".pptx-preview-slide-wrapper");

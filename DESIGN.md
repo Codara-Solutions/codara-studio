@@ -2448,6 +2448,20 @@ is shown while there is room).
   is read again at each copy, so an open tab keeps no copy of its bytes.
   `scripts/test-document-text.cjs` checks both texts;
   `tests/e2e/viewer-bar-documents.spec.ts` runs the rows in the built app.
+- **PDF pages** open fitted to the pane's width, never past 1.6 px per point,
+  so a letter page in a wide pane is not a poster. A page wider than page 1 is
+  drawn smaller to fill the pane, and all pages share one centre. **Outline**
+  (only for a PDF that has one) heads View: its chapters beside the pages,
+  kept on the tab. Links work: inside the document they scroll to their
+  place, web and mail addresses open as any link does, other schemes are
+  dead. A locked PDF asks for its password in the tab, says when it is wrong,
+  and keeps it only while the tab shows the file. A changed file replaces the
+  old pages in place, at the same scroll. Forms show their values, read only.
+- **A file Studio cannot show** (old Office, OpenDocument, iWork, RTF, ZIP, a
+  damaged PDF, deck or picture) gets one page (`file-preview/FileNotice.tsx`):
+  its name, kind and size, one plain line, and one button. The button is Open
+  in default app only for a type on that row's allow list; for any other it
+  shows the file in the file manager.
 - `scripts/test-viewer-menu.cjs` checks the order, the placement and the
   rows of each type; `tests/e2e/viewer-bar-menu.spec.ts` proves every old
   action on Markdown, HTML and code tabs is in the bar or menu and works,
@@ -2624,6 +2638,11 @@ The owner said "yes looks good!" to the page of new rows; a slides tab gets its 
   does; the strip and the slide picked in it ride on the tab beside it
   (`EditorViewState.slides`: a strip is not a zoom). A tab switch, a
   workspace switch or a restart brings both back.
+- pptx-preview knows no inherited bullets or body sizes, Latin fonts, default
+  chart colours or default table style. `file-preview/pptxRepair.ts` writes
+  them into a copy of the deck in memory before it draws; the file is never
+  changed. A chart it cannot draw (radar, scatter, mixed types) says so in its
+  place. `tests/e2e/viewer-work-files.spec.ts` runs it, and the PDF rules above.
 - `scripts/test-viewer-menu-slides.cjs` checks the rows, the two fits, the
   strip's keys and what is saved; `tests/e2e/viewer-bar-slides.spec.ts`
   runs each row in the built app, through a workspace and a tab switch.

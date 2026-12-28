@@ -2,7 +2,7 @@ import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar
 import { zoomPercent } from "../zoom/zoom-math";
 import type { Chord } from "../../shortcuts/chord";
 import { openInAppRow, revealLabel } from "./fileMenus";
-import { FolderIcon, Glyph, LinkIcon, SearchIcon, WholeSlideIcon } from "./icons";
+import { FolderIcon, Glyph, LinkIcon, OutlineIcon, SearchIcon, WholeSlideIcon } from "./icons";
 import { ESCAPE, type MenuItemRow, type ViewMenuSpec } from "./menuModel";
 import { slidesMenuRows, type SlidesViewHandle } from "./slidesMenus";
 import type { ViewerZoomHandle } from "./viewerControls";
@@ -28,6 +28,8 @@ export interface DocumentViewHandle {
   wholePage: boolean;
   /** Fits the whole page; when it already does, back to the width the file opened at. */
   toggleWholePage: () => void;
+  /** A PDF's outline (its chapters) beside the pages; left out for a file without one. */
+  outline?: { shown: boolean; toggle: () => void };
   /** The whole document's text; a deck has none here (its Copy text is in slidesMenus.tsx). */
   copyText?: () => Promise<string>;
   /** The document as Markdown (Word): headings, lists, tables, bold and links. */
@@ -81,6 +83,9 @@ export function documentViewMenu(input: DocumentMenuInput): ViewMenuSpec {
       checked: doc.wholePage,
       onSelect: doc.toggleWholePage,
     });
+    if (doc.outline) {
+      view.unshift({ id: "outline", icon: <OutlineIcon />, label: "Outline", checked: doc.outline.shown, onSelect: doc.outline.toggle });
+    }
     // A scanned PDF or a Word file of pictures has no text: the clipboard keeps
     // what it held rather than being emptied under a Copied.
     const copyFrom = (make: () => Promise<string>) => () =>

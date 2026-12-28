@@ -87,20 +87,17 @@ export function usePdfFind({
     setStatus({ ...IDLE_FIND_STATUS, pending: true });
     void (async () => {
       const builder = new TextIndexBuilder<PdfItem>();
-      try {
-        for (let page = 1; page <= doc.numPages; page++) {
-          const content = await getTextContent(page);
-          if (cancelled) return;
-          let item = 0;
-          for (const entry of content.items) {
-            if (!isTextItem(entry)) continue;
-            builder.addText({ page, item }, entry.str, page, true);
-            if (entry.hasEOL) builder.lineBreak();
-            item += 1;
-          }
+      for (let page = 1; page <= doc.numPages; page++) {
+        // A page whose text cannot be read searches as empty; the others still do.
+        const content = await getTextContent(page).catch(() => null);
+        if (cancelled) return;
+        let item = 0;
+        for (const entry of content?.items ?? []) {
+          if (!isTextItem(entry)) continue;
+          builder.addText({ page, item }, entry.str, page, true);
+          if (entry.hasEOL) builder.lineBreak();
+          item += 1;
         }
-      } catch {
-        // A page whose text cannot be read searches as empty.
       }
       if (!cancelled) setIndex({ doc, index: builder.finish() });
     })();

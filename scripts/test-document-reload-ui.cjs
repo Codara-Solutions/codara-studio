@@ -186,10 +186,10 @@ async function main() {
       await page.goto(url);
       await page.waitForFunction(() => typeof window.__write === "function");
       await write("pptx", broken);
-      await expect(page.getByText("Presentation error")).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByText("This presentation can't be shown")).toBeVisible({ timeout: 20_000 });
       await write("pptx", deck);
       await expect(slides).toHaveCount(5, { timeout: 30_000 });
-      await expect(page.getByText("Presentation error")).toHaveCount(0);
+      await expect(page.getByText("This presentation can't be shown")).toHaveCount(0);
       assert.equal(await reads(), 2);
     });
 
@@ -279,7 +279,7 @@ async function main() {
       await page.keyboard.press("F5");
       await expect(show).toHaveAttribute("aria-label", "Presenting, slide 1 of 5");
       await write("pptx", broken);
-      await expect(page.getByText("Presentation error")).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByText("This presentation can't be shown")).toBeVisible({ timeout: 20_000 });
       await expect(show).toHaveCount(0);
       await write("pptx", deck);
       await expect(slides).toHaveCount(5, { timeout: 30_000 });

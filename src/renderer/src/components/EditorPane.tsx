@@ -52,6 +52,7 @@ const MarkdownPreview = lazy(() => import("./markdown-preview/MarkdownPreview"))
 const JupyterNotebook = lazy(() => import("./file-preview/JupyterNotebook"));
 const CsvPreview = lazy(() => import("./file-preview/CsvPreview"));
 import { isCsvPath } from "./file-preview/csv";
+import FileNotice from "./file-preview/FileNotice";
 import FilePreview from "./file-preview/FilePreview";
 import { DockablePaneBar } from "../tabs/dockChromeSlot";
 import { previewKindForPath } from "./file-preview/previewKind";
@@ -389,7 +390,9 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     skip: previewOnly,
     syncContent: isCsv || isMarkdown || isNotebook,
   });
-  const codeVisible = doc.status === "ready" && (!hasViewToggle || viewMode === "edit");
+  // RTF is text on disk, but its markup is no use to a reader.
+  const isRtf = /\.rtf$/i.test(path) && doc.status === "ready" && doc.content.startsWith("{\\rtf");
+  const codeVisible = doc.status === "ready" && !isRtf && (!hasViewToggle || viewMode === "edit");
   const writing = codeVisible && isMarkdown && secretKnown && !source;
   // CodeMirror normalizes line endings internally. Restore the file's convention
   // at the document boundary, keeping both editing modes on the same buffer.
@@ -1086,16 +1089,11 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         {previewKind === null && doc.status === "loading" && <EditorMessage text="Loading file..." />}
         {!previewOnly && doc.status === "error" && <EditorMessage text={doc.message} danger />}
         {previewKind === null && doc.status === "binary" && (
-          <EditorBanner
-            title="Binary file"
-            detail={`${formatBytes(doc.size)} - preview not supported.`}
-          />
+          <FileNotice path={path} size={doc.size} />
         )}
+        {isRtf && <FileNotice path={path} size={doc.content.length} />}
         {previewKind === null && doc.status === "toolarge" && (
-          <EditorBanner
-            title="File too large"
-            detail={`${formatBytes(doc.size)} exceeds the ${formatBytes(doc.limit)} editor limit.`}
-          />
+          <FileNotice path={path} size={doc.size} title="This file is too large to edit here" detail={`The limit is ${formatBytes(doc.limit)}.`} />
         )}
         {doc.status === "ready" && isNotebook && previewVisible && (
           <Suspense fallback={<EditorMessage text="Opening notebook..." />}>
@@ -1567,28 +1565,5 @@ function CheckIcon() {
         strokeLinejoin="round"
       />
     </svg>
-  );
-}
-
-function EditorBanner({ title, detail }: { title: string; detail: string }) {
-  return (
-    <div
-      style={{
-        flex: 1,
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 6,
-        padding: 24,
-        textAlign: "center",
-      }}
-    >
-      <div className="spark-eyebrow">No preview</div>
-      <div style={{ color: "var(--ink)", fontSize: 13, fontWeight: 600 }}>{title}</div>
-      <div style={{ color: "var(--muted)", fontSize: 12, maxWidth: 320, lineHeight: 1.5 }}>
-        {detail}
-      </div>
-    </div>
   );
 }
