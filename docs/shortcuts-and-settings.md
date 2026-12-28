@@ -357,7 +357,7 @@ The pages:
 | Shared pages | The links you shared from the editor: copy one, change when it expires, or delete it (see [share-links.md](./share-links.md)). |
 | API and model | An OpenRouter key, and how Git commit messages are generated. |
 | Agents | Your accounts (see [accounts.md](./accounts.md)), **Install Pi** when Pi is not installed yet, and **Open Capability Center** and **Worker models** buttons, which close Settings and open the Capability Center on MCP servers or on worker models. **Usage in the status bar** picks which limits each connected account shows there: **Both limits** (the default), **5-hour**, **Weekly**, or **Closest to the limit**, the fuller of the two. An account without the chosen limit shows the one it has. |
-| Sessions | Turn agent session search on or off and choose what it indexes (see [agent-session-search.md](./agent-session-search.md)), whether it keeps the text of sessions an agent tool deleted (**Keep sessions the agent removed**, off by default; kept copies can be read, not resumed, and the row shows how many there are and their size, with **Forget kept sessions**), browse and resume Claude and Codex sessions from any local project, choose whether running agent sessions (Claude Code, Codex, Grok, Pi and Antigravity panes; Antigravity with `agy --continue`) resume when Codara reopens, whether terminal panes keep their output across restarts (**Keep terminal output across restarts**, on by default), how long an idle agent may wait before it sleeps (**Let idle agents sleep**, see below), and the **Catch-up panel** (on by default, see [The Catch-up panel](#the-catch-up-panel)). |
+| Sessions | Turn agent session search on or off and choose what it indexes (see [agent-session-search.md](./agent-session-search.md)), whether it keeps the text of sessions an agent tool deleted (**Keep sessions the agent removed**, off by default; kept copies can be read, not resumed, and the row shows how many there are and their size, with **Forget kept sessions**), browse and resume Claude and Codex sessions from any local project, whether terminal panes keep their output across restarts (**Keep terminal output across restarts**, on by default), how long an idle agent may wait before it sleeps (**Let idle agents sleep**, see below), and the **Catch-up panel** (on by default, see [The Catch-up panel](#the-catch-up-panel)). |
 | Machines | Whether agents on SSH machines run in tmux there so they keep working when Codara quits or the connection drops, and whether a new machine's key is confirmed first (**Keep agents running on SSH machines**, on by default, needs tmux 2.1 or newer on the machine; an agent typed by hand into a remote shell is not covered). Then this computer and every SSH host with status, CPU, memory, free disk, load, installed CLIs and running agents: Connect, Disconnect, **Add a machine**, Show an agent's pane, Stop an agent no pane shows, and **Trust the new key** when a machine's key changed. With the setting on, the Add pane menu's **Where** row starts a pane on another connected machine. |
 | Remote access | Turn phone access on, pair a device, and revoke paired devices (see [remote-access.md](./remote-access.md)). |
 | Keybindings | Rebind or unbind every command above. |
@@ -710,9 +710,18 @@ while a debugger is attached, unless set to `1`), `CODARA_CRASH_REPORTER=0`
 
 ### Quitting, restarting and updating while agents work
 
+- Agents that were running when Codara closed come back when it reopens, in
+  every workspace: Claude Code, Codex, Grok, Pi, Oh My Pi and Antigravity
+  panes (Antigravity with `agy --continue`) resume their session. This also
+  holds after a crash or a forced quit, and there is no setting for it. The
+  panes on screen resume at once and the others a few at a time, so a large
+  layout does not start every agent together. An agent you had quit stays
+  closed, one that slept stays asleep, and one you never wrote to starts
+  empty. Agents on SSH machines follow **Keep agents running on SSH
+  machines** instead.
 - Quitting while Cora or a terminal agent is in the middle of a turn asks
   first. The prompt names what is still working ("Claude Code in api",
-  "2 Codex agents in web", "Cora in 1 chat") and says whether terminal agents
+  "2 Codex agents in web", "Cora in 1 chat") and says that terminal agents
   resume when Codara reopens. An agent stopped on a question inside a turn
   counts too, marked "waiting for you". Plain shells, idle agents and Cora's
   own worker panes do not (Cora's runs are counted as runs). **Keep working**
@@ -889,13 +898,10 @@ workspace set to Never is left alone. Turn off
 default) to keep your setting's time whatever the memory.
 
 Cora's worker panes and phone panes never sleep. A pane that is still asleep
-when you quit comes back asleep, with its card, when **Resume running agent
-sessions when Codara reopens** is on: nothing is launched for it until you
-press Resume, while the agents that were running at quit resume as before.
-With that setting off its session is not kept, like any other. If the window
-reloads while an agent sleeps, its pane stays asleep, still shows what the
-agent last printed, and resumes when you ask, whether or not that setting
-is on. Sending a selection or a
+when you quit comes back asleep, with its card: nothing is launched for it
+until you press Resume, while the agents that were running at quit resume on
+their own. If the window reloads while an agent sleeps, its pane stays asleep,
+still shows what the agent last printed, and resumes when you ask. Sending a selection or a
 screenshot to a sleeping agent is refused with a note to open its pane and
 press Resume first, so nothing is pasted into a pane with no agent to read
 it.

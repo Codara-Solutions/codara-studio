@@ -561,16 +561,18 @@ test("a pane asleep when the window reloads stays asleep and resumes on Resume",
     await page.locator('[data-workspace-id="ws-b"]').evaluate((row) => (row as HTMLElement).click());
     await expectAsleep(page, logs, first);
 
-    // With session restore off, nothing but main's sleeping record can bring
-    // the agent back after the reload; the pane's own mark and its xterm are
-    // gone with it, so main also hands the fresh view the pane's output.
-    await page.evaluate(() =>
-      (window as unknown as {
-        spark: { preferences: { set: (key: string, value: boolean) => Promise<unknown> } };
-      }).spark.preferences.set("restoreAgentSessions", false),
-    );
-    // The layout Codara itself saved, with no session pointer in it now:
-    // the reload must not get the seeded one back.
+    // The reload finds a layout that lost the pane's session and its sleep, so
+    // nothing but main's sleeping record can bring the agent back; the pane's
+    // xterm is gone too, so main also hands the fresh view its output.
+    await page.addInitScript(() => {
+      const raw = localStorage.getItem("spark.tabs:ws-a");
+      if (raw) {
+        localStorage.setItem(
+          "spark.tabs:ws-a",
+          JSON.stringify(JSON.parse(raw, (key, value) => (key === "agentSession" || key === "restoreAsleep" ? undefined : value))),
+        );
+      }
+    });
     await page.evaluate(() => sessionStorage.setItem("codara-e2e-keep-layout", "1"));
     await page.reload();
     await page.waitForLoadState("domcontentloaded");
@@ -1156,7 +1158,7 @@ async function launch(
   await page.waitForLoadState("domcontentloaded");
   // A relaunch keeps whatever the previous run persisted at quit.
   if (!seed) return { app, page, logs };
-  // A restored Claude pane, the shape a relaunch with session restore on
+  // A restored Claude pane, the shape a relaunch
   // gives: bootResume runs `claude --resume <id>` in it. Installed on the new
   // document before Codara hydrates (see terminal-hidden-workspace-state).
   const restored = {
@@ -1406,7 +1408,7 @@ setInterval(() => {}, 1 << 30);
   await writeFile(join(claudeProjectDir, `${SESSION_ID}.jsonl`), `${transcript}\n`, "utf8");
   await writeFile(
     join(userDataDir, "spark-preferences.json"),
-    JSON.stringify({ restoreAgentSessions: true, agentHibernationMinutes: 15, ...(options.prefs ?? {}) }),
+    JSON.stringify({ agentHibernationMinutes: 15, ...(options.prefs ?? {}) }),
     "utf8",
   );
   await writeFile(

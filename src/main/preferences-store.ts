@@ -405,13 +405,6 @@ function normalize(
     agentWorktreeRegenerableIgnoredByRepo: normalizeStringListMap(
       src.agentWorktreeRegenerableIgnoredByRepo,
     ),
-    // Opt-in: relaunches only resume agent sessions when the user enabled the
-    // Settings toggle. Absent/invalid values fall back to the default (off),
-    // which preserves the fresh-shell behavior for existing preference files.
-    restoreAgentSessions:
-      typeof src.restoreAgentSessions === "boolean"
-        ? src.restoreAgentSessions
-        : DEFAULT_PREFERENCES.restoreAgentSessions,
     restoreTerminalOutput:
       typeof src.restoreTerminalOutput === "boolean"
         ? src.restoreTerminalOutput

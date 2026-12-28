@@ -636,7 +636,6 @@ async function prepare() {
   const shell = join(bin, "bash");
   await writeFile(shell, '#!/bin/sh\nexec /bin/bash --noprofile --norc "$@"\n');
   await chmod(shell, 0o755);
-  await writeFile(join(userData, "spark-preferences.json"), JSON.stringify({ restoreAgentSessions: true }));
   await writeFile(join(userData, "spark-state.json"), JSON.stringify({
     workspaces: [{ id: "ws-restore", name: "Restore", cwd: workspace, color: "#34D3C3", workers: [] }],
     activeWorkspaceId: "ws-restore",

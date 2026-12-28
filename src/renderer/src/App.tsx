@@ -849,7 +849,7 @@ export default function App() {
     activeId,
     activeWorkspace?.cwd,
     settings.terminalScrollbackLineLimit,
-    preferences.restoreAgentSessions === true,
+    preferences.restoreTerminalOutput !== false,
     preferences.rememberFileViews !== false,
     workspaces,
   );
@@ -7966,6 +7966,7 @@ const Workspace = React.memo(function Workspace({
     toggleTerminalPaneZoom,
     registerDispose,
     setLeafAgentSession,
+    setPaneAgentSession,
     setLeafBootResumeConsumed,
     setPaneHibernation,
     patchPaneHibernation,
@@ -8329,12 +8330,12 @@ const Workspace = React.memo(function Workspace({
   // A failed Claude restore self-healed: the pane launched a FRESH forced-id
   // session (buildClaudeLaunch) in the same cwd. Persist the replacement
   // pointer so the next reopen resumes the new conversation instead of the
-  // dead one.
+  // dead one. By pane id alone: panes of hidden workspaces restore too.
   const handleLeafResumeFallback = useCallback(
-    (tabId: string, paneId: string, session: TerminalAgentSession) => {
-      setLeafAgentSession(tabId, paneId, session);
+    (_tabId: string, paneId: string, session: TerminalAgentSession) => {
+      setPaneAgentSession(paneId, session);
     },
-    [setLeafAgentSession],
+    [setPaneAgentSession],
   );
   // A restored pane's first mount made its boot-restore attempt (whatever the
   // outcome) — clear the one-shot hydration marker so no later remount of the
@@ -8530,7 +8531,7 @@ const Workspace = React.memo(function Workspace({
                 onPaneAgentState={isActive ? onTerminalPaneAgentState : noopTerminalCb}
                 onPaneRuntimeState={isActive ? onTerminalPaneRuntimeState : noopTerminalCb}
                 onPaneResumeUnavailable={isActive ? handleLeafResumeUnavailable : noopTerminalCb}
-                onPaneResumeFallback={isActive ? handleLeafResumeFallback : noopTerminalCb}
+                onPaneResumeFallback={handleLeafResumeFallback}
                 onPaneBootResumeConsumed={isActive ? handleLeafBootResumeConsumed : noopTerminalCb}
                 onPaneWoke={handlePaneWoke}
                 onPaneAsleep={handlePaneAsleep}

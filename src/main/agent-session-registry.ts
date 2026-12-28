@@ -37,6 +37,8 @@ export interface SessionStartRecord {
   cwd?: string;
   // SessionStart's `source`: "startup" | "resume" | "clear" | "compact".
   source?: string;
+  /** Claude: the session began here and no prompt has reached it, so it has no transcript to resume. */
+  unprompted?: boolean;
   // ISO timestamp from the hook envelope (write time on the CLI side), so
   // backlog files replayed after a restart still order correctly.
   timestamp: string;
@@ -397,6 +399,18 @@ export function agentSessionBackfillSettled(): Promise<void> {
   return backfillPromise ?? Promise.resolve();
 }
 
+// A startup or /clear opens an empty session, and it stays empty until a
+// prompt or Stop names it. A record that is about the process rather than the
+// conversation (the quit snapshot) keeps what was known.
+function withUnprompted(rec: SessionStartRecord, previous: SessionStartRecord | undefined): SessionStartRecord {
+  const { unprompted: _unprompted, ...rest } = rec;
+  if (rec.runtime !== "claude") return rest;
+  const known = previous?.runtime === "claude" && previous.sessionId === rec.sessionId ? previous : null;
+  const began = rec.source === "startup" || rec.source === "clear";
+  const empty = known ? known.unprompted === true && rec.source !== "prompt" && rec.source !== "stop" : began;
+  return empty ? { ...rest, unprompted: true } : rest;
+}
+
 /**
  * Ingest one session-identity hook event (SessionStart / UserPromptSubmit /
  * Stop). Newest-per-pane wins; every accepted event is persisted (debounced)
@@ -407,6 +421,7 @@ export function agentSessionBackfillSettled(): Promise<void> {
 export function recordSessionStart(rec: SessionStartRecord): void {
   if (quitting) return;
   const previous = entries.get(rec.paneId);
+  rec = withUnprompted(rec, previous);
   const previousId = previous?.sessionId;
   if (!applySessionStart(entries, rec)) return;
   const switched = rec.source === "resume" || rec.source === "clear"

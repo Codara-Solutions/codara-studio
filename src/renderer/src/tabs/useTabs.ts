@@ -135,9 +135,8 @@ const DRAFT_CHAT_PREFIX = "draft:";
 // tab kind. v2 introduced the recursive PaneNode tree on TerminalTab.
 // v6: terminal leaves may carry a durable `agentSession` pointer (Claude/Codex
 // session id) and scrollback that survive restart so a reopened pane can
-// `--resume`. Persisting that process state is gated on the
-// `restoreAgentSessions` preference (default off = fresh shells on relaunch).
-// Cold hydration reads whatever the last persist kept: pointers are
+// `--resume`. The scrollback is kept only while the `restoreTerminalOutput`
+// preference is on. Cold hydration reads whatever the last persist kept: pointers are
 // re-validated, and sessions that were active at quit derive a one-shot boot
 // resume marker.
 // v7 added TerminalLeaf.content (dock cells). An absent `content` already
@@ -750,8 +749,7 @@ export function cleanupTransientTerminalState(node: PaneNode, rootCwd?: string):
     // per app run, and nowhere else. Only a validated pointer whose agent was
     // RUNNING at quit (active===true) earns it; anything else (old blobs
     // without `active`, idle panes, malformed or pending captures) hydrates
-    // without one and never auto-resumes. When the restore preference is off,
-    // persist() already stripped the pointer, so nothing mints here.
+    // without one and never auto-resumes.
     if ("agentOwner" in node) {
       const owner = sanitizeTerminalAgentOwner(node.agentOwner);
       if (owner) node.agentOwner = owner;
@@ -804,18 +802,18 @@ function persist(
   tabs: Tab[],
   activeId: TabId | null,
   scrollbackLineLimit: number,
-  persistAgentState: boolean,
+  keepScrollback: boolean,
   closedChatRunIds?: string[],
 ): void {
   const key = storageKey(workspaceId);
   if (!key) return;
-  try {
+  const save = (withScrollback: boolean) => {
     const payload: PersistedShape = {
       v: TAB_VERSION,
       tabs: trimTabsScrollback(
         stripTransientTerminalState(
           withoutRunOnlyTabViews(normalizeTerminalTitles(normalizeTabGroups(tabs))),
-          persistAgentState,
+          withScrollback,
         ),
         scrollbackLineLimit,
       ),
@@ -825,6 +823,16 @@ function persist(
         : {}),
     };
     window.localStorage.setItem(key, JSON.stringify(payload));
+  };
+  try {
+    try {
+      save(keepScrollback);
+    } catch (err) {
+      // Terminal output can fill the storage. The layout and the sessions a
+      // relaunch brings back matter more than it does.
+      if (!keepScrollback) throw err;
+      save(false);
+    }
   } catch {
     // Quota exceeded or storage unavailable; persistence is best-effort.
   }
@@ -886,7 +894,7 @@ function forgetBackgroundPreview(workspaceId: string, id: TabId): void {
   }
 }
 
-function stripTransientTerminalState(tabs: Tab[], persistAgentState: boolean): Tab[] {
+function stripTransientTerminalState(tabs: Tab[], keepScrollback: boolean): Tab[] {
   let changed = false;
   const next = tabs.flatMap((tab): Tab[] => {
     if (tab.kind === "terminal" && tab.scope?.kind === "workers") {
@@ -894,7 +902,7 @@ function stripTransientTerminalState(tabs: Tab[], persistAgentState: boolean): T
       return [];
     }
     if (tab.kind !== "terminal") return [tab];
-    const root = stripTransientPaneState(tab.root, persistAgentState);
+    const root = stripTransientPaneState(tab.root, keepScrollback);
     if (root === tab.root) return [tab];
     changed = true;
     return [{ ...tab, root }];
@@ -903,15 +911,14 @@ function stripTransientTerminalState(tabs: Tab[], persistAgentState: boolean): T
 }
 
 // Exported for tests (scripts/test-session-restore.cjs); only persist calls it
-// in production. `keepAgentState` mirrors the restoreAgentSessions preference:
-// worker chips, autorun, phone origin, and the boot-once marker are ALWAYS
-// process-local and stripped, but the durable resume pointer + scrollback
-// survive persist only when the user opted into resume-on-relaunch. Off keeps
-// the fresh-shell contract: a relaunch restores layout and cwd, never process
-// state.
-export function stripTransientPaneState(node: PaneNode, keepAgentState = false): PaneNode {
+// in production. Worker chips, autorun, phone origin, and the boot-once marker
+// are ALWAYS process-local and stripped. The resume pointer survives, so a
+// relaunch brings the agent back; the scrollback does while `keepScrollback`
+// (the restoreTerminalOutput preference) says so. An SSH pane keeps neither:
+// only its host can restore it.
+export function stripTransientPaneState(node: PaneNode, keepScrollback = true): PaneNode {
   if (node.kind === "leaf") {
-    // Kept whatever the resume preference says: a chat starts nothing until
+    // A chat starts nothing until
     // its pane is on screen. One caught between Chat and Terminal is saved as
     // the chat, so only one side can come back.
     const engineChat = savedEngineChat(node.engineChat);
@@ -920,13 +927,10 @@ export function stripTransientPaneState(node: PaneNode, keepAgentState = false):
       delete saved.worker;
       return saved;
     }
-    if (isRemotePath(node.cwd)) keepAgentState = false;
-    const session = keepAgentState ? validatedTerminalAgentSession(node.agentSession) : null;
-    // Process state is dirty when the preference says strip it, or when a
-    // kept pointer fails validation and must be dropped from the payload.
-    const dropProcessState = keepAgentState
-      ? "agentSession" in node && !session
-      : "scrollback" in node || "agentSession" in node;
+    const remote = isRemotePath(node.cwd);
+    const session = remote ? null : validatedTerminalAgentSession(node.agentSession);
+    const dropScrollback = "scrollback" in node && (remote || !keepScrollback);
+    const dropSession = "agentSession" in node && !session;
     if (
       !("worker" in node) &&
       !("autorun" in node) &&
@@ -939,7 +943,8 @@ export function stripTransientPaneState(node: PaneNode, keepAgentState = false):
       !("bootResume" in node) &&
       !("hibernation" in node) &&
       !("restoreAsleep" in node) &&
-      !dropProcessState
+      !dropScrollback &&
+      !dropSession
     ) {
       return node;
     }
@@ -957,10 +962,8 @@ export function stripTransientPaneState(node: PaneNode, keepAgentState = false):
     } = node;
     delete rest.restoreAsleep;
     if (!session) delete rest.delegated;
-    if (!keepAgentState) {
-      delete rest.scrollback;
-      delete rest.agentSession;
-    } else if (!session) {
+    if (dropScrollback) delete rest.scrollback;
+    if (!session) {
       delete rest.agentSession;
     } else if (hibernation && hibernation.runtime === session.runtime) {
       // Asleep now: the next launch mounts it asleep (cleanupTransientTerminalState).
@@ -973,8 +976,8 @@ export function stripTransientPaneState(node: PaneNode, keepAgentState = false):
     }
     return rest;
   }
-  const a = stripTransientPaneState(node.a, keepAgentState);
-  const b = stripTransientPaneState(node.b, keepAgentState);
+  const a = stripTransientPaneState(node.a, keepScrollback);
+  const b = stripTransientPaneState(node.b, keepScrollback);
   return a === node.a && b === node.b ? node : { ...node, a, b };
 }
 
@@ -1827,11 +1830,9 @@ export function useTabs(
   workspaceId: string | null,
   defaultCwd?: string,
   terminalScrollbackLineLimit = TERMINAL_SCROLLBACK_LINE_LIMIT_DEFAULT,
-  // Mirrors the restoreAgentSessions preference: when true, persisted layouts
-  // keep each pane's scrollback + agent-session pointer so a relaunch can
-  // replay output and `--resume`. False (default, and pre-preferences-load)
-  // persists layout/cwd only — the fresh-shell contract.
-  persistAgentState = false,
+  // Mirrors the restoreTerminalOutput preference: whether persisted layouts
+  // may hold each pane's scrollback.
+  keepScrollback = true,
   // Mirrors the rememberFileViews preference: a file opens again with the
   // view it was left with, after its tab closed too (fileViews.ts).
   rememberFileViews = true,
@@ -1936,8 +1937,8 @@ export function useTabs(
   activeIdRef.current = activeId;
   const terminalScrollbackLineLimitRef = useRef(normalizedTerminalScrollbackLineLimit);
   terminalScrollbackLineLimitRef.current = normalizedTerminalScrollbackLineLimit;
-  const persistAgentStateRef = useRef(persistAgentState);
-  persistAgentStateRef.current = persistAgentState;
+  const keepScrollbackRef = useRef(keepScrollback);
+  keepScrollbackRef.current = keepScrollback;
   const rememberFileViewsRef = useRef(rememberFileViews);
   rememberFileViewsRef.current = rememberFileViews;
   const fileViews = useMemo(() => createFileViewMemory(window.localStorage, () => rememberFileViewsRef.current), []);
@@ -1968,7 +1969,6 @@ export function useTabs(
     let cancelled = false;
     let idleHandle: number | null = null;
     let timeoutHandle: number | null = null;
-    const restoreAtBoot = window.spark.preferences.load().then(prefs => prefs.restoreAgentSessions === true).catch(() => false);
     const scheduleNext = () => {
       if (cancelled || pendingWorkspaceIds.length === 0) return;
       const warmOne = async () => {
@@ -1989,12 +1989,9 @@ export function useTabs(
           const loaded = loadPersisted(candidate, normalizedTerminalScrollbackLineLimit, rootCwd);
           if (loaded) {
             const state = initialTabsStateFromPersisted(loaded);
-            const restore = await restoreAtBoot;
-            if (restore) {
-              state.tabs = await Promise.all(state.tabs.map(async tab => tab.kind === "terminal"
-                ? { ...tab, root: await healColdTerminalAgentSessions(tab.root, paneId => window.spark.agentSession.latestStart(paneId)) }
-                : tab));
-            }
+            state.tabs = await Promise.all(state.tabs.map(async tab => tab.kind === "terminal"
+              ? { ...tab, root: await healColdTerminalAgentSessions(tab.root, paneId => window.spark.agentSession.latestStart(paneId)) }
+              : tab));
             if (cancelled || quitActiveAgentPaneIdsRef.current !== null) return;
             // A click can hydrate this workspace while the registry lookup is
             // in flight. Its live layout always wins over the cold snapshot.
@@ -2003,7 +2000,7 @@ export function useTabs(
               scrollbackLineLimit: normalizedTerminalScrollbackLineLimit,
               state,
             });
-            if (restore && state.tabs.some(tab => tab.kind === "terminal" && collectLeaves(tab.root).some(pane => pane.agentSession?.active === true))) {
+            if (state.tabs.some(tab => tab.kind === "terminal" && collectLeaves(tab.root).some(pane => pane.agentSession?.active === true))) {
               liveWorkspaceTabsRef.current.set(candidate, { tabs: state.tabs, activeId: state.activeId });
               closedChatRunIdsByWorkspaceRef.current.set(candidate, new Set(state.closedChatRunIds));
               setInactiveWorkspaceLayouts(current => upsertInactiveWorkspaceLayout(current, {
@@ -2068,7 +2065,7 @@ export function useTabs(
       const limit = terminalScrollbackLineLimitRef.current;
       window.requestAnimationFrame(() => {
         window.setTimeout(
-          () => persist(ws, t, a, limit, persistAgentStateRef.current, closedIds),
+          () => persist(ws, t, a, limit, keepScrollbackRef.current, closedIds),
           0,
         );
       });
@@ -2184,15 +2181,15 @@ export function useTabs(
       // pairs `tabs` with the workspace they actually belong to.
       const { workspaceId: ws, tabs: t, activeId: a } = persistPayloadRef.current;
       const closed = ws ? closedChatRunIdsByWorkspaceRef.current.get(ws) : null;
-      persist(ws, t, a, normalizedTerminalScrollbackLineLimit, persistAgentStateRef.current, closed ? Array.from(closed) : undefined);
+      persist(ws, t, a, normalizedTerminalScrollbackLineLimit, keepScrollbackRef.current, closed ? Array.from(closed) : undefined);
     }, 300);
     return () => {
       if (persistTimer.current !== null) window.clearTimeout(persistTimer.current);
     };
-    // persistAgentState in the deps: flipping the Settings toggle re-persists
-    // promptly, so turning restore OFF scrubs pointers/scrollback from storage
-    // instead of leaving them until the next layout change.
-  }, [tabs, activeId, workspaceId, normalizedTerminalScrollbackLineLimit, persistAgentState]);
+    // keepScrollback in the deps: flipping the Settings toggle re-persists
+    // promptly, so turning it OFF scrubs scrollback from storage instead of
+    // leaving it until the next layout change.
+  }, [tabs, activeId, workspaceId, normalizedTerminalScrollbackLineLimit, keepScrollback]);
 
   // Flush any pending persist on unmount so a layout change made just
   // before the component tears down isn't lost. Empty deps → runs only on
@@ -2205,7 +2202,7 @@ export function useTabs(
         persistTimer.current = null;
         const { workspaceId: ws, tabs: t, activeId: a } = persistPayloadRef.current;
         const closed = ws ? closedChatRunIdsByWorkspaceRef.current.get(ws) : null;
-        persist(ws, t, a, terminalScrollbackLineLimitRef.current, persistAgentStateRef.current, closed ? Array.from(closed) : undefined);
+        persist(ws, t, a, terminalScrollbackLineLimitRef.current, keepScrollbackRef.current, closed ? Array.from(closed) : undefined);
       }
     };
   }, []);
@@ -2445,7 +2442,7 @@ export function useTabs(
           next.tabs,
           next.activeId,
           terminalScrollbackLineLimitRef.current,
-          persistAgentStateRef.current,
+          keepScrollbackRef.current,
           closed ? Array.from(closed) : undefined,
         );
       }
@@ -4003,7 +4000,7 @@ export function useTabs(
         tabsRef.current,
         activeIdRef.current,
         terminalScrollbackLineLimitRef.current,
-        persistAgentStateRef.current,
+        keepScrollbackRef.current,
         closedChatRunIdsArray(),
       );
     }
@@ -4390,7 +4387,7 @@ export function useTabs(
         withScrollback,
         quitActiveAgentPaneIdsRef.current,
       );
-      persist(tabsWorkspaceIdRef.current, next, activeIdRef.current, limit, persistAgentStateRef.current, closedChatRunIdsArray());
+      persist(tabsWorkspaceIdRef.current, next, activeIdRef.current, limit, keepScrollbackRef.current, closedChatRunIdsArray());
       if (next !== tabsRef.current) setTabs(next);
     },
     [],
@@ -4442,7 +4439,7 @@ export function useTabs(
       // switch effect first merges the two and clears the marker.
       if (!deferredColdWorkspaceIdsRef.current.has(targetWorkspaceId)) {
         const closed = closedChatRunIdsByWorkspaceRef.current.get(targetWorkspaceId);
-        persist(targetWorkspaceId, nextTabs, next.activeId, limit, persistAgentStateRef.current, closed ? Array.from(closed) : undefined);
+        persist(targetWorkspaceId, nextTabs, next.activeId, limit, keepScrollbackRef.current, closed ? Array.from(closed) : undefined);
       }
       if (nextTabs !== live.tabs) {
         setInactiveWorkspaceLayouts((current) =>
@@ -4476,7 +4473,7 @@ export function useTabs(
         nextTabs,
         activeIdRef.current,
         limit,
-        persistAgentStateRef.current,
+        keepScrollbackRef.current,
         closed ? Array.from(closed) : undefined,
       );
       liveWorkspaceTabsRef.current.set(currentWorkspaceId, {
@@ -4500,7 +4497,7 @@ export function useTabs(
           nextTabs,
           layout.activeId,
           limit,
-          persistAgentStateRef.current,
+          keepScrollbackRef.current,
           closed ? Array.from(closed) : undefined,
         );
       }

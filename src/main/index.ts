@@ -2242,7 +2242,6 @@ function askToQuitWithLiveWork(live: LiveWork): void {
   const restartingForUpdate = updaterModCached?.isInstallRequested() === true;
   const prompt = quitPromptText(live, {
     restartingForUpdate,
-    resumesTerminalAgents: getPreferenceCached("restoreAgentSessions") === true,
     keepsTerminalOutput: getPreferenceCached("restoreTerminalOutput") !== false,
   });
   const options: Electron.MessageBoxOptions = {
@@ -2349,7 +2348,7 @@ app.on("before-quit", (event) => {
         // sessions too: the relaunch restore must bring them back.
         for (const [paneId, runtime] of sleepingAgentPanes()) live.set(paneId, runtime);
       }
-      snapshotAgentSessionsForQuit(live, getPreferenceCached("restoreAgentSessions") ? inspected : undefined);
+      snapshotAgentSessionsForQuit(live, inspected);
       if (live) signalRendererBeforeQuit([...live.keys()]);
       await flushAgentSessionRegistry();
       // Start saving before the agent drain and PTY teardown. Only wait

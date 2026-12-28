@@ -3335,13 +3335,6 @@ function SessionsSettings({
       <SettingsSection title="Restore">
         {hydrated ? (
           <ToggleRow
-            title="Resume running agent sessions when Codara reopens"
-            desc="Reopens terminal tabs that still had Claude Code, Codex, Grok, Pi or Oh My Pi running and resumes their exact session. A pane whose shell dies under a live agent resumes in place."
-            {...bindToggle("restoreAgentSessions", preferences, setPreference)}
-          />
-        ) : null}
-        {hydrated ? (
-          <ToggleRow
             title="Keep terminal output across restarts"
             desc="Restores local panes after a restart. Closing a pane deletes its copy, and turning this off deletes them all. SSH panes are separate: choose Save terminal history on SSH host in the workspace menu. What it saves stays on that host when you close a pane or turn it off."
             {...bindToggle("restoreTerminalOutput", preferences, setPreference)}

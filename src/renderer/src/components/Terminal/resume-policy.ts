@@ -30,9 +30,9 @@ export type ResumeDecision =
   | { kind: "resume" }
   // Claude transcript tail truncated → repair in place, then resume.
   | { kind: "repair-resume" }
-  // Grok and Pi can still start a new session.
+  // Nothing to bring back: start a new session.
   | { kind: "fresh" }
-  // Keep the original id when a check fails or the conversation is missing.
+  // Keep the original id when a check fails or a conversation is missing.
   | { kind: "keep" };
 
 // Map a probe result to the action to take. Split out of computeResumePlan so
@@ -41,6 +41,8 @@ export type ResumeDecision =
 export function decideResume(
   probe: ResumeProbe,
   runtime: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity",
+  // The hook trail shows the session never got a prompt.
+  unprompted = false,
 ): ResumeDecision {
   if (probe.error) return { kind: "keep" };
   const resumable = probe.exists && probe.resumable !== false;
@@ -48,6 +50,9 @@ export function decideResume(
     if (runtime === "claude" && probe.repairable === true) return { kind: "repair-resume" };
     return { kind: "resume" };
   }
+  // A transcript without a conversation has nothing to lose. A missing one may
+  // hold the user's work somewhere else, so its id is kept.
+  if (probe.exists || unprompted) return { kind: "fresh" };
   return runtime === "codex" || runtime === "claude" ? { kind: "keep" } : { kind: "fresh" };
 }
 
@@ -112,6 +117,7 @@ export interface SessionStartRecord {
   transcriptPath?: string;
   cwd?: string;
   source?: string;
+  unprompted?: boolean;
   timestamp: string;
 }
 
