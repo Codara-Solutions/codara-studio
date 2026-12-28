@@ -136,9 +136,15 @@ export const Composer = forwardRef<ComposerHandle, {
     const node = textarea.current;
     if (!node || !visible) return;
     const fit = () => {
+      // Measuring takes the text's height away for a moment. The conversation
+      // above would grow into it and lose its scroll position for good.
+      const box = node.parentElement!;
+      box.style.minHeight = box.offsetHeight + "px";
       node.style.height = "0";
-      node.style.height = Math.min(node.scrollHeight, MAX_HEIGHT) + "px";
-      node.style.overflowY = node.scrollHeight > MAX_HEIGHT ? "auto" : "hidden";
+      const height = node.scrollHeight;
+      node.style.height = Math.min(height, MAX_HEIGHT) + "px";
+      node.style.overflowY = height > MAX_HEIGHT ? "auto" : "hidden";
+      box.style.minHeight = "";
     };
     fit();
     let width = node.clientWidth;

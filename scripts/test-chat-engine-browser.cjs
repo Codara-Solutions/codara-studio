@@ -501,6 +501,28 @@ async function main() {
   const long = count => Array.from({ length: count }, (_, i) => i % 2 ? say("a" + i, `Reply ${i}\n\n` + "Some words to fill a line. ".repeat(12)) : user("u" + i, "Question " + i));
   const gap = page => page.locator(".ce-scroll").evaluate(node => Math.round(node.scrollHeight - node.clientHeight - node.scrollTop));
 
+  test("typing a long message leaves the conversation where it is", async page => {
+    await start(page, { items: Array.from({ length: 30 }, (_, index) => say("line" + index, "A line to read. ".repeat(12))) });
+    const top = () => page.locator(".ce-scroll").evaluate(node => node.scrollTop);
+    await box(page).fill("one\ntwo\nthree\nfour\nfive\nsix\nseven");
+    await expect.poll(() => gap(page)).toBeLessThanOrEqual(1);
+    // At the end: every key keeps the last line in view.
+    for (const key of "abc") {
+      await box(page).press(key);
+      assert.ok(await gap(page) <= 1, "a key moved the end of the conversation out of view");
+    }
+    await expectSoon(page.getByRole("button", { name: /Scroll to end/ })).toHaveCount(0);
+    // A little above it: every key keeps the line being read in its place.
+    await page.locator(".ce-scroll").hover();
+    await page.mouse.wheel(0, -60);
+    await expect.poll(() => gap(page)).toBeGreaterThan(40);
+    const reading = await top();
+    for (const key of "def") await box(page).press(key);
+    await box(page).press("Shift+Enter");
+    await box(page).press("Backspace");
+    assert.equal(await top(), reading);
+  });
+
   test("follows a stream, lets the reader leave, and comes back", async page => {
     await start(page, { state: "working", turnId: "t", items: [...long(20), user("last"), say("live", "Start", true)] });
     await page.getByText("Start", { exact: true }).waitFor();
