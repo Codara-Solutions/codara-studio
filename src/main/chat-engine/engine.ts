@@ -7,7 +7,7 @@ import {
 } from "@shared/chat-engine";
 import type { ChatVisual } from "@shared/chat-visuals";
 import { visibleRequest } from "./approval";
-import { AGENT_NAMES, ChatEngineError, DeliveryUncertainError, type ChatDriver, type ChatDriverSession, type ChatMcpHost } from "./driver";
+import { AGENT_NAMES, ChatEngineError, FolderTrustError, DeliveryUncertainError, type ChatDriver, type ChatDriverSession, type ChatMcpHost } from "./driver";
 import { AgentChildren } from "./engine-children";
 import { DeltaCoalescer } from "./engine-deltas";
 import { placeVisuals, visualItemId, visualPosition } from "./engine-visuals";
@@ -212,7 +212,7 @@ export class OpenChat {
         return refuse(reason);
       }
       await this.finish();
-      return refuse(reason);
+      return error instanceof FolderTrustError ? { ...refuse(reason), needsTrust: true } : refuse(reason);
     });
   }
 

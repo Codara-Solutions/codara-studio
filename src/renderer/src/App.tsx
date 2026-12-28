@@ -877,7 +877,7 @@ export default function App() {
     setPaneAgentSession: tabs.setPaneAgentSession,
   });
 
-  const structuredChat = preferences.structuredChat === true;
+  const structuredChat = preferences.structuredChat !== false;
   useEffect(() => setStructuredChat(structuredChat), [structuredChat]);
   useEngineChatPanes({
     workspaceId: tabs.tabsWorkspaceId,

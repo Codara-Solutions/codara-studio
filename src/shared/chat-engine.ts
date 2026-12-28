@@ -284,7 +284,11 @@ export interface ChatOpenRequest {
 }
 
 /** Every call resolves; `error` is text for the user. */
-export type ChatResult<T = undefined> = { ok: true; value: T } | { ok: false; error: string };
+export type ChatResult<T = undefined> = { ok: true; value: T } | {
+  ok: false; error: string;
+  /** Only the user's word is missing: trustFolder(cwd), then open again. */
+  needsTrust?: true;
+};
 
 /** What the resumed CLI needs, once the chat process is confirmed gone. */
 export interface ChatHandoff {
@@ -298,6 +302,8 @@ export interface ChatHandoff {
 /** window.spark.chatEngine */
 export interface ChatEngineApi {
   open(request: ChatOpenRequest): Promise<ChatResult<ChatSnapshot>>;
+  /** The user's answer to "Do you trust this folder?", remembered for this folder. */
+  trustFolder(cwd: string): Promise<ChatResult>;
   snapshot(id: ChatEngineId): Promise<ChatSnapshot | null>;
   /** The open chat of a pane, after a renderer reload. */
   forPane(paneId: string): Promise<ChatSnapshot | null>;

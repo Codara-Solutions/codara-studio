@@ -43,7 +43,7 @@ export function parseIds(value: unknown): string[] {
   return value.map((entry) => parseId(entry, "message"));
 }
 
-function absolutePath(value: unknown, what: string): string {
+export function absolutePath(value: unknown, what: string): string {
   const path = string(value, what, INPUT_LIMITS.path);
   if (isRemotePath(path)) fail("Chat runs on this computer only. Open this session in Terminal.");
   if (!isAbsolute(path)) fail(`Invalid ${what}.`);

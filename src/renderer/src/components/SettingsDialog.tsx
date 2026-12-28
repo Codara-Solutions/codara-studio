@@ -3343,7 +3343,7 @@ function SessionsSettings({
         {hydrated ? (
           <ToggleRow
             title="Talk to agents directly in Chat"
-            desc="Experimental. New Chat sessions use each agent's own interface instead of typing into its terminal and reading the screen. A session is open in Chat or in Terminal, never both. Terminal sessions stay as they are."
+            desc="Chat sessions use each agent's own interface instead of typing into its terminal and reading the screen. A session is open in Chat or in Terminal, never both. Terminal sessions stay as they are."
             {...bindToggle("structuredChat", preferences, setPreference)}
           />
         ) : null}

@@ -825,9 +825,18 @@ export class EngineChatPanes {
       }
       held = null;
       this.host.update(paneId, (leaf) => (showsEngineChat(leaf) ? { ...leaf, worker: chatWorker(chat.runtime, paneId, "failed") } : leaf));
-      const choice = await this.failed(paneId, "chat", result.error, [
-        { id: "retry", label: "Try again", kind: "primary" }, { id: "back", label: "Back to Terminal" },
-      ]);
+      const choice = !result.ok && "needsTrust" in result && result.needsTrust
+        ? await this.ask(paneId, {
+          to: "chat", text: "Do you trust this folder?", details: [chat.cwd, result.error],
+          choices: [{ id: "trust", label: "Trust and start", kind: "primary" }, { id: "back", label: "Back to Terminal" }],
+        })
+        : await this.failed(paneId, "chat", result.error, [
+          { id: "retry", label: "Try again", kind: "primary" }, { id: "back", label: "Back to Terminal" },
+        ]);
+      if (choice === "trust") {
+        const kept = await api?.trustFolder(chat.cwd).catch(() => null);
+        if (!kept?.ok) throw new Error(kept?.error ?? "Your answer could not be saved. Try again.");
+      }
       if (choice === "back") {
         // A failed open may have left a process behind; it must be gone too.
         const left = (await api?.forPane(paneId)) ?? null;

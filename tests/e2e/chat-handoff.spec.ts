@@ -22,14 +22,14 @@ interface Engine {
 
 test.skip(process.platform === "win32", "the fake CLI is a POSIX script");
 
-async function prepare(structuredChat: boolean): Promise<Fixture> {
+async function prepare(structuredChat?: boolean, trusted = true): Promise<Fixture> {
   const root = await realpath(await mkdtemp(join(tmpdir(), "codara-chat-handoff-e2e-")));
   const f = { root, home: join(root, "home"), workspace: join(root, "workspace"), launches: join(root, "launches.jsonl"), bin: join(root, "bin") };
   const project = join(root, "claude", "projects", f.workspace.replace(/[^a-zA-Z0-9]/g, "-"));
   for (const dir of [f.home, f.workspace, f.bin, project]) await mkdir(dir, { recursive: true });
   await writeFile(join(project, `${SESSION_ID}.jsonl`), `${JSON.stringify({ type: "user", message: { role: "user", content: "hello" } })}\n`);
-  // Chat starts Claude only in a folder its own config says is trusted.
-  await writeFile(join(root, "claude", ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, projects: { [f.workspace]: { hasTrustDialogAccepted: true } } }));
+  // In a folder Claude's own config does not list, Chat asks first.
+  await writeFile(join(root, "claude", ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, projects: trusted ? { [f.workspace]: { hasTrustDialogAccepted: true } } : {} }));
   await writeFile(join(f.bin, "claude"), `#!${process.execPath}
 require("node:fs").appendFileSync(${JSON.stringify(f.launches)}, JSON.stringify({ pid: process.pid, args: process.argv.slice(2) }) + "\\n");
 process.stdout.write("Claude Code v2.1.261\\r\\n\\u276f \\r\\n? for shortcuts\\r\\n");
@@ -229,6 +229,30 @@ test("Chat that cannot open offers the terminal back, and a chat survives a relo
     await expect(page.locator(`${PANE} .engine-chat-pane`)).toBeVisible({ timeout: 30_000 });
     await expect(page.locator(`${PANE} .xterm`)).toHaveCount(0);
     await launches(f, 2);
+  } finally {
+    await finish(app, f);
+  }
+});
+
+test("on by default, Chat asks about a new folder once, then starts there by itself", async () => {
+  test.setTimeout(150_000);
+  const f = await prepare(undefined, false);
+  const inChat = { runtime: "claude", nativeSessionId: null, cwd: f.workspace };
+  let { app, page } = await start(f, true, inChat);
+  try {
+    const root = page.locator(`${PANE} .ce-root`);
+    await expect(root).toContainText("Do you trust this folder?", { timeout: 40_000 });
+    await expect(root).toContainText(f.workspace);
+    expect((await engine(app)).running, "nothing runs before the answer").toBe(0);
+    if (process.env.CODARA_E2E_SHOT) await page.screenshot({ path: process.env.CODARA_E2E_SHOT });
+    await root.getByRole("button", { name: "Trust and start" }).click();
+    await expect.poll(async () => (await engine(app)).running, { timeout: 20_000 }).toBe(1);
+    await expect(root).not.toContainText("Do you trust this folder?");
+
+    await app.close();
+    ({ app, page } = await start(f, false));
+    await expect.poll(async () => (await engine(app)).running, { timeout: 40_000 }).toBe(1);
+    await expect(page.locator(`${PANE} .ce-root`)).not.toContainText("Do you trust this folder?");
   } finally {
     await finish(app, f);
   }

@@ -10,6 +10,7 @@ const call = (method: string) => (...args: unknown[]) => ipcRenderer.invoke(`cha
 
 export const chatEngineApi: ChatEngineApi = {
   open: call("open"),
+  trustFolder: call("trustFolder"),
   snapshot: call("snapshot"),
   forPane: call("forPane"),
   earlier: call("earlier"),

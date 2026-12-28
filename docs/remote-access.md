@@ -37,7 +37,7 @@ A paired phone can:
   (review, publish, merge, auto-merge);
 - follow Cora runs, send messages, stop, resume and undo, and edit a run's
   board;
-- read agents open in Chat (off by default, Settings, Sessions), send them
+- read agents open in Chat (on by default, Settings, Sessions), send them
   messages, stop a turn and answer their approvals and questions. The computer
   side of this is ready; the phone app must add screens for it;
 - run, pause, resume and toggle automations, and use their worker terminals;

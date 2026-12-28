@@ -4,7 +4,8 @@ import type { TerminalAgentMidTurn } from "../terminal-agent-notify";
 import type { IpcHandle } from "../ipc";
 import { loadPreferences } from "../preferences-store";
 import { logMain } from "../file-log";
-import { ChatInputError, parseId, parseIds, parseInput, parseOpenRequest, parseResponse, parseSendOptions, parseSettings } from "./ipc-input";
+import { absolutePath, ChatInputError, parseId, parseIds, parseInput, parseOpenRequest, parseResponse, parseSendOptions, parseSettings } from "./ipc-input";
+import { trustFolder } from "./launch-trust";
 import type { ChatRegistry } from "./registry";
 import type { ChatFileStore } from "./store";
 
@@ -68,6 +69,10 @@ export function registerChatEngineIpc(handle: IpcHandle): void {
       return { ok: false, error: "Turn on \"Talk to agents directly in Chat\" in Settings, Sessions." };
     }
     return registry.open(parsed);
+  });
+  call("trustFolder", async (_registry, [cwd]) => {
+    await trustFolder(absolutePath(cwd, "folder"));
+    return { ok: true, value: undefined };
   });
   handle("chatEngine:snapshot", async (_event, id: unknown) => open?.snapshot(parseId(id)) ?? null);
   handle("chatEngine:forPane", async (_event, paneId: unknown) => open?.forPane(parseId(paneId, "pane")) ?? null);

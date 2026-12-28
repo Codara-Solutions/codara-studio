@@ -17,7 +17,7 @@ const ownerKey = (runtime: ChatEngineRuntime, sessionId: string) => `${runtime}\
  * one owner: two processes writing one session split its history. Both claims
  * are taken before anything is awaited and given up once the process is gone.
  */
-export class ChatRegistry implements Omit<ChatEngineApi, "onEvent"> {
+export class ChatRegistry implements Omit<ChatEngineApi, "onEvent" | "trustFolder"> {
   private readonly chats = new Map<string, OpenChat>();
   private readonly panes = new Map<string, OpenChat>();
   private readonly owners = new Map<string, OpenChat>();

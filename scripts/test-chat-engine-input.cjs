@@ -151,6 +151,7 @@ async function ipc() {
     "./studio-events": "export class StudioChats { opened() {} event() {} }",
     "../agent-hibernation": "export const chatAwaits = (...args) => { globalThis.__chat.asked = args; return globalThis.__chat.awaits ?? null; };",
     "./studio-transcripts": "export const findChatTranscript = async () => null;",
+    "./launch-trust": "export const trustFolder = async (cwd) => { globalThis.__chat.trustedFolder = cwd; };",
     "./launch": "export const prepareChatLaunch = async () => ({ binary: 'x', env: {}, launchArgs: [], release() {} });",
     "./engine-modules": `export const loadChatDriver = async () => globalThis.__chat.driver;
       export const loadVisualModules = async () => ({ apps: { setMcpHostResolver: (r) => { globalThis.__chat.resolver = r; }, appContextFor: () => [], captureMcpApp: async () => null },
@@ -167,6 +168,10 @@ async function ipc() {
   assert.deepEqual(entry.chatsMidTurn(), []);
   globalThis.__chat.enabled = true;
   assert.match((await api.open({ ...request, cwd: "x" })).error, /Invalid folder/);
+  assert.match((await api.trustFolder("x")).error, /Invalid folder/);
+  assert.equal(globalThis.__chat.trustedFolder, undefined);
+  assert.equal((await api.trustFolder(ROOT)).ok, true);
+  assert.equal(globalThis.__chat.trustedFolder, ROOT);
   const events = [];
   const off = api.onEvent((envelope) => events.push(envelope));
   const chat = (await api.open(request)).value;

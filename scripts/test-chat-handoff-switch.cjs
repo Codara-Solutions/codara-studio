@@ -68,10 +68,12 @@ function world(mod, leaf) {
       w.calls.push(["open", request]);
       if (w.openGate) await w.openGate;
       if (w.openError) return { ok: false, error: w.openError };
+      if (w.untrusted) return { ok: false, error: "Start only if you trust what is in this folder.", needsTrust: true };
       if (w.cli) w.violations.push("Chat started while the terminal runs");
       if (!w.chat) w.chat = { id: `chat-${++ids}`, native: request.nativeSessionId ?? null, state: "idle", queue: [], settings: request.settings ?? {} };
       return { ok: true, value: snapshot() };
     },
+    async trustFolder(cwd) { w.calls.push(["trust", cwd]); w.untrusted = false; return { ok: true, value: undefined }; },
     async snapshot() { return snapshot(); },
     async forPane() { if (w.forPaneError) throw new Error(w.forPaneError); return snapshot(); },
     async stop() { w.calls.push(["stop"]); if (w.stopEnds) w.setState("idle"); return { ok: true, value: undefined }; },
@@ -474,6 +476,30 @@ async function main() {
     await clock.advance(5_000);
     inTerminal(w);
     assert.equal(w.leaf.agentSession.sessionId, SESSION);
+  });
+
+  await test("Terminal to Chat: a folder Claude does not know asks once, then opens", async () => {
+    const w = await openTerminal(mod);
+    w.untrusted = true;
+    void w.panes.toChat("p1");
+    await clock.advance(10);
+    assert.match(w.view().switching.text, /trust this folder/);
+    assert.deepEqual(w.choices(), ["trust", "back"]);
+    assert.equal(w.count("trust"), 0, "nothing is trusted before the answer");
+    w.answer("trust");
+    await clock.advance(5_000);
+    settled(w);
+    assert.equal(w.count("trust"), 1);
+    assert.ok(w.chat && w.view().chatId);
+
+    const kept = await openTerminal(mod);
+    kept.untrusted = true;
+    void kept.panes.toChat("p1");
+    await clock.advance(10);
+    kept.answer("back");
+    await clock.advance(5_000);
+    inTerminal(kept);
+    assert.equal(kept.count("trust"), 0);
   });
 
   await test("Terminal to Chat: Codex's daemon still holds the conversation, so Chat waits for it", async () => {

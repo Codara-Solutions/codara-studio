@@ -20,6 +20,8 @@ export interface ChatView {
   snapshot: ChatSnapshot | null;
   opening: boolean;
   openError: string | null;
+  /** The open waits for the user to say the folder is trusted. */
+  needsTrust: boolean;
   pending: PendingSend[];
   /** How each turn ended, when this view saw it end. */
   /** What the pickers show until the engine confirms a change. */
@@ -100,7 +102,7 @@ function message(error: unknown): string {
  */
 export class ChatClient {
   private view: ChatView = {
-    snapshot: null, opening: false, openError: null, pending: [], settings: {},
+    snapshot: null, opening: false, openError: null, needsTrust: false, pending: [], settings: {},
   };
   private listeners = new Set<() => void>();
   private queue: ChatEventEnvelope[] = [];
@@ -148,9 +150,10 @@ export class ChatClient {
   async open(chatId: ChatEngineId | null, request: ChatOpenRequest, restart = false): Promise<ChatSnapshot | null> {
     this.start();
     const attempt = ++this.attempt;
-    this.set({ opening: true, openError: null });
+    this.set({ opening: true, openError: null, needsTrust: false });
     let snapshot: ChatSnapshot | null = null;
     let error: string | null = null;
+    let needsTrust = false;
     try {
       const failed = this.view.snapshot;
       if (restart && failed && failed.state !== "closed") await this.api.close(failed.id, { force: true });
@@ -162,6 +165,7 @@ export class ChatClient {
         else {
           snapshot = null;
           error = result.error;
+          needsTrust = !!result.needsTrust;
         }
       }
     } catch (reason) {
@@ -170,11 +174,17 @@ export class ChatClient {
     }
     if (attempt !== this.attempt) return null;
     if (!snapshot) {
-      this.set({ opening: false, openError: error ?? "This chat could not be opened." });
+      this.set({ opening: false, openError: error ?? "This chat could not be opened.", needsTrust });
       return null;
     }
     this.adopt(snapshot, { opening: false });
     return this.view.snapshot;
+  }
+
+  /** Resolves with the reason when the answer could not be kept. */
+  async trust(cwd: string): Promise<string | null> {
+    const result = await this.api.trustFolder(cwd).catch(() => null);
+    return result?.ok ? null : result?.error ?? "Your answer could not be saved. Try again.";
   }
 
   private adopt(snapshot: ChatSnapshot, patch: Partial<ChatView> = {}) {

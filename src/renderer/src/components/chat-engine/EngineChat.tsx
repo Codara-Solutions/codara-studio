@@ -238,8 +238,14 @@ export default function EngineChat(props: EngineChatProps) {
 
   // Nobody should have to guess that a held message went nowhere.
   useEffect(() => {
-    if (ended && pending.some(item => item.status === "held")) client.returnHeld(view.openError ?? snapshot?.error ?? `${label} could not start.`);
-  }, [client, ended, label, pending, snapshot?.error, view.openError]);
+    if (ended && pending.some(item => item.status === "held")) client.returnHeld(view.needsTrust ? "" : view.openError ?? snapshot?.error ?? `${label} could not start.`);
+  }, [client, ended, label, pending, snapshot?.error, view.needsTrust, view.openError]);
+
+  const trust = useCallback(async () => {
+    const problem = await client.trust(latest.current.opening.cwd);
+    if (problem) setError(problem);
+    else await open(null, true);
+  }, [client, open]);
 
   const submit = useCallback((draft: ComposerDraft, steer: boolean) => {
     const cwd = latest.current.opening.cwd;
@@ -392,7 +398,8 @@ export default function EngineChat(props: EngineChatProps) {
         <div ref={scroller} className="ce-scroll" tabIndex={-1} role="region" aria-label={"Conversation with " + label}>
           <div ref={content} className="ce-content">
             {nothing && <div className="ce-empty">
-              {view.openError ? <h2>{label} could not start</h2>
+              {view.needsTrust ? <><h2>Do you trust this folder?</h2><p title={opening.cwd}><strong>{opening.cwd}</strong></p><p>{view.openError}</p></>
+                : view.openError ? <><h2>{label} could not start</h2><p>{view.openError}</p></>
                 : view.opening || state === "starting" ? <><h2>Starting {label}</h2><p>You can already write. Your message goes out as soon as {label} is ready.</p></>
                 : <h2 title={opening.cwd}>What should we work on in {opening.cwd.split(/[\\/]/).filter(Boolean).pop() ?? opening.cwd}?</h2>}
             </div>}
@@ -417,7 +424,12 @@ export default function EngineChat(props: EngineChatProps) {
         {tasks && !requests.length && <TaskDock key={turns[turns.length - 1].key} item={tasks} />}
         {error && <div className="ce-alert ce-banner" role="alert"><Icon name="alert" /><p>{error}</p>
           <button type="button" className="ce-ghost" aria-label="Dismiss" onClick={() => setError(null)}><Icon name="close" size={14} /></button></div>}
-        {ended && <div className="ce-alert ce-banner" data-level={state === "closed" ? "info" : undefined} role="alert"><Icon name={state === "closed" ? "info" : "alert"} />
+        {ended && view.needsTrust && <div className="ce-alert ce-banner" data-level="info" role="alert"><Icon name="info" />
+          <p>{nothing ? `${label} starts once you trust this folder. Chat remembers your answer.` : view.openError}</p>
+          <button type="button" className="ce-btn" onClick={props.onOpenInTerminal}>Open in Terminal</button>
+          <button type="button" className="ce-btn is-primary" onClick={() => void trust()}>Trust and start</button>
+        </div>}
+        {ended && !view.needsTrust && <div className="ce-alert ce-banner" data-level={state === "closed" ? "info" : undefined} role="alert"><Icon name={state === "closed" ? "info" : "alert"} />
           <p>{state === "closed" ? `${label} is closed. Send a message or reopen it to continue.` : view.openError ?? snapshot?.error ?? `${label} stopped unexpectedly.`}</p>
           {state === "failed" && <button type="button" className="ce-btn" onClick={props.onOpenInTerminal}>Open in Terminal</button>}
           <button type="button" className="ce-btn" onClick={() => void open(null, true)}>{state === "closed" ? "Reopen" : nothing ? "Try again" : "Restart"}</button>
