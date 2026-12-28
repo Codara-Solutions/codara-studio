@@ -1,6 +1,7 @@
 import type { ChatChild } from "@shared/agent-sessions";
 import type { ChatFileChange, ChatItem, ChatSnapshot, ChatTurn } from "@shared/chat-engine";
 import type { RecordedFile } from "@shared/recorded-file";
+import { canContinue } from "./continueAgents";
 
 // What one turn shows and what it folds. The grouping, the summaries and the
 // "Worked for" fold follow T3 Code (github.com/pingdotgg/t3code, MIT, (c) T3
@@ -116,7 +117,8 @@ function foldedView(blocks: Block[], endedAt: number): Block[] | null {
   return blocks.filter((block, index) => {
     // Agents that go on after the turn are not finished work.
     // What a child in its own tab said later is in no reply of this turn.
-    if (block.type === "agents") return block.agents.some(({ item }) => item.status === "running" || item.session && (item.endedAt ?? 0) > endedAt);
+    // A stopped one is not finished either: its row offers to continue.
+    if (block.type === "agents") return block.agents.some(({ item }) => item.status === "running" || canContinue(item) || item.session && (item.endedAt ?? 0) > endedAt);
     if (block.type !== "item") return false;
     const { item } = block;
     if (item.type === "assistant") return index === answer;

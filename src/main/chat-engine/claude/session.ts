@@ -7,6 +7,7 @@ import type {
   CanUseTool, ElicitationResult, ModelInfo, OnElicitation, Options, PermissionMode, PermissionResult, Query, SDKMessage,
   SDKRateLimitInfo, SDKUserMessage, SlashCommand,
 } from "@anthropic-ai/claude-agent-sdk";
+import { claudeStartMode } from "@shared/chat-permission-modes";
 import type { ChatCapabilities, ChatInput, ChatItem, ChatResponse, ChatSettings, ChatUsage } from "@shared/chat-engine";
 import { DeliveryUncertainError, type ChatDriverContext, type ChatDriverSession, type ChatMcpHost } from "../driver";
 import { mcpHost, mcpServers, supportsMcpApps } from "./mcp";
@@ -232,9 +233,17 @@ export class ClaudeSession implements ChatDriverSession {
       if (!permissionMode && !resume) this.usualMode = initial.current_permission_mode;
     }
     if (fastMode) await this.query.applyFlagSettings({ fastMode: true });
-    await this.readSettings();
+    const own = await this.readSettings();
+    if (!resume && !permissionMode && !args.includes("--permission-mode")) await this.startInAuto(own);
     if (running.gone) throw this.startError(null);
     this.running = true;
+  }
+
+  /** Only while nothing else chose a mode. A refusal, such as an administrator's, leaves Claude's own default. */
+  private async startInAuto(own: string | undefined): Promise<void> {
+    if (this.settings.permissionMode !== "default" || claudeStartMode(this.model?.supportsAutoMode === true, own) !== "auto") return;
+    if (!await this.query.setPermissionMode("auto").then(() => true, () => false)) return;
+    this.settings.permissionMode = this.usualMode = "auto";
   }
 
   /** close() ends the process there is; one started after that would keep writing to the session. */
@@ -300,12 +309,16 @@ export class ClaudeSession implements ChatDriverSession {
 
   // ---- Settings ----------------------------------------------------------
 
-  private async readSettings(): Promise<void> {
+  /** Resolves to the permission mode the user's own settings start with, if they name one. */
+  private async readSettings(): Promise<string | undefined> {
     const answer = await this.control({ subtype: "get_settings" }).catch(() => null);
     const applied = isRecord(answer) && isRecord(answer.applied) ? answer.applied : {};
     if (typeof applied.model === "string") this.settings.model = modelId(this.models, applied.model, this.settings.model);
     if (typeof applied.effort === "string") this.settings.effort = applied.effort;
     else if (applied.effort === null) delete this.settings.effort;
+    const effective = isRecord(answer) && isRecord(answer.effective) ? answer.effective : {};
+    const mode = isRecord(effective.permissions) ? effective.permissions.defaultMode : undefined;
+    return typeof mode === "string" ? mode : undefined;
   }
 
   async configure(wanted: ChatSettings): Promise<void> {
@@ -314,6 +327,10 @@ export class ClaudeSession implements ChatDriverSession {
       if (model !== undefined && model !== this.settings.model) {
         await this.query.setModel(model);
         this.settings.model = model;
+        if (permissionMode === undefined && this.settings.permissionMode === "auto" && this.model?.supportsAutoMode !== true) {
+          await this.query.setPermissionMode("default");
+          this.modeChanged("default");
+        }
       }
       if (effort !== undefined || fastMode !== undefined) {
         await this.query.applyFlagSettings({

@@ -17,7 +17,9 @@ export interface ChatActions {
   fork(itemId: string): void;
   /** Ends these agents, or says why one goes on. */
   stopAgents(items: ToolItem[]): Promise<unknown>;
-  /** Shows the tab a child runs in. */
+  /** Sets stopped agents to work again, or says why not. */
+  continueAgents(items: ToolItem[]): Promise<unknown>;
+  /** Shows a subagent in the panel, or the tab a child runs in. */
   openSession(item: ToolItem): void;
 }
 
@@ -34,6 +36,8 @@ export interface ChatRowContext {
   canStopBackground: boolean;
   /** Subagents of this agent that wait for an answer here. */
   asking: ReadonlySet<string>;
+  /** Stopped subagents the agent was already asked to go on with. */
+  asked: ReadonlySet<string>;
   actions: ChatActions;
 }
 

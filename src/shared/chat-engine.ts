@@ -54,6 +54,8 @@ export interface ChatModel {
   fastMode?: boolean;
   images?: boolean;
   isDefault?: boolean;
+  /** Claude only: whether this model can run in the Auto permission mode. */
+  autoMode?: boolean;
 }
 
 export interface ChatCommand {
@@ -143,7 +145,7 @@ export type ChatItem = ItemBase & (
       mcp?: { server: string; tool: string; arguments?: unknown; result?: unknown; resourceUri?: string };
       background?: boolean;
       /** For `subagent`: who does the work, when the agent says so. */
-      agent?: { runtime?: ChatEngineRuntime; model?: string };
+      agent?: { runtime?: ChatEngineRuntime; model?: string; /** What it was told to do, when `detail` is something else. */ task?: string };
       /** `output` is not all the tool printed. */
       outputTruncated?: boolean;
     }

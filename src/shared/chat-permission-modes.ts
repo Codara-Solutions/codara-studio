@@ -13,6 +13,14 @@ export const CLAUDE_PERMISSION_MODES: ChatPermissionMode[] = [
   { id: "bypassPermissions", label: "Bypass permissions", description: "Does everything without asking.", dangerous: true },
 ];
 
+/**
+ * The mode a new Claude chat starts in when the user chose none: the one of
+ * their own Claude settings, else Auto where the model has it.
+ */
+export function claudeStartMode(autoMode: boolean, own?: string): string {
+  return own ?? (autoMode ? "auto" : "default");
+}
+
 export const CODEX_PERMISSION_MODES: ChatPermissionMode[] = [
   { id: "read-only", label: "Read only", description: "Asks before it edits files or uses the internet." },
   { id: "auto", label: "Default", description: "Works in the project. Asks before anything outside it." },

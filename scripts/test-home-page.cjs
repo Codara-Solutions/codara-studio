@@ -85,15 +85,22 @@ test("the composer shows what an agent offered last, without offering what needs
   const fresh = home.agentPreview("claude", "/a", {}, listed);
   assert.equal(fresh.models, listed);
   assert.ok(fresh.capabilities.permissionModes.length > 0);
-  assert.ok(!fresh.capabilities.permissionModes.some((mode) => mode.id === "auto"), "not every Claude model has Auto");
+  const start = (preview) => preview.capabilities.permissionModes.find((mode) => mode.isDefault)?.id;
+  const modes = (preview) => preview.capabilities.permissionModes.map((mode) => mode.id);
+  assert.equal(start(fresh), "auto", "a new Claude chat starts in Auto");
+  assert.equal(start(home.agentPreview("claude", "/a", {}, listed, "acceptEdits")), "acceptEdits", "the user's own Claude settings win");
   home.rememberAgent({ runtime: "claude", cwd: "/a", models: [], capabilities: caps(), commands: [] });
   assert.equal(home.agentPreview("claude", "/a", {}, listed).models, listed, "a chat that listed nothing is not remembered");
   home.rememberAgent({
-    runtime: "claude", cwd: "/a", models: [{ id: "opus", label: "Opus", efforts: [] }], capabilities: caps(),
+    runtime: "claude", cwd: "/a", models: [{ id: "opus", label: "Opus", efforts: [], autoMode: true }, { id: "old", label: "Old", efforts: [], autoMode: false }], capabilities: caps(),
     commands: [{ name: "review", scope: "user" }, { name: "deploy", scope: "project" }],
   });
   const here = home.agentPreview("claude", "/a", { model: "opus" }, listed);
   assert.deepEqual([here.models[0].id, here.settings.model, here.capabilities.fastMode], ["opus", "opus", true]);
+  assert.equal(start(here), "auto");
+  const old = home.agentPreview("claude", "/a", { model: "old" }, listed);
+  assert.deepEqual([start(old), modes(old).includes("auto")], ["default", false], "a model without Auto asks first, and does not offer it");
+  assert.deepEqual([start(home.agentPreview("codex", "/a", {}, listed)), start(home.agentPreview("grok", "/a", {}, listed))], [undefined, "default"], "other agents keep theirs");
   assert.deepEqual([here.capabilities.fork, here.capabilities.steer, here.capabilities.compact], [false, false, false]);
   assert.deepEqual(here.commands.map((command) => command.name), ["review", "deploy"]);
   assert.deepEqual(home.agentPreview("claude", "/b", {}, listed).commands.map((command) => command.name), ["review"], "another project's commands stay there");

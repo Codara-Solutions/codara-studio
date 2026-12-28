@@ -16,7 +16,7 @@ globalThis.localStorage = {
 async function load() {
   const { outputFiles } = await esbuild.build({
     stdin: { resolveDir: path.join(root, "src/renderer/src/components/chat-engine"), loader: "ts", contents: `
-      export * from "./chatClient"; export * from "./turns"; export * from "./sessions"; export * from "./composerDraft";
+      export * from "./chatClient"; export * from "./turns"; export * from "./sessions"; export * from "./continueAgents"; export * from "./composerDraft";
       export * from "./commandMenu"; export * from "./formSchema"; export { nextPinned } from "./useStickToBottom";` },
     bundle: true, write: false, platform: "node", format: "cjs", alias: { "@shared": path.join(root, "src/shared") }, external: ["react"],
   });
@@ -39,6 +39,18 @@ async function main() {
   const lib = await load();
   const tests = [];
   const test = (name, run) => tests.push([name, run]);
+
+  test("a stopped subagent is asked for once, and a second stop can be asked for again", () => {
+    const stopped = (id, title, at) => tool(id, "subagent", { title, status: "stopped", endedAt: at });
+    const again = (id, titles, at, rest) => asked(id, { text: lib.continueText(titles), at, ...rest });
+    const items = [stopped("a", "Docs", 10), stopped("b", "Tests", 10), again("u", ["Docs"], 20), stopped("c", "Docs", 30)];
+    assert.deepEqual(lib.askedToContinue(items, []), ["a"]);
+    assert.deepEqual(lib.askedToContinue(items, [lib.continueText(["Docs", "Tests"])]), ["a", "b", "c"], "one still queued counts");
+    assert.deepEqual(lib.askedToContinue([stopped("a", "Docs", 30), again("u", ["Docs"], 20)], []), [], "asked before it was stopped");
+    assert.deepEqual(lib.askedToContinue([stopped("a", "Docs", 30), again("u", ["Docs"], 20, { timeUnknown: true })], []), ["a"], "history without times goes by its order");
+    assert.deepEqual(lib.askedToContinue([stopped("a", "Docs", 10), again("u", ["Docs"], 20, { delivery: "failed" })], []), []);
+    assert.deepEqual([stopped("a", "Docs"), { ...stopped("b", "Docs"), parentId: "a" }, tool("c", "subagent", { status: "error" })].map(lib.canContinue), [true, false, false]);
+  });
 
   function rig(patch = {}) {
     const state = { listener: null, calls: [], returned: [], errors: [], frames: [], live: snapshot() };

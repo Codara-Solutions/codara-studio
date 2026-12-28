@@ -294,8 +294,9 @@ function scripted(children, on = {}) {
           if (frame.type === "user") on.user?.(child, frame);
           if (frame.type !== "control_request") continue;
           const { subtype } = frame.request;
-          const response = subtype === "initialize" ? { commands: [], models: [{ value: "default", displayName: "D", description: "" }], capabilities: ["msg_lifecycle_v1", "interrupt_cancel_queued_v1"] }
-            : subtype === "get_settings" ? { applied: {} } : {};
+          const response = subtype === "initialize" ? { commands: [], models: on.models ?? [{ value: "default", displayName: "D", description: "" }], current_permission_mode: on.mode ?? "default", capabilities: ["msg_lifecycle_v1", "interrupt_cancel_queued_v1"] }
+            : subtype === "get_settings" ? { applied: { model: child.model ?? on.models?.[0].value }, effective: on.own ? { permissions: { defaultMode: on.own } } : {} } : {};
+          if (subtype === "set_model") child.model = frame.request.model;
           say({ type: "control_response", response: { subtype: "success", request_id: frame.request_id, response } });
           on[subtype]?.(child);
         }
@@ -342,6 +343,40 @@ async function closedWhileGoingBack(built) {
     if (moment !== "the new process starts") assert.deepEqual([children.length, outcome], [1, "The chat was closed."], when);
   }
   pass("a chat closed while it goes back leaves no process and keeps its conversation");
+}
+
+async function startsInAuto(built) {
+  const env = { HOME: TMP, CLAUDE_CONFIG_DIR: path.join(TMP, "config") };
+  const auto = { value: "new", displayName: "New", description: "", supportsAutoMode: true };
+  const plain = { value: "old", displayName: "Old", description: "" };
+  const open = async (on, request = {}) => {
+    const asked = [];
+    const children = [];
+    const driver = built.createClaudeDriver(scripted(children, { ...on, set_permission_mode: () => asked.push("mode") }));
+    const chat = await openChat(built, driver, { env, cwd: CWD, ...request });
+    const { settings, capabilities } = chat.view;
+    return { chat, asked, mode: settings.permissionMode, first: capabilities.permissionModes.find((mode) => mode.isDefault)?.id };
+  };
+  const shown = async (on, request) => {
+    const { chat, asked, mode, first } = await open(on, request);
+    await chat.session.close();
+    return [mode, first, asked.length];
+  };
+  assert.deepEqual(await shown({ models: [auto] }), ["auto", "auto", 1]);
+  assert.deepEqual(await shown({ models: [plain] }), ["default", "default", 0], "a model without Auto asks first");
+  assert.deepEqual(await shown({ models: [auto], own: "default" }), ["default", "default", 0], "the user's own settings name asking first");
+  assert.deepEqual(await shown({ models: [auto], own: "acceptEdits", mode: "acceptEdits" }), ["acceptEdits", "acceptEdits", 0]);
+  assert.deepEqual((await shown({ models: [auto] }, { settings: { permissionMode: "default" } })).slice(0, 1), ["default"], "a mode picked before wins");
+  save([user(1, null, "one"), answer(2, 1, "m1", words("1"))]);
+  assert.deepEqual((await shown({ models: [auto] }, { nativeSessionId: SESSION })).filter((_, index) => index !== 1), ["default", 0], "a resumed session keeps its mode");
+
+  const { chat, asked } = await open({ models: [auto, plain] });
+  await chat.session.configure({ model: "old" });
+  assert.deepEqual([chat.view.settings.permissionMode, asked.length, chat.view.capabilities.permissionModes.some((mode) => mode.id === "auto")], ["default", 2, false]);
+  await chat.session.configure({ model: "new" });
+  assert.deepEqual([chat.view.settings.permissionMode, asked.length], ["default", 2], "nothing switches back by itself");
+  await chat.session.close();
+  pass("a new chat starts in Auto where the model has it and nothing else chose a mode");
 }
 
 async function unreadMessage(built) {
@@ -502,6 +537,7 @@ async function main() {
   await savedConversations(built);
   await closedWhileGoingBack(built);
   await unreadMessage(built);
+  await startsInAuto(built);
   await endsAndTimes(built);
   await emptyAnswers(built);
   approvals(built);

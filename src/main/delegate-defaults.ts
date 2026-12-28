@@ -18,7 +18,7 @@ import { loadPreferences } from "./preferences-store";
 import { antigravityCliDir } from "./session-search/antigravity-summaries";
 
 const MAX_CONFIG_BYTES = 1024 * 1024;
-type Defaults = { model?: string; effort?: AgentEffortLevel };
+type Defaults = { model?: string; effort?: AgentEffortLevel; permissionMode?: string };
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -101,8 +101,12 @@ export async function readDelegateDefaults(runtime: AgentSessionRuntime): Promis
     const home = await nativeHome(runtime);
     if (runtime === "claude") {
       const settings = await readConfig(join(home, "settings.json")).catch(() => ({} as Record<string, unknown>));
-      return defaults(runtime, process.env.ANTHROPIC_MODEL ?? settings.model,
-        process.env.CLAUDE_CODE_EFFORT_LEVEL ?? settings.effortLevel);
+      const mode = record(settings.permissions).defaultMode;
+      return {
+        ...defaults(runtime, process.env.ANTHROPIC_MODEL ?? settings.model, process.env.CLAUDE_CODE_EFFORT_LEVEL ?? settings.effortLevel),
+        // Claude's own name for asking first, and an older one.
+        ...(typeof mode === "string" && /^[a-zA-Z]{1,40}$/.test(mode) ? { permissionMode: mode === "manual" ? "default" : mode } : {}),
+      };
     }
     const config = await readConfig(join(home, "config.toml"));
     if (runtime === "grok") return defaults(runtime, record(config.models).default);

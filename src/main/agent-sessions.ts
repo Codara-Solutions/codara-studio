@@ -429,6 +429,7 @@ export class AgentSessions {
     record.turnEndedAt = event.at;
     record.finalMessage = message ? message.slice(0, AGENT_SESSION_MESSAGE_MAX_CHARS) : null;
     record.failure = event.failed ? (message ?? "The turn ended with an error.") : null;
+    if (record.chat && event.stopped) record.stopped = true;
     void this.removeBrief(record.id);
     const recipient = event.stopped ? undefined : this.recipients.get(record);
     void this.captureReply(record).then(() => {
@@ -514,6 +515,7 @@ export class AgentSessions {
     // The user went on with one the agent had closed.
     const reopened = now.userAt !== undefined && record.closedAt !== null;
     if (!reopened && nativeSessionId === record.nativeSessionId && JSON.stringify(chat) === JSON.stringify(record.chat)) return;
+    if (now.userAt !== undefined) delete record.stopped;
     Object.assign(record, { chat, nativeSessionId, ...(reopened ? { closedAt: null } : {}) });
     void this.persist();
   }
@@ -541,6 +543,7 @@ export class AgentSessions {
     record.turnEndedAt = null;
     record.finalMessage = null;
     record.failure = null;
+    delete record.stopped;
     if (record.chat) record.closedAt = null;
     void this.persist();
   }

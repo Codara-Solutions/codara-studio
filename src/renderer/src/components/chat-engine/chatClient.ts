@@ -146,6 +146,11 @@ export class ChatClient {
     this.returnHeld("");
   }
 
+  /** Shows what a chat at rest held, without a process for it. */
+  show(snapshot: ChatSnapshot) {
+    this.set({ snapshot, settings: snapshot.settings });
+  }
+
   /** `restart` replaces a chat whose agent failed or was closed. */
   async open(chatId: ChatEngineId | null, request: ChatOpenRequest, restart = false): Promise<ChatSnapshot | null> {
     this.start();

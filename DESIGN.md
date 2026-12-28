@@ -77,11 +77,25 @@ its name or logo. When a detail is open, use T3 Code's value.
   it also names commands left running, and offers Stop when the agent can.
 - A session started with another agent is a subagent row too, with that
   agent's logo, its name and model, and what it runs now. Open shows it
-  in the panel, or its tab if it has one. Stop ends its turn. The answer is what the row opens to.
+  in the panel, or its tab if it has one. The answer is what the row opens to.
+- Stop on a subagent is a word that shows on hover and on focus. After it the
+  row says "Stopped" and offers Continue, also under a closed "Worked for".
+  A session takes a message, so Continue sends it one. An agent's own subagent
+  takes none and only the agent can start it again, so Continue sends the agent
+  a plain message that says so, once per stop. The group row continues all that
+  were stopped.
 - The subagent panel sits right of its parent's tab, 460px wide until resized,
-  and covers the tab when both do not fit. Its body is the normal Chat. One
-  header row holds the agent, title or switcher, model, status, Stop, Open as
-  tab and close. Esc closes it.
+  and covers the tab when both do not fit. One header row holds the agent,
+  title or switcher, model, status, time, Stop or Continue, Open as tab and
+  close. Esc closes it. A session's body is the normal Chat; at rest it shows
+  what was said and starts its process only for the next message.
+- An agent's own subagent opens in the same panel: its task on top, then its
+  steps and its answer with the rows of the chat, read from that chat. One
+  quiet line says it is read only. One inside it opens in place, with a way
+  back. Where an agent passes on no steps, the panel says so.
+- A new Claude chat starts in Auto when the model has it and nothing else
+  chose a mode: not the user in Chat before, not their own Claude settings.
+  A resumed session, the terminal and other agents keep theirs.
 - Delegate shows how many subagents run, and an amber dot when one needs the
   user.
 - A subagent that waits for the user shows an amber "Needs you" and its

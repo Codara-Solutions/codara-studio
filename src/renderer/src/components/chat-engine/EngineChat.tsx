@@ -6,6 +6,7 @@ import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import { openSubagent } from "../../lib/subagentPanels";
 import { ChatClient, chatEngineApi, type ChatView } from "./chatClient";
 import { ChatRows, type ChatActions } from "./chatContext";
+import { askedToContinue, continueText } from "./continueAgents";
 import { Composer, type ComposerHandle } from "./Composer";
 import {
   dataUrlBytes, draftInput, EMPTY_DRAFT, inputDraft, isEmptyDraft, mergeDraft, readDraft, seedDraft, writeDraft, type ComposerDraft,
@@ -13,6 +14,7 @@ import {
 import { rememberAgent, rememberChosenSettings } from "./agentMemory";
 import { takeFirstMessage } from "./firstMessage";
 import { Icon, Spinner } from "./icons";
+import { publishChat } from "./openChats";
 import { inTimeline, RequestPanel, requestTitle } from "./Requests";
 import { PendingMessage, QueuedImages, TaskList, Time, type TodoItem } from "./rows";
 import { createSessionRows, useChatChildren } from "./sessions";
@@ -38,6 +40,10 @@ export interface EngineChatProps {
   /** Opens a forked session. Without it, chats offer no fork. */
   onForked?(nativeSessionId: string): void;
   draftKey: string;
+  /** A subagent at rest: shown as it was. The next message starts its process. */
+  saved?: ChatSnapshot;
+  /** A subagent that works now, also when somebody else set it to work. */
+  live?: boolean;
   /** Used only when draftKey has no draft yet. */
   initialDraft?: string;
 }
@@ -197,10 +203,17 @@ export default function EngineChat(props: EngineChatProps) {
 
   useEffect(() => {
     client.start();
+    const { saved } = latest.current;
+    if (saved && !client.getView().snapshot) return client.show(saved);
     // onOpened hands our own id back through the prop.
     if (!chatId || client.getView().snapshot?.id !== chatId) void open(chatId);
   }, [client, chatId, open]);
   useEffect(() => () => client.stop(), [client]);
+  const { live } = props;
+  useEffect(() => {
+    const now = client.getView();
+    if (live && !now.opening && now.snapshot?.state === "closed") void open(null);
+  }, [client, live, open]);
 
   const state = snapshot?.state ?? (view.openError ? "failed" : "starting");
   const working = state === "working" || state === "waiting";
@@ -213,7 +226,7 @@ export default function EngineChat(props: EngineChatProps) {
     return () => clearTimeout(timer);
   }, [stopping]);
 
-  useEffect(() => { if (snapshot) rememberAgent(snapshot); },
+  useEffect(() => { if (snapshot && snapshot.state !== "closed") rememberAgent(snapshot); },
     [snapshot?.models, snapshot?.capabilities, snapshot?.commands]);
 
   const { paneId } = opening;
@@ -346,7 +359,19 @@ export default function EngineChat(props: EngineChatProps) {
       if (refusal) setError(refusal);
       refresh();
     },
-    openSession: ({ session }) => { if (session) openChild(session); },
+    continueAgents: async agents => {
+      const own = agents.filter(item => !item.session);
+      if (own.length) send({ text: continueText(own.map(item => item.title)) });
+      const refusals = await Promise.all(agents.flatMap(({ session }) =>
+        session && parent ? [window.spark.chatStudio.continueChild(parent, session.id).catch(() => "Studio could not continue this agent. Open it and send it a message.")] : []));
+      const refusal = refusals.find(Boolean);
+      if (refusal) setError(refusal);
+      refresh();
+    },
+    openSession: item => {
+      if (item.session) openChild(item.session);
+      else if (parent) openSubagent(parent, item.id, { native: true });
+    },
   }), [client, draftKey, intoComposer, openChild, parent, refresh, send]);
 
   const id = snapshot?.id ?? "";
@@ -355,9 +380,18 @@ export default function EngineChat(props: EngineChatProps) {
   const canStopBackground = !!snapshot?.capabilities.stopBackground;
   const settled = state === "idle";
   const asking = useMemo(() => askingAgents(snapshot?.items ?? [], snapshot?.requests ?? []), [snapshot?.items, snapshot?.requests]);
+  const askedIds = useMemo(() => askedToContinue(snapshot?.items ?? [], [
+    ...(snapshot?.queue ?? []).map(item => item.text), ...pending.map(item => item.input.text),
+  ]).join("\n"), [snapshot?.items, snapshot?.queue, pending]);
+  const asked = useMemo(() => new Set(askedIds.split("\n")), [askedIds]);
   const rows = useMemo(() => ({
-    chatId: id, runtime: opening.runtime, label, cwd: opening.cwd, canRewind, canFork, settled, canStopBackground, asking, actions,
-  }), [id, opening.runtime, label, opening.cwd, canRewind, canFork, settled, canStopBackground, asking, actions]);
+    chatId: id, runtime: opening.runtime, label, cwd: opening.cwd, canRewind, canFork, settled, canStopBackground, asking, asked, actions,
+  }), [id, opening.runtime, label, opening.cwd, canRewind, canFork, settled, canStopBackground, asking, asked, actions]);
+
+  const earlier = !!snapshot?.earlier;
+  const ready = !!snapshot && state !== "starting";
+  useEffect(() => { if (paneId) publishChat(paneId, { items, earlier, ready, rows }); }, [paneId, items, earlier, ready, rows]);
+  useEffect(() => () => { if (paneId) publishChat(paneId, null); }, [paneId]);
 
   const takeQueued = async (queuedId: string, then: (input: ChatInput) => void) => {
     const result = await client.run((api, chat) => api.unqueue(chat, queuedId));
@@ -455,9 +489,9 @@ export default function EngineChat(props: EngineChatProps) {
           <button type="button" className="ce-btn is-primary" onClick={() => void trust()}>Trust and start</button>
         </div>}
         {ended && !view.needsTrust && <div className="ce-alert ce-banner" data-level={state === "closed" ? "info" : undefined} role="alert"><Icon name={state === "closed" ? "info" : "alert"} />
-          <p>{state === "closed" ? `${label} is closed. Send a message or reopen it to continue.` : view.openError ?? snapshot?.error ?? `${label} stopped unexpectedly.`}</p>
+          <p>{state === "closed" ? props.saved ? "Not running. Send a message to continue." : `${label} is closed. Send a message or reopen it to continue.` : view.openError ?? snapshot?.error ?? `${label} stopped unexpectedly.`}</p>
           {state === "failed" && props.onOpenInTerminal && <button type="button" className="ce-btn" onClick={props.onOpenInTerminal}>Open in Terminal</button>}
-          <button type="button" className="ce-btn" onClick={() => void open(null, true)}>{state === "closed" ? "Reopen" : nothing ? "Try again" : "Restart"}</button>
+          {!(props.saved && state === "closed") && <button type="button" className="ce-btn" onClick={() => void open(null, true)}>{state === "closed" ? "Reopen" : nothing ? "Try again" : "Restart"}</button>}
         </div>}
         {view.opening && snapshot && <p className="ce-reconnect ce-banner" role="status"><Spinner />Reconnecting to {label}…</p>}
         {request && !inTimeline(request) && panel}

@@ -15,6 +15,8 @@ export const chatStudioApi = {
   children: (parent: ChatParent): Promise<ChatChild[]> => ipcRenderer.invoke("chatStudio:children", parent),
   /** Resolves to why a child was not stopped, or null. */
   stopChild: (parent: ChatParent, sessionId: string): Promise<string | null> => ipcRenderer.invoke("chatStudio:stopChild", parent, sessionId),
+  /** Sets a stopped session without a tab to work again. Resolves to why not, or null. */
+  continueChild: (parent: ChatParent, sessionId: string): Promise<string | null> => ipcRenderer.invoke("chatStudio:continueChild", parent, sessionId),
   /** What shows a session that has no tab, or why it cannot be shown. */
   openSession: (sessionId: string): Promise<SessionChatOpening | string> => ipcRenderer.invoke("chatStudio:openSession", sessionId),
   /** Ends such a session and takes it off the list. Resolves to why not, or null. */

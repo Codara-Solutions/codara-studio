@@ -2840,6 +2840,8 @@ export function registerIpc(): void {
   handle("chatStudio:children", async (_e, parent: ChatParent) => (await import("./agent-session-actions")).readChatChildren(parent));
   handle("chatStudio:stopChild", async (_e, parent: ChatParent, sessionId: string) =>
     (await import("./agent-socket")).stopChatChild(parent, sessionId));
+  handle("chatStudio:continueChild", async (_e, parent: ChatParent, sessionId: string) =>
+    (await import("./agent-session-actions")).continueSessionForUser(parent, sessionId));
   handle("chatStudio:openSession", async (_e, sessionId: string) => (await import("./agent-session-actions")).openSessionForUser(sessionId));
   handle("chatStudio:closeSession", async (_e, sessionId: string) => (await import("./agent-session-actions")).closeSessionForUser(sessionId));
   handle("paneAgent:reply", async (_e, target: PaneAgentTarget, text: string) =>

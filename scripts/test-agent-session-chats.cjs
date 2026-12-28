@@ -191,6 +191,39 @@ test("stopping the parent's turn stops the children at work and hands over no an
   assert.deepEqual(it.answers, []);
 });
 
+test("one the user stopped says so until somebody writes to it, and that answer reaches the parent", async () => {
+  const it = await child();
+  it.agent.turn("t1");
+  await clock.advance(10);
+  assert.equal(await settle(chats.stop(it.record)), null);
+  it.agent.end("t1", "stopped");
+  await clock.advance(20);
+  assert.equal(it.record.stopped, true);
+  assert.equal(await settle(chats.message(it.record, "Go on", async () => null)), null);
+  assert.equal(it.record.stopped, undefined);
+  await it.turn("t2", "Finished after all");
+  assert.deepEqual(it.answers, ["Finished after all"]);
+});
+
+test("at rest it shows what it did without a process, whole while Studio runs and its messages after a restart", async () => {
+  const it = await child();
+  assert.equal(await settle(chats.saved(it.record)), null, "a chat that runs is shown itself");
+  await it.turn("t1", "One");
+  await clock.advance(IDLE_MS + 100);
+  const whole = await settle(chats.saved(it.record));
+  assert.deepEqual([whole.state, whole.items.at(-1).text, whole.nativeSessionId], ["closed", "One", `${it.id}-native`]);
+  assert.equal(world.fake.running(), 0);
+  // What a restart leaves: the record and the agent's own file.
+  chats.ended.clear();
+  chats.deps.transcript = async () => [{ role: "user", text: "Say hi", at: 1 }, { role: "assistant", text: "One", at: 2 }];
+  const read = await settle(chats.saved(it.record));
+  assert.deepEqual(read.items.map((item) => item.text), ["Say hi", "One", "Only its messages are shown. Its steps come back when you send a message."]);
+  delete chats.deps.transcript;
+  const bare = await settle(chats.saved(it.record));
+  assert.equal(world.fake.running(), 0);
+  assert.equal(bare.items[0].text, "One", "the answer is always there");
+});
+
 test("two at once keep their answers apart", async () => {
   const one = await child();
   const first = world;

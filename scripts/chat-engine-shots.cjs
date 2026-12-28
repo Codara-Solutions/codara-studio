@@ -121,6 +121,25 @@ const states = {
       { ...make.tool("read", "Read", "src/server/session.ts"), parentId: a.id }, { ...make.tool("search", "Search", "session.attach", { status: "running" }), parentId: a.id }, { ...make.say("Looking at reload tests."), parentId: b.id }] });
     window.click = [/5 subagents/, /Check the tests/];
   },
+  "agent-panel": ({ make }) => {
+    const docs = make.tool("subagent", "Check the session docs", "Explore", { status: "running", background: true, agent: { runtime: "claude", model: "claude-haiku-4-5", task: "Read every page under docs/ that mentions sessions.\n\nSay which ones still describe the old cache, with the line." } });
+    const inside = (item) => ({ ...item, parentId: docs.id });
+    const links = inside(make.tool("subagent", "Check the links", "Explore", { agent: { runtime: "claude" }, output: "All 14 links work." }));
+    window.engine.set({ items: [make.user("Have a helper check the docs while we go on"), docs,
+      inside(make.think("Start with the architecture page.")), inside(make.tool("search", "Search", "session cache in docs")), inside(make.tool("read", "Read", "docs/architecture.md")),
+      inside(make.say("The architecture page still names the **plain object** cache, in line 212.")), links, inside(make.tool("read", "Read", "docs/sessions.md", { status: "running" })), make.say("A helper reads the docs now. I will tell you what it finds.")] });
+    window.engine.chat.capabilities.stopBackground = true;
+    window.click = [/^Open Check the session docs/];
+  },
+  "agents-stopped": ({ make }) => {
+    const stopped = (title, rest) => make.tool("subagent", title, undefined, { status: "stopped", background: true, took: 31_000, ...rest });
+    window.engine.set({ items: [make.user("Add share links with 3 subagents"), stopped("Share link API"), stopped("Share link tests"), make.tool("subagent", "Share link docs", undefined, { took: 64_000 }), make.say("Three agents are on it.")] });
+    window.click = [/^3 subagents/];
+  },
+  "agent-stopped": ({ make }) => {
+    window.engine.set({ items: [make.user("Have a helper check the docs"), make.tool("subagent", "Check the session docs", "Explore", { status: "stopped", took: 31_000, agent: { runtime: "claude", task: "Read every page under docs/ that mentions sessions." } }), make.say("A helper reads the docs now.")] });
+    window.click = [/^Open Check/];
+  },
   "sessions-running": ({ make }) => { states.sessions({ make }); },
   "sessions-open": ({ make }) => { states.sessions({ make }); window.click = [/3 subagents/]; },
   sessions: ({ make }) => {

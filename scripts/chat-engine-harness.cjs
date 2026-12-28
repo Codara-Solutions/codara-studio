@@ -14,6 +14,8 @@ const PAGE = `
   import { createRoot } from "react-dom/client";
   import { applyChatEvent } from "@shared/chat-engine";
   import EngineChat from "${chatDir}/EngineChat";
+  import SubagentPanel from "${root}/src/renderer/src/tabs/SubagentPanel";
+  import { subagentPanel, subagentPanelsVersion, subscribeSubagentPanels } from "${root}/src/renderer/src/lib/subagentPanels";
 
   const listeners = new Set();
   const cwd = "/work/atlas";
@@ -104,7 +106,8 @@ const PAGE = `
     },
     chatStudio: {
       children: async parent => { engine.parent = parent; return structuredClone(engine.children ?? []); },
-      stopChild: call("stopChild", async () => null),
+      stopChild: call("stopChild", async () => null), continueChild: call("continueChild", async () => null), closeSession: call("closeSession", async () => null),
+      openSession: call("openSession", async id => ({ title: "Session", opening: { runtime: "codex", cwd, paneId: id, nativeSessionId: "s" } })),
     },
     paneAgent: {
       delegateIdentity: async () => "identity", delegateDefaults: async () => ({}), delegate: call("delegate", async () => null),
@@ -120,7 +123,14 @@ const PAGE = `
   let mount = null;
   window.opened = [];
   let props;
-  const render = () => mount.render(<React.StrictMode><EngineChat {...props} /></React.StrictMode>);
+  // As TerminalStack draws it, beside the pane.
+  const Side = () => {
+    React.useSyncExternalStore(subscribeSubagentPanels, subagentPanelsVersion);
+    const view = subagentPanel("pane-1");
+    const narrow = window.innerWidth < 700;
+    return view ? <SubagentPanel paneId="pane-1" view={view} visible width={460} min={300} max={700} covers={narrow} onWidth={() => {}} /> : null;
+  };
+  const render = () => mount.render(<React.StrictMode><EngineChat {...props} /><Side /></React.StrictMode>);
   window.show = (patch = {}) => {
     mount?.unmount();
     mount = createRoot(document.getElementById("pane"));

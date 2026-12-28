@@ -1040,7 +1040,7 @@ const api = {
     onAnswer: subscribe<import("@shared/inline-answer").PaneAnswer>("paneAgent:answer"),
     children: (target: PaneAgentTarget): Promise<PaneAgentChild[]> => ipcRenderer.invoke("paneAgent:children", target),
     inspectChild: (target: PaneAgentTarget, id: string): Promise<string[]> => ipcRenderer.invoke("paneAgent:inspectChild", target, id),
-    delegateDefaults: (runtime: PaneAgentDelegate["runtime"]): Promise<Pick<PaneAgentDelegate, "model" | "effort">> =>
+    delegateDefaults: (runtime: PaneAgentDelegate["runtime"]): Promise<Pick<PaneAgentDelegate, "model" | "effort"> & { permissionMode?: string }> =>
       ipcRenderer.invoke("paneAgent:delegateDefaults", runtime),
     delegateIdentity: (target: PaneAgentTarget): Promise<string | null> => ipcRenderer.invoke("paneAgent:delegateIdentity", target),
     delegate: (input: PaneAgentDelegate): Promise<string | null> => ipcRenderer.invoke("paneAgent:delegate", input),

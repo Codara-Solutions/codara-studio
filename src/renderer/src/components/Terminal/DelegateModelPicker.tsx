@@ -17,7 +17,7 @@ export function useDelegateModels(runtime: AgentSessionRuntime) {
   const pi = usePiCatalog(catalogRuntime && hydrated && !pinned, runtime === "omp" ? "omp" : "pi");
   const agy = useAntigravityModels(runtime === "antigravity");
   const [native, setNative] = useState<WorkerCatalogModel[]>([]);
-  const [startup, setStartup] = useState<{ runtime: AgentSessionRuntime } & ReturnType<typeof delegateStartupDefaults>>();
+  const [startup, setStartup] = useState<{ runtime: AgentSessionRuntime; permissionMode?: string } & ReturnType<typeof delegateStartupDefaults>>();
   useEffect(() => {
     let active = true;
     const flags = window.spark.servers.launchArgs;
@@ -27,9 +27,9 @@ export function useDelegateModels(runtime: AgentSessionRuntime) {
       const check = await flags.check(runtime, text);
       return check.ok ? check.argv : [];
     }).catch(() => []);
-    const profile = window.spark.paneAgent.delegateDefaults(runtime).catch(() => ({}));
+    const profile = window.spark.paneAgent.delegateDefaults(runtime).catch((): Awaited<ReturnType<typeof window.spark.paneAgent.delegateDefaults>> => ({}));
     void Promise.all([launch, profile]).then(([argv, settings]) => {
-      if (active) setStartup({ runtime, ...delegateStartupDefaults(runtime, argv, settings) });
+      if (active) setStartup({ runtime, permissionMode: settings.permissionMode, ...delegateStartupDefaults(runtime, argv, settings) });
     });
     return () => { active = false; };
   }, [runtime, pinned]);
@@ -50,6 +50,8 @@ export function useDelegateModels(runtime: AgentSessionRuntime) {
     models,
     defaultModel: defaultRow?.id ?? defaults?.model,
     defaultEffort: defaults?.effort,
+    /** The mode the user's own settings start with. */
+    ownMode: defaults?.permissionMode,
     pinned,
     status: runtime === "antigravity" ? agy.status : !catalogRuntime ? "" : pinned ? "Your pinned Pi account sets the model."
       : pi.error || (!pi.models ? `Checking ${name} models…` : !pi.models.length ? (runtime === "omp" ? "No Oh My Pi models found. Check your omp sign-in." : "No Pi models found. Check Settings → Accounts.") : ""),

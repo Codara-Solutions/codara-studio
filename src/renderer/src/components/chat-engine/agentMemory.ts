@@ -3,7 +3,7 @@ import {
   type ChatSnapshot,
 } from "@shared/chat-engine";
 import {
-  CLAUDE_PERMISSION_MODES, CODEX_PERMISSION_MODES, GROK_PERMISSION_MODES, PI_PERMISSION_MODES, claudeModelLabel,
+  CLAUDE_PERMISSION_MODES, CODEX_PERMISSION_MODES, GROK_PERMISSION_MODES, PI_PERMISSION_MODES, claudeModelLabel, claudeStartMode,
 } from "@shared/chat-permission-modes";
 
 // What each agent offered the last time it ran in Chat, so Home can show its
@@ -57,15 +57,23 @@ function recall(runtime: ChatEngineRuntime): AgentMemory | null {
 }
 
 const MODES: Partial<Record<ChatEngineRuntime, ChatPermissionMode[]>> = {
-  // Only some Claude models have Auto; a chat that ran says which.
-  claude: CLAUDE_PERMISSION_MODES.filter((mode) => mode.id !== "auto"),
   codex: CODEX_PERMISSION_MODES,
   grok: GROK_PERMISSION_MODES,
   pi: PI_PERMISSION_MODES,
 };
 
+/** As the chat will start (claude/session.ts). A model nothing has listed yet is taken to have Auto. */
+function claudeModes(model: ChatModel | undefined, ownMode?: string): ChatPermissionMode[] {
+  const auto = model?.autoMode !== false;
+  const start = claudeStartMode(auto, ownMode);
+  return CLAUDE_PERMISSION_MODES.filter((mode) => auto || mode.id !== "auto")
+    .map((mode) => (mode.id === start ? { ...mode, isDefault: true } : mode));
+}
+
 /** The snapshot of a chat that has not started, for the composer's pickers. */
-export function agentPreview(runtime: ChatEngineRuntime, cwd: string, settings: ChatSettings, listed: ChatModel[]): ChatSnapshot {
+export function agentPreview(
+  runtime: ChatEngineRuntime, cwd: string, settings: ChatSettings, listed: ChatModel[], ownMode?: string,
+): ChatSnapshot {
   const known = recall(runtime);
   const models = known?.models.length ? known.models : listed;
   return {
@@ -78,6 +86,9 @@ export function agentPreview(runtime: ChatEngineRuntime, cwd: string, settings: 
         ...NO_CHAT_CAPABILITIES, images: true, modelChange: models.length > 0, effortChange: models.some((model) => model.efforts.length > 0),
         permissionModes: MODES[runtime] ?? [],
       }),
+      ...(runtime === "claude" ? {
+        permissionModes: claudeModes(models.find((model) => (settings.model ? model.id === settings.model : model.isDefault)), ownMode),
+      } : {}),
       // These act on a conversation, and there is none yet.
       files: true, steer: false, fork: false, rewind: false, compact: false,
     },

@@ -63,7 +63,7 @@ export default function HomeComposer({ agents, cwd, draftKey, place, onSend, onT
     efforts: (model.efforts ?? []).map((id) => ({ id, label: (EFFORT_LABELS as Record<string, string>)[id] ?? id })),
     ...(model.id === list.defaultModel ? { isDefault: true, ...(list.defaultEffort ? { defaultEffort: list.defaultEffort } : {}) } : {}),
   })), [list.models, list.defaultModel, list.defaultEffort]);
-  const snapshot = useMemo(() => agentPreview(agent, cwd, settings, listed), [agent, cwd, settings, listed]);
+  const snapshot = useMemo(() => agentPreview(agent, cwd, settings, listed, list.ownMode), [agent, cwd, settings, listed, list.ownMode]);
 
   const change = (id: ChatEngineRuntime, next: ChatSettings) => {
     rememberChosenAgent(id, next);

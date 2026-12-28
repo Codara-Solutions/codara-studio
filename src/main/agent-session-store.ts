@@ -1,4 +1,5 @@
-import { isSessionPane } from "@shared/agent-sessions";
+import { isSessionPane, type AgentSessionRecord } from "@shared/agent-sessions";
+import type { SessionTranscriptMessage } from "@shared/session-search";
 import { SessionChats } from "./agent-session-chats";
 import { latestSessionStart, subscribeSessionBinds } from "./agent-session-registry";
 import { AgentSessions } from "./agent-sessions";
@@ -7,6 +8,15 @@ import { codaraHome } from "./codara-home";
 import {
   onTerminalAgentTurnEnded, onTerminalAgentTurnStarted, onTerminalPaneRemoved, terminalAgentSessionLive, terminalPanePlacement,
 } from "./terminal-agent-notify";
+
+/** From the agent's own file, else from the session index. Neither needs its process. */
+async function readMessages({ id, runtime, nativeSessionId }: AgentSessionRecord): Promise<SessionTranscriptMessage[]> {
+  if (!nativeSessionId) return [];
+  const { paneTranscript } = await import("./pane-transcript-reader");
+  const own = await paneTranscript(id, runtime, nativeSessionId, true);
+  if (own?.messages.length) return own.messages;
+  return (await (await import("./session-search/service")).sessionTranscript(`${runtime}:${nativeSessionId}`))?.messages ?? [];
+}
 
 let current: { sessions: AgentSessions; chats: SessionChats } | null = null;
 
@@ -21,6 +31,7 @@ function stores(): { sessions: AgentSessions; chats: SessionChats } {
     const chats: SessionChats = new SessionChats({
       sessions: store,
       open: async (request) => (await import("./chat-engine/ipc")).openSessionChat(request),
+      transcript: readMessages,
       inTab: (paneId) => terminalPanePlacement(paneId) !== null,
     });
     subscribeSessionBinds((binding) => store.noteBinding(binding));

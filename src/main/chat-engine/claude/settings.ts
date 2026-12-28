@@ -14,6 +14,7 @@ export function toModels(models: ModelInfo[]): ChatModel[] {
     efforts: (model.supportsEffort ? model.supportedEffortLevels ?? [] : []).map((id) => ({ id, label: EFFORTS[id] ?? id })),
     ...(model.supportsFastMode ? { fastMode: true } : {}),
     ...(model.value === "default" ? { isDefault: true } : {}),
+    autoMode: model.supportsAutoMode === true,
   }));
 }
 

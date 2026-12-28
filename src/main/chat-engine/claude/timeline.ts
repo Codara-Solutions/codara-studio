@@ -271,6 +271,7 @@ export class Timeline {
     const item = this.items.get(id);
     if (item?.type !== "tool") return;
     const { result, background, ...outcome } = toolOutcome(call.name, call.input, block.content, structured, isError, this.cwd);
+    if (outcome.agent) outcome.agent = { ...item.agent, ...outcome.agent };
     if (background) {
       call.background = true;
       this.put({ ...item, ...outcome, background: true });

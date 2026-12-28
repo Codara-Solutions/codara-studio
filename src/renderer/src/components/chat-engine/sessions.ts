@@ -43,8 +43,8 @@ const STATUS: Record<AgentSessionStatus, ToolItem["status"]> = {
 };
 
 function childRow(base: Omit<ToolItem, "kind" | "title" | "status" | "session">, child: ChatChild): ToolItem {
-  const status = STATUS[child.status];
-  const detail = child.status === "working" ? child.activity : child.answer ? undefined : child.detail;
+  const status = child.stopped ? "stopped" : STATUS[child.status];
+  const detail = child.status === "working" ? child.activity : child.answer || child.stopped ? undefined : child.detail;
   const { output: _output, exitCode: _exitCode, detail: _detail, endedAt: _endedAt, ...rest } = base;
   return {
     ...rest, kind: "subagent", title: child.title, status, background: true, session: child,

@@ -34,7 +34,7 @@ async function grok() {
   // Two at once, announced in the other order, using the same call id: each keeps its own steps.
   assert.equal(await chat.run("agents"), "done");
   const [one, two] = [agent(chat, "Read one"), agent(chat, "Read two")];
-  assert.deepEqual([one.status, one.output, one.agent], ["done", "one is fine", { runtime: "grok", model: "grok-small" }]);
+  assert.deepEqual([one.status, one.output, one.agent], ["done", "one is fine", { runtime: "grok", model: "grok-small", task: "Read one please" }]);
   assert.deepEqual([two.status, two.output], ["error", "the model is down"]);
   for (const [row, name] of [[one, "kid-1"], [two, "kid-2"]]) {
     assert.deepEqual(below(chat, row).map((item) => [item.type, item.text ?? item.title, item.turnId === row.turnId]), [["assistant", `${name} looks`, true], ["tool", "ls", true]]);
