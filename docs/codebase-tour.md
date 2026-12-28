@@ -675,8 +675,7 @@ Debugging:
   real one, `npm run dev -- --real-data`. The paths under `~/.codarastudio`
   on this page are then under the dev folder, and `cora` commands need
   `CODARA_HOME_DIR=~/.codarastudio-dev` to reach the dev app. For another
-  folder, set `CODARA_HOME_DIR`, `SPARK_HOME_DIR` and `SPARK_USER_DATA_DIR`
-  to one outside the repository, as `docs/harness-lab/README.md` describes.
+  folder, set `CODARA_HOME_DIR` to one outside any Git repository.
   When `npm run dev` stops, the app it started
   quits too (it watches the electron-vite process), and a new launch
   replaces an instance whose window cannot load instead of quitting, so a

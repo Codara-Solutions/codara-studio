@@ -27,6 +27,8 @@ assert.deepEqual(plain.args, ["--watch"]);
 const pane = {
   SPARK_PANE_ID: "p1",
   SPARK_HOME_DIR: real,
+  SPARK_AGENT_ARGS_DIR: path.join(real, "integrations"),
+  SPARK_NO_SHELL_INTEGRATION: "1",
   SPARK_PANE_TOKEN: "FAKE_token",
   CLAUDE_CONFIG_DIR: path.join(real, "claude-cli", "live", "home"),
   SPARK_PERSONAL_CLAUDE_CONFIG_DIR: "/custom/claude",
@@ -41,6 +43,7 @@ assert.equal(fromPane.CODEX_HOME, undefined);
 assert.equal(fromPane.PATH, "/usr/bin");
 assert.ok(!JSON.stringify(fromPane).includes(real + path.sep));
 assert.equal(fromPane.SPARK_PANE_TOKEN, undefined);
+assert.equal(fromPane.SPARK_NO_SHELL_INTEGRATION, undefined);
 assert.equal(fromPane.ZDOTDIR, "/z");
 // What the developer typed there stays.
 const typed = plan({ ...pane, SPARK_CODEX_NOTIFY: "0", CLAUDE_CONFIG_DIR: "/mine" }).env;
@@ -59,20 +62,30 @@ fs.rmSync(path.join(root, ".env.local"));
 
 // A terminal of the dev Studio passes the dev home on: still the default
 // there, and still possible to leave.
-const devPane = { ...plain.env, SPARK_PANE_ID: "p2", CLAUDE_CONFIG_DIR: path.join(dev, "claude-cli", "live", "home") };
+const devPane = { ...plain.env, SPARK_PANE_ID: "p2", SPARK_AGENT_ARGS_DIR: path.join(dev, "integrations"), CLAUDE_CONFIG_DIR: path.join(dev, "claude-cli", "live", "home") };
 assert.equal(plan(devPane).env.CODARA_HOME_DIR, dev);
 const left = plan(devPane, ["--real-data"]).env;
 assert.ok(!JSON.stringify(left).includes(dev));
 
-// A home the developer names wins over both.
-for (const key of ["CODARA_HOME_DIR", "SPARK_HOME_DIR", "SPARK_USER_DATA_DIR"]) {
-  assert.deepEqual(plan({ [key]: "/elsewhere" }, ["--real-data"]).env, { [key]: "/elsewhere" });
+// A home the developer names is used, with a browser profile of its own, also
+// from a Studio terminal. A real-data run leaves the environment as it is.
+const mine = path.join(root, "mine");
+const homes = (env) => ["CODARA_HOME_DIR", "SPARK_HOME_DIR", "SPARK_USER_DATA_DIR"].map((key) => env[key]);
+for (const base of [{}, pane]) {
+  for (const key of ["CODARA_HOME_DIR", "SPARK_HOME_DIR"]) {
+    assert.deepEqual(homes(plan({ ...base, [key]: mine }).env), [mine, mine, path.join(mine, "app")]);
+  }
+  assert.deepEqual(homes(plan({ ...base, SPARK_USER_DATA_DIR: mine }).env), [mine, mine, mine]);
+  const all = { ...base, CODARA_HOME_DIR: mine, SPARK_HOME_DIR: mine, SPARK_USER_DATA_DIR: path.join(mine, "p") };
+  assert.deepEqual(plan(all).env, all);
 }
-assert.equal(plan({ ...pane, CODARA_HOME_DIR: "/elsewhere" }).env.CODARA_HOME_DIR, "/elsewhere");
+assert.deepEqual(plan({ CODARA_HOME_DIR: mine }, ["--real-data"]).env, { CODARA_HOME_DIR: mine });
 
 // Studio would drop a profile inside a repository and use the installed one.
 fs.mkdirSync(path.join(userHome, ".git"));
 assert.throws(() => plan({}), /Git repository/);
+assert.throws(() => plan({ SPARK_USER_DATA_DIR: path.join(userHome, "x") }), /Git repository/);
+assert.equal(plan({ ...pane, CODARA_HOME_DIR: mine }).env.CODARA_HOME_DIR, mine);
 assert.equal(plan({}, ["--real-data"]).env.CODARA_HOME_DIR, undefined);
 
 console.log("PASS npm run dev uses its own data folder unless asked for the real one");
