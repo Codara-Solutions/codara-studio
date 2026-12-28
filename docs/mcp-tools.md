@@ -912,7 +912,7 @@ number unless that one is taken on this computer. When nothing listens there,
 the error says so. See
 [SSH port forwarding](./codebase-tour.md#ssh-port-forwarding).
 
-The status view in the status bar (the **STATUS** chip) shows the same servers
+The status view in the status bar (the "0 servers · 1 agent" chip at its right end) shows the same servers
 with their health, which agents in the workspace's panes reached Codara's
 tools (each codara-studio server reports itself once its client has
 initialized), the browser tabs each agent or run drives, and recordings in

@@ -123,7 +123,10 @@ export default function SystemMeters() {
   const close = useCallback((options?: { restoreFocus?: boolean }) => {
     const shown = openRef.current;
     setView(null);
-    if (options?.restoreFocus !== false && shown) buttonRefs.current.get(shown)?.focus({ preventScroll: true });
+    if (options?.restoreFocus === false || !shown) return;
+    // A narrow window hides some meters, though the popover still lists them.
+    const buttons = [buttonRefs.current.get(shown), ...buttonRefs.current.values()];
+    buttons.find((button) => button?.offsetParent)?.focus({ preventScroll: true });
   }, []);
 
   const press = (next: SystemResource) =>

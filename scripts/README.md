@@ -857,7 +857,7 @@ each limit moved, which rises are marked as used elsewhere, Codex's logged
 limits, the worker's scan), `test-usage-day-view` (what the page says about
 that day), `test-limit-history` (the limit recorder: what it keeps, for how
 long, a damaged file), `tests/e2e/usage-day.spec.ts` (Today, picking a day and
-the + menu in the built app),
+the + menu in the built app, a plan without a 5-hour limit),
 `test-home-data` (the home page's saved layout, its weather and service status
 readers without a network, and the recorded week of limits), `test-home-page`
 (chart columns, dither, what the composer remembers of each agent, how a past

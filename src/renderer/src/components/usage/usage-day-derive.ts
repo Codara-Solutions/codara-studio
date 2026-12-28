@@ -85,10 +85,19 @@ export interface LimitGroup {
   accounts: { account: string | null; key: string; series: LimitSeries[] }[];
 }
 
-/** The two windows a plan has; another length only when it has neither. */
+const WINDOW_MINUTES: Record<string, number> = { minute: 1, hour: 60, day: 1440 };
+
+function windowMinutes(label: string): number {
+  const [, amount, unit] = /^(\d+)-(minute|hour|day)$/.exec(label) ?? [];
+  return amount && unit ? Number(amount) * WINDOW_MINUTES[unit] : Number.MAX_SAFE_INTEGER;
+}
+
+/** Every window the plan has, shortest first, whatever lengths those are. Two
+ * of one length read the same on screen, so the one that moved more stays. */
 function plottable(series: readonly LimitSeries[]): LimitSeries[] {
-  const known = ["5-hour", "7-day"].flatMap((label) => series.find((entry) => entry.label === label) ?? []);
-  return known.length > 0 ? known : series.slice(0, 1);
+  return series
+    .filter((entry, index) => series.findIndex((other) => other.label === entry.label) === index)
+    .sort((a, b) => windowMinutes(a.label) - windowMinutes(b.label));
 }
 
 export function groupLimits(limits: LimitDay): LimitGroup[] {
@@ -172,13 +181,13 @@ function limitSentence(series: LimitSeries, incomplete: boolean): string {
   return `${rose} while ${who} was also in use on this computer.`;
 }
 
-/** The day in one line: each plan's shortest window that was read. */
+/** What moved, a line per plan: each plan's shortest window that was read. */
 export function daySentence(detail: UsageDaySummary, chosen: readonly LimitSeries[][]): string {
   const lines = chosen.flatMap((series) =>
     series.length > 0 ? [limitSentence(series[0], detail.limits.incomplete.includes(series[0].provider))] : []);
   // What moved comes first; plans that stood still add nothing beside it.
   const moved = lines.filter((line) => !line.endsWith("did not rise."));
-  return (moved.length > 0 ? moved : lines.slice(0, 1)).join(" ");
+  return (moved.length > 0 ? moved : lines.slice(0, 1)).join("\n");
 }
 
 /** Why a day shows no limits, or null when it shows some. */

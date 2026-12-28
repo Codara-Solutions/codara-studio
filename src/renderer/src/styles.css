@@ -5336,36 +5336,120 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   .usage-bar { animation: none; }
 }
 
-/* Title-bar system activity. Three quiet live dials share one glass capsule;
-   the expanded surface keeps the numbers legible without making the 30px
-   chrome itself busy. */
+/* ── Status bar ────────────────────────────────────────────────────────────
+   DESIGN.md, "Status bar". The place takes what the other groups leave, so it
+   is also the bar's one flexible space. */
+.studio-status {
+  flex: 0 0 auto;
+  height: 24px;
+  display: flex;
+  align-items: stretch;
+  background: var(--panel);
+  color: var(--ink-dim);
+  font-size: 10px;
+}
+
+/* The path sits on a second, clipped line as soon as the name and branch
+   leave it less than its basis: it goes before either of them shrinks. */
+.studio-status__place {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  padding: 0 10px;
+  overflow: hidden;
+}
+
+.studio-status__ident {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  gap: 12px;
+}
+
 [data-status-field] {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
+  height: 24px;
   min-width: 0;
-  padding: 0 14px;
+}
+[data-status-field] > svg {
+  flex: 0 0 auto;
+}
+[data-status-field="WORKSPACE"],
+[data-status-field="BRANCH"] {
+  min-width: calc(var(--keep) * 1ch + 16px);
+}
+[data-status-field="WORKSPACE"] {
+  max-width: 200px;
+  color: var(--ink);
+  font-weight: 500;
+}
+[data-status-field="BRANCH"],
+[data-status-field="PATH"] {
+  font-family: var(--font-mono);
+}
+/* A long branch gives up all it can before the workspace name loses any. The
+   factor is this large because even a hundredth of a pixel off the name would
+   end it in an ellipsis. */
+[data-status-field="BRANCH"] {
+  flex-shrink: 100000;
+}
+[data-status-field="PATH"] {
+  flex: 1 1 150px;
+  max-width: max-content;
+  color: var(--muted);
+}
+
+.studio-status__dot {
+  flex: 0 0 6px;
+  height: 6px;
+  margin-right: 2px;
+  border-radius: 50%;
+}
+
+.studio-status__text {
+  min-width: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* The path gives way first: a squeezed shell or OS is a label with no value. */
-[data-status-field="SHELL"], [data-status-field="OS"] { flex-shrink: 0; }
-
-@media (max-width: 1480px) {
-  [data-status-field="SHELL"], [data-status-field="OS"] { display: none; }
+.studio-status__group {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 6px;
+}
+.studio-status__group:empty {
+  display: none;
+}
+.studio-status__group::before {
+  content: "";
+  height: 12px;
+  margin-right: 4px;
+  border-left: 1px solid var(--rule-strong);
 }
 
-@media (max-width: 1100px) {
-  [data-status-field="PATH"] { display: none; }
+.dev-update-item {
+  display: flex;
+  min-width: 0;
+  max-width: 320px;
+  padding: 0 6px;
+  font-weight: 500;
+  cursor: default;
 }
 
-@media (max-width: 960px) {
-  [data-status-field="BRANCH"] { display: none; }
-  [data-status-field="WORKSPACE"] { padding: 0 7px; }
-  [data-status-field="WORKSPACE"] > :first-child { display: none; }
-  .studio-status .status-chip__label { display: none; }
-  .studio-status .status-chip__value {
+@media (max-width: 1360px) {
+  .dev-update-item { max-width: 150px; }
+}
+
+@media (max-width: 1000px) {
+  .dev-update-item { max-width: 80px; }
+  .status-chip__value {
     max-width: 21ch;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -5376,41 +5460,16 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   position: relative;
   display: flex;
   align-items: center;
-  padding-left: 7px;
   -webkit-app-region: no-drag;
 }
 
 .system-meters-pill {
-  appearance: none;
   height: 20px;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 7px;
-  border: 1px solid color-mix(in oklab, var(--ink) 18%, transparent);
-  border-radius: 999px;
-  background:
-    linear-gradient(110deg, color-mix(in oklab, var(--accent) 7%, transparent), transparent 44%),
-    color-mix(in oklab, var(--panel-2) 58%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--ink) 7%, transparent);
   color: var(--muted);
   font-family: var(--font-mono);
   cursor: default;
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out),
-    box-shadow var(--motion-fast) var(--ease-out);
-}
-
-.system-meters-pill:hover,
-.system-meters-pill[data-open] {
-  border-color: color-mix(in oklab, var(--accent) 42%, var(--rule));
-  background:
-    linear-gradient(110deg, color-mix(in oklab, var(--accent) 13%, transparent), transparent 52%),
-    var(--hover);
-  box-shadow:
-    inset 0 1px 0 color-mix(in oklab, var(--ink) 10%, transparent),
-    0 0 12px color-mix(in oklab, var(--accent) 11%, transparent);
 }
 
 /* Each meter is its own button: pressing one opens what uses it. */
@@ -5419,10 +5478,9 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   align-self: stretch;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  min-width: 42px;
+  gap: 4px;
   margin: 0;
-  padding: 0;
+  padding: 0 5px;
   border: 0;
   border-radius: 999px;
   background: none;
@@ -5430,11 +5488,17 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   font: inherit;
   white-space: nowrap;
   cursor: default;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.system-meter-mini:hover,
+.system-meter-mini[aria-expanded="true"] {
+  background: var(--hover);
 }
 
 .system-meter-mini:focus-visible {
   outline: 1px solid var(--accent);
-  outline-offset: 1px;
+  outline-offset: -1px;
 }
 
 .system-meter-mini:hover .system-meter-mini-label,
@@ -5443,25 +5507,9 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   color: var(--ink);
 }
 
-.system-meter-mini + .system-meter-mini {
-  position: relative;
-  padding-left: 7px;
-}
-
-.system-meter-mini + .system-meter-mini::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  width: 1px;
-  height: 9px;
-  background: var(--rule-soft);
-}
-
 .system-meter-mini-label {
   color: var(--muted);
-  font-size: 7.5px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
+  font-size: 9px;
 }
 
 /* Figures stay in ink and the rings carry each metric's hue: a light hue
@@ -5469,11 +5517,9 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
    colour while memory runs low, beside a ring of the same colour. */
 .system-meter-mini-value {
   color: var(--ink-dim);
-  min-width: 17px;
-  font-size: 9px;
-  font-weight: 700;
+  min-width: 2ch;
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.04em;
   text-align: right;
 }
 .system-meters-pill[data-memory-level="low"] [data-metric="ram"] .system-meter-mini-value {
@@ -5486,21 +5532,19 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
 /* The popover itself is lazy: its sheet is
    components/system-activity/system-activity.css. */
 
-@media (max-width: 1320px) {
-  .system-meter-mini {
-    min-width: 27px;
-  }
-
-  .system-meter-mini-label {
-    display: none;
-  }
+/* The popover any meter opens still has a tab for the ones hidden here. */
+@media (max-width: 1240px) {
+  .system-meter-mini[data-metric="gpu"] { display: none; }
 }
 
-@media (max-width: 700px) {
+@media (max-width: 1040px) {
+  .system-meter-mini[data-metric="swap"] { display: none; }
+}
+
+@media (max-width: 760px) {
   .studio-status .status-chip__label { display: inline; }
   .studio-status .status-chip__value { display: none; }
   .system-meter-mini-label, .system-meter-mini-value { display: none; }
-  .system-meter-mini { min-width: 16px; }
 }
 
 /* Docked panes: a preview/editor/chat tab borrowing a cell in a terminal
@@ -9446,8 +9490,7 @@ button.st-list__row:hover,
 .usage-meters {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 6px;
+  gap: 2px;
 }
 .usage-meter {
   appearance: none;
@@ -9477,6 +9520,17 @@ button.st-list__row:hover,
 .usage-meter__mark {
   display: flex;
   align-items: center;
+  margin-right: -2px;
+}
+/* ChatGPT's and Grok's marks have no colour of their own, so they stay in ink. */
+:is(.usage-meter__mark, .usage-prov__mark) {
+  color: var(--ink);
+}
+[data-provider="anthropic"] :is(.usage-meter__mark, .usage-prov__mark) {
+  color: var(--agent-claude);
+}
+[data-provider="antigravity"] :is(.usage-meter__mark, .usage-prov__mark) {
+  color: var(--agent-antigravity);
 }
 .usage-meter__limit {
   display: inline-flex;

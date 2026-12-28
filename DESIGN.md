@@ -514,6 +514,35 @@ Simple Browser (a browser that belongs to the editor), the Vercel toolbar
 - No dock: a bar along the bottom of the page would sit over the area the
   agent's cursor works in and split the tools between two edges.
 
+## Status bar (2026-12)
+
+**Chosen:** four groups with one thin divider before each: the place
+(workspace, branch, path), the machine (CPU, GPU, RAM, swap, Keep Awake),
+usage limits (one mark and its numbers per provider), and activity (servers,
+agents, and the ports and update chips when there are any). It replaces a row
+of uppercase labels, capsules and uneven gaps that cut the workspace name to
+one letter.
+
+**Why:** the owner's words: "somewhat group them? or add dashes between where
+something ends and begins? instead of huge spaces?".
+
+**Rules:**
+
+- The divider is the only line in the bar. Nothing in a group has a border or
+  a capsule; a control shows its shape on hover, focus and while open. Items of
+  one group sit close, and the only flexible space is after the place.
+- No label where the icon or the value says it. The full path, shell and OS
+  are in the workspace's tooltip. The status chip counts agents once; its
+  tooltip adds how many Studio started.
+- Provider marks carry their own colour: Claude `--agent-claude`, Antigravity
+  `--agent-antigravity`. ChatGPT's and Grok's marks are monochrome, so they
+  stay in ink. The numbers beside them stay grey (below).
+- A narrow window drops the least important first: the path shortens, then
+  goes; GPU goes at 1240px, swap at 1040px (the popover any meter opens still
+  has both); at 760px the meters are rings and activity is one word. A long
+  branch shortens before the workspace name, and neither goes under nine
+  letters while there is room for them. Nothing is cut at the right edge.
+
 ## Usage in the status bar (2026-12)
 
 **Chosen:** each connected account is its mark and its percentages, "5h 42%
@@ -2915,12 +2944,23 @@ the macOS template icon follows the letter contours.
 
 ## Usage details (2026-12-21)
 
-Etienne delegated the layout choice. We chose A, Overview, from the three
-Usage studies. Put the date range above the daily chart and the current
-account limits beside it. Use the same quota readings and agent marks as
-the status bar. The breakdown starts with agents and switches to models,
-projects or days. Keep local paths collapsed until requested. Label API equivalents separately from plan charges, and
-distinguish missing prices from zero.
+The page is one dashboard that can be read without opening anything: three
+cards, in the same order for a day and for a range. The owner asked for no
+expand and collapse boxes on it ("like a notebook"). T3 Code's usage page was
+the reference for hierarchy: one large total beside the chart.
+
+- **Total.** One large figure, the total in the chosen unit, with each
+  agent's share under it. That list is also the chart's key. A few smaller
+  figures and the token mix sit below.
+- **Limits.** Every window each plan reported, one bar per account, with the
+  percent used and the time to its reset in the bar. No length is assumed: a plan
+  may have only a weekly or a 30-day limit. Accounts are never added up. The
+  fill is the agent's color, so a nearly used up limit gets an outline.
+- **Breakdown.** Models, projects, days or sessions.
+
+Label API equivalents separately from plan charges, and distinguish missing
+prices from zero. The folders read are a tooltip on the scan time. A history
+that could not be read in full gets a line at the end, and only then.
 
 ## A day of usage by the hour (2026-12-27)
 
@@ -2929,15 +2969,17 @@ daily chart, its row in the Day table or the date field, and Back to the range
 is always beside it.
 
 - Tokens and limits share one hour axis but never one plot: nobody publishes
-  how tokens turn into percent. Each plan gets its own small plot, 5-hour in
-  the agent's color and weekly in ink.
-- Hatching means "used elsewhere", with a boxed number under it. It is a
+  how tokens turn into percent. Each plan gets its own small plot with
+  every window it has: the shortest in the agent's color, a second in ink,
+  further ones dashed. The hours are named once, under the last plot.
+- Hatching means "used elsewhere", with a bold number under it. It is a
   texture, not a color, because every color here already names an agent.
 - Say only what is known. A rise beside local use is never split. A single
   point is never marked. Hours without readings stay empty, and a rise seen
   after them covers them all.
-- One sentence above the plots says what moved. Caveats stay folded under How
-  this is worked out, and Hour by hour is the same data as a table.
+- A line per plan above the plots says what moved, and one line under them
+  explains the hatching when there is any. The tooltip holds an hour's
+  details, and arrow keys read the same out.
 
 ## First account (2026-12-27)
 

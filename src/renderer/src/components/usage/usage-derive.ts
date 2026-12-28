@@ -56,19 +56,6 @@ export function busiestDay(days: DayTotals[]): DayTotals | null {
   );
 }
 
-const INTENSITY_MAX_COLUMNS = 21;
-const INTENSITY_MIN_COLUMNS = 7;
-
-/**
- * Columns for the intensity grid: at most 21 across, with the rows filled
- * evenly, so 30 days lay out 15 + 15 rather than 21 + 9.
- */
-export function intensityColumns(cells: number): number {
-  if (cells <= INTENSITY_MAX_COLUMNS) return Math.max(INTENSITY_MIN_COLUMNS, cells);
-  const rows = Math.ceil(cells / INTENSITY_MAX_COLUMNS);
-  return Math.ceil(cells / rows);
-}
-
 export interface SummaryTotals {
   costUsd: number;
   cacheSavingsUsd: number;

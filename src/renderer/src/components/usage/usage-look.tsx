@@ -28,6 +28,13 @@ export const PROVIDER_COLOR: Record<UsageProviderKind, string> = {
   cora: "var(--accent)",
 };
 
+/** Logos as the status bar draws them. OpenAI's has no colour, so its blue is for data only. */
+export const MARK_COLOR: Record<UsageProviderKind, string> = {
+  ...PROVIDER_COLOR,
+  claude: "var(--agent-claude)",
+  codex: "var(--ink)",
+};
+
 export function ProviderMark({
   provider,
   size = 12,
@@ -114,24 +121,4 @@ export const LABEL: CSSProperties = {
 export const MONO: CSSProperties = {
   fontFamily: "var(--font-mono)",
   fontVariantNumeric: "tabular-nums",
-};
-
-export const CARD: CSSProperties = {
-  border: "1px solid var(--rule-soft)",
-  borderRadius: "var(--radius-surface)",
-  background: "color-mix(in oklab, var(--panel) 55%, transparent)",
-  padding: "14px 16px",
-  minWidth: 0,
-};
-
-export const CARD_TITLE: CSSProperties = {
-  fontSize: 12,
-  fontWeight: 600,
-  color: "var(--ink)",
-};
-
-export const CARD_HINT: CSSProperties = {
-  fontSize: 11,
-  color: "var(--muted)",
-  marginTop: 2,
 };

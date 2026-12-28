@@ -30,10 +30,10 @@ new Function("module", "exports", result.outputFiles[0].text)(shim, shim.exports
 const {
   formatTokens,
   formatShare,
+  formatUsdShort,
   formatDayShort,
   formatDayRange,
   spansYears,
-  intensityColumns,
   buildDailyTotals,
   busiestDay,
   summarizeBuckets,
@@ -109,6 +109,11 @@ check("formatShare never rounds a visible part to 0% or 100%", () => {
   assert.equal(formatShare(Number.NaN), "0%");
 });
 
+check("large amounts drop their cents where room is short", () => {
+  assert.equal(formatUsdShort(999.5), "$999.50");
+  assert.equal(formatUsdShort(1234.56), "$1,235");
+});
+
 check("day labels carry the year only when asked", () => {
   assert.equal(formatDayShort("2026-08-07"), "Aug 7");
   assert.equal(formatDayShort("2026-08-07", true), "Aug 7, 2026");
@@ -121,15 +126,6 @@ check("a range crossing a year names both years", () => {
   assert.equal(formatDayRange("2026-09-15", "2026-10-14"), "Sep 15 to Oct 14");
   // The one-year window used to read "Oct 15 – Oct 14".
   assert.equal(formatDayRange("2025-10-15", "2026-10-14"), "Oct 15, 2025 to Oct 14, 2026");
-});
-
-check("the intensity grid fills its rows evenly", () => {
-  assert.equal(intensityColumns(3), 7);
-  assert.equal(intensityColumns(7), 7);
-  assert.equal(intensityColumns(21), 21);
-  assert.equal(intensityColumns(22), 11);
-  assert.equal(intensityColumns(30), 15);
-  assert.equal(intensityColumns(42), 21);
 });
 
 /* ── Derivations ────────────────────────────────────────────────────────── */
@@ -309,16 +305,16 @@ check("a partly priced cell marks its totals, model and project as unpriced", ()
   assert.equal(buildProjectRows([project])[0].unpriced, false);
 });
 
-/* ── The Sources footer, rendered from the real page module ─────────────── */
+/* ── Histories that could not be read, rendered from the real page module ─────────────── */
 
-function renderSourcesFooter(sources) {
+function renderSourceProblems(sources) {
   const page = path.join(USAGE_DIR, "UsagePage.tsx");
   const built = esbuild.buildSync({
     stdin: {
       contents:
         `${fs.readFileSync(page, "utf8")}\n` +
         'import { renderToStaticMarkup as renderForTest } from "react-dom/server";\n' +
-        "export const footerForTest = (summary: UsageSummary) => renderForTest(<SourcesFooter summary={summary} providers={PROVIDER_READING_ORDER} />);\n",
+        "export const problemsForTest = (summary: UsageSummary) => renderForTest(<SourceProblems summary={summary} />);\n",
       resolveDir: USAGE_DIR,
       sourcefile: page,
       loader: "tsx",
@@ -336,18 +332,21 @@ function renderSourcesFooter(sources) {
   const loaded = { exports: {} };
   const code = built.outputFiles.find((file) => file.path.endsWith(".js")).text;
   new Function("module", "exports", "require", code)(loaded, loaded.exports, require);
-  return loaded.exports.footerForTest({ sources, scanDurationMs: 1200 });
+  return loaded.exports.problemsForTest({ sources, scanDurationMs: 1200 });
 }
 
-check("the Sources footer counts Grok and names a partly failed read", () => {
+check("only a history that was not fully read is mentioned", () => {
   const source = { status: "ok", scannedFiles: 3, skippedFiles: 0, distinctSessions: 2, message: null };
-  const html = renderSourcesFooter([
+  const missing = { ...source, provider: "pi", dir: "/p", status: "missing", message: "No transcript directory on this machine." };
+  assert.equal(renderSourceProblems([{ ...source, provider: "grok", dir: "/g" }, missing]), "");
+  const html = renderSourceProblems([
     { ...source, provider: "grok", dir: "/g" },
     { ...source, provider: "antigravity", dir: "/a", message: "Could not read 1 session file. Usage may be incomplete." },
+    { ...source, provider: "codex", dir: "/x", status: "error", message: "EACCES" },
   ]);
-  assert.match(html, /Grok/);
-  assert.doesNotMatch(html, /not counted|no token usage/);
-  assert.match(html, /2 sessions · Could not read 1 session file\. Usage may be incomplete\./);
+  assert.doesNotMatch(html, /Grok/);
+  assert.match(html, /Antigravity: Could not read 1 session file\. Usage may be incomplete\./);
+  assert.match(html, /Codex: its history could not be read\. EACCES<small> \/x/);
 });
 
 console.log(`\n${checks} usage page checks passed`);

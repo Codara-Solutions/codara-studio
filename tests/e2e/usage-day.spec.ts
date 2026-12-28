@@ -14,8 +14,9 @@ import { join } from "node:path";
 //  - A limit that rose while nothing ran here is marked "used elsewhere", one
 //    that rose beside local use is not, and a day from before the limit
 //    history says so.
-//  - The hours can be read by keyboard and as a table, and a narrow pane does
-//    not scroll sideways.
+//  - The hours can be read by keyboard, nothing on the page has to be opened,
+//    and a narrow pane does not scroll sideways.
+//  - A plan with only a weekly limit shows that one and no other.
 
 const HOUR = 3_600_000;
 const NOW = Date.now();
@@ -100,14 +101,24 @@ for (const theme of ["codara-classic", "codara-daylight"] as const) {
       await shot("elsewhere-hour");
       await page.mouse.move(5, 5);
 
-      // The same day as sessions, and as a table.
+      // One plan has two windows, the other only a weekly one.
+      const windows = (provider: string) => page.locator(`[data-usage-day-limit="${provider}"] [data-usage-day-window]`)
+        .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-usage-day-window")));
+      expect(await windows("anthropic")).toEqual(["5-hour", "30-day"]);
+      expect(await windows("openai-codex")).toEqual(["7-day"]);
+
+      // The same hour by keyboard, and the day as sessions.
+      await hours.focus();
+      await page.keyboard.press("Home");
+      for (let hour = 0; hour < 20; hour += 1) await page.keyboard.press("ArrowRight");
+      await expect(hours).toHaveAttribute("aria-valuetext", /Claude 5-hour limit up \d+ points\. Used elsewhere\. Claude 30-day limit at \d+%\. Codex weekly limit at \d+%$/);
+      await hours.blur();
+      await expect(page.locator("[data-usage-day-key]")).toContainText("Used elsewhere");
+      await expect(page.locator("[data-usage-page] details")).toHaveCount(0);
       await page.getByRole("group", { name: "Breakdown grouping" }).getByRole("button", { name: "Session" }).click();
       await expect(page.locator("[data-usage-table]").first()).toContainText("claude-opus-5");
-      await page.getByText("Hour by hour").click();
-      await expect(page.locator("[data-usage-hour-table] tbody tr").filter({ hasText: "Used elsewhere" })).toHaveCount(3);
-      await page.getByText("How this is worked out").click();
       await page.locator("[data-usage-page]").evaluate((node) => { node.scrollTop = node.scrollHeight; });
-      await shot("tables");
+      await shot("sessions");
       await page.locator("[data-usage-page]").evaluate((node) => { node.scrollTop = 0; });
 
       // A narrow pane.
@@ -223,7 +234,7 @@ async function seed(root: string, theme: string): Promise<void> {
   // The limits, read every five minutes from yesterday morning on, except
   // while "Studio was closed" for the night.
   const rows = new Map<string, [number, number, number, number, number][]>();
-  const levels = { five: 0, week: 21, codex: 0, codexWeek: 9 };
+  const levels = { five: 0, month: 21, codexWeek: 9 };
   const resets = [dayStart(1) + 13 * HOUR, dayStart(1) + 18 * HOUR, dayStart(1) + 23 * HOUR, dayStart(0) + 13 * HOUR, dayStart(0) + 18 * HOUR];
   const ran = (table: typeof CLAUDE, ago: number, hour: number) => table[ago]?.find(([at]) => at === hour)?.[1] ?? 0;
   let window = 0;
@@ -231,25 +242,24 @@ async function seed(root: string, theme: string): Promise<void> {
     const ago = t >= dayStart(0) ? 0 : 1;
     const hour = Math.floor((t - dayStart(ago)) / HOUR);
     const minute = ((t - dayStart(ago)) % HOUR) / 60_000;
-    while (t >= resets[window]) { window += 1; levels.five = 0; levels.codex = 0; }
+    while (t >= resets[window]) { window += 1; levels.five = 0; }
     const busy = minute >= 5 && minute <= 40;
     const elsewhere = ago === 1 && hour >= 19 && hour <= 21 && minute % 15 === 0;
     levels.five += (busy ? ran(CLAUDE, ago, hour) * 0.16 : 0) + (elsewhere ? 2 : 0);
-    levels.week += (busy ? ran(CLAUDE, ago, hour) * 0.02 : 0) + (elsewhere ? 0.3 : 0);
-    levels.codex += busy ? ran(CODEX, ago, hour) * 0.3 : 0;
+    levels.month += (busy ? ran(CLAUDE, ago, hour) * 0.02 : 0) + (elsewhere ? 0.3 : 0);
     levels.codexWeek += busy ? ran(CODEX, ago, hour) * 0.04 : 0;
     if ((ago === 1 && hour >= 22) || (ago === 0 && hour < 7)) continue;
     const day = new Date(t).toISOString().slice(0, 10);
     const week = dayStart(0) + 3 * 24 * HOUR;
     rows.set(day, [...(rows.get(day) ?? []),
-      [t, 0, Math.round(levels.five), resets[window], 1], [t, 1, Math.round(levels.week), week, 1],
-      [t, 2, Math.round(levels.codex), resets[window], 1], [t, 3, Math.round(levels.codexWeek), week, 1]]);
+      [t, 0, Math.round(levels.five), resets[window], 1], [t, 1, Math.round(levels.month), dayStart(0) + 20 * 24 * HOUR, 1],
+      [t, 2, Math.round(levels.codexWeek), week, 1]]);
   }
   for (const [day, samples] of rows) {
     await writeFile(join(history, `${day}.json`), JSON.stringify({
       version: 1,
-      series: [["anthropic", "demo-a", "five_hour", "5-hour"], ["anthropic", "demo-a", "seven_day", "7-day"],
-        ["openai-codex", "demo-b", "primary", "5-hour"], ["openai-codex", "demo-b", "secondary", "7-day"]],
+      series: [["anthropic", "demo-a", "five_hour", "5-hour"], ["anthropic", "demo-a", "month", "30-day"],
+        ["openai-codex", "demo-b", "secondary", "7-day"]],
       samples,
     }));
   }

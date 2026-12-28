@@ -7630,6 +7630,7 @@ export default function App() {
         gitStatus={sharedGit.status}
         defaultShell={defaultShell}
         platform={platform}
+        home={home}
         workerCount={workerCount}
         onOpenUsage={handleOpenUsage}
       />
