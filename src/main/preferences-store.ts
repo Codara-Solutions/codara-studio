@@ -36,6 +36,7 @@ import { RELAY_SENDER_MAX_CHARS } from "@shared/session-relay";
 import { normalizeSessionSearchPreferences } from "@shared/session-search";
 import { normalizeAgentReportMode } from "@shared/agent-reports";
 import { normalizeUsageBarLimits } from "@shared/usage-bar";
+import { normalizeHomeLayout } from "@shared/home-layout";
 import { normalizeRepository } from "@shared/pull-request-watch";
 import { writeFileAtomic } from "./fs-atomic";
 import { codaraHome } from "./codara-home";
@@ -347,6 +348,7 @@ function normalize(
         : DEFAULT_PREFERENCES.keepAgentsInYourChrome,
     chatVisualsNetwork: src.chatVisualsNetwork === "block" ? "block" : "allow",
     usageBarLimits: normalizeUsageBarLimits(src.usageBarLimits),
+    homeLayout: normalizeHomeLayout(src.homeLayout),
     autoOpenPreview:
       typeof src.autoOpenPreview === "boolean"
         ? src.autoOpenPreview

@@ -67,6 +67,7 @@ import { sessionRelayApi } from "./areas/session-relay";
 import { captureApi } from "./areas/capture";
 import { chromeLinkApi } from "./areas/chrome-link";
 import { keepAwakeApi } from "./areas/keep-awake";
+import { homeApi } from "./areas/home";
 import { gpuDrawingApi } from "./areas/gpu-drawing";
 import { devUpdateApi } from "./areas/dev-update";
 import { agentCliUpdatesApi } from "./areas/agent-cli-updates";
@@ -1758,6 +1759,7 @@ const api = {
   workerFeed: workerFeedApi,
   chromeLink: chromeLinkApi,
   keepAwake: keepAwakeApi,
+  home: homeApi,
   gpuDrawing: gpuDrawingApi,
   devUpdate: devUpdateApi,
   agentCliUpdates: agentCliUpdatesApi,

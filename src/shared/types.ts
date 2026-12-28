@@ -10,6 +10,7 @@ import type { QuickCommand, TerminalRightClickPref } from "./quick-commands";
 import type { SessionSearchPreferences } from "./session-search";
 import type { AgentReportMode } from "./agent-reports";
 import type { UsageBarLimits } from "./usage-bar";
+import type { HomeLayout } from "./home-layout";
 import type { BrowserDefaultZoom, BrowserZoomScope } from "./browser-zoom";
 
 export type ShellId = string;
@@ -1443,6 +1444,9 @@ export interface AppPreferences {
   chatVisualsNetwork?: "allow" | "block";
   // Which of a plan's limits each provider shows in the status bar.
   usageBarLimits?: UsageBarLimits;
+  // The home page's widgets. null until the user changes them: the page then
+  // follows the connected accounts.
+  homeLayout?: HomeLayout | null;
   // When true, a localhost dev URL sniffed from any terminal pane's stdout
   // auto-opens a preview tab. Default false: the detected-URL chip still shows
   // so the user can click to open, but Codara never yanks a tab open on its own
@@ -1730,6 +1734,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   keepAgentsInYourChrome: true,
   chatVisualsNetwork: "allow",
   usageBarLimits: "both",
+  homeLayout: null,
   autoOpenPreview: false,
   linkOpenTarget: "system",
   browserDefaultZoom: 1,

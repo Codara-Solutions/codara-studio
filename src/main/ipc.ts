@@ -95,6 +95,7 @@ import * as pty from "./pty-manager";
 import { readSystemCpuTimes, systemResourceSnapshot, type PaneRoot } from "./system-metrics";
 import { serversService } from "./servers/service";
 import { registerKeepAwakeIpc } from "./keep-awake";
+import { registerHomeIpc } from "./home";
 import { registerGpuDrawingIpc } from "./gpu-drawing";
 import { registerCpuDrawingHintIpc } from "./browser/cpu-drawing-hint";
 import {
@@ -3396,6 +3397,7 @@ export function registerIpc(): void {
   });
   // Keep awake, the control beside the system meters.
   registerKeepAwakeIpc(handle);
+  registerHomeIpc(handle);
   // Drawing with the graphics card: Settings, General, Window.
   registerGpuDrawingIpc(handle);
   // The browser pane's line about a busy page drawn without it.

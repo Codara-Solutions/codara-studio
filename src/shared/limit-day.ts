@@ -108,7 +108,7 @@ function usedHere(minutes: ReadonlySet<number> | undefined, fromMs: number, toMs
 }
 
 /** When the window of `a` ended before `b` was read, or null if it did not. */
-function resetBetween(a: LimitReading, b: LimitReading): number | null {
+export function resetBetween(a: LimitReading, b: LimitReading): number | null {
   const passed = a.resetsAt !== null && a.resetsAt <= b.t ? Math.max(a.t, a.resetsAt) : null;
   if (a.resetsAt !== null && b.resetsAt !== null && Math.abs(b.resetsAt - a.resetsAt) < SAME_RESET_MS) {
     return a.used - b.used >= DROP_POINTS ? b.t : null;
