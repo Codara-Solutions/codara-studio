@@ -1107,7 +1107,7 @@ function builtinMeta(): SparkBuiltinMeta[] {
       id: "codara-studio",
       serverName: SERVER_NAME,
       summary: "Preview pages, open terminals and message agents in your workspace",
-      detail: "Studio connects Claude, Codex, Grok and Pi at launch. Pi uses Studio’s bundled MCP extension. Antigravity reads its own user settings, so adding it also enables Studio tools outside this app.",
+      detail: "Studio connects Claude, Codex, Grok and Pi at launch. Pi uses Studio’s bundled MCP extension. Antigravity gets them by itself in Chat. In Terminal it reads its own user settings, so adding it here also enables Studio tools outside this app.",
       tools: builtinToolNames(),
     },
   ];
@@ -1128,6 +1128,21 @@ function antigravityStatus(available: boolean): SparkBuiltinRuntimeStatus {
   } catch (error) {
     return { state: (error as NodeJS.ErrnoException).code === "ENOENT" ? "available" : "unavailable", configPath };
   }
+}
+
+/**
+ * Studio's server for an Antigravity chat, which takes it when the chat starts.
+ * Null when Antigravity's own settings name one: that entry is loaded anyway,
+ * and a disabled one is the user's choice.
+ */
+export function antigravityChatServer(): { name: string; command: string; args: string[]; env: Record<string, string> } | null {
+  try {
+    const config: { mcpServers?: Record<string, unknown> } = parseJsonConfig(readFileSync(antigravityConfigPath(), "utf8"));
+    if (config?.mcpServers?.[SERVER_NAME]) return null;
+  } catch {
+    // No settings, or an empty or damaged file, name no server.
+  }
+  return { name: SERVER_NAME, ...codaraStudioServerSpec("studio") };
 }
 
 async function setAntigravityBuiltin(install: boolean): Promise<SparkBuiltinActionResult> {

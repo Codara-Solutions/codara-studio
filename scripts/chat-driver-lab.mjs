@@ -66,12 +66,12 @@ export class Chat {
   logs = [];
   snapshot = { items: [], requests: [], models: [], settings: {}, usage: {}, queue: [], turnId: null, seq: 0, capabilities: drivers.NO_CHAT_CAPABILITIES };
 
-  static async open(driver, { binary, cwd, env, nativeSessionId, settings, signal, launchArgs = [] }) {
+  static async open(driver, { binary, cwd, env, nativeSessionId, settings, signal, launchArgs = [], mcpServer }) {
     const chat = new Chat();
     Chat.opened.push(chat);
     chat.cwd = cwd;
     chat.session = await driver.open({
-      request: { runtime: driver.runtime, cwd, paneId: null, nativeSessionId, settings }, binary, env, launchArgs, signal,
+      request: { runtime: driver.runtime, cwd, paneId: null, nativeSessionId, settings }, binary, env, launchArgs, signal, ...(mcpServer ? { mcpServer } : {}),
       emit: (event) => {
         chat.events.push(event);
         chat.snapshot = drivers.applyChatEvent(chat.snapshot, { id: "chat", seq: chat.events.length, event });
