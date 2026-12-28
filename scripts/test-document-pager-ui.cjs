@@ -62,7 +62,7 @@ const HARNESS = `
   import { createRoot } from "react-dom/client";
   import DocumentBar from "./src/renderer/src/components/viewer-bar/DocumentBar";
   import { usePublishDocumentPager, usePublishDocumentRows } from "./src/renderer/src/components/viewer-bar/documentPager";
-  import { createViewerControlsStore, usePublishViewerControl, ViewerControlsContext } from "./src/renderer/src/components/viewer-bar/viewerControls";
+  import { createViewerControlsStore, ViewerControlsContext } from "./src/renderer/src/components/viewer-bar/viewerControls";
   import { useViewerZoom } from "./src/renderer/src/components/zoom/useViewerZoom";
   import { ViewerMemoryContext } from "./src/renderer/src/components/viewerMemory";
   import { usePreviewFullscreen } from "./src/renderer/src/components/file-preview/PreviewFullscreenButton";
@@ -108,10 +108,9 @@ const HARNESS = `
     const [enabled, setEnabled] = useState(!bump);
     window.__restore = () => setEnabled(true);
     const viewerZoom = useViewerZoom({ rootRef, scrollerRef: scrollRef, min: minZoom ?? Math.min(0.5, pageZoom ?? 0.5), max: 3, pageZoom, enabled });
-    const { zoom, apply, focus, stopScrollRestore } = viewerZoom;
-    usePublishViewerControl("zoom", useMemo(() => ({ level: zoom, apply, focus }), [zoom, apply, focus]));
+    const { zoom, stopScrollRestore } = viewerZoom;
     const pager = usePublishDocumentPager({ scrollerRef: scrollRef, selector: ".page", unit: "page", ready: true, layout: zoom, stopScrollRestore });
-    usePublishDocumentRows({ ready: pageZoom !== undefined, zoom: viewerZoom, pager });
+    usePublishDocumentRows({ enabled: true, ready: pageZoom !== undefined, zoom: viewerZoom, pager });
     // After the hooks above, so it runs right behind the restore's own effect.
     useEffect(() => {
       if (bump && enabled) setPane({ height: 500, pageZoom: 0.52 });
@@ -193,6 +192,14 @@ async function main() {
       `file://${path.join(directory, "index.html")}?saved=${typeof saved === "number" ? saved : saved ? 1 : 0}&page=${wholePage}&zoom=${zoom}&min=${min}`;
     const field = page.getByRole("textbox", { name: /^Page, of 6$/ });
     const scrollTop = () => page.locator(".scroller").evaluate((el) => el.scrollTop);
+    // The level opens the list of fits and levels.
+    const pick = async (name) => {
+      await page.getByTestId("viewer-zoom-level").click();
+      await page.getByRole("menuitemradio", { name, exact: true }).click();
+    };
+    const zoomIn = page.getByRole("button", { name: "Zoom in" });
+    const zoomOut = page.getByRole("button", { name: "Zoom out" });
+    const levelName = (text) => expect(page.getByTestId("viewer-zoom-level")).toHaveAccessibleName(text);
     const frames = (n) =>
       page.evaluate((count) => new Promise((done) => {
         let left = count;
@@ -253,44 +260,39 @@ async function main() {
       await expect(page.locator("[data-fullscreen]")).toHaveAttribute("data-fullscreen", "false");
     });
 
-    await test("Whole page and the chip agree: its level, a step on from it, and back to it", async () => {
+    await test("Whole page and the level agree: Fit, a step on from it, and back to it", async () => {
       await page.goto(url(false, "0.666"));
       const chip = page.getByTestId("viewer-zoom-level");
-      const view = page.getByRole("button", { name: "View", exact: true });
-      const wholePage = page.getByRole("menuitemcheckbox", { name: "Whole page" });
       await expect(chip).toHaveText("100%");
-      await view.click();
-      await expect(wholePage).toHaveAttribute("aria-checked", "false");
-      await wholePage.click();
-      await expect(chip).toHaveText("67%");
+      await pick("Whole page");
+      await expect(chip).toHaveText("Fit");
+      await levelName("Zoom Whole page, 67%");
+      // The list ticks it, and a pick gives the document focus for the zoom keys.
+      await expect(page.locator(".scroller")).toBeFocused();
+      await chip.click();
+      await expect(page.getByRole("menuitemradio", { name: "Whole page" })).toBeFocused();
+      await expect(page.locator('[role="menuitemradio"][aria-checked="true"]')).toHaveText(["Whole page"]);
+      await page.keyboard.press("Escape");
+      await expect(chip).toBeFocused();
       // 66.6% rounds to the 67% step: Zoom in goes on to 80%, not to "67%" again.
-      await view.click();
-      await page.getByRole("menuitem", { name: "Zoom in" }).click();
+      await zoomIn.click();
       await expect(chip).toHaveText("80%");
-      // A zoom row leaves the menu open.
-      await expect(wholePage).toHaveAttribute("aria-checked", "false");
-      await wholePage.click();
-      await expect(chip).toHaveText("67%");
-      // Zoom out from it goes to the step below what the chip shows.
-      await view.click();
-      await page.getByRole("menuitem", { name: "Zoom out" }).click();
+      await pick("Whole page");
+      // Zoom out from it goes to the step below the level shown.
+      await zoomOut.click();
       await expect(chip).toHaveText("50%");
-      await wholePage.click();
-      await expect(chip).toHaveText("67%");
-      // Choosing it while it is on goes back to the width.
-      await view.click();
-      await wholePage.click();
+      await pick("125%");
+      await expect(chip).toHaveText("125%");
+      await pick("100%");
       await expect(chip).toHaveText("100%");
     });
 
     await test("with Whole page on, a pane resize shows the page being read from its top", async () => {
       await page.goto(url(false, "0.5"));
-      const view = page.getByRole("button", { name: "View", exact: true });
       await field.fill("3");
       await field.press("Enter");
-      await view.click();
-      await page.getByRole("menuitemcheckbox", { name: "Whole page" }).click();
-      await expect(page.getByTestId("viewer-zoom-level")).toHaveText("50%");
+      await pick("Whole page");
+      await levelName("Zoom Whole page, 50%");
       await frames(5);
       // Page 3's top below the scroller's top padding.
       const offset = () =>
@@ -298,7 +300,7 @@ async function main() {
       assert.ok(Math.abs((await offset()) - 16) <= 1, "page 3 shows from its top");
       // The pane grows: Whole page follows it, every page grows with it.
       await page.evaluate(() => window.__setPane({ height: 700, pageZoom: 0.7 }));
-      await expect(page.getByTestId("viewer-zoom-level")).toHaveText("70%");
+      await levelName("Zoom Whole page, 70%");
       await frames(5);
       assert.ok(Math.abs((await offset()) - 16) <= 1, `page 3 still shows from its top (at ${await offset()})`);
       await expect(field).toHaveValue("3");
@@ -306,14 +308,12 @@ async function main() {
 
     await test("with Whole page on, a resize shows the page read just before it, after a scroll or a jump", async () => {
       await page.goto(url(false, "0.5"));
-      const chip = page.getByTestId("viewer-zoom-level");
       const offset = (n) =>
         page.locator(".scroller").evaluate((el, i) => el.querySelectorAll(".page")[i].getBoundingClientRect().top - el.getBoundingClientRect().top, n - 1);
       await field.fill("3");
       await field.press("Enter");
-      await page.getByRole("button", { name: "View", exact: true }).click();
-      await page.getByRole("menuitemcheckbox", { name: "Whole page" }).click();
-      await expect(chip).toHaveText("50%");
+      await pick("Whole page");
+      await levelName("Zoom Whole page, 50%");
       await frames(5);
       // Scrolled by a script, which none of the scroller's listeners see.
       await page.locator(".scroller").evaluate((el) => {
@@ -321,7 +321,7 @@ async function main() {
       });
       await expect(field).toHaveValue("5");
       await page.evaluate(() => window.__setPane({ height: 700, pageZoom: 0.7 }));
-      await expect(chip).toHaveText("70%");
+      await levelName("Zoom Whole page, 70%");
       await frames(5);
       await expect(field).toHaveValue("5");
       assert.ok(Math.abs((await offset(5)) - 16) <= 1, `page 5 shows from its top (at ${await offset(5)})`);
@@ -330,7 +330,7 @@ async function main() {
       await field.press("Enter");
       await expect(field).toHaveValue("2");
       await page.evaluate(() => window.__setPane({ height: 600, pageZoom: 0.6 }));
-      await expect(chip).toHaveText("60%");
+      await levelName("Zoom Whole page, 60%");
       await frames(5);
       await expect(field).toHaveValue("2");
       assert.ok(Math.abs((await offset(2)) - 16) <= 1, `page 2 shows from its top (at ${await offset(2)})`);
@@ -338,8 +338,6 @@ async function main() {
 
     await test("a zoom below 50% comes back before the page is measured, and Zoom out never zooms in", async () => {
       const chip = page.getByTestId("viewer-zoom-level");
-      const view = page.getByRole("button", { name: "View", exact: true });
-      const zoomOut = page.getByRole("menuitem", { name: "Zoom out" });
       // The tab mounts again (a tab or workspace switch) at 40%, saved while
       // Whole page gave 40%, and its page is not measured yet.
       await page.goto(url(false, "", "0.4"));
@@ -347,10 +345,9 @@ async function main() {
       // The page is measured in a pane where Whole page fits at 70%: the
       // floor is back at 50%, and Zoom out stays where it is.
       await page.evaluate(() => window.__setPane({ height: 500, pageZoom: 0.7 }));
-      await view.click();
       await zoomOut.click();
       await expect(chip).toHaveText("40%");
-      await page.getByRole("menuitem", { name: "Zoom in" }).click();
+      await zoomIn.click();
       await expect(chip).toHaveText("50%");
       await zoomOut.click();
       await expect(chip).toHaveText("50%");
@@ -362,7 +359,7 @@ async function main() {
       await page.goto(url(2, "0.5"));
       await expect(field).toBeVisible();
       await page.evaluate(() => window.__setPane({ height: 500, pageZoom: 0.52 }));
-      await expect(page.getByTestId("viewer-zoom-level")).toHaveText("52%");
+      await levelName("Zoom Whole page, 52%");
       await frames(5);
       const { top, height } = await page.locator(".scroller").evaluate((el) => ({ top: el.scrollTop, height: el.scrollHeight }));
       assert.ok(Math.abs(top - (3000 / 5000) * height) <= 2, `the saved place is still restoring (at ${top} of ${height})`);
@@ -375,7 +372,7 @@ async function main() {
       await page.goto(url(3, "0.5"));
       await expect(field).toHaveValue("1");
       await page.evaluate(() => window.__restore());
-      await expect(page.getByTestId("viewer-zoom-level")).toHaveText("52%");
+      await levelName("Zoom Whole page, 52%");
       await frames(10);
       assert.ok((await scrollTop()) >= 900, `the saved place is kept (at ${await scrollTop()})`);
       await expect(field).not.toHaveValue("1");
@@ -383,15 +380,12 @@ async function main() {
 
     await test("an image whose fit is below 10% keeps that fit as its lowest zoom", async () => {
       const chip = page.getByTestId("viewer-zoom-level");
-      const view = page.getByRole("button", { name: "View", exact: true });
-      const zoomOut = page.getByRole("menuitem", { name: "Zoom out" });
       // As ImagePreview: min is the fit (5%), and the saved zoom sits at it.
       await page.goto(url(false, "", "0.05", "0.05"));
       await expect(chip).toHaveText("5%");
-      await view.click();
       await zoomOut.click();
       await expect(chip).toHaveText("5%");
-      await page.getByRole("menuitem", { name: "Zoom in" }).click();
+      await zoomIn.click();
       await expect(chip).toHaveText("10%");
       await zoomOut.click();
       await expect(chip).toHaveText("5%");

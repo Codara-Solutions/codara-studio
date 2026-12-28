@@ -179,7 +179,7 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
     const toolbar = pane(page, current).getByTestId("preview-toolbar");
 
     // Labelled tools: the word next to each icon, the full description as its name.
-    for (const word of ["Point", "Comment", "Record", "View"]) {
+    for (const word of ["Point", "Comment", "Record"]) {
       await expect(toolbar.locator(".bp-tool__label", { hasText: word })).toBeVisible();
     }
     await expect(toolbar.getByRole("button", { name: /Point at an element to send to an agent/ })).toBeEnabled();
@@ -192,15 +192,13 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
     expect(await addressInput.evaluate((el) => getComputedStyle(el).boxShadow)).toBe("none");
     await shot(page, "toolbar", await paneClip(page, current, 300));
 
-    // View: the zoom row, the sizes view, full screen, the tab id for an
+    // View: the sizes view, full screen, the tab id for an
     // agent, the system browser, find, reload without cache and DevTools
     // (tests/e2e/browser-view-menu.spec.ts runs each of them).
     const viewButton = toolbar.locator(".viewer-bar__view");
     await viewButton.click();
     const viewMenu = page.getByRole("menu", { name: "View" });
     await expect(viewMenu).toBeVisible();
-    await expect(viewMenu.getByRole("menuitem", { name: "Zoom out" })).toBeFocused();
-    for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowDown");
     await expect(viewMenu.getByRole("menuitemcheckbox", { name: "Phone, tablet and desktop" })).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect(viewMenu.getByRole("menuitem", { name: /^Full screen/ })).toBeFocused();

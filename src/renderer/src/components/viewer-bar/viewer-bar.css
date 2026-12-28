@@ -49,7 +49,7 @@
 .file-mode button[aria-pressed=true] svg { color: var(--accent-text); }
 .file-mode button[aria-pressed=false] span { display: none; }
 .file-mode button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
-@container viewer-bar (max-width: 320px) {
+@container viewer-bar (max-width: 340px) {
   .file-mode button { padding: 0 5px; }
   .file-mode button span { display: none; }
 }
@@ -58,6 +58,7 @@
 }
 /* Docked, the bar's controls sit in the chrome band's pointer-none slot. */
 .viewer-bar__chip,
+.viewer-bar__tool,
 .viewer-bar__view {
   pointer-events: auto;
 }
@@ -66,23 +67,10 @@
   gap: 5px;
   padding: 0 7px;
 }
-.viewer-bar__view {
-  gap: 6px;
-}
-/* Open, View stays tinted under the pointer too (hover would win otherwise). */
+.viewer-bar__tool[aria-pressed="true"],
 .viewer-bar__view.bp-tool[aria-expanded="true"] {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-/* With no room for the word, View is its eye and arrow. */
-@container viewer-bar (max-width: 400px) {
-  .viewer-bar__view .bp-tool__label {
-    display: none;
-  }
-  .viewer-bar__view {
-    gap: 2px;
-    padding: 0 6px;
-  }
+  background: var(--hover-strong);
+  color: var(--ink);
 }
 
 .view-menu {
@@ -119,51 +107,11 @@
   color: var(--accent-text);
 }
 
-.view-menu__zoom {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 34px;
-  padding: 0 8px;
-  color: var(--ink);
-  font-size: 12px;
-}
-.view-menu__zoom-label {
-  flex: 1 0 auto;
-}
-.view-menu__zoom-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.view-menu__step {
-  width: 24px;
-  height: 22px;
-  padding: 0;
-  font-size: 13px;
-  line-height: 1;
-}
-.view-menu__level {
-  min-width: 48px;
-  height: 22px;
-  padding: 0 4px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  cursor: default;
-}
-.view-menu__level:hover {
-  background: var(--hover);
-}
-.view-menu__step:focus-visible,
-.view-menu__level:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
+/* Sections are set apart by a line, not a title. */
+.view-menu__section + .view-menu__section {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--rule-soft);
 }
 
 /* A list's choices, beside the menu or dropped under its row. */

@@ -24,6 +24,8 @@ export interface EditorViewZoom {
   fitted: boolean;
   /** Fitted to the whole page (a PDF's or a Word document's Whole page) rather than its width. */
   page?: boolean;
+  /** Fitted to the pane's width where the file opens narrower (Fit width). */
+  width?: boolean;
 }
 
 export type ImageBackground = "checker" | "light" | "dark";
@@ -88,7 +90,7 @@ export function sanitizeEditorView(value: unknown): EditorViewState | undefined 
   if (raw.mode === "edit" || raw.mode === "preview") view.mode = raw.mode;
   const zoom = raw.zoom as Record<string, unknown> | undefined;
   if (zoom && typeof zoom === "object" && finite(zoom.zoom) && zoom.zoom > 0 && typeof zoom.fitted === "boolean") {
-    view.zoom = { zoom: zoom.zoom, fitted: zoom.fitted, ...(zoom.page === true ? { page: true } : {}) };
+    view.zoom = { zoom: zoom.zoom, fitted: zoom.fitted, ...(zoom.page === true ? { page: true } : {}), ...(zoom.width === true ? { width: true } : {}) };
   }
   if (finite(raw.editorZoom) && raw.editorZoom > 0) view.editorZoom = raw.editorZoom;
   if (raw.outline === true) view.outline = true;
@@ -168,7 +170,7 @@ export function mergeEditorView(
     mode === base.mode &&
     freezeTopRow === base.freezeTopRow &&
     (zoom === base.zoom ||
-      (!!zoom && !!base.zoom && zoom.zoom === base.zoom.zoom && zoom.fitted === base.zoom.fitted && !zoom.page === !base.zoom.page)) &&
+      (!!zoom && !!base.zoom && zoom.zoom === base.zoom.zoom && zoom.fitted === base.zoom.fitted && !zoom.page === !base.zoom.page && !zoom.width === !base.zoom.width)) &&
     editorZoom === base.editorZoom &&
     !!outline === !!base.outline &&
     !!responsive === !!base.responsive &&

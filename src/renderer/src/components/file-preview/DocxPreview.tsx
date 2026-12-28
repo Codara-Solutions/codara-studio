@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { renderAsync } from "docx-preview";
 import FindBar from "../find/FindBar";
 import { useDomFind } from "../find/useDomFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
 import { usePublishDocumentPager, usePublishDocumentRows } from "../viewer-bar/documentPager";
-import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 import { docxText, readDocxParts } from "./documentText";
 
 // The scroller's padding, both sides together: Whole page leaves it free,
@@ -114,14 +113,11 @@ export default function DocxPreview({ path, mtimeMs }: Props) {
     min: Math.min(0.5, pageZoom ?? 0.5),
     max: MAX_ZOOM,
     pageZoom,
+    widthZoom: pageSize && paneSize && paneSize.w > PAD_X && pageSize.w > 0 ? Math.min(MAX_ZOOM, (paneSize.w - PAD_X) / pageSize.w) : undefined,
     enabled: error === null,
   });
-  const { zoom, apply, focus, stopScrollRestore } = viewerZoom;
+  const { zoom, stopScrollRestore } = viewerZoom;
   zoomRef.current = zoom;
-  usePublishViewerControl(
-    "zoom",
-    useMemo(() => (error === null ? { level: zoom, apply, focus } : undefined), [error, zoom, apply, focus]),
-  );
   // docx-preview draws one <section class="docx"> per page.
   const pager = usePublishDocumentPager({
     scrollerRef: scrollRef,
@@ -145,6 +141,7 @@ export default function DocxPreview({ path, mtimeMs }: Props) {
   const copyText = useCallback(() => copyAs("text"), [copyAs]);
   const copyMarkdown = useCallback(() => copyAs("markdown"), [copyAs]);
   usePublishDocumentRows({
+    enabled: error === null,
     ready: !loading && error === null && pageZoom !== undefined,
     zoom: viewerZoom,
     pager,

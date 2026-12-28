@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pickZoom } from "./viewer-bar-kit";
 
 // Small view state that comes back: Settings reopens on the page it was left
 // on (within one run), and after a restart a browser tab keeps its own zoom
@@ -184,7 +185,7 @@ test("a browser tab keeps its zoom and device view after a restart", async () =>
     await expect(deviceView()).toBeVisible();
 
     // Back to 100% and the device view off: that is what the next start shows.
-    await level().click();
+    await pickZoom(page, "100%");
     await expect(level()).toHaveText("100%");
     await toggleDeviceView();
     await expect(deviceView()).toHaveCount(0);

@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { barTool, pickZoom } from "./viewer-bar-kit";
 
 // The viewer bar and its View menu on Markdown, HTML and code files: every
 // action these tabs had before is still on screen and still works. The mode
@@ -86,6 +87,8 @@ function bar(page: Page) {
     menu,
     chip: page.getByTestId("viewer-zoom-level").filter({ visible: true }),
     row: (name: string | RegExp) => menu.getByRole("menuitem", { name }),
+    /** A tool on the bar itself: a zoom step, Find or Full screen. */
+    tool: (name: string) => barTool(page, name),
     toggle: (name: string) => menu.getByRole("menuitemcheckbox", { name }),
     async open() {
       await view.click();
@@ -169,17 +172,12 @@ test("Markdown: mode switch, chip, menu zoom, wrap, full screen, copy and find",
     await expect(b.chip).toHaveText("100%");
     await b.open();
     expect(await b.rows()).toEqual([
-      "Zoom out",
-      "Zoom 100%, reset",
-      "Zoom in",
       "Word wrap",
-      "Full screen",
       "Copy source",
       "Copy as rich text",
       "Copy path",
       "Open in default app",
       expect.stringMatching(/^Reveal in /),
-      "Find",
       "Go to line",
     ]);
     const wrap = b.toggle("Word wrap");
@@ -199,63 +197,54 @@ test("Markdown: mode switch, chip, menu zoom, wrap, full screen, copy and find",
     await expect(b.chip).toHaveText("100%");
     await b.open();
     expect(await b.rows()).toEqual([
-      "Zoom out",
-      "Zoom 100%, reset",
-      "Zoom in",
       "Reading style, Handbook",
       "Background, Paper",
       "Outline",
-      "Full screen",
       "Copy source",
       "Copy as rich text",
       "Copy path",
       "Open in default app",
       expect.stringMatching(/^Reveal in /),
-      "Find",
     ]);
-    await b.row("Zoom in").click();
+    await b.tool("Zoom in").click();
     await expect(b.chip).toHaveText("110%");
-    // A zoom step keeps the menu open.
-    await b.row("Zoom in").click();
+    await b.tool("Zoom in").click();
     await expect(b.chip).toHaveText("125%");
-    await b.row("Zoom out").click();
+    await b.tool("Zoom out").click();
     await expect(b.chip).toHaveText("110%");
-    await b.row(/^Zoom 110%/).click();
+    await pickZoom(page, "100%");
     await expect(b.chip).toHaveText("100%");
     await page.keyboard.press("Escape");
     await expect(b.menu).toHaveCount(0);
     // After a zoom step, Escape gives focus to the preview, not View: the
     // next Ctrl+= zooms the document, not the whole window.
     await expect(b.view).not.toBeFocused();
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect(b.chip).toHaveText("110%");
-    await b.chip.click();
+    await pickZoom(page, "100%");
     await expect(b.chip).toHaveText("100%");
     if (SHOTS) {
-      await page.keyboard.press("Control+=");
-      await page.keyboard.press("Control+=");
+      await page.keyboard.press("ControlOrMeta+=");
+      await page.keyboard.press("ControlOrMeta+=");
       await shots(page, "markdown-preview");
-      await b.chip.click();
+      await pickZoom(page, "100%");
     }
 
     // Full screen, and back from the menu and with Escape. Full screen, the
     // bar spans the window: View sits at its right edge.
     const fullscreenOn = async () => (await b.view.boundingBox())!.x > 1300;
     expect(await fullscreenOn()).toBe(false);
-    await b.open();
-    await b.row("Full screen").click();
+    await b.tool("Full screen").click();
     await expect.poll(fullscreenOn).toBe(true);
-    await b.open();
-    await expect(b.row("Leave full screen")).toHaveAttribute("aria-keyshortcuts", "Escape");
+    await expect(b.tool("Leave full screen")).toHaveAttribute("aria-keyshortcuts", "Escape");
     // Escape with the menu open closes the menu, not full screen.
+    await b.open();
     await page.keyboard.press("Escape");
     await expect(b.menu).toHaveCount(0);
     await expect.poll(fullscreenOn).toBe(true);
-    await b.open();
-    await b.row("Leave full screen").click();
+    await b.tool("Leave full screen").click();
     await expect.poll(fullscreenOn).toBe(false);
-    await b.open();
-    await b.row("Full screen").click();
+    await b.tool("Full screen").click();
     await expect.poll(fullscreenOn).toBe(true);
     await page.keyboard.press("Escape");
     await expect.poll(fullscreenOn).toBe(false);
@@ -270,8 +259,7 @@ test("Markdown: mode switch, chip, menu zoom, wrap, full screen, copy and find",
     await expect.poll(() => clipboardText(app)).toBe(join(cwd, "guide.md"));
 
     // Find opens the preview's find bar.
-    await b.open();
-    await b.row("Find").click();
+    await b.tool("Find").click();
     const find = page.locator(".codara-find:visible");
     await expect(find).toHaveAttribute("aria-label", "Find in Markdown preview");
     await find.getByRole("textbox", { name: "Find", exact: true }).fill("needle");
@@ -300,16 +288,11 @@ test("HTML file: chip and menu zoom, reload, developer tools, open in browser, c
     await b.open();
     await expect(b.row("Reload")).toBeVisible({ timeout: 15_000 });
     expect(await b.rows()).toEqual([
-      "Zoom out",
-      "Zoom 100%, reset",
-      "Zoom in",
       "Phone, tablet and desktop",
-      "Full screen",
       "Copy source",
       "Copy path",
       "Open in browser",
       expect.stringMatching(/^Reveal in /),
-      "Find",
       "Reload",
       "Developer tools",
     ]);
@@ -317,11 +300,11 @@ test("HTML file: chip and menu zoom, reload, developer tools, open in browser, c
       app.evaluate(({ webContents }) =>
         webContents.getAllWebContents().find((w) => w.getType() === "webview" && w.getURL().includes("/page.html"))?.getZoomFactor(),
       );
-    await b.row("Zoom in").click();
+    await b.tool("Zoom in").click();
     await expect(b.chip).toHaveText("110%");
     await expect.poll(zoomFactor).toBeCloseTo(1.1, 2);
-    await b.row("Zoom out").click();
-    await b.row("Zoom out").click();
+    await b.tool("Zoom out").click();
+    await b.tool("Zoom out").click();
     await expect(b.chip).toHaveText("90%");
     await page.keyboard.press("Escape");
     // Focus went back to the page, so Ctrl+= typed there zooms it, not the window.
@@ -337,7 +320,7 @@ test("HTML file: chip and menu zoom, reload, developer tools, open in browser, c
     });
     await expect(b.chip).toHaveText("100%");
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor())).toBe(1);
-    await b.chip.click();
+    await pickZoom(page, "100%");
     await expect(b.chip).toHaveText("100%");
     await expect.poll(zoomFactor).toBeCloseTo(1, 2);
     if (SHOTS) await shots(page, "html-preview");
@@ -369,8 +352,7 @@ test("HTML file: chip and menu zoom, reload, developer tools, open in browser, c
     await b.open();
     await b.row("Copy source").click();
     await expect.poll(() => clipboardText(app)).toBe(HTML);
-    await b.open();
-    await b.row("Find").click();
+    await b.tool("Find").click();
     await expect(page.locator(".codara-find:visible")).toHaveAttribute("aria-label", "Find in page");
     await page.keyboard.press("Escape");
 
@@ -413,7 +395,7 @@ test("HTML file over the editor's text limit keeps zoom, Reload and Developer to
     await expect(b.row("Reload")).toBeVisible({ timeout: 15_000 });
     await expect(b.row("Developer tools")).toBeVisible();
     await expect(b.row("Copy source")).toHaveCount(0);
-    await b.row("Zoom in").click();
+    await b.tool("Zoom in").click();
     await expect(b.chip).toHaveText("110%");
   } finally {
     await app.close();
@@ -439,20 +421,13 @@ test("code file: word wrap, copy path, find, and the menu by keyboard", async ()
     await page.keyboard.press("Enter");
     await expect(b.menu).toBeVisible();
     expect(await b.rows()).toEqual([
-      "Zoom out",
-      "Zoom 100%, reset",
-      "Zoom in",
       "Word wrap",
-      "Full screen",
       "Copy source",
       "Copy path",
       "Open in default app",
       expect.stringMatching(/^Reveal in /),
-      "Find",
       "Go to line",
     ]);
-    await expect(b.row("Zoom out")).toBeFocused();
-    for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowDown");
     const wrap = b.toggle("Word wrap");
     await expect(wrap).toBeFocused();
     const wrapped = await wrap.getAttribute("aria-checked");
@@ -466,9 +441,8 @@ test("code file: word wrap, copy path, find, and the menu by keyboard", async ()
     await expect(b.row("Copy path")).toBeFocused();
     await page.keyboard.press("Enter");
     await expect.poll(() => clipboardText(app)).toBe(join(cwd, "lines.ts"));
-    await b.open();
-    await expect(b.row("Find")).toHaveAttribute("aria-keyshortcuts", /F$/);
-    await b.row("Find").click();
+    await expect(b.tool("Find")).toHaveAttribute("aria-keyshortcuts", /F$/);
+    await b.tool("Find").click();
     await expect(page.locator(".codara-find:visible")).toHaveAttribute("aria-label", "Find in file");
   } finally {
     await app.close();
@@ -547,13 +521,24 @@ test("two panes, each with its View: one menu at a time, and a row gives focus b
     // Focus is back in pane B, never on pane A's View.
     await expect(viewOf("lines.ts")).toBeFocused();
 
-    // A narrow docked pane: View drops its word there too.
-    const word = viewOf("lines.ts").locator(".bp-tool__label");
+    // A narrow docked pane: the zoom keeps its level and drops its steps there too.
+    const step = band("lines.ts").getByRole("button", { name: "Zoom in" });
     await page.setViewportSize({ width: 900, height: 900 });
-    await expect(word).toBeHidden();
+    await expect(step).toBeHidden();
+    // Every control stays inside its band, the "..." of the pane with a mode switch too.
+    for (const name of ["lines.ts", "guide.md"]) {
+      const slot = band(name).locator("[data-dock-toolbar-slot]");
+      await expect
+        .poll(async () => {
+          const [box, last] = [(await slot.boundingBox())!, (await viewOf(name).boundingBox())!];
+          return last.x + last.width <= box.x + box.width + 1;
+        })
+        .toBe(true);
+    }
+    await expect(band("lines.ts").getByTestId("viewer-zoom-level")).toBeVisible();
     await still(page, "docked-narrow");
     await page.setViewportSize({ width: 2400, height: 900 });
-    await expect(word).toBeVisible();
+    await expect(step).toBeVisible();
     await still(page, "docked-wide");
   } finally {
     await app.close();

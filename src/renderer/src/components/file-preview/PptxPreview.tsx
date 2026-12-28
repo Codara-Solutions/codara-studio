@@ -12,6 +12,8 @@ import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 import { useBindingTable } from "../../shortcuts/BindingTableContext";
 import { chordMatches } from "../../shortcuts/chord";
 import type { EditorViewSlides } from "../../tabs/editorView";
+import FileNotice from "./FileNotice";
+import { repairDeck } from "./pptxRepair";
 import SlideShow from "./SlideShow";
 import SlideStrip from "./SlideStrip";
 import { deckText, moveSlide, slideFit, slideLines, slideOf, SLIDE_SELECTOR, stripMove } from "./slides";
@@ -107,13 +109,15 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
           bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
             ? (bytes.buffer as ArrayBuffer)
             : (bytes.slice().buffer as ArrayBuffer);
+        const deck = await repairDeck(buffer).catch(() => buffer);
+        if (cancelled) return;
         // A recovery re-render rebuilds identical DOM, so the scroll offset is
         // still meaningful — restore it rather than snapping the user to slide 1.
         // Taken now, not when the read began: a show may have moved the deck since.
         const scrollTop = scrollRef.current?.scrollTop ?? 0;
         host.replaceChildren();
         previewer = init(host, { width: BASE_WIDTH, mode: "list" });
-        await previewer.preview(buffer);
+        await previewer.preview(deck);
         if (cancelled) return;
         renderGeneration += 1;
         renderedGeneration.current = renderGeneration;
@@ -167,27 +171,26 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     setRecoverNonce((n) => n + 1);
   }, []);
 
-  // 1 is the slide's width fitted to the pane; Whole slide fits all of it,
-  // once the deck has drawn a slide and so given its height.
+  // 1 is a wide slide's own size (13.33 inches). A deck opens fitted to the
+  // pane's width; Whole slide fits all of it, once a slide has been drawn.
   const drawn = slideCount > 0;
   const fit = slideFit(pane, { width: BASE_WIDTH, height: drawn ? slideHeight : 0 }, PAD);
+  const whole = fit.whole === undefined ? undefined : fit.whole * fit.scale;
   const viewerZoom = useViewerZoom({
     rootRef,
     scrollerRef: scrollRef,
     contentRef: hostRef,
-    // A slide in a narrow, short pane fits below 50%; zooming out stops there.
-    min: Math.min(0.5, fit.whole ?? 0.5),
-    max: 3,
-    pageZoom: fit.whole,
+    // A slide in a small pane fits below 25%; zooming out stops there.
+    min: Math.min(0.25, fit.scale, whole ?? 1),
+    max: Math.max(4, fit.scale),
+    fitZoom: fit.scale,
+    widthZoom: fit.scale,
+    pageZoom: whole,
     // The saved scroll comes back once there are slides to scroll: a deck
     // still parsing has none, and the restore would give up before it ends.
     enabled: error === null && drawn,
   });
-  const { zoom, apply, focus, stopScrollRestore } = viewerZoom;
-  usePublishViewerControl(
-    "zoom",
-    useMemo(() => (error === null ? { level: zoom, apply, focus } : undefined), [error, zoom, apply, focus]),
-  );
+  const { zoom, stopScrollRestore } = viewerZoom;
 
   const ready = !loading && error === null && slideCount > 0;
   const stripOn = view.strip ?? false;
@@ -239,7 +242,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     selector: SLIDE_SELECTOR,
     unit: "slide",
     ready: ready && !strip,
-    layout: zoom * fit.scale,
+    layout: zoom,
     stopScrollRestore,
     pick,
   });
@@ -251,7 +254,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
   const pagerRef = useRef(pager);
   pagerRef.current = pager;
   const rowsPager = strip ? { page: current, go: pickSlide } : { page: leaving.current ?? pager.page, go: pager.go };
-  usePublishDocumentRows({ ready: ready && fit.whole !== undefined, zoom: viewerZoom, pager: rowsPager, unit: "slide" });
+  usePublishDocumentRows({ enabled: error === null, ready: ready && fit.whole !== undefined, zoom: viewerZoom, pager: rowsPager, unit: "slide" });
 
   // The strip gone, the pane is wider: measured now, so the slides take their
   // new size before the next frame, which then shows the slide picked.
@@ -343,14 +346,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
   };
 
   if (error) {
-    return (
-      <div style={{ margin: "auto", textAlign: "center", color: "var(--muted)", fontSize: 12 }}>
-        <div className="spark-eyebrow" style={{ marginBottom: 6, color: "var(--danger)" }}>
-          Presentation error
-        </div>
-        {error}
-      </div>
-    );
+    return <FileNotice path={path} title="This presentation can't be shown" detail="The file may be damaged or not a real .pptx." />;
   }
 
   return (
@@ -361,6 +357,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     >
       <div ref={findHostRef} className="codara-find-host" onKeyDown={find.onKeyDown} style={{ flexDirection: "row" }}>
         {loading && <div style={loadingStyle}>Loading presentation…</div>}
+        {!loading && slideCount === 0 && <div style={loadingStyle}>This presentation has no slides.</div>}
         {strip && (
           <SlideStrip
             sourceRef={hostRef}
@@ -393,7 +390,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
             background: "var(--bg)",
           }}
         >
-          <div style={{ width: BASE_WIDTH, margin: "0 auto", zoom: fit.scale * zoom }}>
+          <div style={{ width: BASE_WIDTH, margin: "0 auto", zoom }}>
             <div ref={hostRef} />
           </div>
         </div>

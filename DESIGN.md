@@ -497,10 +497,10 @@ Simple Browser (a browser that belongs to the editor), the Vercel toolbar
   glass: the page behind them is unknown and would make the text unreadable.
 - A tool used most days has a word next to its icon; a tool used rarely goes
   in the View menu (since 2026-12 the same menu every viewer has, see
-  "Viewer bar and View menu"; More became View, full screen moved into it,
-  and the zoom chip sits before View, 100% too). When the pane is narrower
-  than 700px the words go and every icon stays, with its name as the
-  tooltip and accessible name; View keeps its eye and arrow.
+  "Viewer bar and View menu"; full screen is in it, and the zoom control
+  sits before its "..." button). When the pane is narrower than 700px the
+  words go and every icon stays, with its name as the tooltip and accessible
+  name; under 620px the zoom keeps its level and drops minus and plus.
 - The tabs view and Settings > Browser share a timer for idle tabs. The
   choices match those for agents (Off, 15 min, 30 min, 1 hour, 2 hours).
   The default is 30 minutes. Leaving a tab, an agent using it, and playback
@@ -2508,34 +2508,46 @@ names, tooltips and focus outlines when only the icons fit.
 
 ## Viewer bar and View menu (2026-12)
 
-**Chosen:** every file viewer gets one short bar and one menu (variant B of
-the menus design round). On the bar's right end, in this order: the type's
-own control (Preview / Edit, Table / Source), a **zoom chip** ("100%", always
-shown, a click goes back to how the file opened) and a **View** button (eye,
-the word "View", a small arrow). View opens the **View menu**, which holds
-everything else the tab can do, in sections that keep one order in every
-type: **Zoom**, **View**, the type's own section, **Share**, **Tools**. The
-parts live in `src/renderer/src/components/viewer-bar/` (`ViewerBar`,
-`ZoomChip`, `ViewMenu`, `menuModel`); a viewer hands its zoom and tools up
-through `viewerControls` and the tab builds the menu (`fileMenus` for
-Markdown, HTML and code or text, the first three types to move).
+**Chosen:** every file viewer gets one short bar and one menu. From the left:
+what the file is (the Pages or Slide strip button and the page field, or its
+facts), then at the right end the type's own control (Preview / Edit, Table /
+Source), one **zoom control** (minus, the level, plus), **Find** and **Full
+screen** as icons, and **"..."**, which opens the **View menu** with
+everything else the tab can do. The menu has no section titles, only lines
+between its sections. The parts live in
+`src/renderer/src/components/viewer-bar/` (`ViewerBar`, `ViewMenu`,
+`menuModel`) and `components/zoom/ZoomControl`; a viewer hands its zoom and
+tools up through `viewerControls` and the tab builds the menu.
 
-**Why:** the owner (2026-12-09) found a "100%" button beside the minus and
-plus he already had, and asked to rethink the sub-menus of every file type
-and the browser so they look good. Each viewer had grown its own toolbar,
-footer and words; the same action sat in different places and names. He
-picked B and its chip and word variants ("B is also my favourite", "yes
-looks good").
+**Why:** the first version (variant B, 2026-12-09) had a "100%" chip whose
+click reset the zoom, with minus and plus in the menu. Reading a 244-page
+PDF, the owner found it "does nothing" and "not very well designed": at 100%
+a reset is a dead button, and 100% meant the pane's width in one type and
+the file's own size in another.
 
-**Rejected:** a Fit button on the bar (a viewer that fits does it on open,
-and the chip resets to that); minus and plus on the bar (the menu and the
-keys have them, the chip shows the level); an icon-only View (the word
-is shown while there is room).
+**Rejected:** the reset chip; zoom rows in the menu (the bar has them); the
+eye, the word "View" and an arrow for a menu that also copies and shares;
+section titles; an accent colour on a control at rest.
 
 **Rules it implies:**
 
-- Section order is fixed: Zoom (or, for video and audio, the playback
-  sliders), View, the type's section, Share, Tools. An empty section is not
+- **100% is the file's own size** in every type: a PDF or Word page as
+  printed, a slide 1280 px wide, an image's own pixels, text at its normal
+  size. A file can still open fitted; the level then says **Fit**, and its
+  tooltip and accessible name say which fit and percent ("Zoom Fit width,
+  92%"). A fit that comes to exactly 100% says 100%.
+- Pressing the level opens the list: the type's fits (Fit width, Whole page
+  or Whole slide; Fit for an image or a board), then 50 to 200%, or the sizes
+  the type has. What is shown is always in the list and ticked, a level
+  between the usual ones too, so the button never looks dead. Ctrl 0 goes
+  back to how the file opens.
+- The bar stands on the file's own ground (`--bg`) with one hairline
+  (`--rule`) under it, so an open tab runs into it. Its controls have no fill
+  until pointed at, pressed or open.
+- Under 360 px the zoom's and the page field's step buttons go; the level,
+  the field and every icon stay.
+- Section order is fixed: for video and audio the playback sliders, then
+  View, the type's section, Share, Tools. An empty section is not
   drawn. A type never reorders them.
 - The same action has the same words and icon in every type (Word wrap,
   Full screen, Copy source, Copy path, Reveal in Finder / File
@@ -2547,36 +2559,29 @@ is shown while there is room).
   the `aria-keyshortcuts` screen readers hear.
 - A right end column holds a toggle's check mark and a sub-menu's arrow, so
   labels and keys line up across rows.
-- A sub-menu opens to the left of the menu, level with its row (View sits at
+- A sub-menu opens to the left of the menu, level with its row ("..." sits at
   the pane's right end). When the pane leaves no room (480 px), it drops under
   its row, inside the menu. It stays inside the pane (`placeSubmenu`).
-- The chip is always shown, 100% too, and a click resets. Its name says so
-  ("Zoom 110%, reset"). Minus and plus are in the menu's Zoom row, which
-  keeps the menu open so the level can be stepped and read.
-- View shows its word, and only its eye and arrow when the bar is under
-  400 px wide. A row that copies says "Copied" on the View button for a
-  moment and to screen readers.
+- A row that copies says "Copied" on the "..." button for a moment and to
+  screen readers.
 - A row that ran gives focus back to where it was before the menu opened
   (the editor, the page), so typing and the zoom keys keep landing there.
-  Escape closes the menu (not full screen) and returns to View, or to the
-  viewer when a zoom step ran from the menu, so the next zoom key zooms
-  the document and not the window; a click elsewhere, another pane's View
+  Escape closes the menu (not full screen) and returns to "...". A zoom step
+  or level picked with the mouse gives focus to the document, so the next
+  zoom key zooms it and not the window; a step pressed from the keyboard
+  keeps focus. A click elsewhere, another pane's "..."
   too, leaves focus where it lands. The menu closes when its tab is hidden
   (`shown`, which every viewer must pass).
 - Menus are solid surfaces from the existing tokens and menu parts
   (`spark-menu`, `bp-menu`, `spark-kbd`); nothing here adds a colour.
 - Rows are only actions the tab already has; a new action is its own
   decision, added to the type's section or Tools in this order.
-- PDF and Word (first new rows, 2026-12-10): **Whole page** heads View,
-  above Full screen. It is a toggle: on, the zoom fits the whole first page
-  in the pane (height and width, the pane's padding kept free), follows the
-  pane as the width fit does, and shows the page being read from its top.
-  The chip shows the level it gives ("62%"); a zoom step goes on from that
-  level and turns it off; Whole page again comes back to it; Whole page while
-  on, the chip or Ctrl 0 go back to the width the file opened at (a PDF's
-  fitted width, a Word page's own size). It rides on the tab's saved zoom
-  (`page: true`), so a tab or workspace switch and a restart keep it. Below
-  50% the zoom out stops at Whole page. No key is shown: none is bound.
+- PDF and Word: **Whole page**, in the zoom list, fits the whole page in the
+  pane (height and width, the pane's padding kept free), follows the pane as
+  Fit width does, and shows the page being read from its top. A zoom step
+  goes on from the level it gives. It rides on the tab's saved zoom
+  (`page: true`; Fit width is `width: true`), so a tab or workspace switch
+  and a restart keep it. Below 50% the zoom out stops at Whole page.
   `tests/e2e/viewer-bar-documents.spec.ts` runs it in the built app.
 - **Copy text** heads Share on both, and Word adds **Copy as Markdown**
   under it; both sit above Copy path and say Copied as it does. Copy text is
@@ -2591,6 +2596,22 @@ is shown while there is room).
   is read again at each copy, so an open tab keeps no copy of its bytes.
   `scripts/test-document-text.cjs` checks both texts;
   `tests/e2e/viewer-bar-documents.spec.ts` runs the rows in the built app.
+- **PDF pages** open fitted to the pane's width, never past 120%,
+  so a letter page in a wide pane is not a poster; Fit width fills the pane. A page wider than page 1 is
+  drawn smaller to fill the pane, and all pages share one centre. The **Pages** button
+  at the bar's left (a PDF of two pages or more) shows a column beside them:
+  small pictures of the pages, and the chapters of a file that has them. It
+  is kept on the tab. A picture is drawn only near the view, one at a time,
+  and freed when it leaves, so a long book costs what a few pages do. Links work: inside the document they scroll to their
+  place, web and mail addresses open as any link does, other schemes are
+  dead. A locked PDF asks for its password in the tab, says when it is wrong,
+  and keeps it only while the tab shows the file. A changed file replaces the
+  old pages in place, at the same scroll. Forms show their values, read only.
+- **A file Studio cannot show** (old Office, OpenDocument, iWork, RTF, ZIP, a
+  damaged PDF, deck or picture) gets one page (`file-preview/FileNotice.tsx`):
+  its name, kind and size, one plain line, and one button. The button is Open
+  in default app only for a type on that row's allow list; for any other it
+  shows the file in the file manager.
 - `scripts/test-viewer-menu.cjs` checks the order, the placement and the
   rows of each type; `tests/e2e/viewer-bar-menu.spec.ts` proves every old
   action on Markdown, HTML and code tabs is in the bar or menu and works,
@@ -2640,8 +2661,8 @@ CSV table and a spreadsheet, **Freeze top row** in a spreadsheet's View, and
 **Chosen:** the first cut of new rows the owner approved for code and
 text (the round 2 page, "yes looks good!"). Wherever the code editor is on
 screen in a tab with the bar (a code or text file, and Markdown or HTML in
-Edit), its menu adds: the **Zoom** row and the chip, which size the
-editor's text (100% is its 13 px); **Full screen** in View on F11; **Copy
+Edit), the bar adds the zoom control, which sizes the
+editor's text (100% is its 13 px); **Full screen** on F11; **Copy
 source** in Share; **Go to line** in Tools on Ctrl G.
 
 **Why:** the text was fixed at 13 px and only the whole window zoomed; code
@@ -2734,18 +2755,15 @@ looks good!").
 The owner said "yes looks good!" to the page of new rows; a slides tab gets its first cut of them
 (`viewer-bar/slidesMenus.tsx`).
 
-- View, **Slide strip** (a toggle): small slides beside one large slide, in
+- **Slide strip** (the button at the bar's left): small slides beside one large slide, in
   place of the long column. A click, the arrow keys, Page Up and Down, Home
   and End pick the slide, and the page field follows it (typing in the field
   picks too). It opens on the slide being read; turned off, the column comes
   back on the slide picked. The large slide is the deck's own drawing with
   the others hidden, so Find and the zoom work on it unchanged.
-- View, **Whole slide** (a toggle): PDF's and Word's Whole page under a
-  slide's name and icon, one fit model for the three. On, the zoom fits the
-  whole slide in the pane, not only its width, follows the pane and shows
-  the slide being read from its top. The chip shows its level ("56%"), a
-  zoom step goes on from there and turns it off, and the chip's reset goes
-  back to the width (100%). There is still no Fit button.
+- **Whole slide**, in the zoom list: PDF's and Word's Whole page under a
+  slide's name, one fit model for the three. It fits the whole slide in the
+  pane, not only its width, and shows the slide being read from its top.
 - A new **Present** section (the type's own section, between View and
   Share), **From the start**, F5: the slides full screen, one at a time,
   over the whole window. The arrows, Space, Enter and a click go on;
@@ -2767,6 +2785,11 @@ The owner said "yes looks good!" to the page of new rows; a slides tab gets its 
   does; the strip and the slide picked in it ride on the tab beside it
   (`EditorViewState.slides`: a strip is not a zoom). A tab switch, a
   workspace switch or a restart brings both back.
+- pptx-preview knows no inherited bullets or body sizes, Latin fonts, default
+  chart colours or default table style. `file-preview/pptxRepair.ts` writes
+  them into a copy of the deck in memory before it draws; the file is never
+  changed. A chart it cannot draw (radar, scatter, mixed types) says so in its
+  place. `tests/e2e/viewer-work-files.spec.ts` runs it, and the PDF rules above.
 - `scripts/test-viewer-menu-slides.cjs` checks the rows, the two fits, the
   strip's keys and what is saved; `tests/e2e/viewer-bar-slides.spec.ts`
   runs each row in the built app, through a workspace and a tab switch.
@@ -2886,8 +2909,7 @@ zoom, and a zoom that sticks to the site.
   opened at with its record, 100% too, so an open tab keeps its level when
   the default changes; only a tab with none saved opens at it.
 - A reset goes to the default level, not to 100%, as Ctrl+0 does in a
-  browser: the chip's click, the View menu's level row and Ctrl+0 (Cmd+0)
-  alike. The chip and the row say where ("Click to reset to 110%").
+  browser. The zoom list offers that level beside the usual ones.
 - With the whole site, the level belongs to the page's site, keyed as
   Chromium keys its own zoom (the session and the host), so the app's level
   and Chromium's never disagree. A level set there is the level of every
@@ -2929,7 +2951,7 @@ rotate or a key for this row (none is bound, so none is shown).
   both. A link followed in one size takes the others with it; the tab
   stays on the file.
 - As in the browser pane, the page under the view stays loaded and the
-  zoom chip and the Zoom row keep working on it; the sizes are not zoomed.
+  zoom control keeps working on it; the sizes are not zoomed.
 - It is kept per tab (`EditorViewState.responsive`, only true is kept), so
   a tab switch, a workspace switch and a restart keep it, and with Remember
   the view per file it comes back when the file opens again. Edit has no

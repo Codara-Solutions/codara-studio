@@ -1,16 +1,14 @@
 import { Fragment, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { CheckIcon } from "../Preview/toolbar/icons";
-import { ChevronRightIcon, ZoomIcon } from "./icons";
+import { ChevronRightIcon } from "./icons";
 import {
   menuSections,
   placeSubmenu,
-  RESET_TO_OPENED,
   rowShortcut,
   type MenuItemRow,
   type MenuRow,
   type SubmenuPlacement,
   type ViewMenuSpec,
-  type ZoomRowSpec,
 } from "./menuModel";
 
 // The View menu's content, drawn inside an AnchoredMenu (which walks the rows
@@ -110,20 +108,11 @@ export default function ViewMenu({
           if (inSub) rootRef.current?.querySelector<HTMLElement>(`[data-view-row="${CSS.escape(openSub)}"]`)?.focus({ preventScroll: true });
         }}
       >
-        {menuSections(spec).map((section) =>
-          section.id === "zoom" ? (
-            <ZoomRow key="zoom" zoom={section.zoom} />
-          ) : (
-            <div key={section.id} role="group" aria-label={section.title ?? undefined}>
-              {section.title ? (
-                <div className="bp-menu__head" aria-hidden>
-                  {section.title}
-                </div>
-              ) : null}
-              {section.rows.map(rowOf)}
-            </div>
-          ),
-        )}
+        {menuSections(spec).map((section) => (
+          <div key={section.id} role="group" aria-label={section.title ?? undefined} className="view-menu__section">
+            {section.rows.map(rowOf)}
+          </div>
+        ))}
         {spec.note ? <div className="bp-menu__note">{spec.note}</div> : null}
       </div>
       {subRow?.options ? (
@@ -144,7 +133,6 @@ export default function ViewMenu({
 
 function findRow(spec: ViewMenuSpec, id: string): MenuItemRow | null {
   for (const section of menuSections(spec)) {
-    if (section.id === "zoom") continue;
     for (const row of section.rows) if (row.kind !== "custom" && row.id === id) return row;
   }
   return null;
@@ -160,40 +148,6 @@ export function Keys({ keys }: { keys: string[] }) {
         </span>
       ))}
     </span>
-  );
-}
-
-// Minus, the level and plus. They are menu items so the arrows reach them,
-// and they leave the menu open: zooming takes a few steps.
-function ZoomRow({ zoom }: { zoom: ZoomRowSpec }) {
-  return (
-    <div role="group" aria-label="Zoom" className="view-menu__zoom">
-      <span className="bp-menu__icon">
-        <ZoomIcon />
-      </span>
-      <span className="view-menu__zoom-label" aria-hidden>
-        Zoom
-      </span>
-      <span className="view-menu__zoom-controls">
-        <button type="button" role="menuitem" className="spark-btn view-menu__step" title="Zoom out" aria-label="Zoom out" onClick={zoom.onZoomOut}>
-          −
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          className="view-menu__level"
-          title={`Zoom level. ${zoom.resetHint ?? RESET_TO_OPENED}`}
-          aria-label={`Zoom ${zoom.text}, reset`}
-          onClick={zoom.onReset}
-        >
-          {zoom.text}
-        </button>
-        <button type="button" role="menuitem" className="spark-btn view-menu__step" title="Zoom in" aria-label="Zoom in" onClick={zoom.onZoomIn}>
-          +
-        </button>
-      </span>
-      <span className="bp-menu__icon view-menu__end" />
-    </div>
   );
 }
 

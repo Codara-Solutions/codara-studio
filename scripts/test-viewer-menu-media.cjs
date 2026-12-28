@@ -104,7 +104,6 @@ async function main() {
   const image = (calls, patch = {}) =>
     M.imageViewMenu({
       zoom: { level: 0.5, apply: noop, focus: noop },
-      actualPixels: () => calls.push("actual"),
       background: "checker",
       setBackground: (next) => calls.push(`background:${next}`),
       copyImage: () => calls.push("copy-image"),
@@ -112,31 +111,30 @@ async function main() {
       ...patch,
     });
 
-  test("an image: Zoom, Actual pixels, Background and Full screen, then Copy image first in Share", () => {
+  test("an image: Background and Full screen, then Copy image first in Share", () => {
     const calls = [];
     const spec = image(calls);
-    assert.deepEqual(titles(M, spec), ["zoom", "View", "Share"]);
-    assert.equal(spec.zoom.text, "50%");
-    assert.deepEqual(ids(spec.view), ["actual-pixels", "background", "fullscreen"]);
+    assert.deepEqual(titles(M, spec), ["View", "Share"]);
+    assert.equal(spec.zoom.level, 0.5);
+    assert.deepEqual(ids(spec.view), ["background", "fullscreen"]);
     assert.deepEqual(ids(spec.share), ["copy-image", "copy-path", "reveal"]);
     // A remote file has no Reveal: the tab gives none.
     assert.deepEqual(ids(image([], { tab: tab([], { reveal: null }) }).share), ["copy-image", "copy-path"]);
-    spec.view[0].onSelect();
-    spec.view[2].onSelect();
+    spec.view[1].onSelect();
     spec.share[0].onSelect();
-    assert.deepEqual(calls, ["actual", "fullscreen", "copy-image"]);
+    assert.deepEqual(calls, ["fullscreen", "copy-image"]);
   });
 
   test("an image's Background: Checkerboard by default, light and dark, the one in use ticked and shown", () => {
     const calls = [];
-    const row = image(calls).view[1];
+    const row = image(calls).view[0];
     assert.equal(row.label, "Background");
     assert.equal(row.value, "Checkerboard");
     assert.deepEqual(row.options.map((option) => option.label), ["Checkerboard", "Light", "Dark"]);
     assert.deepEqual(row.options.map((option) => Boolean(option.selected)), [true, false, false]);
     row.options[2].onSelect();
     assert.deepEqual(calls, ["background:dark"]);
-    const dark = image([], { background: "dark" }).view[1];
+    const dark = image([], { background: "dark" }).view[0];
     assert.equal(dark.value, "Dark");
     assert.deepEqual(dark.options.map((option) => Boolean(option.selected)), [false, false, true]);
   });
@@ -204,8 +202,8 @@ async function main() {
   test("a board: Zoom, Full screen, Share and Find", () => {
     const calls = [];
     const spec = M.boardViewMenu({ zoom: { level: 1, apply: noop, focus: noop }, tab: tab(calls), markdown: () => "" });
-    assert.deepEqual(titles(M, spec), ["zoom", "View", "Share", "Tools"]);
-    assert.equal(spec.zoom.text, "100%");
+    assert.deepEqual(titles(M, spec), ["View", "Share", "Tools"]);
+    assert.equal(spec.zoom.level, 1);
     assert.deepEqual(ids(spec.view), ["fullscreen"]);
     assert.deepEqual(ids(spec.tools), ["find"]);
     spec.tools[0].onSelect();
@@ -263,7 +261,7 @@ async function main() {
     const failed = bar({ text: "Copy failed", ok: false });
     assert.match(failed, />Copy failed</);
     assert.ok(!failed.includes(check), "a copy that failed shows no check mark");
-    assert.match(bar(null), />View</);
+    assert.match(bar(null), /aria-label="View"/);
   });
 
   test("Copy image's word on View is the tab's one notice, not a second one in the image viewer", () => {

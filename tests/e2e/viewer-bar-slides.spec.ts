@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { bar, clipboardText, eachLook, SHOTS, studio, type Studio } from "./viewer-bar-kit";
+import { bar, clipboardText, eachLook, SHOTS, studio, type Studio, pickZoom, zoomLevel } from "./viewer-bar-kit";
 import { takeScreenshot } from "./screenshot";
 
 // A slides tab's own View menu rows in the built app. Whole slide is the
@@ -34,6 +34,7 @@ function deck(page: Page) {
     slides,
     scroller,
     strip: page.getByRole("listbox", { name: "Slide strip" }),
+    stripButton: page.locator(".viewer-bar__tool:visible").and(page.getByRole("button", { name: "Slide strip" })),
     show: page.locator(".slide-show"),
     /** The 1-based numbers of the slides drawn large, as the stage shows them. */
     shown: () =>
@@ -53,8 +54,6 @@ function deck(page: Page) {
   };
 }
 
-const ZOOM_STEPS = [0.1, 0.25, 0.33, 0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
-const percent = async (chip: Locator) => Number((await chip.textContent())?.replace("%", ""));
 
 /** Away to the other workspace and back, then away to the note's tab and back; `check` after each. */
 async function switchAway(page: Page, open: (name: string) => Promise<void>, check: (where: string) => Promise<void>) {
@@ -100,21 +99,13 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
       );
     // The fixed section order, with F5 on From the start only.
     expect(rows).toEqual([
-      ["Zoom out", null, null],
-      ["Zoom 100%, reset", null, null],
-      ["Zoom in", null, null],
-      ["Slide strip", null, "false"],
-      ["Whole slide", null, "false"],
-      ["Full screen", null, null],
       ["From the start", "F5", null],
       ["Copy text", null, null],
       ["Copy path", null, null],
       ["Open in default app", null, null],
       [expect.stringMatching(/^Reveal in /), null, null],
-      ["Find", expect.stringMatching(/F$/), null],
     ]);
     await expect(d.menu.getByRole("group", { name: "Present" })).toBeVisible();
-    await expect(d.menu.getByText("Fit", { exact: true })).toHaveCount(0);
 
     // Copy text: every slide's text, slide by slide, and Copied on View.
     await d.row("Copy text").click();
@@ -137,7 +128,7 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
     const shortHeight = 480;
     await page.setViewportSize({ width: 1400, height: shortHeight });
     await expect.poll(d.fits).toBe(false);
-    await expect(d.chip).toHaveText("100%");
+    await expect(d.chip).toHaveAccessibleName(/^Zoom Fit width, /);
     if (SHOTS) {
       await page.mouse.move(700, shortHeight - 6);
       await takeScreenshot(page, { path: join(SHOTS, "slides-width-only-dark-default.png") });
@@ -146,20 +137,16 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
     await page.keyboard.type("3");
     await page.keyboard.press("Enter");
     await expect(d.field).toHaveValue("3");
-    await d.open();
-    await expect(d.toggle("Whole slide")).toHaveAttribute("aria-checked", "false");
-    await expect(d.toggle("Whole slide")).not.toHaveAttribute("aria-keyshortcuts", /.+/);
-    await d.toggle("Whole slide").click();
-    // As Whole page: the row closes the menu, and the chip says the level that
-    // fits the whole slide, once the pane has settled.
-    await expect(d.menu).toHaveCount(0);
+    await pickZoom(page, "Whole slide");
+    await expect(d.chip).toHaveText("Fit");
     await expect.poll(d.fits).toBe(true);
+    // The level it stands for, once the pane has settled.
     let level = 0;
     await expect
       .poll(async () => {
-        const before = await percent(d.chip);
+        const before = await zoomLevel(d.chip);
         await page.waitForTimeout(300);
-        level = await percent(d.chip);
+        level = await zoomLevel(d.chip);
         return level === before;
       })
       .toBe(true);
@@ -167,40 +154,26 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
     expect(level).toBeGreaterThan(10);
     // The slide being read stays the one shown.
     await expect(d.field).toHaveValue("3");
-    await d.open();
-    await expect(d.toggle("Whole slide")).toHaveAttribute("aria-checked", "true");
-    await d.close();
 
     // Saved with the tab's zoom: back after a workspace and a tab switch, on the same slide.
     await switchAway(page, open, async (where) => {
-      await expect(d.chip, where).toHaveText(`${level}%`, { timeout: 20_000 });
+      await expect(d.chip, where).toHaveAccessibleName(`Zoom Whole slide, ${level}%`, { timeout: 20_000 });
       await expect(d.field, where).toHaveValue("3");
       await expect.poll(d.fits, { message: where }).toBe(true);
-      await d.open();
-      await expect(d.toggle("Whole slide"), where).toHaveAttribute("aria-checked", "true");
-      await d.close();
     });
 
     // A zoom step goes on from that level, and leaves Whole slide.
     await d.scroller.focus();
-    await page.keyboard.press("Control+=");
-    const next = ZOOM_STEPS.find((step) => step * 100 > level + 0.5)!;
-    await expect(d.chip).toHaveText(`${Math.round(next * 100)}%`);
-    await d.open();
-    await expect(d.toggle("Whole slide")).toHaveAttribute("aria-checked", "false");
-    // Whole slide again comes back to it.
-    await d.toggle("Whole slide").click();
-    await expect(d.chip).toHaveText(`${level}%`);
+    await page.keyboard.press("ControlOrMeta+=");
+    await expect(d.chip).toHaveText(/^\d+%$/);
+    expect(await zoomLevel(d.chip)).toBeGreaterThan(level);
+    await pickZoom(page, "Whole slide");
     await expect.poll(d.fits).toBe(true);
-    // The chip goes back to the width: the slide is cut in the short pane again.
-    await d.chip.click();
-    await expect(d.chip).toHaveText("100%");
+    // Fit width cuts the slide in the short pane again.
+    await pickZoom(page, "Fit width");
     await expect.poll(d.fits).toBe(false);
-    await d.open();
-    await expect(d.toggle("Whole slide")).toHaveAttribute("aria-checked", "false");
-    await d.toggle("Whole slide").click();
-    await d.close();
-    await expect(d.chip).toHaveText(`${level}%`);
+    await pickZoom(page, "Whole slide");
+    await expect(d.chip).toHaveAccessibleName(`Zoom Whole slide, ${level}%`);
     await shots(
       page,
       "whole",
@@ -233,10 +206,7 @@ test("Slides: the Slide strip picks one slide, and keeps it through a workspace 
     await page.keyboard.type("2");
     await page.keyboard.press("Enter");
     await expect(d.field).toHaveValue("2");
-    await d.open();
-    await d.toggle("Slide strip").click();
-    await expect(d.toggle("Slide strip")).toHaveAttribute("aria-checked", "true");
-    await d.close();
+    await d.stripButton.click();
     await expect(d.strip.getByRole("option")).toHaveCount(5);
     await expect(d.strip.getByRole("option", { selected: true })).toHaveAccessibleName("Slide 2");
     await expect.poll(d.shown).toEqual([2]);
@@ -272,7 +242,7 @@ test("Slides: the Slide strip picks one slide, and keeps it through a workspace 
 
     // Find starts on the slide shown, and a match on another slide picks it.
     // "er" is in "Numbers" on slide 3 and "render" on slide 1.
-    await page.keyboard.press("Control+f");
+    await page.keyboard.press("ControlOrMeta+f");
     const find = page.locator(".codara-find:visible");
     const query = find.getByRole("textbox", { name: "Find", exact: true });
     await query.fill("er");
@@ -308,9 +278,7 @@ test("Slides: the Slide strip picks one slide, and keeps it through a workspace 
 
     // Whole slide holds in the strip: the large slide fits a short stage.
     await page.setViewportSize({ width: 1400, height: 560 });
-    await d.open();
-    await d.toggle("Whole slide").click();
-    await d.close();
+    await pickZoom(page, "Whole slide");
     await expect.poll(d.fits).toBe(true);
 
     await switchAway(page, open, async (where) => {
@@ -319,10 +287,8 @@ test("Slides: the Slide strip picks one slide, and keeps it through a workspace 
       await expect(d.field, where).toHaveValue("3");
       await expect.poll(d.shown, { message: where }).toEqual([3]);
       await expect.poll(d.fits, { message: where }).toBe(true);
-      await d.open();
-      await expect(d.toggle("Slide strip"), where).toHaveAttribute("aria-checked", "true");
-      await expect(d.toggle("Whole slide"), where).toHaveAttribute("aria-checked", "true");
-      await d.close();
+      await expect(d.stripButton, where).toHaveAttribute("aria-pressed", "true");
+      await expect(d.chip, where).toHaveAccessibleName(/^Zoom Whole slide, /);
     });
 
     // Strip off: the column comes back on the slide picked, from its top,
@@ -333,25 +299,17 @@ test("Slides: the Slide strip picks one slide, and keeps it through a workspace 
         n - 1,
       );
     await page.setViewportSize({ width: 1400, height: 900 });
-    await d.open();
-    await d.toggle("Slide strip").click();
-    await d.close();
+    await d.stripButton.click();
     await expect(d.strip).toHaveCount(0);
     await expect.poll(d.shown).toEqual([1, 2, 3, 4, 5]);
     await expect(d.field).toHaveValue("3");
     await expect.poll(() => fromTop(3)).toBe(true);
     // Whole slide off, back to the width.
-    await d.open();
-    await d.toggle("Whole slide").click();
-    await d.close();
-    await expect(d.chip).toHaveText("100%");
-    await d.open();
-    await d.toggle("Slide strip").click();
-    await d.close();
+    await pickZoom(page, "Fit width");
+    await expect(d.chip).toHaveAccessibleName(/^Zoom Fit width, /);
+    await d.stripButton.click();
     await d.strip.getByRole("option", { name: "Slide 4" }).click();
-    await d.open();
-    await d.toggle("Slide strip").click();
-    await d.close();
+    await d.stripButton.click();
     await expect(d.strip).toHaveCount(0);
     await expect(d.field).toHaveValue("4");
     await expect.poll(() => fromTop(4)).toBe(true);
@@ -360,15 +318,11 @@ test("Slides: the Slide strip picks one slide, and keeps it through a workspace 
       page,
       "strip",
       async () => {
-        await d.open();
-        await d.toggle("Slide strip").click();
-        await d.close();
+        await d.stripButton.click();
         await d.strip.getByRole("option", { name: "Slide 4" }).click();
       },
       async () => {
-        await d.open();
-        await d.toggle("Slide strip").click();
-        await d.close();
+        await d.stripButton.click();
       },
     );
   } finally {
@@ -399,12 +353,11 @@ test("Slides: From the start presents full screen on F5, only while the deck has
     await expect(d.slides).toHaveCount(5, { timeout: 30_000 });
 
     // From the strip, with a zoom step: F5 shows one slide over the whole window.
-    await d.open();
-    await d.toggle("Slide strip").click();
-    await d.close();
+    await d.stripButton.click();
     await d.scroller.focus();
-    await page.keyboard.press("Control+=");
-    await expect(d.chip).toHaveText("110%");
+    await page.keyboard.press("ControlOrMeta+=");
+    await expect(d.chip).toHaveText(/^\d+%$/);
+    const stepped = (await d.chip.textContent())!;
     await d.strip.getByRole("option", { name: "Slide 3" }).click();
     await page.keyboard.press("F5");
     await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 1 of 5");
@@ -427,11 +380,10 @@ test("Slides: From the start presents full screen on F5, only while the deck has
     await expect(d.strip).toBeVisible();
     await expect(d.field).toHaveValue("5");
     await expect(d.strip.getByRole("option", { selected: true })).toHaveAccessibleName("Slide 5");
-    await expect(d.chip).toHaveText("110%");
+    await expect(d.chip).toHaveText(stepped);
 
     // From the menu, in the tab's full screen: Escape leaves the show only.
-    await d.open();
-    await d.row("Full screen").click();
+    await d.tool("Full screen").click();
     await d.open();
     await d.row("From the start").click();
     await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 1 of 5");
@@ -439,14 +391,11 @@ test("Slides: From the start presents full screen on F5, only while the deck has
     await page.keyboard.press("Escape");
     await expect(d.show).toHaveCount(0);
     await expect(d.field).toHaveValue("2");
-    await d.open();
-    await d.row("Leave full screen").click();
+    await d.tool("Leave full screen").click();
     await expect(d.menu).toHaveCount(0);
 
     // In the column the show ends where the field and the scroll land too.
-    await d.open();
-    await d.toggle("Slide strip").click();
-    await d.close();
+    await d.stripButton.click();
     await expect(d.strip).toHaveCount(0);
     await d.scroller.focus();
     await page.keyboard.press("F5");
@@ -468,7 +417,7 @@ test("Slides: From the start presents full screen on F5, only while the deck has
     await expect(d.show).toHaveCount(0);
     await expect(d.view).toBeFocused();
 
-    await d.chip.click();
+    await pickZoom(page, "100%");
     await shots(
       page,
       "present",
@@ -527,9 +476,7 @@ test("Slides: a show ends when its tab leaves the front, on the slide shown, and
     await expect(d.field).toHaveValue("4");
 
     // A workspace switch during a show, in the strip: back on the slide shown.
-    await d.open();
-    await d.toggle("Slide strip").click();
-    await d.close();
+    await d.stripButton.click();
     await d.scroller.focus();
     await page.keyboard.press("F5");
     await page.keyboard.press("ArrowRight");
@@ -545,9 +492,7 @@ test("Slides: a show ends when its tab leaves the front, on the slide shown, and
     await expect(d.field).toHaveValue("2");
 
     // And in the column.
-    await d.open();
-    await d.toggle("Slide strip").click();
-    await d.close();
+    await d.stripButton.click();
     await d.scroller.focus();
     await page.keyboard.press("F5");
     for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowRight");

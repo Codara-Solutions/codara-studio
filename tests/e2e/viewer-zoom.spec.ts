@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
+import { barTool, pickZoom, zoomLevel } from "./viewer-bar-kit";
 
 // Zoom in file viewers. An image zooms at the pointer with Ctrl+wheel, pans
 // by dragging once larger than the pane, and a double-click toggles fit and
@@ -189,7 +190,7 @@ test("images and PDFs zoom at the pointer and take the zoom keys while focused",
       await expect(page.getByRole("tab", { name })).toBeVisible();
     };
     const level = page.getByTestId("viewer-zoom-level").filter({ visible: true });
-    const percent = async () => Number((await level.textContent())?.replace("%", ""));
+    const percent = () => zoomLevel(level);
     const baseWidth = await windowWidth(page);
 
     // ── Image: fitted, never wider than the pane.
@@ -253,31 +254,31 @@ test("images and PDFs zoom at the pointer and take the zoom keys while focused",
     await shoot(page, "image-zoomed", size);
 
     // The zoom keys act on the focused image, not the window.
-    await page.keyboard.press("Control+0");
+    await page.keyboard.press("ControlOrMeta+0");
     await expect.poll(percent).toBe(fitted);
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect.poll(percent).toBeGreaterThan(fitted);
-    await page.keyboard.press("Control+-");
-    await page.keyboard.press("Control+-");
+    await page.keyboard.press("ControlOrMeta+-");
+    await page.keyboard.press("ControlOrMeta+-");
     await expect.poll(percent).toBeLessThan(fitted);
-    await page.keyboard.press("Control+0");
+    await page.keyboard.press("ControlOrMeta+0");
     await expect.poll(percent).toBe(fitted);
     expect(await windowWidth(page)).toBe(baseWidth);
 
     // With focus outside every viewer, they zoom the window as before.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect.poll(() => windowWidth(page)).toBeLessThan(baseWidth);
     // The image still fits its pane, which is now fewer CSS pixels wide.
     await expect.poll(percent).toBeLessThan(fitted);
-    await page.keyboard.press("Control+0");
+    await page.keyboard.press("ControlOrMeta+0");
     await expect.poll(() => windowWidth(page)).toBe(baseWidth);
 
     // Another image opened in the same preview tab starts at fit, not at
     // this one's zoom.
     await viewport.click({ position: { x: 5, y: 5 } });
-    await page.keyboard.press("Control+=");
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect.poll(percent).toBeGreaterThan(fitted);
     await open("second.png");
     await expect(page.getByText("1600 × 1000")).toBeVisible();
@@ -289,16 +290,18 @@ test("images and PDFs zoom at the pointer and take the zoom keys while focused",
       });
     await expect.poll(fits).toBe(true);
 
-    // ── PDF: 100% is the page width fitted to the pane.
+    // ── PDF: 100% is the page's own size.
     await open("report.pdf");
     const pdf = page.locator(".codara-find-scroller:visible").filter({ has: page.locator("[data-pdf-page]") });
     const firstPage = pdf.locator('[data-pdf-page="1"]');
     await expect(firstPage.locator("canvas")).toBeVisible({ timeout: 15_000 });
+    const opened = await level.getAttribute("aria-label");
+    await pickZoom(page, "100%");
     await expect(level).toHaveText("100%");
     const pageWidth = async () => (await firstPage.boundingBox())!.width;
     const width100 = await pageWidth();
     await pdf.click({ position: { x: 30, y: 30 } });
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect(level).toHaveText("110%");
     await expect.poll(pageWidth).toBeGreaterThan(width100 * 1.05);
     const pdfBox = (await pdf.boundingBox())!;
@@ -315,15 +318,12 @@ test("images and PDFs zoom at the pointer and take the zoom keys while focused",
     expect(Math.abs(b125.y + fraction.y * b125.height - at.y)).toBeLessThan(8);
     await ctrlWheel(page, pdfBox.x + pdfBox.width / 2, pdfBox.y + 200, 100);
     await expect(level).toHaveText("110%");
-    // Zoom in from the View menu, on the tab's bar.
-    await page.locator(".viewer-bar__view:visible").click();
-    await page.getByRole("menu", { name: "View" }).getByRole("menuitem", { name: "Zoom in" }).click();
+    await barTool(page, "Zoom in").click();
     await expect(level).toHaveText("125%");
-    await page.keyboard.press("Escape");
     // The zoom keys still reach the PDF after a click on its bar.
-    await page.keyboard.press("Control+-");
+    await page.keyboard.press("ControlOrMeta+-");
     await expect(level).toHaveText("110%");
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect(level).toHaveText("125%");
     expect(await windowWidth(page)).toBe(baseWidth);
     await expect(firstPage.locator("canvas")).toBeVisible();
@@ -331,25 +331,26 @@ test("images and PDFs zoom at the pointer and take the zoom keys while focused",
 
     // Ctrl+F still finds in the zoomed PDF.
     await pdf.click({ position: { x: 30, y: 30 } });
-    await page.keyboard.press("Control+f");
+    await page.keyboard.press("ControlOrMeta+f");
     const bar = page.locator(".codara-find:visible");
     await expect(bar).toHaveCount(1);
     await bar.getByRole("textbox", { name: "Find", exact: true }).fill("needle");
     await expect(bar.getByRole("status")).toHaveText("1 of 3");
     // Zoom keys typed in the find field still zoom this PDF.
-    await page.keyboard.press("Control+0");
-    await expect(level).toHaveText("100%");
+    await page.keyboard.press("ControlOrMeta+0");
+    await expect(level).toHaveAccessibleName(opened!);
     await page.keyboard.press("Escape");
     await expect(bar).toHaveCount(0);
     expect(await windowWidth(page)).toBe(baseWidth);
 
     // With focus outside every viewer the keys zoom the window, and the PDF
     // keeps its own 100%.
+    await pickZoom(page, "100%");
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect.poll(() => windowWidth(page)).toBeLessThan(baseWidth);
     await expect(level).toHaveText("100%");
-    await page.keyboard.press("Control+0");
+    await page.keyboard.press("ControlOrMeta+0");
     await expect.poll(() => windowWidth(page)).toBe(baseWidth);
 
     // ── A long PDF: after reading through it, only the pages near the
@@ -374,9 +375,10 @@ test("images and PDFs zoom at the pointer and take the zoom keys while focused",
     // The top pages draw again on the way back; let that finish first.
     await expect(pageAt(1).locator("canvas")).toBeVisible();
     await page.waitForTimeout(500);
+    await pickZoom(page, "100%");
+    await page.waitForTimeout(800);
     const drawsBefore = await drawCounts();
-    await long.click({ position: { x: 30, y: 30 } });
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect(level).toHaveText("110%");
     await expect.poll(async () => (await drawCounts())[0]).toBeGreaterThan(drawsBefore[0]);
     // Let any other redraw land before counting.
@@ -385,6 +387,27 @@ test("images and PDFs zoom at the pointer and take the zoom keys while focused",
     const redrawn = drawsAfter.flatMap((count, i) => (count > drawsBefore[i] ? [i + 1] : []));
     expect(redrawn.length).toBeGreaterThan(0);
     expect(Math.max(...redrawn)).toBeLessThanOrEqual(3);
+
+    // Opening the pages beside it narrows the pane, so the fit changes: the
+    // page being read stays at the top, and the bar keeps naming it.
+    await pickZoom(page, "Fit width");
+    const field = page.getByRole("group", { name: "Pages" }).getByRole("textbox");
+    const readAt = String(LONG_PAGES - 4);
+    await field.fill(readAt);
+    await field.press("Enter");
+    const offTop = async () => {
+      const [box, view] = [await pageAt(LONG_PAGES - 4).boundingBox(), await long.boundingBox()];
+      return Math.abs(box!.y - view!.y);
+    };
+    await expect.poll(offTop).toBeLessThan(40);
+    for (const shown of [1, 0]) {
+      const width = (await pageAt(1).boundingBox())!.width;
+      await barTool(page, "Pages").click();
+      await expect(page.getByRole("navigation", { name: "Pages" })).toHaveCount(shown);
+      await expect.poll(async () => (await pageAt(1).boundingBox())!.width).not.toBe(width);
+      await expect.poll(offTop).toBeLessThan(40);
+      await expect(field).toHaveValue(readAt);
+    }
   } finally {
     await app.close();
   }
