@@ -500,7 +500,14 @@ function StatusPopover({
   );
 }
 
-export default function StatusChip({ workspace }: { workspace: Workspace | null }) {
+export default function StatusChip({
+  workspace,
+  workerCount,
+}: {
+  workspace: Workspace | null;
+  /** Agents Studio itself started here, Cora's workers included. */
+  workerCount: number;
+}) {
   const [open, setOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<StatusSnapshot | null>(null);
   const [tabs, setTabs] = useState<TabOwner[]>([]);
@@ -589,11 +596,11 @@ export default function StatusChip({ workspace }: { workspace: Workspace | null 
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Status: ${summary.text}`}
-        title="Dev servers, agent sessions, browser tabs and recordings"
+        title={`${summary.text}\nStarted by Studio and running: ${workerCount}\nDev servers, agent sessions, browser tabs and recordings`}
         onClick={() => setOpen((value) => !value)}
       >
         <span className={`status-pop__dot is-${summary.tone}`} aria-hidden />
-        <span className="status-chip__label">STATUS</span>
+        <span className="status-chip__label status-chip__label--narrow">Status</span>
         <span className="status-chip__value">{summary.text}</span>
       </button>
       {open ? (
