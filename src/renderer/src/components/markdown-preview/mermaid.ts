@@ -1,6 +1,3 @@
-// Shared by the preview (MermaidBlock) and the Share packager, which renders
-// diagrams to SVG for a shared page.
-//
 // Mermaid is ~600KB minified. We dynamic-import it on first render so opening
 // an MD file without a mermaid fence costs nothing. A single module-level
 // promise serializes initialization across blocks: every <MermaidBlock> reuses

@@ -2439,7 +2439,7 @@ is shown while there is room).
   sliders), View, the type's section, Share, Tools. An empty section is not
   drawn. A type never reorders them.
 - The same action has the same words and icon in every type (Word wrap,
-  Full screen, Share as link, Copy source, Copy path, Reveal in Finder / File
+  Full screen, Copy source, Copy path, Reveal in Finder / File
   Explorer / File Manager, Find, Reload, Developer tools).
 - A row shows its keys right-aligned, one cap per key, only where those keys
   work in that tab today (F11 only in the code editor, no F12 for a file,

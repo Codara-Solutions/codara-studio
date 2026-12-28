@@ -153,7 +153,7 @@ async function main() {
   check("sibling of workspace rejected", !allowed(path.join(ws, "..", "elsewhere.txt")));
 
   // A workspace opened through a symlink (every temp folder on macOS) is
-  // also asked about by its real path, which the share offer resolves first.
+  // also asked about by its real path.
   const realWs = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codara-fs-sandbox-real-")));
   const linkedWs = `${realWs}-link`;
   fs.symlinkSync(realWs, linkedWs);
@@ -174,7 +174,7 @@ async function main() {
   check("a folder holding the home folder is refused", sandbox.grantPaneFolder(path.dirname(os.homedir())) === false);
   check("the Codara home is refused", sandbox.grantPaneFolder(home) === false);
   check("a folder holding the Codara home is refused", sandbox.grantPaneFolder(path.dirname(home)) === false);
-  for (const sealed of ["remote", "pi-agent", "share", path.join("memory", "x")]) {
+  for (const sealed of ["remote", "pi-agent", path.join("memory", "x")]) {
     fs.mkdirSync(path.join(home, sealed), { recursive: true });
     check(`a folder inside the Codara home (${sealed}) is refused`, sandbox.grantPaneFolder(path.join(home, sealed)) === false);
   }

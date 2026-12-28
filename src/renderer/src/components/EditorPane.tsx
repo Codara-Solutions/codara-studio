@@ -62,8 +62,6 @@ import {
 import { openInAppAllowed, openInAppNotice } from "@shared/open-in-app";
 import { isRemotePath } from "@shared/remote";
 import { isSecretFilePath } from "@shared/secret-files";
-import { shareableKind } from "@shared/share";
-import { SharePrompt, useSharePrompt } from "./share/ShareButton";
 import ViewerBar, { ZoomChip, type BarNotice } from "./viewer-bar/ViewerBar";
 import { fileBarShown, fileViewMenu, type FileMenuInput, type FileMenuKind } from "./viewer-bar/fileMenus";
 import { FileTabBarContext, type FileTabBar } from "./viewer-bar/fileTabBar";
@@ -158,7 +156,7 @@ const BASIC_SETUP = {
 };
 
 // Full screen, the preview is a fixed layer over the whole renderer; the menus
-// it opens (View, the Share prompt) are drawn on the page body and go above it.
+// it opens are drawn on the page body and go above it.
 const FULLSCREEN_Z = 10_000;
 const FULLSCREEN_MENU_Z = FULLSCREEN_Z + 1;
 
@@ -173,12 +171,12 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   ref,
 ) {
   const path = file.path;
-  // A .env or key file opens as plain text: no preview, no share, no inline
-  // completion. Its name says so at once; a link on the way to it (notes.html
-  // pointing at a .env) only main can see, so nothing is previewed or offered
-  // for sharing until main has answered for this path. When something in the
-  // file's folder is created, deleted or renamed (the file swapped for a
-  // link), main is asked again and the preview is covered until it answers.
+  // A .env or key file opens as plain text: no preview, no inline completion.
+  // Its name says so at once; a link on the way to it (notes.html pointing at
+  // a .env) only main can see, so nothing is previewed until main has answered
+  // for this path. When something in the file's folder is created, deleted or
+  // renamed (the file swapped for a link), main is asked again and the preview
+  // is covered until it answers.
   const nameSecret = isSecretFilePath(path);
   const [diskSecret, setDiskSecret] = useState<{ path: string; round: number; secret: boolean } | null>(null);
   const [secretRound, setSecretRound] = useState(0);
@@ -361,7 +359,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     window.clearTimeout(noticeTimer.current);
     noticeTimer.current = window.setTimeout(() => setNotice(null), ms);
   }, []);
-  const shareable = useMemo(() => !secret && shareableKind(path) !== null, [path, secret]);
 
   const cmRef = useRef<ReactCodeMirrorRef>(null);
   const wrapOn = resolveWordWrap(preferences.editorWordWrap, path);
@@ -747,25 +744,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
       window.removeEventListener("spark:markdown.togglePreview", onToggle);
   }, [hasViewToggle, focused, setViewMode]);
 
-  // The Share prompt reads the buffer when it opens, so it shares what is on
-  // screen, unsaved edits included. useDocument resets `doc` in an effect, so
-  // for one render after the path changes it still holds the previous file:
-  // the path a doc object first appeared with is the file it holds, and Share
-  // shows only once that is this pane's file.
-  const docRef = useRef(doc);
-  const docPathRef = useRef(path);
-  if (docRef.current !== doc) {
-    docRef.current = doc;
-    docPathRef.current = path;
-  }
-  const shareReady = shareable && secretKnown && !secretRechecking && doc.status === "ready" && docPathRef.current === path;
-  const getShareText = useCallback(
-    () => (docRef.current.status === "ready" ? docRef.current.content : ""),
-    [],
-  );
-
-  const sharePrompt = useSharePrompt(path, shareReady);
-
   // Copy to the system clipboard.
   const copyWith = useCallback(async (write: () => Promise<unknown>) => {
     try {
@@ -878,14 +856,12 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     // A page over SSH has no preview to show at other widths.
     responsive: htmlResponsiveOffered ? responsiveOn : null,
     findChord: FIND_CHORD,
-    canShare: shareReady && sharePrompt.available,
     canCopySource: doc.status === "ready",
     remote: isRemotePath(path),
     platform: navigator.platform,
     run: {
       toggleFullscreen,
       toggleWrap,
-      share: sharePrompt.show,
       copySource: () => void handleCopy(),
       copyRichText: () => void copyRichText(),
       toggleOutline,
@@ -989,20 +965,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             fullscreen={fullscreen}
             menuZIndex={fullscreen ? FULLSCREEN_MENU_Z : undefined}
             shown={active}
-          />
-        )}
-        {/* Drawn on the page body, a hidden tab's prompt would float over the
-            tab in front and take its Escape: it stays mounted, keeping where
-            it was (a link already made), and is drawn only while its tab is shown. */}
-        {shareReady && sharePrompt.available && sharePrompt.open && (
-          <SharePrompt
-            key={path}
-            shown={active}
-            anchorRef={viewButtonRef}
-            path={path}
-            getText={getShareText}
-            onClose={sharePrompt.close}
-            zIndex={fullscreen ? FULLSCREEN_MENU_Z : undefined}
           />
         )}
         {isCsv && doc.status === "ready" && (

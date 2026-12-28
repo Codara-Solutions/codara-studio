@@ -40,7 +40,6 @@ a `spark-` prefix keep the product's old name for compatibility.
 | `shell/active-cli-env` | Which account home running Studio shells should follow. |
 | `spark-remote-hosts.json`, `spark-known-hosts.json`, `spark-remote-secrets.json` | SSH workspaces: saved hosts, pinned host keys, and passwords or passphrases encrypted by the operating system (if encryption is unavailable, they are not saved). |
 | `remote/` | Remote access: the desktop's identity (private key mode 0600), paired devices and the mutation ledger. |
-| `share/` | Share as link (mode 0700): `identity.json`, the key that signs your uploads (mode 0600, created the first time you share), and `pages.json`, the links you shared from this computer with the file name each came from. See [share-links.md](./share-links.md). |
 | `feedback.json` | The random installation ID for feedback sent through the dialog. For automatic reports, local fingerprints for the latest UTC day with successful submissions, without report text. For Codara staff only, also the feedback admin token saved in Settings, About, encrypted by the system keyring (never in plain text). |
 | `logs/main.log` | The main-process log, capped at 1 MB with one rotation. |
 | `logs/worktree-audit.jsonl` | One line for every worktree an agent created, removed or was refused, and every removal from Clean up worktrees or from a row in the rail (mode 0600): ids, paths, branches, commits and the reason, never tokens. Rotated once at 5 MB. |
@@ -278,16 +277,10 @@ and leaves direct checks running. Manage existing GitHub App installations,
 webhooks and forwarding routes separately. Studio never changes those for you.
 
 Studio also connects to the sign-in providers you use and, if you turn on
-remote access, to the Codara relay. The Codara share service receives only
-the page you chose after you click Share, and the list, expiry and delete
-calls of Settings, Workspace, Shared pages. While
-the Share prompt prepares a page, it downloads the libraries, stylesheets and
-fonts that page itself loads from cdnjs, jsDelivr, unpkg or Google Fonts, to
-embed them; nothing of yours is sent with those requests. **Send feedback**
-(Settings, About, or the command of that name) sends
-`https://studio-feedback.codara.cloud` only what you type, the app version,
-your operating system, the anonymous install id in `feedback.json`, and your
-email if you add one.
+remote access, to the Codara relay. **Send feedback** (Settings, About, or the
+command of that name) sends `https://studio-feedback.codara.cloud` only what
+you type, the app version, your operating system, the anonymous install id in
+`feedback.json`, and your email if you add one.
 
 Agent reports go to the same service with the app version and OS, without
 contact details or an installation ID. Studio always shows you feedback an

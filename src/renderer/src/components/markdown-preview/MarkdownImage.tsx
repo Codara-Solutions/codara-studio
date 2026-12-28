@@ -1,10 +1,9 @@
 import { useEffect, useState, type ComponentProps } from "react";
 import { defaultUrlTransform, type UrlTransform } from "react-markdown";
-import { SHARE_MAX_PAGE_BYTES } from "@shared/share";
-import { shareAssetType } from "@shared/share-assets";
+import { markdownImageMime } from "@shared/markdown-image";
 import { pathToFileUrl } from "../../lib/pathToFileUrl";
-import { shareWorkspaceRoots } from "../share/offer-store";
-import { allowedRootsFor, dirnameOf, isAbsoluteFsPath, resolveFrom } from "../share/paths";
+import { markdownImageRoots } from "./image-roots";
+import { allowedRootsFor, dirnameOf, isAbsoluteFsPath, resolveFrom } from "./paths";
 
 // react-markdown filters URLs again after rehype-sanitize. Only restore
 // inline raster images, never data URLs on links or other elements.
@@ -29,27 +28,21 @@ type ImageProps = ComponentProps<"img"> & { documentPath: string; node?: unknown
 
 export function MarkdownImage({ documentPath, src, alt, node: _node, ...props }: ImageProps) {
   const path = src ? localImagePath(src, documentPath) : null;
-  const type = path ? shareAssetType(path) : null;
-  const mime = type?.kind === "image" ? type.mime : null;
+  const mime = path ? markdownImageMime(path) : null;
   const [image, setImage] = useState<string>();
   const direct = window.location.protocol === "file:";
 
   // Chromium blocks file: subresources in the HTTP development window.
-  // The local asset reader checks real paths and size without publishing.
+  // Main reads the picture instead, and checks its real path and size.
   useEffect(() => {
     if (direct || !path || !mime) return;
     let disposed = false;
     let url: string | undefined;
-    void window.spark.share
-      .readAsset({
-        path,
-        roots: allowedRootsFor(documentPath, shareWorkspaceRoots()),
-        kinds: ["image"],
-        maxBytes: SHARE_MAX_PAGE_BYTES,
-      })
-      .then((result) => {
-        if (disposed || !result.ok) return;
-        url = URL.createObjectURL(new Blob([result.bytes as BlobPart], { type: mime }));
+    void window.spark.fs
+      .readMarkdownImage({ path, roots: allowedRootsFor(documentPath, markdownImageRoots()) })
+      .then((bytes) => {
+        if (disposed || !bytes) return;
+        url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
         setImage(url);
       })
       .catch(() => { /* Keep the alt text if the file is unavailable. */ });

@@ -2,8 +2,8 @@ import type { Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { defaultSchema, type Options as SanitizeSchema } from "rehype-sanitize";
 
-// The markdown pipeline, shared by the preview pane and the Share packager so
-// a shared page is rendered by exactly the code the user previewed. Its
+// The markdown pipeline, shared by the preview pane and Copy as rich text
+// so the copy is rendered by exactly the code the user previewed. Its
 // rehype half is in pipeline-rehype.ts, so the Catch-up panel takes the
 // remark plugins and the schema here without loading rehype-raw or the
 // highlighter.
@@ -25,7 +25,7 @@ import { defaultSchema, type Options as SanitizeSchema } from "rehype-sanitize";
 // the `code` component via the `language-mermaid` class (preserved by the
 // `language-*` allowance) and rendered from the code's text content, not from
 // raw HTML. Relative image and link references pass through for the preview
-// and Share packager to resolve against the document.
+// to resolve against the document.
 export const markdownSanitizeSchema: SanitizeSchema = {
   ...defaultSchema,
   protocols: {

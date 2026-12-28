@@ -248,7 +248,7 @@ async function main() {
 
     const textMenu = (kind, openInApp, patch = {}) =>
       M.fileViewMenu({
-        kind, preview: kind === "html", zoom: null, fullscreen: null, wrap: null, canShare: false, canCopySource: true, platform: "Linux x86_64", ...patch,
+        kind, preview: kind === "html", zoom: null, fullscreen: null, wrap: null, canCopySource: true, platform: "Linux x86_64", ...patch,
         run: { copySource: noop, copyRichText: noop, copyPath: noop, reveal: noop, openInBrowser: noop, find: noop, goToLine: noop, openInApp },
       });
 

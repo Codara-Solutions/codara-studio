@@ -4,7 +4,7 @@ import { DevicesIcon } from "../Preview/capture/icons";
 import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
 import { zoomPercent } from "../zoom/zoom-math";
 import { ctrl, type Chord } from "../../shortcuts/chord";
-import { FolderIcon, GoToLineIcon, LinkIcon, OutlineIcon, RichTextIcon, SearchIcon, ShareIcon, WrapIcon } from "./icons";
+import { FolderIcon, GoToLineIcon, LinkIcon, OutlineIcon, RichTextIcon, SearchIcon, WrapIcon } from "./icons";
 import { ESCAPE, type MenuItemRow, type ViewMenuSpec } from "./menuModel";
 import type { ViewerZoomHandle } from "./viewerControls";
 
@@ -44,8 +44,6 @@ export interface FileMenuInput {
   responsive?: boolean | null;
   /** Find's bound keys; none when the user unbound them. */
   findChord?: Chord;
-  /** Share as link is set up and the file may be shared. */
-  canShare: boolean;
   /** The file's text is loaded. */
   canCopySource: boolean;
   /** The file lives on an SSH host, which a browser tab and the file manager cannot reach. */
@@ -59,7 +57,6 @@ export interface FileMenuInput {
     toggleWrap: () => void;
     toggleOutline: () => void;
     toggleResponsive: () => void;
-    share: () => void;
     copySource: () => void;
     copyRichText: () => void;
     copyPath: () => void;
@@ -184,9 +181,6 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
   }
 
   const share: MenuItemRow[] = [];
-  if (kind !== "code" && input.canShare) {
-    share.push({ id: "share", icon: <ShareIcon />, label: "Share as link", onSelect: run.share });
-  }
   if (input.canCopySource) {
     share.push({ id: "copy-source", icon: <CopyIcon size={13} />, label: "Copy source", onSelect: run.copySource });
   }

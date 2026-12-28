@@ -1,9 +1,8 @@
-// Path arithmetic for the Share packager. The renderer has no node:path, and
-// the packager must decide which local files a page may pull in without
-// touching the disk, so these helpers are lexical and work on POSIX and
-// Windows paths alike (separators are normalized to "/").
+// Path arithmetic for the pictures of a Markdown preview. The renderer has no
+// node:path, so these helpers are lexical and work on POSIX and Windows paths
+// alike (separators are normalized to "/").
 
-export function normalizeSlashes(p: string): string {
+function normalizeSlashes(p: string): string {
   return p.replace(/\\/g, "/");
 }
 
@@ -23,14 +22,9 @@ export function dirnameOf(p: string): string {
   return n.slice(0, slash);
 }
 
-export function basenameOf(p: string): string {
-  const n = normalizeSlashes(p).replace(/\/+$/, "");
-  return n.slice(n.lastIndexOf("/") + 1);
-}
-
 // Collapses "." and ".." segments of an absolute path. A ".." above the root
 // stays at the root, as the OS would resolve it.
-export function normalizeAbsolute(p: string): string {
+function normalizeAbsolute(p: string): string {
   const n = normalizeSlashes(p);
   const drive = WINDOWS_DRIVE.test(n) ? n.slice(0, 2) : "";
   const rest = drive ? n.slice(2) : n;
@@ -55,14 +49,14 @@ function comparable(p: string): string {
   return WINDOWS_DRIVE.test(n) ? n.toLowerCase() : n;
 }
 
-export function isInsideDir(root: string, target: string): boolean {
+function isInsideDir(root: string, target: string): boolean {
   const r = comparable(root).replace(/\/+$/, "");
   const t = comparable(target);
   return t === r || t.startsWith(`${r}/`) || r === "";
 }
 
-// Local files a page may embed: its own folder and the workspace it is in.
-// A file outside every workspace embeds from its own folder only.
+// Where a document's local pictures may be: its own folder and the workspace it
+// is in. A file outside every workspace shows them from its own folder only.
 export function allowedRootsFor(path: string, workspaceRoots: readonly string[]): string[] {
   if (!isAbsoluteFsPath(path)) return [];
   const roots = [dirnameOf(path)];
@@ -71,23 +65,4 @@ export function allowedRootsFor(path: string, workspaceRoots: readonly string[])
     .sort((a, b) => b.length - a.length)[0];
   if (workspace) roots.push(workspace);
   return roots;
-}
-
-/** Path relative to `root` for display, or the full path when it is outside. */
-export function relativeTo(root: string, target: string): string {
-  const r = normalizeAbsolute(root).replace(/\/+$/, "");
-  const t = normalizeAbsolute(target);
-  return t.startsWith(`${r}/`) ? t.slice(r.length + 1) : t;
-}
-
-/** `target` as seen from `fromDir`, with ".." steps; the full path across drives. */
-export function relativePath(fromDir: string, target: string): string {
-  const from = normalizeAbsolute(fromDir).split("/").filter(Boolean);
-  const to = normalizeAbsolute(target).split("/").filter(Boolean);
-  if (WINDOWS_DRIVE.test(`${from[0] ?? ""}/`) && from[0]?.toLowerCase() !== to[0]?.toLowerCase()) {
-    return normalizeAbsolute(target);
-  }
-  let common = 0;
-  while (common < from.length && common < to.length && from[common] === to[common]) common += 1;
-  return [...from.slice(common).map(() => ".."), ...to.slice(common)].join("/");
 }

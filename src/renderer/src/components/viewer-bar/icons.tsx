@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 // Glyphs of the viewer bar and its View menu that have no shared home yet.
 // Zoom and Word wrap are drawn on the 14px grid with the 1.2 stroke of
 // ../Preview/toolbar/icons.tsx; the others are the app's own glyphs (the
-// commit menu's eye, the Share button, the shared pages' link, the board's
-// search, the branch welcome's folder) at their own grid.
+// commit menu's eye, the board's search, the branch welcome's folder) at their
+// own grid.
 
 type IconProps = { size?: number };
 
@@ -58,14 +58,6 @@ export function WrapIcon({ size }: IconProps) {
       <path d="M2 7 H10.2 a1.8 1.8 0 0 1 0 3.6 H7.2" />
       <path d="M8.6 9.2 L7.2 10.6 L8.6 12" />
       <path d="M2 10.6 H4.6" />
-    </Glyph>
-  );
-}
-
-export function ShareIcon({ size }: IconProps) {
-  return (
-    <Glyph size={size} box={16} stroke={1.3}>
-      <path d="M8 10V2.5M8 2.5 5.25 5.25M8 2.5l2.75 2.75M4 7.5H3.5A1.5 1.5 0 0 0 2 9v4a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 14 13V9a1.5 1.5 0 0 0-1.5-1.5H12" />
     </Glyph>
   );
 }

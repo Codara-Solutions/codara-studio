@@ -94,8 +94,8 @@ import { feedbackApi } from "./areas/feedback";
 import { worktreeSetupApi } from "./areas/worktree-setup";
 import { workerFeedApi } from "./areas/worker-feed";
 import { portsApi } from "./areas/ports";
-import { shareApi } from "./areas/share";
 import { chatEngineApi } from "./areas/chat-engine";
+import type { MarkdownImageRequest } from "@shared/markdown-image";
 import type { SshKeyImportResult, SshKeyInfo } from "@shared/ssh-keys";
 import type { MachineAgentTools, MachineAttachment, MachineFolder, MachinesSnapshot } from "@shared/machines";
 import type { UsageSummary, UsageSummaryInput } from "@shared/usage-analytics";
@@ -713,6 +713,9 @@ const api = {
     // True when the file is a secret by its name, a link on the way to it or
     // its real name: the editor then opens it as plain text only.
     isSecretFile: (path: string): Promise<boolean> => ipcRenderer.invoke("fs:isSecretFile", path),
+    /** A local picture of a Markdown preview; null when it may not or cannot be read. */
+    readMarkdownImage: (request: MarkdownImageRequest): Promise<Uint8Array | null> =>
+      ipcRenderer.invoke("fs:readMarkdownImage", request),
     // Quick Open's "Elsewhere on this computer": file names under the home
     // folder (a newer call cancels the previous one), and opening a result,
     // which lets the editor read that one file.
@@ -1753,7 +1756,6 @@ const api = {
   antigravity: antigravityApi,
   worktreeSetup: worktreeSetupApi,
   workerFeed: workerFeedApi,
-  share: shareApi,
   chromeLink: chromeLinkApi,
   keepAwake: keepAwakeApi,
   gpuDrawing: gpuDrawingApi,

@@ -229,7 +229,6 @@ been merged.
 | [Agent session search](./docs/agent-session-search.md) | Start, find and resume sessions, and use Chat. |
 | [MCP tools](./docs/mcp-tools.md) | See which Codara tools an agent gets and what each one does. |
 | [Worktree setup](./docs/worktree-setup.md) | Make every new worktree start with its .env files, dependencies and terminals. |
-| [Share as link](./docs/share-links.md) | See how sharing a page by link will work. It is not available yet. |
 | [Remote access](./docs/remote-access.md) | Pair a phone and understand what a paired device can do. |
 | [Team projects](./docs/team-projects.md) | Connect workspaces to shared documents and an existing memory provider. |
 | [What Codara writes on your machine](./docs/on-your-machine.md) | Audit or undo every file and setting Codara touches. |
