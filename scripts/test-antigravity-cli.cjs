@@ -177,7 +177,13 @@ console.log("other\\tUnreadable\\x1b[2K");
       ['restore, sessionId, agentPermissionRef.current, "take"'],
       "only the restore after a restart may take the claim",
     );
-    assert.equal(plans.length, 3, "a new resume path must decide whether it takes the claim");
+    assert.equal(plans.length, 4, "a new resume path must decide whether it takes the claim");
+    // From Chat the pane takes no claim, so it must refuse a conversation that is open elsewhere.
+    assert.match(
+      session,
+      /if \(chatSettings && bootSession\) \{[^}]*await antigravityHeldElsewhere\(bootSession\.sessionId, sessionId\)[^}]*const plan = refusal \? null : await computeResumePlan\(bootSession,/,
+      "opening a Chat in the terminal skipped the check",
+    );
     const releases = session.match(/releaseAntigravityClaim\(\);/g) ?? [];
     assert.ok(releases.length >= 4, "the claim is released when the pane closes first, the spawn fails or nothing ran");
 
