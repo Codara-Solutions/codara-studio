@@ -1307,6 +1307,12 @@ menu. One question, one message box, widgets below.
   with the arrow keys too.
 - A widget that fails says so in its own card. Widgets read only while the page
   is visible, and one that needs a place or a service asks for it first.
+- The user's agent makes more widgets, asked in any chat or terminal or with
+  Create widget in the library, which starts a chat beside Home. Studio draws
+  the card and its name; the page inside gets the theme's colors and the look
+  above as its guide. They are kept by name in the one library, and a change
+  shows on every page that has the widget. A new one also joins the page of the
+  project it was asked from. Only the user deletes one, after a second press.
 
 ## Session picker (2026-11)
 

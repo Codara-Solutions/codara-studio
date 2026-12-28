@@ -64,13 +64,15 @@ async function takeTurn(): Promise<() => void> {
   };
 }
 
-export async function captureVisualPage(html: string, options: CaptureOptions): Promise<VisualCapture> {
+export function captureVisualPage(html: string, options: CaptureOptions): Promise<VisualCapture> {
+  return captureVisualDocument(injectVisualBootstrap(html, options.theme ?? visualTheme(options.appearance)), options);
+}
+
+/** A page that already has its bootstrap. */
+export async function captureVisualDocument(html: string, options: CaptureOptions): Promise<VisualCapture> {
   const release = await takeTurn();
   let window: BrowserWindow | null = null;
-  const opened = openVisualDocument(
-    injectVisualBootstrap(html, options.theme ?? visualTheme(options.appearance)),
-    htmlVisualPolicy(options.networkAllowed()),
-  );
+  const opened = openVisualDocument(html, htmlVisualPolicy(options.networkAllowed()));
   let timer: NodeJS.Timeout | undefined;
   try {
     const partition = session.fromPartition(`codara-visual-capture-${randomUUID()}`, { cache: false });

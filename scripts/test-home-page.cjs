@@ -128,12 +128,16 @@ test("the library lists every widget in one order and marks what the page shows"
   assert.deepEqual(Object.keys(home.WIDGETS).sort(), [...home.HOME_WIDGET_KINDS].sort());
   const usage = { id: "usage", kind: "usage", size: "wide" };
   const city = { place: { name: "Lyon", latitude: 45, longitude: 4 } };
-  const list = (shown) => home.widgetLibrary(shown, ["anthropic", "openai-codex"], city);
+  const trains = { id: "w-0123456789ab", name: "Trains", updatedAt: 1 };
+  const list = (shown) => home.widgetLibrary(shown, ["anthropic", "openai-codex"], [trains], city);
   const shown = [usage, { id: "weather", kind: "weather", size: "small" }, { id: "limits-anthropic", kind: "limits", size: "small", settings: { provider: "anthropic" } }];
   assert.deepEqual(list(shown).map((entry) => [entry.key, !!entry.shown]), [
     ["limits-anthropic", true], ["limits-openai-codex", false], ["add-activity", false], ["usage", true],
-    ["weather", true], ["add-weather", false], ["add-status", false], ["add-sessions", false], ["add-agents", false],
+    ["weather", true], ["add-weather", false], ["add-status", false], ["add-sessions", false], ["add-agents", false], [trains.id, false],
   ]);
+  const added = { id: `custom-${trains.id}`, kind: "custom", size: "small", settings: { widget: trains.id } };
+  assert.equal(list([added]).at(-1).shown, added);
+  assert.equal(home.WIDGETS.custom.title(added, [trains]), "Trains");
   assert.equal(list(shown).find((entry) => entry.key === "add-weather").settings, undefined, "a second one is for another city");
   assert.equal(list([]).find((entry) => entry.key === "add-weather").settings, city);
 });

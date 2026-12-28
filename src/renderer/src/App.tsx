@@ -4206,7 +4206,7 @@ export default function App() {
     });
   }, [activeWorkspace, homeTabToReplace]);
 
-  const startHomeSession = useCallback(({ command, view, settings, message }: HomeSessionStart) => {
+  const startHomeSession = useCallback(({ command, view, settings, message, keepHome }: HomeSessionStart) => {
     const runtime = command === ANTIGRAVITY_LAUNCH_COMMAND ? "antigravity" : workerSessionsRuntime(command);
     if (!runtime || !activeWorkspace) return;
     tabsRef.current.newTerminalTab(activeWorkspace.cwd, command, {
@@ -4215,7 +4215,7 @@ export default function App() {
       ...(message ? { chatStart: { settings, message } } : {}),
       color: workerTabBrandColor(runtime),
       title: runtime === "antigravity" ? "Antigravity" : AGENT_CLI_LABELS[runtime],
-      replaceTab: homeTabToReplace(),
+      replaceTab: keepHome ? undefined : homeTabToReplace(),
     });
   }, [activeWorkspace, homeTabToReplace]);
 

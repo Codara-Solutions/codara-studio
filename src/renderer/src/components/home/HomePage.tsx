@@ -13,7 +13,7 @@ import { useAgentBoardSources } from "../agent-board/agentBoardSources";
 import { useWorkspaceAgentTools } from "../agent-cli-updates/useInstalledAgentTools";
 import { AgentInstallList } from "../agent-install/AgentInstall";
 import CapabilitiesButton from "../chat/composer/CapabilitiesButton";
-import type { ComposerDraft } from "../chat-engine/composerDraft";
+import { EMPTY_DRAFT, type ComposerDraft } from "../chat-engine/composerDraft";
 import { WidgetBoundary } from "./boundary";
 import GuestSessionHistory from "../session-search/GuestSessionHistory";
 import { launchView, setLaunchView, type LaunchView } from "../session-search/launch-view";
@@ -34,6 +34,8 @@ export interface HomeSessionStart {
   settings: ChatSettings;
   /** Sent as soon as the chat is up. */
   message?: ComposerDraft;
+  /** Leaves the Home tab open beside it. */
+  keepHome?: boolean;
 }
 
 /** Past the first paint and the window's own start, which the widgets' reads must not slow down. */
@@ -176,7 +178,8 @@ export default function HomePage({ workspace, hints, onStart, onGuestResume, onS
           </div>
         </section>
         {idle && <WidgetBoundary fallback={<p className="home-quiet">The widgets could not be loaded.</p>}>
-          <Suspense fallback={null}><HomeWidgets page={homePageKey(workspace)} workspaceCwd={cwd} /></Suspense></WidgetBoundary>}
+          <Suspense fallback={null}><HomeWidgets page={homePageKey(workspace)} workspaceCwd={cwd} agents={cwd ? agents : []}
+            onAsk={([, command], settings, text) => onStart({ command, view: "chat", settings, message: { ...EMPTY_DRAFT, text }, keepHome: true })} /></Suspense></WidgetBoundary>}
       </div>
     </div>
   </div>;

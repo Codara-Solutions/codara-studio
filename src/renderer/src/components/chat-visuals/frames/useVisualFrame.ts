@@ -50,8 +50,12 @@ export type VisualFrameState =
   | { status: "gone" }
   | { status: "failed" };
 
+type OpenFrame = (id: string, theme: VisualTheme) => Promise<ChatVisualFrame | null>;
+
+const openVisual: OpenFrame = (id, theme) => window.spark.chatVisualFrames.open(id, theme);
+
 /** Opens the visual's document, and opens it again on `reload` and when the internet setting changes. */
-export function useVisualFrame(id: string, enabled: boolean, theme: VisualTheme): { state: VisualFrameState; reload(): void } {
+export function useVisualFrame(id: string, enabled: boolean, theme: VisualTheme, openFrame = openVisual): { state: VisualFrameState; reload(): void } {
   const { preferences, hydrated } = usePreferences();
   const network = preferences.chatVisualsNetwork ?? "allow";
   const [round, setRound] = useState(0);
@@ -65,7 +69,7 @@ export function useVisualFrame(id: string, enabled: boolean, theme: VisualTheme)
     let closed = false;
     let token: string | null = null;
     setState({ status: "loading" });
-    window.spark.chatVisualFrames.open(id, themeRef.current).then(
+    openFrame(id, themeRef.current).then(
       (frame) => {
         if (closed) {
           if (frame) void window.spark.chatVisualFrames.close(frame.token);
@@ -80,7 +84,7 @@ export function useVisualFrame(id: string, enabled: boolean, theme: VisualTheme)
       closed = true;
       if (token) void window.spark.chatVisualFrames.close(token);
     };
-  }, [id, open, network, round]);
+  }, [id, open, openFrame, network, round]);
   return useMemo(() => ({ state, reload: () => setRound((value) => value + 1) }), [state]);
 }
 

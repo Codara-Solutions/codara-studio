@@ -34,6 +34,13 @@ async function asToolResult(run: () => Promise<Record<string, unknown>>): Promis
   }
 }
 
+/** Light and dark mostly print the same lines. */
+export function mergeConsole(shots: readonly VisualCapture[]): VisualCapture["console"] {
+  const lines = new Map<string, VisualCapture["console"][number]>();
+  for (const line of shots.flatMap((shot) => shot.console)) lines.set(`${line.level} ${line.text}`, line);
+  return [...lines.values()];
+}
+
 export function previewHtmlVisual(params: Record<string, unknown>, caller: VisualCaller): Promise<VisualToolResult> {
   return asToolResult(async () => {
     const page = await prepareVisualPage(params, caller.folder);
@@ -42,15 +49,13 @@ export function previewHtmlVisual(params: Record<string, unknown>, caller: Visua
     const appearances: VisualAppearance[] = params.appearance === "light" || params.appearance === "dark" ? [params.appearance] : ["light", "dark"];
     const shots = await Promise.all(appearances.map((appearance) =>
       captureVisualPage(page.html, { width, appearance, screenshot: true, networkAllowed: visualNetworkAllowed })));
-    const lines = new Map<string, VisualCapture["console"][number]>();
-    for (const line of shots.flatMap((shot) => shot.console)) lines.set(`${line.level} ${line.text}`, line);
     return {
       images: shots.map((shot) => `data:image/png;base64,${shot.png}`),
       screenshots: appearances,
       width,
       contentHeight: Math.max(...shots.map((shot) => shot.contentHeight)),
       capturedHeight: Math.max(...shots.map((shot) => shot.capturedHeight)),
-      console: [...lines.values()],
+      console: mergeConsole(shots),
       ...(page.missing.length > 0 ? { missingImages: page.missing } : {}),
       ...(visualNetworkAllowed() ? {} : { note: "The user has turned off internet access for visuals. Put everything the page needs in the page." }),
     };

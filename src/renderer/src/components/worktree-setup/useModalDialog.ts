@@ -34,6 +34,8 @@ export function useModalDialog(
       const root = ref.current;
       if (!root) return;
       if (event.key === "Escape") {
+        // The first press belongs to a menu opened from the dialog.
+        if (root.querySelector('[aria-haspopup="menu"][aria-expanded="true"]')) return;
         // Capture phase on window: runs before the dialog underneath.
         event.preventDefault();
         event.stopPropagation();

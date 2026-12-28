@@ -15,10 +15,12 @@ export type HomeAgent = readonly [ChatEngineRuntime, string];
 const nothing = () => undefined;
 const nobody = () => [];
 
-function AgentPicker({ agents, agent, choose }: {
+export function AgentPicker({ agents, agent, choose, layer }: {
   agents: readonly HomeAgent[];
   agent: ChatEngineRuntime;
   choose: (agent: ChatEngineRuntime) => void;
+  /** The menu's z-index, over a dialog. */
+  layer?: number;
 }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -27,7 +29,7 @@ function AgentPicker({ agents, agent, choose }: {
       aria-label={`Agent: ${AGENT_CLI_LABELS[agent]}`} onClick={() => setOpen(!open)}>
       <AgentMark runtime={agent} /><span>{AGENT_CLI_LABELS[agent]}</span><Icon name="down" size={12} />
     </button>
-    <AnchoredMenu anchorRef={anchor} open={open} className="spark-menu ce-menu" role="menu" ariaLabel="Agent" placement="below" align="end" menuItems
+    <AnchoredMenu anchorRef={anchor} open={open} zIndex={layer} className="spark-menu ce-menu" role="menu" ariaLabel="Agent" placement="below" align="end" menuItems
       onClose={(reason) => { setOpen(false); if (reason === "escape") anchor.current?.focus(); }}>
       <div className="ce-menu-list">
         {agents.map(([id]) => <button key={id} type="button" role="menuitemradio" aria-checked={id === agent}

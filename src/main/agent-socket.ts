@@ -319,6 +319,7 @@ const LARGE_REQUEST_METHODS: ReadonlySet<string> = new Set([
   // A page of up to 512,000 characters.
   "html.preview",
   "html.render",
+  "home.widget",
 ]);
 const MAX_DRAINED_REQUEST_BYTES = 8 * 1024 * 1024;
 const TERMINAL_READ_MAX_BYTES = 32 * 1024;
@@ -709,6 +710,7 @@ const UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS = new Set<string>([
   "agent.present",
   "html.preview",
   "html.render",
+  "home.widget",
   "project.context",
   "workspace.action",
   "orchestrator.spawn_terminals",
@@ -864,6 +866,8 @@ async function dispatch(
       case "html.preview":
       case "html.render":
         return await handleHtmlVisual(method, params, id);
+      case "home.widget":
+        return await handleHomeWidget(params, id);
       case "agent.notify":
         return await handleAgentNotify(params, id);
       case "chat.append":
@@ -3227,6 +3231,18 @@ async function handleHtmlVisual(
   const paneId = win && !win.webContents.isDestroyed() ? await resolveCallerPaneId(params) : null;
   const caller = { paneId, folder: paneId ? chatInPane(paneId)?.current.cwd ?? pty.sessionCwd(paneId) : null };
   const result = await (method === "html.preview" ? previewHtmlVisual : renderHtmlVisual)(params, caller);
+  return typeof result.error === "string"
+    ? errorResponse(id, ERR_INVALID_PARAMS, result.error)
+    : successResponse(id, result);
+}
+
+async function handleHomeWidget(params: Record<string, unknown>, id: JsonRpcId): Promise<JsonRpcResponse> {
+  const { homeWidgetTool } = await import("./home/custom-widgets");
+  const paneId = await resolveCallerPaneId(params);
+  const workspaceId = paneId ? await paneWorkspaceId(paneId) : null;
+  const workspace = workspaceId ? (await loadState()).workspaces.find((entry) => entry.id === workspaceId) ?? null : null;
+  const folder = paneId ? chatInPane(paneId)?.current.cwd ?? pty.sessionCwd(paneId) : null;
+  const result = await homeWidgetTool(params, folder, workspace);
   return typeof result.error === "string"
     ? errorResponse(id, ERR_INVALID_PARAMS, result.error)
     : successResponse(id, result);

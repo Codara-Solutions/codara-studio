@@ -182,7 +182,31 @@
 .home-library-row[aria-pressed="true"] > svg:last-child { color: var(--accent); }
 .home-library-row[aria-disabled] { opacity: 0.5; }
 .home-library-row:focus-visible { outline: none; box-shadow: inset var(--focus-ring); }
+.home-library-item { position: relative; display: flex; flex: none; }
+.home-library-item > .home-library-row { flex: 1; min-width: 0; }
+.home-library-tools { position: absolute; inset-block: 0; right: 30px; display: flex; align-items: center; gap: 2px; }
+.home-library-tools:not(.is-asking) > button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--ink-dim); opacity: 0; }
+.home-library-item:is(:hover, :focus-within) > .home-library-tools > button { opacity: 1; }
+.home-library-item:has(.home-library-tools):is(:hover, :focus-within) .home-library-row > span { margin-right: 52px; }
+.home-library-tools:not(.is-asking) > button:hover { background: var(--hover-strong); color: var(--ink); }
+.home-library-tools > button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.home-library-tools.is-asking { right: 4px; gap: 6px; }
+.home-library-item:has(.is-asking) .home-library-row > span { margin-right: 110px !important; }
+.home-library-item:has(.is-asking) .home-library-row > svg:last-child { visibility: hidden; }
+.home-library-new { margin-top: 6px; }
 .home-library .home-card { align-self: start; min-height: 300px; }
+.home-custom.visual-frame { position: static; display: flex; flex: 1; flex-direction: column; margin-top: 8px; }
+.home-custom > iframe { display: block; flex: 1 0 auto; width: 100%; border: 0; background: transparent; }
+/* While cards are arranged, a drag and a press belong to the card, not to the page in it. */
+.home-widgets.is-editing .home-custom iframe { pointer-events: none; }
+.home-maker { display: flex; flex-direction: column; gap: 10px; align-self: start; }
+.home-maker label { font: 500 13px var(--font-sans); color: var(--ink); }
+.home-maker textarea { box-sizing: border-box; width: 100%; padding: 12px 14px; resize: vertical; border: 1px solid var(--home-line); border-radius: 12px; background: none; color: var(--ink); font: 14px/1.5 var(--font-sans); }
+.home-maker textarea:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.home-maker textarea::placeholder { color: var(--ink-dim); }
+.home-maker p { margin: 0; font-size: 12px; color: var(--ink-dim); }
+.home-maker-bar.ce-root { position: static; display: flex; align-items: center; gap: 8px; width: auto; height: auto; overflow: visible; background: none; container: none; }
+.home-maker-bar .ce-picker { margin-right: auto; }
 @media (max-width: 640px) { .home-library-body { grid-template-columns: minmax(0, 1fr); } .home-library .home-card { display: none; } }
 
 @container home (max-width: 720px) {

@@ -1242,6 +1242,7 @@ Only in `studio` outside a Cora chat (a Cora run announces its own outcome).
 | `codara_present` | Show a card in the calling pane's Chat or beside its Terminal. `title` is required and `type` picks the card. **numbers** (default): a comparison with `columns`, optional `unit` and `rows` of `label` and `values`; `quantities` turn unit rates into an editable calculator. **bar**, **line**, **area**, **pie**: the same `rows` and `columns` as x labels and series, with `null` for a gap (pie takes one column and 2 to 8 rows; bar up to 40 rows, line and area up to 200; up to 8 series). **table**: `columns` and `rows` of `cells`, up to 12 by 200. **diagram**: `mermaid` source. **gallery**: 1 to 12 `images` with `path` and `caption`. **compare**: two `images`, before then after. **choices**: a `prompt` and 2 to 8 `options` with `label` and `description`; the pick arrives as the user's next message, `<title>: <label>`, so end the turn after it. While the agent works, or when the composer holds a draft, the pick waits in the composer. Images must be PNG, JPEG, GIF, WebP or AVIF files of up to 4 MB inside the caller's local workspace; a link that leaves it, a hidden credential path and SSH workspaces are refused. The card shows the file as it is when opened. An invalid call answers with the field to fix. Cards are saved in `chat-visuals/` under Codara's home, owner-only, and come back with the agent's session after a pane close or restart: 100 per session, 1,000 and 256 MB in all. Past that the oldest cards of closed sessions go first and leave their title. Removing a card, or deleting the session, deletes it. No markup or script runs. |
 | `codara_html_preview` | Renders a page out of sight at the chat's width and returns pictures in light and dark, its height, its text and its console messages. Nothing is shown to the user. Takes `html`, or `path` to an HTML file in the agent's folder or the temporary folder. |
 | `codara_html_render` | Shows the page in the calling pane's Chat, live and as tall as its content, and keeps it with the session. Same `html` or `path`, plus `title`. See [HTML visuals and MCP Apps](#html-visuals-and-mcp-apps). |
+| `codara_home_widget` | Makes and changes widgets on the user's Home page. `action` **list** returns their widgets and the guide to writing one; **save** adds one (`name`, and `html` or `path`) or changes the one with `id`, and returns pictures in light and dark and the console messages; **read** returns a page. See [Home widgets](#home-widgets). |
 | `codara_notify_user` | Sends a Codara notification from the agent's own pane: `done` when it finished a long task, `needs_input` when it is blocked on you. Clicking it opens the pane, and nothing shows while you are already looking at that pane. When Codara already reads the agent's own turn signals in that pane (Claude Code hooks or status reports, the Codex notify program or its session file), the call returns `published: false` with `reason: "announced_by_codara"`, because an alert sent mid-turn would arrive before the real end and displace the exact one. Otherwise it shares the pane's notification key with Codara's own end-of-turn alert, so the two arrive as one. At most one per kind every 5 seconds. An agent outside a Codara terminal, or with Codara closed, gets `published: false` back rather than an error. |
 
 ### HTML visuals and MCP Apps
@@ -1270,6 +1271,21 @@ nest frames or ask for permissions.
   the user first. What an app tells the agent goes with the user's next message
   and is not saved. Downloads, nested frames and device permissions are not
   supported.
+
+### Home widgets
+
+A widget is a page in the same sandbox as an HTML visual, with the same limits
+and the same internet rules and setting: public `https` and `wss` addresses load
+without a question, and files, logins, cookies and the local network are out of
+reach. A site must allow any origin (CORS) for the page to read its data.
+
+- **Where they are.** One library for all of Studio, in `home-widgets/` of the
+  Codara home. Saving again with an `id` changes the widget on every page. A new
+  one also joins the Home page of the caller's project, unless that page is full.
+- **Memory.** `codaraWidget.state` is what the page saved last, and
+  `codaraWidget.save(value)` keeps up to 64 KB of JSON for it. It stays when the
+  page is changed.
+- **Deleting.** Agents cannot. The user does it in the widget library.
 
 ## Organizing workspaces
 

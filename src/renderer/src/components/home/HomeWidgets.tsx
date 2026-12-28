@@ -6,9 +6,12 @@ import {
 import { usePreferences } from "../../preferences/usePreferences";
 import { WidgetBoundary } from "./boundary";
 import { Card, Quiet, WidgetIcon } from "./card";
+import { CustomWidgets, useCustomWidgets } from "./CustomWidget";
 import { LimitsContext, UsageContext, useLimitsFeed, useUsageFeed, type UsageFeed } from "./feeds";
 import { widgetLibrary, WIDGETS, type LibraryEntry } from "./widgets";
 import WidgetLibrary from "./WidgetLibrary";
+import type { AskAgent } from "./WidgetMaker";
+import type { HomeAgent } from "./HomeComposer";
 
 function UsageReader({ wide, onFeed }: { wide: boolean; onFeed: (feed: UsageFeed) => void }) {
   const { days, error, retry } = useUsageFeed(wide);
@@ -30,9 +33,16 @@ const sizeIcon = "M2.5 4.5h11v7h-11zM8 4.5v7";
 const Glyph = ({ d }: { d: string }) => <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
   strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
 
-export default function HomeWidgets({ page, workspaceCwd }: { page: string; workspaceCwd: string | null }) {
+export default function HomeWidgets({ page, workspaceCwd, agents, onAsk }: {
+  page: string;
+  workspaceCwd: string | null;
+  /** Who can make a widget here. */
+  agents: readonly HomeAgent[];
+  onAsk: AskAgent;
+}) {
   const { preferences, hydrated, setPreference } = usePreferences();
   const limits = useLimitsFeed();
+  const custom = useCustomWidgets();
   const layouts = useMemo(() => normalizeHomeLayouts(preferences.homeLayouts), [preferences.homeLayouts]);
   const saved = layouts[page] ?? null;
   // The echo of one change can arrive after the next was made here, and would
@@ -52,16 +62,18 @@ export default function HomeWidgets({ page, workspaceCwd }: { page: string; work
   // sight: one connected later finds its card where it belongs.
   const layout = pending ? pending.layout : saved;
   const items = drag?.items ?? layout?.items ?? defaultHomeItems(HOME_LIMIT_PROVIDERS, homeWeather(layouts));
-  const visible = (item: HomeWidget) => item.kind !== "limits" || limits.connected.includes(item.settings?.provider ?? "anthropic");
+  const visible = (item: HomeWidget) => (item.kind === "limits" ? limits.connected.includes(item.settings?.provider ?? "anthropic")
+    : item.kind !== "custom" || !!custom?.some(({ id }) => id === item.settings?.widget));
   const shown = items.filter(visible);
-  const titleOf = (item: HomeWidget) => WIDGETS[item.kind].title(item);
+  const titleOf = (item: HomeWidget) => WIDGETS[item.kind].title(item, custom);
 
   const write = (next: HomeLayout | null) => {
     const turn = ++writes.current;
     setPending({ layout: next });
     void setPreference("homeLayouts", withHomeLayout(layouts, page, next)).finally(() => { if (turn === writes.current) setPending(null); });
   };
-  const save = (next: HomeWidget[]) => write({ version: 1, items: next });
+  // A widget deleted from the library leaves each page with that page's next change.
+  const save = (next: HomeWidget[]) => write({ version: 1, items: custom ? next.filter((item) => item.kind !== "custom" || visible(item)) : next });
   const place = (list: HomeWidget[], id: string, to: number) => {
     const target = list.filter(visible)[to];
     return target ? moveHomeItem(list, id, list.indexOf(target)) : list;
@@ -144,9 +156,10 @@ export default function HomeWidgets({ page, workspaceCwd }: { page: string; work
   };
 
   if (!hydrated) return null;
-  return <LimitsContext.Provider value={limits}><SharedUsage wide={shown.some((item) => item.kind === "activity" && item.size === "wide")}>
+  return <LimitsContext.Provider value={limits}><CustomWidgets.Provider value={custom}><SharedUsage wide={shown.some((item) => item.kind === "activity" && item.size === "wide")}>
     <section className={`home-widgets${editing ? " is-editing" : ""}`} aria-label="Widgets" onKeyDown={(event) => {
-      if (event.key !== "Escape" || event.defaultPrevented || (!editing && !settingsOf)) return;
+      // React also brings keys here from the library and its menus.
+      if (event.key !== "Escape" || event.defaultPrevented || adding || (!editing && !settingsOf)) return;
       event.preventDefault();
       if (settingsOf) setSettingsOf(null);
       else finish();
@@ -191,12 +204,13 @@ export default function HomeWidgets({ page, workspaceCwd }: { page: string; work
         {editing ? <>
           <button ref={addButton} type="button" className="spark-btn" aria-haspopup="dialog" onClick={() => setAdding(true)}>Add widget</button>
           <button type="button" className="spark-btn" onClick={() => { setSettingsOf(null); write(null); setSaid("Widgets reset"); }}>Reset</button>
-          <button type="button" className="spark-btn spark-btn--primary" onClick={finish}>Done</button>
+          <button type="button" className="spark-btn is-primary" onClick={finish}>Done</button>
         </> : <button type="button" className="home-link" onClick={() => setEditing(true)}>Edit widgets</button>}
       </footer>
-      {adding && <WidgetLibrary entries={widgetLibrary(shown, limits.connected, homeWeather(layouts))} workspaceCwd={workspaceCwd}
+      {adding && <WidgetLibrary entries={widgetLibrary(shown, limits.connected, custom ?? [], homeWeather(layouts))} workspaceCwd={workspaceCwd}
+        agents={agents} onAsk={(...request) => { finish(); onAsk(...request); }}
         full={items.length >= MAX_HOME_WIDGETS} onClose={closeLibrary} onToggle={(entry) => (entry.shown ? takeOff(entry.shown) : add(entry))} />}
       <p className="spark-sr-only" role="status" aria-live="polite">{said}</p>
     </section>
-  </SharedUsage></LimitsContext.Provider>;
+  </SharedUsage></CustomWidgets.Provider></LimitsContext.Provider>;
 }

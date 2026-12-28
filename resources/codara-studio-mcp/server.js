@@ -332,6 +332,20 @@ const HTML_TOOLS = [
   },
 ];
 
+const HOME_WIDGET_TOOL = {
+  name: "codara_home_widget",
+  description: "Make or change a widget on the user's Home page: a small live HTML card, such as train times, a price, scores, a countdown or a checklist. Start with action list: it returns their widgets and the guide to writing one. save adds one to their library (name, and html or path), or changes the one with id everywhere, and returns light and dark pictures and console output. read returns a page to change. Only the user can delete one, in the widget library.",
+  inputSchema: {
+    type: "object", required: ["action"], additionalProperties: false,
+    properties: {
+      action: { type: "string", enum: ["list", "read", "save"] },
+      id: { type: "string" },
+      name: { type: "string", maxLength: 60, description: "Short, such as Trains home." },
+      ...HTML_SOURCE_FIELDS,
+    },
+  },
+};
+
 const WORKSPACE_EDITS = ["create", "update", "createGroup", "updateGroup"];
 const WORKSPACE_FIELDS = {
   id: { type: "string" },
@@ -2331,6 +2345,7 @@ if (IS_AUTOMATION_MODE) {
     NOTIFY_TOOL,
     PRESENT_TOOL,
     ...HTML_TOOLS,
+    HOME_WIDGET_TOOL,
     WORKSPACE_STATUS_TOOL,
     ...TASK_TOOLS,
     ...WORKTREE_TOOLS,
@@ -2348,6 +2363,7 @@ if (IS_AUTOMATION_MODE) {
     codara_present: "agent.present",
     codara_html_preview: "html.preview",
     codara_html_render: "html.render",
+    codara_home_widget: "home.widget",
     codara_workspace_status: "workspace.status",
     ...TASK_TOOL_TO_RPC,
     ...WORKTREE_TOOL_TO_RPC,
@@ -2460,6 +2476,7 @@ const OPEN_WORLD_TOOL_NAMES = new Set([
   // The page may load from public addresses.
   "codara_html_preview",
   "codara_html_render",
+  "codara_home_widget",
   // Talk to Codara's feedback service.
   "codara_feedback_send",
   "codara_feedback_list",
@@ -2561,6 +2578,7 @@ function buildInstructions() {
   if (listed.has("codara_html_render")) {
     parts.push("To show a chart, diagram or mockup in the conversation: codara_html_preview, then codara_html_render.");
   }
+  if (listed.has("codara_home_widget")) parts.push("Asked for a widget? codara_home_widget.");
   if (listed.has("codara_session_start")) {
     parts.push(
       "Prefer native subagents. If the user explicitly requests another harness, use codara_session_start or codara_session_run with userRequestedHarness=true instead of a shell command. Omit workspace to inherit cwd. Report needs_you.",
@@ -2715,6 +2733,7 @@ const CALLER_LOCATED_RPCS = new Set([
   "agent.present",
   "html.preview",
   "html.render",
+  "home.widget",
   "workspace.status",
   "workspace.action",
   "project.context",
@@ -3504,7 +3523,7 @@ function codeToolResult(value) {
 
 function toToolResult(value, rpc = "") {
   if (rpc === "browser.use" && value && typeof value === "object") return codeToolResult(value);
-  if (rpc === "html.preview" && value && Array.isArray(value.images)) {
+  if ((rpc === "html.preview" || rpc === "home.widget") && value && Array.isArray(value.images)) {
     const { images, ...rest } = value;
     return {
       content: [
@@ -3550,7 +3569,7 @@ function toolManifest() {
   return {
     ...Object.fromEntries(Object.entries(TOOL_REGISTRY.families).map(([family, list]) => [family, names(list.map((name) => ({ name })))])),
     terminal: names(TERMINAL_TOOLS),
-    notify: names([NOTIFY_TOOL, PRESENT_TOOL, ...HTML_TOOLS]),
+    notify: names([NOTIFY_TOOL, PRESENT_TOOL, ...HTML_TOOLS, HOME_WIDGET_TOOL]),
     status: names([WORKSPACE_STATUS_TOOL]),
     workspace: names([WORKSPACE_TOOL]),
     tasks: names(TASK_TOOLS),

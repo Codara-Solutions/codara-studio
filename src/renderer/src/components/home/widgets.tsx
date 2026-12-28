@@ -1,6 +1,8 @@
 import type { ComponentType } from "react";
 import type { HomeLimitProvider, HomeWidget, HomeWidgetKind, HomeWidgetSettings } from "@shared/home-layout";
-import { Card, Quiet, type CardIcon } from "./card";
+import type { CustomWidget as SavedWidget } from "@shared/home-custom";
+import type { CardIcon } from "./card";
+import CustomWidget from "./CustomWidget";
 import LimitsWidget, { LIMIT_NAMES } from "./LimitsWidget";
 import { AgentsWidget, SessionsWidget } from "./SessionWidgets";
 import StatusWidget, { StatusSettings } from "./StatusWidget";
@@ -14,6 +16,8 @@ export interface WidgetProps {
   item: HomeWidget;
   /** The workspace on screen; null for none or one on an SSH host. */
   workspaceCwd: string | null;
+  /** A picture in the library, which must not change anything. */
+  preview?: boolean;
   /** Opens the widget's settings in place of it. */
   settings: () => void;
 }
@@ -25,17 +29,12 @@ export interface WidgetSettingsProps {
 }
 
 export interface WidgetKind {
-  title: (item: HomeWidget) => string;
+  title: (item: HomeWidget, custom: readonly SavedWidget[] | null) => string;
   icon: CardIcon;
   component: ComponentType<WidgetProps>;
   settings?: ComponentType<WidgetSettingsProps>;
   /** Two of these on one page make sense. */
   many?: true;
-}
-
-/** The place a widget written for this user takes: `settings` holds its page and the hosts it may ask for. */
-function CustomWidget({ item }: WidgetProps) {
-  return <Card icon="custom" title={item.settings?.title ?? "Widget"}><Quiet>This version of Studio cannot show this widget.</Quiet></Card>;
 }
 
 export const WIDGETS: Record<HomeWidgetKind, WidgetKind> = {
@@ -46,7 +45,7 @@ export const WIDGETS: Record<HomeWidgetKind, WidgetKind> = {
   status: { title: () => "Status", icon: "status", component: StatusWidget, settings: StatusSettings },
   sessions: { title: () => "Recent sessions", icon: "sessions", component: SessionsWidget },
   agents: { title: () => "Running agents", icon: "agents", component: AgentsWidget },
-  custom: { title: (item) => item.settings?.title ?? "Widget", icon: "custom", component: CustomWidget },
+  custom: { title: (item, custom) => custom?.find(({ id }) => id === item.settings?.widget)?.name ?? "Widget", icon: "custom", component: CustomWidget },
 };
 
 export interface LibraryEntry {
@@ -57,10 +56,12 @@ export interface LibraryEntry {
   settings?: HomeWidgetSettings;
   /** Its card, when it is on the page. */
   shown?: HomeWidget;
+  /** One an agent made, which can be changed and deleted. */
+  custom?: SavedWidget;
 }
 
 /** Every widget there is, in one order for all pages, with what this page shows marked. */
-export function widgetLibrary(shown: readonly HomeWidget[], connected: readonly HomeLimitProvider[], weather?: HomeWidgetSettings): LibraryEntry[] {
+export function widgetLibrary(shown: readonly HomeWidget[], connected: readonly HomeLimitProvider[], custom: readonly SavedWidget[], weather?: HomeWidgetSettings): LibraryEntry[] {
   const entry = (kind: HomeWidgetKind): LibraryEntry[] => {
     const cards = shown.filter((item) => item.kind === kind).map((item): LibraryEntry => ({ key: item.id, base: item.id, kind, settings: item.settings, shown: item }));
     if (cards.length > 0 && !WIDGETS[kind].many) return cards;
@@ -72,6 +73,9 @@ export function widgetLibrary(shown: readonly HomeWidget[], connected: readonly 
       return { key: `limits-${provider}`, base: `limits-${provider}`, kind: "limits", settings: { provider }, ...(card ? { shown: card } : {}) };
     }),
     ...(["activity", "usage", "weather", "status", "sessions", "agents"] as const).flatMap(entry),
-    ...shown.filter((item) => item.kind === "custom").map((item): LibraryEntry => ({ key: item.id, base: item.id, kind: "custom", settings: item.settings, shown: item })),
+    ...custom.map((widget): LibraryEntry => {
+      const card = shown.find((item) => item.settings?.widget === widget.id);
+      return { key: widget.id, base: `custom-${widget.id}`, kind: "custom", settings: { widget: widget.id }, custom: widget, ...(card ? { shown: card } : {}) };
+    }),
   ];
 }

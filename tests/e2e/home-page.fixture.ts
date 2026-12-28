@@ -23,6 +23,9 @@ export const SESSIONS = {
 export interface HomeApp {
   app: ElectronApplication;
   page: Page;
+  /** The Codara home its tools connect through. */
+  data: string;
+  cwd: string;
   /** Home requests main got: channel and first argument. */
   asked: () => Promise<[string, unknown][]>;
   restart: () => Promise<void>;
@@ -34,6 +37,8 @@ interface Options {
   empty?: boolean;
   /** A second workspace, docs-site, and a worktree of the first. */
   second?: boolean;
+  /** Terminals run, for a tool call from inside one. */
+  terminals?: boolean;
   theme?: "light" | "dark";
   size?: { width: number; height: number };
 }
@@ -117,8 +122,8 @@ function answers(now: number, empty: boolean) {
   };
 }
 
-async function stubHome(app: ElectronApplication, empty: boolean): Promise<void> {
-  await app.evaluate(({ ipcMain }, { data, off }) => {
+async function stubHome(app: ElectronApplication, empty: boolean, terminals = false): Promise<void> {
+  await app.evaluate(({ ipcMain }, { data, off, terminals }) => {
     const store = globalThis as typeof globalThis & { homeAsked: [string, unknown][] };
     store.homeAsked = [];
     const answer = (channel: string, reply: (...args: never[]) => unknown) => {
@@ -141,8 +146,8 @@ async function stubHome(app: ElectronApplication, empty: boolean): Promise<void>
     answer("home:weather", (request: { unit: string }) => ({ ok: true, at: Date.now(), value: { ...data.weather, unit: request.unit } }));
     answer("home:status", (services: string[]) => (off ? services.map((service) => ({ service, parts: [] })) : data.services.filter(({ service }) => services.includes(service))));
     // The panes stay inert: what a tab was asked to run is all these tests need.
-    answer("pty:spawn", (args: { id?: string }) => ({ id: args?.id, pid: 0, startupCommandHandled: true }));
-  }, { data: answers(Date.now(), empty), off: false });
+    if (!terminals) answer("pty:spawn", (args: { id?: string }) => ({ id: args?.id, pid: 0, startupCommandHandled: true }));
+  }, { data: answers(Date.now(), empty), off: false, terminals });
   await stubChats(app);
 }
 
@@ -222,13 +227,15 @@ export async function launchHome(options: Options = {}): Promise<HomeApp> {
     await page.setViewportSize(options.size ?? { width: 1440, height: 1180 });
     await page.waitForLoadState("domcontentloaded");
     // An evaluation this early can be lost ("promise was garbage collected"); doing it again is harmless.
-    await stubHome(app, options.empty === true).catch(() => stubHome(app, options.empty === true));
+    await stubHome(app, options.empty === true, options.terminals).catch(() => stubHome(app, options.empty === true, options.terminals));
     await page.reload();
     await page.waitForLoadState("domcontentloaded");
     return { app, page };
   };
   const running: HomeApp = {
     ...await open(),
+    data,
+    cwd,
     asked: () => running.app.evaluate(() => (globalThis as typeof globalThis & { homeAsked: [string, unknown][] }).homeAsked),
     restart: async () => {
       await running.app.close();

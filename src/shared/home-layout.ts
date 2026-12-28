@@ -1,6 +1,8 @@
 // The home page's widgets, saved for each project on its own
 // (AppPreferences.homeLayouts). Pure: main normalizes what is saved and the page normalizes what it reads.
 
+import { CUSTOM_WIDGET_ID } from "./home-custom";
+
 export const HOME_WIDGET_KINDS = ["limits", "activity", "usage", "weather", "status", "sessions", "agents", "custom"] as const;
 export type HomeWidgetKind = (typeof HOME_WIDGET_KINDS)[number];
 export type HomeWidgetSize = "small" | "wide";
@@ -27,10 +29,8 @@ export interface HomeWidgetSettings {
   unit?: "celsius" | "fahrenheit";
   /** status */
   services?: HomeStatusService[];
-  /** custom: a page of its own for a sandboxed frame, and the only hosts it may ask to reach. */
-  title?: string;
-  html?: string;
-  hosts?: string[];
+  /** custom: its id in the library, which has its name and page. */
+  widget?: string;
 }
 
 export interface HomeWidget {
@@ -51,10 +51,7 @@ export type HomeLayouts = Record<string, HomeLayout>;
 export const MAX_HOME_WIDGETS = 40;
 /** Past this the pages changed longest ago go: a removed workspace leaves its page behind. */
 export const MAX_HOME_LAYOUTS = 200;
-const MAX_CUSTOM_HTML = 200_000;
-const MAX_CUSTOM_HOSTS = 20;
 const ID = /^[a-z0-9][a-z0-9:_-]{0,79}$/i;
-const HOST = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 
 function word(value: unknown, max: number): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -90,14 +87,7 @@ function settingsFor(kind: HomeWidgetKind, value: unknown): HomeWidgetSettings |
     return { services: HOME_STATUS_SERVICES.filter((id) => (raw.services as unknown[]).includes(id)) };
   }
   if (kind === "custom") {
-    if (typeof raw.html !== "string" || raw.html.length > MAX_CUSTOM_HTML) return null;
-    const hosts = (Array.isArray(raw.hosts) ? raw.hosts : [])
-      .flatMap((host) => (typeof host === "string" && HOST.test(host.toLowerCase()) ? [host.toLowerCase()] : []));
-    return {
-      title: word(raw.title, 80) ?? "Widget",
-      html: raw.html,
-      hosts: [...new Set(hosts)].slice(0, MAX_CUSTOM_HOSTS),
-    };
+    return typeof raw.widget === "string" && CUSTOM_WIDGET_ID.test(raw.widget) ? { widget: raw.widget } : null;
   }
   return {};
 }
@@ -159,6 +149,14 @@ export function defaultHomeItems(connected: readonly HomeLimitProvider[], weathe
     { id: "weather", kind: "weather", size: "small", ...(weather ? { settings: weather } : {}) },
     { id: "status", kind: "status", size: "small" },
   ];
+}
+
+/** One page with this library widget added; null when it is there already or the page is full. */
+export function showCustomWidget(layouts: HomeLayouts, key: string, widget: string): HomeLayouts | null {
+  const items = layouts[key]?.items ?? defaultHomeItems(HOME_LIMIT_PROVIDERS, homeWeather(layouts));
+  if (items.length >= MAX_HOME_WIDGETS || items.some((item) => item.settings?.widget === widget)) return null;
+  const item: HomeWidget = { id: newHomeItemId(items, `custom-${widget}`), kind: "custom", size: "small", settings: { widget } };
+  return withHomeLayout(layouts, key, { version: 1, items: [...items, item] });
 }
 
 export function moveHomeItem(items: readonly HomeWidget[], id: string, to: number): HomeWidget[] {

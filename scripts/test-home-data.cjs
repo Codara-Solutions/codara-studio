@@ -19,6 +19,9 @@ const built = esbuild.build({
   stdin: {
     contents: `
       export * from "./src/shared/home-layout";
+      export * from "./src/shared/home-custom";
+      export { visualTheme } from "./src/shared/chat-html";
+      export * from "./src/main/home/widget-library";
       export * from "./src/main/home/fetch-json";
       export * from "./src/main/home/weather";
       export * from "./src/main/home/service-status";
@@ -91,13 +94,65 @@ test("a new page starts with the city chosen last", () => {
   assert.equal(home.homeWeather({}), undefined);
 });
 
-test("a custom widget keeps its page and only real host names", () => {
-  const [item] = home.normalizeHomeLayout({ items: [{ id: "c1", kind: "custom", size: "wide", settings: {
-    title: "Trains", html: "<p>hi</p>", hosts: ["API.example.com", "api.example.com", "https://x.com/a", "localhost", "*.com", 4],
-  } }] }).items;
-  assert.deepEqual(item.settings, { title: "Trains", html: "<p>hi</p>", hosts: ["api.example.com"] });
-  assert.deepEqual(home.normalizeHomeLayout({ items: [{ id: "c", kind: "custom", settings: { html: "x".repeat(200_001) } }] }).items, []);
-  assert.deepEqual(home.normalizeHomeLayout({ items: [{ id: "c", kind: "custom" }] }).items, []);
+const WIDGET = "w-0123456789ab";
+
+test("a custom widget on a page is only its id in the library", () => {
+  const items = (settings) => home.normalizeHomeLayout({ items: [{ id: "c1", kind: "custom", size: "wide", settings }] }).items;
+  assert.deepEqual(items({ widget: WIDGET, html: "<p>hi</p>", hosts: ["x.com"] })[0].settings, { widget: WIDGET });
+  for (const widget of [undefined, "", "../secrets", "w-XYZ", `${WIDGET}/..`]) assert.deepEqual(items({ widget }), []);
+});
+
+test("a new widget joins the page it was asked from, once, and leaves other pages alone", () => {
+  const first = home.showCustomWidget({}, "/a", WIDGET);
+  assert.deepEqual(Object.keys(first), ["/a"]);
+  assert.deepEqual(first["/a"].items.at(-1), { id: `custom-${WIDGET}`, kind: "custom", size: "small", settings: { widget: WIDGET } });
+  assert.ok(first["/a"].items.some((item) => item.kind === "activity"), "the default cards stay");
+  assert.equal(home.showCustomWidget(first, "/a", WIDGET), null);
+  const full = { "/a": { version: 1, items: Array.from({ length: home.MAX_HOME_WIDGETS }, (_, i) => ({ id: `u${i}`, kind: "usage", size: "small" })) } };
+  assert.equal(home.showCustomWidget(full, "/a", WIDGET), null);
+});
+
+test("the widget library saves, changes in place, keeps state and deletes", async () => {
+  const dir = path.join(TMP, "widgets");
+  let changes = 0;
+  const library = new home.WidgetLibrary(dir, () => { changes += 1; });
+  assert.deepEqual(await library.list(), []);
+  await assert.rejects(library.save({ html: "x" }), /name is required/);
+  const trains = await library.save({ name: "  Trains\n home ", html: "<p>3</p>" });
+  assert.match(trains.id, /^w-[0-9a-f]{12}$/);
+  assert.equal(trains.name, "Trains home");
+  await library.save({ name: "Alpha", html: "a" });
+  assert.deepEqual((await library.list()).map((widget) => widget.name), ["Alpha", "Trains home"]);
+  await assert.rejects(library.save({ name: "TRAINS HOME", html: "x" }), new RegExp(`already is .*${trains.id}`));
+  await assert.rejects(library.save({ id: "w-ffffffffffff", name: "x", html: "x" }), /no widget with this id/);
+  await assert.rejects(library.save({ id: "../../etc", name: "x", html: "x" }), /no widget with this id/);
+
+  assert.equal(await library.saveState(trains.id, '{"done":[1]}'), true);
+  const later = await library.save({ id: trains.id, html: "<p>5</p>" });
+  assert.equal(later.name, "Trains home");
+  assert.ok(later.updatedAt > trains.updatedAt);
+  assert.equal(await library.html(trains.id), "<p>5</p>");
+  assert.equal(await library.state(trains.id), '{"done":[1]}');
+  assert.equal(await library.saveState(trains.id, "{broken"), false);
+  assert.equal(await library.saveState(trains.id, JSON.stringify("x".repeat(70_000))), false);
+  assert.equal(await library.saveState("w-ffffffffffff", "1"), false);
+
+  fs.writeFileSync(path.join(dir, "w-aaaaaaaaaaaa.json"), "{half");
+  assert.equal((await library.list()).length, 2, "a damaged record is left out");
+  assert.equal(changes, 3);
+  await library.delete(trains.id);
+  await assert.rejects(library.delete("../x"), /no widget/);
+  assert.deepEqual(fs.readdirSync(dir).filter((name) => name.startsWith(trains.id)), []);
+  assert.equal(changes, 4);
+});
+
+test("a widget's page gets its state safely and only real state is kept", () => {
+  const html = home.customWidgetDocument("<p>hi</p>", home.visualTheme("dark"), JSON.stringify("</script><b>"), true);
+  assert.ok(!html.includes("</script><b>"));
+  assert.ok(html.indexOf("codaraWidget") < html.indexOf("<p>hi</p>"));
+  const message = (state) => ({ jsonrpc: "2.0", method: "codara/widget/save-state", params: { state } });
+  assert.equal(home.readWidgetState(message("[1]")), "[1]");
+  for (const bad of [null, "x", {}, message("{"), message(4), { ...message("[1]"), method: "other" }]) assert.equal(home.readWidgetState(bad), undefined);
 });
 
 test("moving clamps to the ends and new ids never clash", () => {

@@ -1,3 +1,6 @@
+import type { ChatVisualFrame } from "./chat-visual-frames";
+import type { VisualTheme } from "./chat-html";
+import type { CustomWidget } from "./home-custom";
 import type { HomeLimitProvider, HomePlace, HomeStatusService } from "./home-layout";
 
 // What main sends the home page's widgets.
@@ -64,4 +67,11 @@ export interface HomeApi {
   places(query: string): Promise<HomeAnswer<HomePlace[]>>;
   weather(request: WeatherRequest): Promise<HomeAnswer<Weather>>;
   status(services: HomeStatusService[]): Promise<ServiceStatus[]>;
+  /** Every widget agents made, by name. */
+  library(): Promise<CustomWidget[]>;
+  openWidget(id: string, theme: VisualTheme): Promise<ChatVisualFrame | null>;
+  /** `state` is JSON. */
+  saveWidgetState(id: string, state: string): Promise<boolean>;
+  deleteWidget(id: string): Promise<void>;
+  onLibrary(changed: () => void): () => void;
 }

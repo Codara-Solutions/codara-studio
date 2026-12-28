@@ -60,6 +60,22 @@ export async function askToOpenLink(ask: (question: FrameQuestion) => Promise<st
   return true;
 }
 
+type AskedQuestion = FrameQuestion & { answer(id: string | null): void };
+
+export function FrameQuestionBox({ question }: { question: AskedQuestion }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => box.current?.querySelector("button")?.focus({ preventScroll: true }), [question]);
+  return <div ref={box} className="visual-frame-question" role="alertdialog" aria-label={question.message}>
+    <p>{question.message}</p>
+    {question.detail && <pre>{question.detail}</pre>}
+    <div>
+      <button type="button" onClick={() => question.answer(null)}>{question.dismiss}</button>
+      {question.choices.map((choice) =>
+        <button key={choice.id} type="button" data-choice onClick={() => question.answer(choice.id)}>{choice.label}</button>)}
+    </div>
+  </div>;
+}
+
 export interface FrameNotice {
   text: string;
   retry?: string;
@@ -77,7 +93,7 @@ export function VisualFrameShell({ boxRef, title, height, full, onFull, onReload
   full: boolean;
   onFull(full: boolean): void;
   onReload(): void;
-  question: (FrameQuestion & { answer(id: string | null): void }) | null;
+  question: AskedQuestion | null;
   /** Shown in the frame's place. */
   notice?: FrameNotice | null;
   /** Shown above the frame. */
@@ -88,7 +104,6 @@ export function VisualFrameShell({ boxRef, title, height, full, onFull, onReload
 }) {
   const layerRef = useRef<HTMLDivElement>(null);
   const exitRef = useRef<HTMLButtonElement>(null);
-  const questionRef = useRef<HTMLDivElement>(null);
   const onFullRef = useRef(onFull);
   onFullRef.current = onFull;
   useLayoutEffect(() => {
@@ -111,8 +126,6 @@ export function VisualFrameShell({ boxRef, title, height, full, onFull, onReload
       if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
     };
   }, [full]);
-  const asked = question !== null;
-  useEffect(() => { if (asked) questionRef.current?.querySelector("button")?.focus({ preventScroll: true }); }, [asked, question]);
 
   return <div ref={boxRef} className="visual-frame" data-bordered={bordered || undefined}
     style={{ "--visual-frame-height": `${height}px` } as CSSProperties}>
@@ -123,15 +136,7 @@ export function VisualFrameShell({ boxRef, title, height, full, onFull, onReload
         <FrameButton icon="reload" label="Reload" onClick={onReload} />
         <FrameButton icon="collapse" label="Exit full screen" onClick={() => onFull(false)} buttonRef={exitRef} />
       </header>}
-      {question && <div ref={questionRef} className="visual-frame-question" role="alertdialog" aria-label={question.message}>
-        <p>{question.message}</p>
-        {question.detail && <pre>{question.detail}</pre>}
-        <div>
-          <button type="button" onClick={() => question.answer(null)}>{question.dismiss}</button>
-          {question.choices.map((choice) =>
-            <button key={choice.id} type="button" data-choice onClick={() => question.answer(choice.id)}>{choice.label}</button>)}
-        </div>
-      </div>}
+      {question && <FrameQuestionBox question={question} />}
       {warning && <p className="visual-frame-warning" role="status">{warning}</p>}
       {notice ? <div className="visual-frame-notice" role="status">
         <p>{notice.text}</p>
