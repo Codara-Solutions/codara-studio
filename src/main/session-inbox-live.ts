@@ -2,7 +2,8 @@
 // codara-tool invocation gets a new pid each time; its parent agent does not.
 import { agentBoardActivity } from "./agent-board";
 import { lastExplicitSwitch } from "./agent-session-registry";
-import { chatInPane } from "./chat-engine/studio-panes";
+import { isSessionPane } from "@shared/agent-sessions";
+import { chatInPane, chatSession, openChats, sessionChatPlace } from "./chat-engine/studio-panes";
 import { antigravityOpenConversations } from "./antigravity-presence";
 import { agentProcessForPane, openRollouts, sessionFromOpenRollouts } from "./codex-session-tracker";
 import {
@@ -13,11 +14,27 @@ import { ompOpenFiles, ompOpenSession } from "./omp-session-tracker";
 import { processesUnder, processChainIn, processStartMs } from "./owned-process-tree";
 import { sessionPid } from "./pty-manager";
 import type { InboxPane } from "./session-inbox";
-import { terminalAgentAnswerEvidence } from "./terminal-agent-notify";
+import { terminalAgentAnswerEvidence, terminalPanePlacement } from "./terminal-agent-notify";
 
 let refreshPi: (() => Promise<void>) | undefined;
 export function setInboxPiRefresh(refresh: () => Promise<void>): void {
   refreshPi = refresh;
+}
+
+type Listed = Omit<InboxPane, "process" | "lastInput"> & { accountProfileId?: string | null };
+
+/** The board's agents, and those a session runs with no tab, which the board does not list. */
+function activity(): Listed[] {
+  const board = agentBoardActivity();
+  const shown = new Set(board.map((pane) => pane.paneId));
+  return [...board, ...openChats().flatMap((chat) => {
+    const place = chat.paneId && !shown.has(chat.paneId) ? sessionChatPlace(chat.paneId) : null;
+    const since = Date.parse(chatSession(chat)?.timestamp ?? "");
+    return place && since ? [{
+      paneId: chat.paneId!, workspaceId: place.workspaceId, runtime: chat.runtime, sessionSince: since,
+      conversationId: chat.nativeSessionId, conversationSince: null,
+    }] : [];
+  })];
 }
 
 export async function inboxPanes(
@@ -26,7 +43,7 @@ export async function inboxPanes(
   verifiedProcesses?: NonNullable<Awaited<ReturnType<typeof processesUnder>>>,
 ): Promise<InboxPane[]> {
   const wanted = new Set(paneIds);
-  const panes = agentBoardActivity().filter((pane) => wanted.has(pane.paneId));
+  const panes = activity().filter((pane) => wanted.has(pane.paneId));
   const rootOf = (paneId: string) => chatInPane(paneId)?.pid ?? sessionPid(paneId);
   const roots = new Map(panes.map(({ paneId }) => [paneId, rootOf(paneId)]));
   const pids = [...roots.values()].filter((pid): pid is number => pid !== null);
@@ -68,11 +85,11 @@ export async function inboxPanes(
     }
     return undefined;
   }));
-  const current = new Map(agentBoardActivity().map((pane) => [pane.paneId, pane]));
+  const current = new Map(activity().map((pane) => [pane.paneId, pane]));
   return live.flatMap(({ pane, pid, start }, index) => {
     const { paneId, workspaceId, runtime, sessionSince } = pane;
     const now = current.get(paneId);
-    const evidence = terminalAgentAnswerEvidence(paneId);
+    const evidence = isSessionPane(paneId) && !terminalPanePlacement(paneId) ? { running: true, lastUserInputAt: sessionSince } : terminalAgentAnswerEvidence(paneId);
     if (!evidence?.running || rootOf(paneId) !== roots.get(paneId) ||
         now?.sessionSince !== sessionSince || now.runtime !== runtime || now.workspaceId !== workspaceId) return [];
     const chat = chatInPane(paneId);

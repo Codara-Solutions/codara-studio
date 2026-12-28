@@ -6,6 +6,7 @@
 
 import type { AgentPermission } from "./agent-permission";
 import type { PublicAgentRuntime } from "./agent-patterns";
+import type { ChatOpenRequest, ChatSettings } from "./chat-engine";
 import type { RuntimeState } from "./types";
 
 export const AGENT_SESSION_RUNTIMES = ["claude", "codex", "grok", "pi", "omp", "antigravity"] as const;
@@ -54,6 +55,21 @@ export interface AgentSessionParent {
   sessionId: string;
 }
 
+/**
+ * A session without a tab runs as a chat (src/main/agent-session-chats.ts),
+ * and its own id is its pane id: everything that finds an agent by its pane
+ * finds it too. "Open as tab" gives that same pane id to a real tab.
+ */
+export const isSessionPane = (paneId: string): boolean => paneId.startsWith("as-");
+
+/** What its next process starts with. Its presence marks a session that runs as a chat. */
+export interface AgentSessionChat {
+  settings: ChatSettings;
+  accountProfileId?: string;
+  /** When the user last wrote to it. */
+  userAt?: number;
+}
+
 export interface AgentSessionRecord {
   id: string;
   runtime: AgentSessionRuntime;
@@ -68,6 +84,7 @@ export interface AgentSessionRecord {
   branch: string | null;
   /** The workspace the caller ran in; every agent there can find the session. */
   callerWorkspaceId: string | null;
+  chat?: AgentSessionChat;
   /** The limit of the chat that started it. Absent: it started with full access. */
   permission?: AgentPermission;
   /** Only present for a launch traced to a specific CLI conversation. */
@@ -112,7 +129,15 @@ export interface ChatChild {
   workspace?: string;
   /** Where its tab is, while the session is still in it. */
   place?: { workspaceId: string; tabId: string; paneId: string };
+  /** It has no tab: a panel beside its parent shows it. */
+  panel?: true;
   canStop: boolean;
+}
+
+/** What the panel needs to show a session that runs as a chat. */
+export interface SessionChatOpening {
+  title: string;
+  opening: ChatOpenRequest;
 }
 
 /** The chat whose children are meant. No session id: the agent has not reported one yet. */
@@ -153,6 +178,27 @@ export function agentSessionLive(status: AgentSessionStatus): boolean {
   return status === "starting" || status === "working" || status === "needs_you";
 }
 
+// A sent prompt reads as a turn a moment later.
+const CHAT_TURN_GRACE_MS = 10_000;
+
+/** A session that runs as a chat: the engine says what happens, nothing is read off a screen. */
+function chatSessionState(record: AgentSessionRecord, live: AgentSessionLive | null, now: number, bootAt: number): AgentSessionState {
+  if (live?.state === "blocked") return { status: "needs_you", detail: live.question ?? "Waiting for the user." };
+  if (live && (live.turnActive || WORKING_STATES.has(live.state))) return { status: "working", detail: null };
+  if (record.turnEndedAt !== null) {
+    if (record.failure) return { status: "failed", detail: record.failure };
+    return { status: "finished", detail: record.finalMessage ? null : "It stopped before it answered. Message it to continue." };
+  }
+  if (record.closedAt !== null) return { status: "closed", detail: "It was closed before it finished." };
+  if (record.promptAt < bootAt) {
+    return { status: "failed", detail: "Codara restarted during this turn. Message it to continue." };
+  }
+  if (live?.state === "launching" || now - record.promptAt < CHAT_TURN_GRACE_MS) {
+    return { status: record.promptAt === record.startedAt ? "starting" : "working", detail: null };
+  }
+  return { status: "failed", detail: "Its agent stopped before it answered. Message it to continue." };
+}
+
 /**
  * `bootAt` is when this Codara started: a prompt sent before it was answered
  * by a process that no longer exists unless its turn end was recorded.
@@ -163,6 +209,7 @@ export function agentSessionState(
   now: number,
   bootAt: number,
 ): AgentSessionState {
+  if (record.chat) return chatSessionState(record, live, now, bootAt);
   const answered = record.turnEndedAt !== null && record.turnEndedAt >= record.promptAt;
   const ended = (): AgentSessionState => {
     if (record.externalTurn) return { status: "finished", detail: "Another prompt superseded this task. Check its tab." };

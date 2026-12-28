@@ -1,4 +1,4 @@
-import type { ChatEngineRuntime, ChatResult } from "@shared/chat-engine";
+import type { ChatEngineRuntime, ChatOpenRequest, ChatResult, ChatSnapshot } from "@shared/chat-engine";
 import type { ChatVisual } from "@shared/chat-visuals";
 import type { TerminalAgentMidTurn } from "../terminal-agent-notify";
 import type { IpcHandle } from "../ipc";
@@ -6,6 +6,7 @@ import { logMain } from "../file-log";
 import { absolutePath, ChatInputError, parseId, parseIds, parseInput, parseOpenRequest, parseResponse, parseSendOptions, parseSettings } from "./ipc-input";
 import { trustFolder } from "./launch-trust";
 import type { ChatRegistry } from "./registry";
+import { announceChatStopped } from "./studio-panes";
 import type { ChatFileStore } from "./store";
 
 // window.spark.chatEngine in main. The engine loads with the first chat, so a
@@ -20,6 +21,11 @@ function engine(): Promise<{ registry: ChatRegistry; store: ChatFileStore }> {
     open = created.registry;
     return created;
   });
+}
+
+/** For a session an agent starts: opens its chat, or joins the one it has. */
+export async function openSessionChat(request: ChatOpenRequest): Promise<ChatResult<ChatSnapshot>> {
+  return (await engine()).registry.open(request);
 }
 
 /** Adds a visual to the pane's open chat. False: the pane has none. */
@@ -78,7 +84,11 @@ export function registerChatEngineIpc(handle: IpcHandle): void {
   call("reorderQueue", async (registry, [id, queuedIds]) => registry.reorderQueue(parseId(id), parseIds(queuedIds)));
   call("stopBackground", async (registry, [id, itemIds]) =>
     registry.stopBackground(parseId(id), itemIds === undefined || itemIds === null ? undefined : parseIds(itemIds)));
-  call("stop", async (registry, [id]) => registry.stop(parseId(id)));
+  call("stop", async (registry, [id]) => {
+    const chatId = parseId(id);
+    announceChatStopped(registry.peek(chatId));
+    return registry.stop(chatId);
+  });
   call("respond", async (registry, [id, requestId, response]) =>
     registry.respond(parseId(id), parseId(requestId, "question"), parseResponse(response)));
   call("configure", async (registry, [id, settings]) => registry.configure(parseId(id), parseSettings(settings)));

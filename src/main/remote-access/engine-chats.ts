@@ -1,5 +1,6 @@
 import type { ChatItem, ChatRequest, ChatResponse, ChatSnapshot } from "@shared/chat-engine";
 import type { OpenChat } from "../chat-engine/engine";
+import { announceChatStopped } from "../chat-engine/studio-panes";
 
 // Agents open in Chat (src/main/chat-engine), as a paired phone reads and
 // steers them: the chats.* methods in rpc.ts. A chat in a pane Studio does not
@@ -106,7 +107,9 @@ export function createRemoteEngineChats(deps: EngineChatsDeps): RemoteEngineChat
       return result.value;
     },
     async stop(chatId) {
-      const result = await find(chatId).chat.stop();
+      const { chat } = find(chatId);
+      announceChatStopped(chat);
+      const result = await chat.stop();
       if (!result.ok) throw new Error(result.error);
     },
     async respond({ chatId, requestId, response }) {

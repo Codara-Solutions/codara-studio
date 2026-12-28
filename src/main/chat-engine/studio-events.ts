@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { agentStepText } from "@shared/agent-step";
+import { isSessionPane } from "@shared/agent-sessions";
 import type { ChatEvent, ChatEventEnvelope, ChatItem, ChatRequest } from "@shared/chat-engine";
 import { signalAgentBoardChanged } from "../agent-board-signal";
 import { latestSessionStart, recordSessionStart } from "../agent-session-registry";
@@ -8,7 +9,7 @@ import {
   describeToolCall, engineAgentClosed, engineAgentOpened, noteEngineAgent, type EngineAgentEvent,
 } from "../terminal-agent-notify";
 import type { OpenChat } from "./engine";
-import { announceChatChanged, type ChatSession, type MessageAuthor, type PaneChats } from "./studio-panes";
+import { announceChatChanged, announceSessionChat, type ChatSession, type MessageAuthor, type PaneChats } from "./studio-panes";
 
 type ToolItem = Extract<ChatItem, { type: "tool" }>;
 
@@ -20,6 +21,8 @@ interface Followed {
   background: Map<string, ToolItem>;
   /** The last error the agent wrote in the conversation during this turn. */
   error: string | null;
+  /** A message went in since the last turn ended. */
+  prompted: boolean;
   /** The session the notifier was told, and the one the registry has. */
   told: string | null;
   bound: string | null;
@@ -44,7 +47,7 @@ export class StudioChats implements PaneChats {
   constructor(private readonly findTranscript: FindTranscript) {}
 
   opened(chat: OpenChat): void {
-    const followed: Followed = { chat, prompts: new Set(), running: new Map(), background: new Map(), error: null, told: chat.nativeSessionId, bound: null, session: null };
+    const followed: Followed = { chat, prompts: new Set(), running: new Map(), background: new Map(), error: null, prompted: false, told: chat.nativeSessionId, bound: null, session: null };
     this.chats.set(chat.id, followed);
     announceChatChanged(chat.id);
     if (chat.paneId === null) return;
@@ -114,11 +117,10 @@ export class StudioChats implements PaneChats {
         // The state that follows says why the agent stopped.
         if (chat.phase === "failed" || chat.current.turnId !== null) return;
         void this.bind(followed, "stop");
-        const stopped = chat.phase !== "live" || event.status === "stopped";
-        return note({
-          type: "turn-end", status: stopped ? "stopped" : event.status,
-          message: lastWords(chat.current.items, event.turnId), error: followed.error,
-        });
+        const status = chat.phase !== "live" ? "stopped" : event.status;
+        const message = lastWords(chat.current.items, event.turnId);
+        this.sessionTurn(followed, paneId, status, status === "error" ? followed.error ?? message : message, event.at);
+        return note({ type: "turn-end", status, message, error: followed.error });
       }
       case "request":
       case "request-closed":
@@ -135,8 +137,11 @@ export class StudioChats implements PaneChats {
     if (item.type === "user") {
       if (!item.clientId || followed.prompts.has(item.clientId)) return;
       followed.prompts.add(item.clientId);
+      followed.prompted = true;
       const author = this.authors.get(item.clientId);
       this.authors.delete(item.clientId);
+      const { chat } = followed;
+      if (!author && chat.paneId && isSessionPane(chat.paneId)) announceSessionChat({ type: "user-prompt", chat });
       note({
         type: "prompt", text: item.text, ...(author && author !== "user" ? { author } : {}), ...(item.steered ? { steered: true } : {}),
       });
@@ -192,8 +197,15 @@ export class StudioChats implements PaneChats {
       case "waiting":
         return this.waiting(followed, note);
       case "failed":
+        if (chat.paneId) this.sessionTurn(followed, chat.paneId, "error", chat.current.error ?? "The agent stopped.");
         return note({ type: "failed", message: chat.current.error ?? "The agent stopped." });
     }
+  }
+
+  private sessionTurn(followed: Followed, paneId: string, status: "done" | "error" | "stopped", message: string | null, at = Date.now()): void {
+    const resumed = !followed.prompted;
+    followed.prompted = false;
+    if (isSessionPane(paneId)) announceSessionChat({ type: "turn-end", chat: followed.chat, status, message, resumed, at });
   }
 
   private waiting({ chat }: Followed, note: (event: EngineAgentEvent) => void): void {
@@ -248,7 +260,7 @@ function lastWords(items: readonly ChatItem[], turnId: string): string | null {
   return null;
 }
 
-function questionOf(request: ChatRequest): string {
+export function questionOf(request: ChatRequest): string {
   switch (request.type) {
     case "approval":
       if (request.kind === "command" && request.detail) return `Permission to run ${request.detail}`;

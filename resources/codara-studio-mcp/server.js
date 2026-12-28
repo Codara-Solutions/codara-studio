@@ -527,7 +527,7 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_start",
     description:
-      "Open a persistent tab in the parent’s subagent list. Wait with codara_session_wait. Results won’t wake an idle parent.",
+      "Start a session in the parent’s subagent list. Wait with codara_session_wait. Results won’t wake an idle terminal.",
     inputSchema: {
       type: "object",
       required: ["brief", "runtime"],
@@ -551,7 +551,7 @@ const SESSION_TOOLS = [
   },
   {
     name: "codara_session_run",
-    description: "One task in a visible tab. Infers runtime from model. Returns id, status and finalMessage. Timeout or needs_you leaves it open.",
+    description: "One task in a new session. Infers runtime from model. Returns id, status and finalMessage. Timeout or needs_you leaves it open.",
     inputSchema: {
       type: "object",
       required: ["brief"],
@@ -638,7 +638,7 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_message",
     description:
-      "Follow up on a verified finished or failed session you started, then codara_session_wait. Use Antigravity’s tab.",
+      "Follow up on a verified finished or failed session you started, then codara_session_wait.",
     inputSchema: {
       type: "object",
       required: ["id", "text"],

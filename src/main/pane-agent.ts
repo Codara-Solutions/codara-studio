@@ -12,7 +12,7 @@ import { redactCredentials } from "./diagnostics/redact";
 import { latestSessionStart, recordSessionStart, type SessionStartRecord } from "./agent-session-registry";
 import { agentSessions } from "./agent-session-store";
 import { antigravityActivityVerdict, antigravityOpenConversations } from "./antigravity-presence";
-import { chatInPane, chatIsFree, sendToChat } from "./chat-engine/studio-panes";
+import { chatInPane, chatIsFree, sendToChat, sessionChatPlace } from "./chat-engine/studio-panes";
 import type { CodexTerminalScreen } from "./codex-terminal-screen";
 import { waitForTerminalRevert } from "./codex-rewind";
 import { openCodexChildren, openRollouts, sessionFromOpenRollouts } from "./codex-session-tracker";
@@ -186,7 +186,7 @@ export async function readPaneChildren(target: PaneAgentTarget): Promise<PaneAge
   const { paneId, runtime } = target;
   let { sessionId } = target;
   const current = latestSessionStart(paneId);
-  const place = terminalPanePlacement(paneId);
+  const place = terminalPanePlacement(paneId) ?? sessionChatPlace(paneId);
   if (!place?.workspaceId) return [];
   const sessions = agentSessions();
   const direct = runtime === "grok" || runtime === "antigravity";
@@ -274,7 +274,7 @@ export async function readPaneChildren(target: PaneAgentTarget): Promise<PaneAge
   const latest = latestSessionStart(paneId);
   return verified && (direct || latest?.sessionId === sessionId && latest.runtime === runtime && !latest.restoreOnBoot &&
     latest.active !== false && latest.transcriptPath === current?.transcriptPath) &&
-    terminalPanePlacement(paneId)?.workspaceId === place.workspaceId ? children : [];
+    (terminalPanePlacement(paneId) ?? sessionChatPlace(paneId))?.workspaceId === place.workspaceId ? children : [];
 }
 
 const pending = new Set<string>();

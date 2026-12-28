@@ -18,7 +18,7 @@ import { createChatChildResults } from "./chat-child-results";
 import { getTrustedMainWindow } from "./main-window-trust";
 import { listProcessesWithCommands, processChain, processChainIn, processStartMs } from "./owned-process-tree";
 import { latestSessionStart } from "./agent-session-registry";
-import { agentPaneOfProcesses, chatInPane, chatPanesUnder, chatSession, sendToChat } from "./chat-engine/studio-panes";
+import { agentPaneOfProcesses, chatInPane, chatPanesUnder, chatSession, onSessionChat, sendToChat, sessionChatPlace } from "./chat-engine/studio-panes";
 import { CallerPaneResolver, ROOT_CALLER_PROCESS } from "./caller-pane";
 import { processCwds } from "./pi-session-tracker";
 import { cachedStudioTerminalInventory, requestTerminalOp } from "./terminal-bridge";
@@ -49,12 +49,13 @@ import {
   agentSessionMessageRefusal,
   agentSessionWaitMs,
   sessionBusy,
+  sessionCapMessage,
   sessionControlRefusal,
   sessionResult,
   type AgentSessionCaller,
   type AgentSessionView,
 } from "./agent-sessions";
-import { agentSessions } from "./agent-session-store";
+import { agentSessions, sessionChats } from "./agent-session-store";
 import { subscriptionForRuntime } from "@shared/agent-families";
 import { disabledWorkerModels, hasQueuedUserInput, managerSessionModelRefusal } from "./session-model-policy";
 import { buildLiveSessions, resolveInboxTab, resolveSessionTarget, type SessionTabPane } from "@shared/live-sessions";
@@ -69,7 +70,11 @@ import { inheritedTabGroup } from "./session-tab-group";
 import {
   chatLimit, exceedsLimit, permissionLimit, permissionUnder, terminalKeepsPermission, type AgentPermission, type PermissionLimit,
 } from "@shared/agent-permission";
-import { AGENT_SESSION_BRIEF_MAX_CHARS, AGENT_SESSION_MAX_LIVE, type AgentSessionRecord, type AgentSessionRuntime, type ChatChild, type ChatParent } from "@shared/agent-sessions";
+import {
+  AGENT_SESSION_BRIEF_MAX_CHARS, AGENT_SESSION_MAX_LIVE, isSessionPane,
+  type AgentSessionRecord, type AgentSessionRuntime, type ChatParent,
+} from "@shared/agent-sessions";
+import { SessionChatError, sessionChatMode } from "./agent-session-chats";
 import {
   codexTrustOverride,
   integrationFilesReady,
@@ -1333,7 +1338,7 @@ async function listStudioTerminals(within?: CreateDeadline): Promise<StudioTermi
 }
 
 async function paneWorkspaceId(paneId: string, within?: CreateDeadline): Promise<string | null> {
-  const watched = terminalPanePlacement(paneId);
+  const watched = terminalPanePlacement(paneId) ?? sessionChatPlace(paneId);
   if (watched) return watched.workspaceId;
   const listed = (await listStudioTerminals(within).catch(() => [])).find((entry) => entry.paneId === paneId);
   return listed?.workspaceId ?? null;
@@ -1407,7 +1412,7 @@ async function resolveCallerPlacement(params: Record<string, unknown>): Promise<
   let placement: CallerPlacement | null = null;
   const paneId = await resolveCallerPaneId(params);
   if (paneId) {
-    const watched = terminalPanePlacement(paneId);
+    const watched = terminalPanePlacement(paneId) ?? sessionChatPlace(paneId);
     if (watched) {
       placement = { paneId, workspaceId: watched.workspaceId, tabId: watched.tabId };
     } else {
@@ -1848,8 +1853,9 @@ async function handleTerminalCreate(
 // What runs in a terminal when the command depends on its folder, which a new
 // worktree only settles inside createTerminal. Returns the command and what
 // the pane must keep of the caller's limit, or throws to refuse: the failed
-// call then takes the worktree back like any other.
-type TerminalLaunch = (cwd: string) => Promise<{ command: string; permission?: AgentPermission }>;
+// call then takes the worktree back like any other. A session that started as a
+// chat needs no terminal: `chat` is its id.
+type TerminalLaunch = (cwd: string, workspaceId: string | null) => Promise<{ command: string; permission?: AgentPermission } | { chat: string }>;
 
 async function createTerminal(
   params: Record<string, unknown>,
@@ -2001,7 +2007,15 @@ async function createTerminal(
   let agentPermission: AgentPermission | undefined;
   try {
     if (launch) {
-      ({ command, permission: agentPermission } = await launch(cwd ?? workspaceCwd ?? ""));
+      const launched = await launch(cwd ?? workspaceCwd ?? "", workspaceId);
+      if ("chat" in launched) {
+        return successResponse(id, {
+          tabId: "", paneId: launched.chat, cwd: cwd ?? workspaceCwd ?? "",
+          ...(workspaceId ? { workspaceId } : {}), ...(crossWorkspace ? { workspace: crossWorkspace.target.name } : {}),
+          ...(worktree ? { worktree } : {}),
+        });
+      }
+      ({ command, permission: agentPermission } = launched);
     } else if (!run) {
       const limit = await paneLimit(callerPaneId, deadline);
       // An agent that later runs in this terminal is under the same limit. In
@@ -2358,10 +2372,6 @@ async function handleReviewFindings(params: Record<string, unknown>, id: JsonRpc
   return successResponse(id, { accepted: result.count });
 }
 
-function sessionCapMessage(): string {
-  return `${AGENT_SESSION_MAX_LIVE} sessions are already running; wait for one to finish or ask the user`;
-}
-
 async function discoverSessionModels(runtime: AgentSessionRuntime): Promise<string[]> {
   if (runtime === "antigravity") return (await (await import("./antigravity-account")).antigravityModels()).map(row => row.id);
   if (runtime === "pi" || runtime === "omp") {
@@ -2441,8 +2451,13 @@ async function handleSessionStart(
       inherited = { cwd, pid };
     }
   }
+  const asked = await paneLimit(caller.paneId);
+  // Without a conversation to list it under, only a tab can show the session:
+  // Cora's, the user's own from Source Control, a command line's.
+  const asChat = !!(caller.parent && caller.workspaceId && address) && !caller.run && !userSessionStarts.has(params) &&
+    params.tab !== true && sessionChatMode(request.runtime, asked) !== null;
   const shellRefusal = agentSessionShellRefusal((await defaultShell())?.family ?? null);
-  if (shellRefusal) return errorResponse(id, ERR_INVALID_PARAMS, shellRefusal);
+  if (shellRefusal && !asChat) return errorResponse(id, ERR_INVALID_PARAMS, shellRefusal);
   if (request.runtime === "pi" && request.model) {
     const modelRefusal = piSessionModelRefusal((await loadPreferences()).piSessionProfileId);
     if (modelRefusal) return errorResponse(id, ERR_INVALID_PARAMS, modelRefusal);
@@ -2463,8 +2478,7 @@ async function handleSessionStart(
   const asksInTerminal = (limit: PermissionLimit) =>
     terminalKeepsPermission(permissionUnder(limit, request.runtime)) && !launchArgsSkipPermissions(request.runtime);
   let unaskedAllowed = false;
-  const asked = await paneLimit(caller.paneId);
-  if (asked && !asksInTerminal(asked)) {
+  if (asked && !asChat && !asksInTerminal(asked)) {
     const declined = await allowUnaskedAgent({
       caller: { id: caller.workspaceId ?? "", name: state.workspaces.find((entry) => entry.id === caller.workspaceId)?.name ?? "this workspace" },
       agent: source && source in SESSION_SEARCH_AGENT_LABEL ? SESSION_SEARCH_AGENT_LABEL[source as AgentSessionRuntime] : null,
@@ -2481,6 +2495,7 @@ async function handleSessionStart(
     return errorResponse(id, ERR_INVALID_PARAMS, sessionCapMessage());
   }
   let permission: AgentPermission | undefined;
+  let chat: Awaited<ReturnType<ReturnType<typeof sessionChats>["start"]>> | undefined;
   const sessionId = `as-${randomUUID()}`;
   try {
     const brief = request.runtime === "antigravity"
@@ -2506,7 +2521,7 @@ async function handleSessionStart(
     else delete params.retention;
     // Set once the worktree exists: the agent cannot have answered before this.
     let launchedAt = Date.now();
-    const response = await handleTerminalCreate(params, id, authKind, res, async (cwd) => {
+    const response = await handleTerminalCreate(params, id, authKind, res, async (cwd, workspaceId) => {
       launchedAt = Date.now();
       if (!cwd || isRemotePath(cwd)) throw new Error("sessions can only start in a local workspace");
       if ((await workspaceProjectPolicyModeForTerminalCwd(cwd, state.workspaces)) === "untrusted-pull-request") {
@@ -2519,6 +2534,21 @@ async function handleSessionStart(
       if (!inherited && click && await liveAgentKey(click.pane.paneId) !== click.identity) {
         throw new Error("The conversation changed. Reopen Delegate.");
       }
+      let noChat: string | null = null;
+      if (asChat && workspaceId) {
+        const limit = () => paneLimit(caller.paneId);
+        try {
+          chat = await sessionChats().start({
+            id: sessionId, runtime: request.runtime, cwd, workspaceId, model: request.model, effort: request.effort, brief: request.brief, limit,
+          });
+          const held = await limit();
+          permission = held ? permissionUnder(held, request.runtime) : undefined;
+          return { chat: sessionId };
+        } catch (error) {
+          if (!(error instanceof SessionChatError) || !error.terminal || shellRefusal || clientGone(res)) throw error;
+          noChat = error.message;
+        }
+      }
       // Chat does not vouch for a folder that is not the user's own, and neither
       // may a child it starts: Claude, Codex and the others then ask in the tab.
       const fromChat = !!caller.paneId && chatInPane(caller.paneId) !== null;
@@ -2530,7 +2560,7 @@ async function handleSessionStart(
       // worktree holds the start.
       const limit = await paneLimit(caller.paneId);
       if (limit && !unaskedAllowed && !asksInTerminal(limit)) {
-        throw new Error("The chat asks before it acts now, and this agent would not. Start it again.");
+        throw new Error(noChat ?? "The chat asks before it acts now, and this agent would not. Start it again.");
       }
       permission = limit ? permissionUnder(limit, request.runtime) : undefined;
       const command = agentSessionCommand({
@@ -2564,12 +2594,13 @@ async function handleSessionStart(
     const workspaceId = opened.workspaceId ?? caller.workspaceId ?? terminalPanePlacement(opened.paneId)?.workspaceId ?? "";
     // A worktree or approval can outlive a session switch in the caller's pane.
     const opener = agentTerminals.openerOf(opened.paneId);
-    const parent = caller.workspaceId && caller.parent && opener?.paneId === caller.parent.paneId &&
+    const parent = chat ? caller.parent : caller.workspaceId && caller.parent && opener?.paneId === caller.parent.paneId &&
       (opener.sessionId === caller.parent.sessionId || address && caller.process && opener.process === caller.process)
       ? caller.parent : undefined;
     const record: AgentSessionRecord = {
       id: sessionId,
-      nativeSessionId: request.runtime === "grok" ? sessionId.slice(3) : undefined,
+      ...(chat ? { chat: chat.chat } : {}),
+      nativeSessionId: chat ? chat.nativeSessionId : request.runtime === "grok" ? sessionId.slice(3) : undefined,
       runtime: request.runtime,
       model: request.model,
       effort: request.effort,
@@ -2594,6 +2625,7 @@ async function handleSessionStart(
     sessions.trackReply(record, sessionTranscript, address && parent
       ? (result) => void chatChildResults.answered(parent.paneId, address, result) : undefined);
     await sessions.add(record);
+    if (chat) await sessions.removeBrief(sessionId);
     if (address && parent && !parent.sessionId) {
       sessions.deferParent(record, async () => await liveAgentKey(parent.paneId) === address);
     }
@@ -2602,7 +2634,7 @@ async function handleSessionStart(
       ...(opened.group ? { group: opened.group } : {}),
       ...(crossHarness ? {
         next: "Once this cross-harness child is finished and you have collected its answer, call codara_session_close with its id. " +
-          "Leave the pane open if it is active, has changed conversations or is still needed by the user or for follow-up.",
+          "Leave it open if it is active or still needed by the user or for follow-up.",
       } : {}),
     });
   } finally {
@@ -2782,7 +2814,9 @@ function controlRefusal(action: "close" | "interrupt", record: AgentSessionRecor
     revision !== pty.inputRevision(paneId) || !paneRuns(paneId) ? "Session or input changed. Check its tab." : null;
 }
 
-async function interruptSession({ paneId, runtime }: AgentSessionRecord): Promise<string | null> {
+async function interruptSession(record: AgentSessionRecord): Promise<string | null> {
+  if (record.chat) return sessionChats().stop(record);
+  const { paneId, runtime } = record;
   const chat = chatInPane(paneId);
   if (chat) {
     const stopped = await chat.stop();
@@ -2800,32 +2834,8 @@ export async function stopChatChild(parent: ChatParent, sessionId: string): Prom
   await sessions.load();
   const record = sessions.startedBy(parent).find((entry) => entry.id === sessionId);
   if (!record) return "This chat did not start that session.";
+  if (record.chat) return interruptSession(record);
   return controlRefusal("interrupt", record, await seeSessionPane(record)) ?? interruptSession(record);
-}
-
-// A CLI that asks something before its first turn reports nothing to Studio.
-const SLOW_START_MS = 20_000;
-
-/** What a chat shows of the sessions its agent started. Reads only what Studio already knows. */
-export async function readChatChildren(parent: ChatParent): Promise<ChatChild[]> {
-  const sessions = agentSessions();
-  await sessions.load();
-  return sessions.startedBy(parent).map((record) => {
-    const { status, detail: said, tool, finalMessage } = sessions.view(record);
-    const detail = said ?? (status === "starting" && Date.now() - record.startedAt > SLOW_START_MS ? "Not started yet. It may be asking something in its tab." : undefined);
-    const place = record.closedAt === null ? terminalPanePlacement(record.paneId) : null;
-    const ended = status === "finished" || status === "failed" ? record.turnEndedAt : status === "closed" ? record.closedAt : null;
-    return {
-      id: record.id, runtime: record.runtime, model: record.model, title: record.title, status,
-      startedAt: record.startedAt, promptAt: record.promptAt,
-      ...(detail ? { detail } : {}), ...(tool ? { activity: tool } : {}), ...(ended ? { endedAt: ended } : {}),
-      ...(finalMessage ? { answer: finalMessage } : {}),
-      ...(record.workspaceId !== record.callerWorkspaceId && record.workspaceName ? { workspace: record.workspaceName } : {}),
-      ...(place?.workspaceId === record.workspaceId && place.tabId === record.tabId
-        ? { place: { workspaceId: record.workspaceId, tabId: record.tabId, paneId: record.paneId } } : {}),
-      canStop: !!place && sessionControlRefusal("interrupt", record, status, terminalAgentHibernationEvidence(record.paneId)) === null,
-    };
-  });
 }
 
 async function handleSessionAction(
@@ -2860,7 +2870,7 @@ async function handleSessionAction(
   const { paneId } = record;
   const action = method.slice("session.".length);
   const denied = `only the agent that started a session can ${action} it`;
-  if (record.closedAt !== null) return errorResponse(id, ERR_INVALID_PARAMS, "The original session left its tab.");
+  if (record.closedAt !== null && !record.chat) return errorResponse(id, ERR_INVALID_PARAMS, "The original session left its tab.");
   await adoptRestoredAgentTerminal(paneId, params);
   const owner = await callerForOwnedTerminal(paneId, params);
   if (record.parent) {
@@ -2872,6 +2882,17 @@ async function handleSessionAction(
       return errorResponse(id, ERR_FORBIDDEN, denied);
     }
     if (owner) owner.sessionId = active.conversationId;
+    if (record.chat) {
+      const address = (await getInbox()).key(active, "create");
+      const { sessionChatAction } = await import("./agent-session-actions");
+      const refusal = await sessionChatAction(action, record, { text, autoClose, limit: () => paneLimit(caller.paneId), gone: () => clientGone(res), listen: () => {
+        if (address) sessions.trackReply(record, sessionTranscript, (result) => void chatChildResults.answered(parent.paneId, address, result));
+      } });
+      if (refusal) return errorResponse(id, ERR_INVALID_PARAMS, refusal);
+      if (method === "session.message") return successResponse(id, sessions.view(record));
+      return successResponse(id, method === "session.close" ? { id: record.id, closed: true }
+        : { id: record.id, interruptRequested: true, next: "Use codara_session_wait to confirm the turn ended." });
+    }
   }
   const runId = stringParam(params, "runId");
   const seen = await seeSessionPane(record);
@@ -2950,7 +2971,7 @@ setAgentInboxWatch({
     if (pane) inbox?.key(pane);
   },
 });
-onTerminalAgentTurnEnded(({ paneId, failed }) => {
+const retryNotice = ({ paneId, failed }: { paneId: string; failed: boolean }): void => {
   const current = inbox;
   const notice = current?.takeNotice(paneId);
   if (!current || !notice || failed) return;
@@ -2959,13 +2980,17 @@ onTerminalAgentTurnEnded(({ paneId, failed }) => {
       await (await import("./pane-agent")).wakeInboxRecipient(current, pane, notice.address);
     }
   }).catch(() => { /* Keep the note available for the next inbox read. */ });
+};
+onTerminalAgentTurnEnded(retryNotice);
+onSessionChat((event) => {
+  if (event.type === "turn-end" && event.chat.paneId) retryNotice({ paneId: event.chat.paneId, failed: event.status !== "done" });
 });
 
 const chatChildResults = createChatChildResults({
   inbox: () => inbox ?? null,
   inChat: (paneId) => chatInPane(paneId) !== null,
   pane: async (paneId) => (await inboxPanes([paneId]))[0],
-  turnActive: (paneId) => terminalAgentHibernationEvidence(paneId)?.turnActive === true,
+  turnActive: (paneId) => terminalAgentHibernationEvidence(paneId)?.turnActive === true || (isSessionPane(paneId) && !!chatInPane(paneId)?.working),
   wake: async (pane, address) => (await import("./pane-agent")).wakeInboxRecipient(await getInbox(), pane, address),
 });
 

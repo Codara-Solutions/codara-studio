@@ -27,6 +27,8 @@ export interface PaneAgentChild {
   endedAt?: number;
   depth?: number;
   parent?: boolean;
+  /** It has no tab: a panel beside its parent shows it. */
+  panel?: true;
 }
 
 export interface PaneAgentDelegate {

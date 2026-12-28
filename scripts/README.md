@@ -276,6 +276,7 @@ calls.
 | `test-worker-activity` | What each live Cora worker is doing now, for the agents rail: the feed writer pushes only changes (`main/orchestration/worker-feed.ts`), the renderer keeps the newer copy (`lib/useWorkerActivity.ts`), and the rail's marks, "+N", groups and labels (`components/chat/agents-rail.ts`). |
 | `test-worker-view` | Going inside a Cora worker (`components/chat/worker-view.ts`): its state, its feed as chat rows, what folds once it finished, and the bar's arrows. |
 | `test-spawn-batch-guard`, `test-parallel-wave`, `test-autopilot-wave`, `test-peer-comms-opt-in`, `test-verifier-scoping`, `test-direct-worker` | How workers are batched and scheduled (`src/shared/parallel-wave.ts`, `autopilot-wave.ts`), and verifiers. |
+| `test-agent-session-chats` | Sessions that run in Chat without a tab (`agent-session-chats.ts`): the answer and its delivery, questions, follow-ups by agent and user, stop, close, idle, a restart mid-turn, limits and folder trust, with a fake agent. |
 | `test-agent-sessions` | Sessions one agent starts for another (`agent-sessions.ts`, `src/shared/agent-sessions.ts`): statuses, the live cap, waits, the launch command, and a brief passed whole through real bash, sh and zsh. |
 | `test-agent-terminal-cleanup`, `test-agent-terminal-lifecycle`, `test-agent-terminal-placement` | Terminals that agents open (`agent-terminal-registry.ts`, `agent-terminal-lifecycle.ts`). |
 

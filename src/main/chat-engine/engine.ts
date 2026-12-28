@@ -180,6 +180,7 @@ export class OpenChat {
   }
 
   get runtime(): ChatEngineRuntime { return this.request.runtime; }
+  get workspaceId(): string | null { return this.request.workspaceId ?? null; }
   get nativeSessionId(): string | null { return this.view.nativeSessionId; }
   get mcp(): ChatMcpHost | null { return this.phase === "live" ? this.session?.mcp ?? null : null; }
   /** What every window shows, read in passing: unlike snapshot() it changes nothing. */

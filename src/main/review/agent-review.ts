@@ -136,7 +136,7 @@ export class AgentReviews {
       });
       entry.sessionId = session.id;
       // Set unless the review was answered or stopped during the start.
-      if (entry.state.status === "running" && this.entries.has(state.id)) this.setState(entry, { reviewerPaneId: session.paneId });
+      if (entry.state.status === "running" && this.entries.has(state.id)) this.setState(entry, { reviewerPaneId: session.paneId ?? undefined });
     } catch (cause) {
       this.fail(entry, cause instanceof Error ? cause.message : String(cause));
     }
