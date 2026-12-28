@@ -492,6 +492,11 @@ in both themes to `test-results/browser-pane/`.
 `tests/e2e/browser-page-states.spec.ts` covers the empty tab, a failed and a
 crashed page with their retry, and that a slept tab comes back with its
 history and scroll position.
+`test-browser-site-icons` covers the site icon on a browser tab: which addresses
+are tried or refused, what a public page may not reach through it, the size
+limits, the picture taken from an .ico, the plate, and the per-site store;
+`tests/e2e/browser-site-icons.spec.ts` shows real ones from a made-up server in
+both themes (`test-results/browser-site-icons/`).
 
 What agents do on a page: `test-preview-key-chords` (chord notation, the case
 and codes of chord keys, and which of the user's chords stay in the page),

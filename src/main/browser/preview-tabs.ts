@@ -14,10 +14,11 @@ import { readFile } from "node:fs/promises";
 
 import { app, BrowserWindow, webContents, type WebContents } from "electron";
 
-import type { BrowserFullScreenRequest, BrowserTabMemory } from "../../shared/browser-tabs";
+import type { BrowserFullScreenRequest, BrowserTabMemory, SiteIcon } from "../../shared/browser-tabs";
 import type { IpcHandle } from "../ipc";
 import { setGuestFullScreen } from "./guest-chords";
 import { previewTabGuests } from "./preview-cdp";
+import { fetchSiteIcon } from "./site-icons";
 import { dropTabHistory, parkTabHistory, registerTabLifecycle } from "./tab-lifecycle";
 
 async function proportionalBytes(pid: number): Promise<number | null> {
@@ -85,6 +86,10 @@ export function registerPreviewTabsIpc(handle: IpcHandle): void {
     if (guest) return parkTabHistory(request.tabId, guest);
     dropTabHistory(request.tabId);
     return false;
+  });
+  handle("preview-bridge:site-icon", async (event, request: { webContentsId: number; url: string; icons: string[] }): Promise<SiteIcon | null> => {
+    const guest = guestOf(event.sender, request?.webContentsId);
+    return guest && typeof request.url === "string" ? fetchSiteIcon(guest, request.url, request.icons) : null;
   });
   handle("preview-bridge:tab-memory", async (): Promise<BrowserTabMemory> => readBrowserTabMemory());
   handle("preview-bridge:full-screen", async (event, request: BrowserFullScreenRequest): Promise<boolean> => {

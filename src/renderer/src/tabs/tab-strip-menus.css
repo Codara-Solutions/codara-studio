@@ -65,6 +65,14 @@ body:has(.spark-tabbar-picker, .tab-search, .tab-strip-menu) webview {
   border: 0;
   border-top: 1px solid var(--rule-soft);
 }
+.site-icon { display: block; box-sizing: border-box; object-fit: contain; border-radius: 2px; }
+/* A plate in the text colour, only behind an icon the theme would hide. */
+:root:not([data-theme-mode="light"]) .site-icon[data-tone="dark"],
+:root[data-theme-mode="light"] .site-icon[data-tone="light"] {
+  padding: 1px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ink) 82%, transparent);
+}
 .tab-home-icon { display: inline-flex; flex: 0 0 14px; justify-content: center; color: var(--accent-text); }
 .pane-add-menu {
   width: min(280px, calc(100vw - 16px));

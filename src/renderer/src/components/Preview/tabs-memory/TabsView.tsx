@@ -5,6 +5,7 @@ import AnchoredMenu from "../../chat/composer/AnchoredMenu";
 import { CloseIcon, ReloadIcon } from "../../icons";
 import { MoonIcon } from "../../Terminal/AgentSleepControls";
 import { presenceState } from "../agent-presence/store";
+import SiteIcon from "../SiteIcon";
 import { closePreviewTab } from "../registry";
 import { openTabLink } from "../../../tabs/tabLinkBridge";
 import BrowserSleepPicker from "./BrowserSleepPicker";
@@ -163,7 +164,9 @@ function TabRow({
       data-asleep={tab.asleep ? "true" : undefined}
     >
       <button type="button" className="bp-tab__open" onClick={onOpen} title={`Show ${title}`}>
-        <span className="bp-tab__letter" aria-hidden>{tabLetter(tab)}</span>
+        <span className="bp-tab__letter" aria-hidden>
+          <SiteIcon tabId={tab.id} url={tab.url} isolated={tab.isolated} fallback={tabLetter(tab)} />
+        </span>
         <span className="bp-tab__text">
           <span className="bp-tab__title">{title}</span>
           <span className="bp-tab__url">{workspace ? `${workspace} · ` : ""}{shortUrl(tab.url)}</span>
