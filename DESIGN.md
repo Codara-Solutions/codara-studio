@@ -158,10 +158,10 @@ One grid (`file-preview/SheetGrid.tsx`) shows every table, so a CSV and an
 Excel file look and work the same. It should read as a spreadsheet, not as a
 report about one.
 
-- The grid fills the pane, blank cells included. Around it: a slim bar with
-  the cell's address and value, and a slim status line with sheet tabs, the
-  size, and Sum, Average and Count of the selection. No header above the
-  data, no cards, no hints.
+- The grid fills the pane, blank cells included. Around it: a line with the
+  cell's address and value, and a workbook's sheet tabs underneath. The size,
+  and Sum, Average and Count of the selection, stand at the left of the
+  viewer bar. No header above the data, no cards, no hints.
 - Column letters and row numbers sit in a quiet gutter. Rules are thin and
   even. No alternating rows unless the person turns them on. The header row
   is bold and stays in view.
@@ -2550,8 +2550,8 @@ names, tooltips and focus outlines when only the icons fit.
 
 **Chosen:** every file viewer gets one short bar and one menu. From the left:
 what the file is (the Pages or Slide strip button and the page field, or its
-facts), then at the right end the type's own control (Preview / Edit, Table /
-Source), one **zoom control** (minus, the level, plus), **Find** and **Full
+facts), then at the right end the editing controls and the type's own switch
+(Preview / Edit, Table / Source), one **zoom control** (minus, the level, plus), **Find** and **Full
 screen** as icons, and **"..."**, which opens the **View menu** with
 everything else the tab can do. The menu has no section titles, only lines
 between its sections. The parts live in
@@ -2584,6 +2584,16 @@ section titles; an accent colour on a control at rest.
 - The bar stands on the file's own ground (`--bg`) with one hairline
   (`--rule`) under it, so an open tab runs into it. Its controls have no fill
   until pointed at, pressed or open.
+- **Editing controls** are the same buttons in the same order in every type
+  (`EditTools`): **Save**, only while there is something to save, so nothing
+  else moves when it comes; Undo and Redo; then the type's own (B, I and U;
+  a table's Filter; a notebook's Code, Text and Run All); then the switch.
+  They are bar buttons: no viewer has a toolbar of its own. In a narrow pane
+  Save loses its word first, then Undo, Redo and the styles go, and their
+  keys still work.
+- **A file that changed on disk** under unsaved edits gets one strip under the
+  bar in every type (`DiskConflict`): Reload from disk, or Keep my edits. No
+  save writes over the other version until the person picks.
 - Under 360 px the zoom's and the page field's step buttons go; the level,
   the field and every icon stay.
 - Section order is fixed: for video and audio the playback sliders, then
@@ -2665,8 +2675,7 @@ section titles; an accent colour on a control at rest.
   comment, a tracked change, a content control, an equation) is locked, and
   its tooltip says what it has. A file that is signed, protected or records
   changes stays read-only and says why. A file that changed on disk meanwhile
-  gets the code editor's strip (Reload from disk, Keep my edits), and unsaved
-  edits come back with the tab. `scripts/test-docx-edit.cjs` proves the
+  gets the strip every type has, and unsaved edits come back with the tab. `scripts/test-docx-edit.cjs` proves the
   rest of the file stays byte for byte.
 - `scripts/test-viewer-menu.cjs` checks the order, the placement and the
   rows of each type; `tests/e2e/viewer-bar-menu.spec.ts` proves every old

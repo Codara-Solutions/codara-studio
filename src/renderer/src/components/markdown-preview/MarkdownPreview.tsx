@@ -94,7 +94,7 @@ interface Props {
   background?: ReaderBackground;
   /** Takes the text with a box ticked. Without it the boxes only show. */
   onChange?: (text: string) => void;
-  onSave?: () => Promise<void>;
+  onSave?: () => Promise<unknown>;
   /** The place to open at (editor-cm/place.ts), taken once. */
   placeRef?: React.MutableRefObject<number | null>;
   /** The document is drawn and in place. */

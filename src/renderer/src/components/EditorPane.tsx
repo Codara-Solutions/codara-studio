@@ -12,7 +12,7 @@ import {
 } from "react";
 import CodeMirror, { ExternalChange, type ReactCodeMirrorRef, type ViewUpdate } from "@uiw/react-codemirror";
 import { EditorState, Prec } from "@codemirror/state";
-import { EditorView, keymap } from "@codemirror/view";
+import { EditorView, keymap, runScopeHandlers } from "@codemirror/view";
 import { githubDark, githubLight } from "@uiw/codemirror-theme-github";
 import {
   findNext,
@@ -36,6 +36,7 @@ import { EDITOR_THEME_EXT } from "./editor-cm/themes";
 import { editorZoomCompartment, useEditorZoom } from "./editor-cm/editorZoom";
 import { resolveWordWrap } from "./editor-cm/wordWrap";
 import { buildBindingTable, commandHint } from "../shortcuts/bindings";
+import { fmtShortcut, IS_MAC, MOD_KEY } from "../shortcuts/platform";
 import { initVimGlobals, vimHandlersExtension } from "./editor-cm/vim";
 import { languageLabel, resolveLanguage } from "./editor-cm/languageResolver";
 import { formatJson, isMinified } from "./editor-cm/formatJson";
@@ -59,12 +60,8 @@ const CsvPreview = lazy(() => import("./file-preview/CsvPreview"));
 import { isCsvPath } from "./file-preview/csv";
 import FileNotice from "./file-preview/FileNotice";
 import FilePreview from "./file-preview/FilePreview";
-import { DockablePaneBar } from "../tabs/dockChromeSlot";
 import { previewKindForPath } from "./file-preview/previewKind";
-import {
-  PreviewFullscreenButton,
-  usePreviewFullscreen,
-} from "./file-preview/PreviewFullscreenButton";
+import { usePreviewFullscreen } from "./file-preview/usePreviewFullscreen";
 import { openInAppAllowed, openInAppNotice } from "@shared/open-in-app";
 import { isRemotePath } from "@shared/remote";
 import { isSecretFilePath } from "@shared/secret-files";
@@ -72,6 +69,7 @@ import ViewerBar, { type BarNotice } from "./viewer-bar/ViewerBar";
 import { fileBarShown, fileViewMenu, type FileMenuInput, type FileMenuKind } from "./viewer-bar/fileMenus";
 import { FileTabBarContext, type FileTabBar } from "./viewer-bar/fileTabBar";
 import { CsvBar } from "./viewer-bar/dataMenus";
+import { DiskConflict, EditTool, EditTools } from "./viewer-bar/EditTools";
 import DocumentBar from "./viewer-bar/DocumentBar";
 import { documentKind } from "./viewer-bar/documentMenus";
 import {
@@ -115,7 +113,7 @@ export interface EditorPaneHandle {
   getSelection: () => string | null;
   getPath: () => string;
   reload: () => boolean;
-  save: () => Promise<void>;
+  save: () => Promise<boolean>;
   focus: () => void;
 }
 
@@ -341,9 +339,11 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     ? "markdown"
     : previewKind === "html"
       ? "html"
-      : previewKind === null && !isCsv
-        ? "code"
-        : null;
+      : previewKind === "svg"
+        ? "svg"
+        : previewKind === null && !isCsv
+          ? "code"
+          : null;
   // PDF, Word and slides carry it too, with their page field (DocumentBar).
   const docKind = documentKind(previewKind);
   const controlsStore = useMemo(() => createViewerControlsStore(), []);
@@ -471,9 +471,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   const barEditor = barKind !== null && codeVisible;
   const fullscreenOffered = previewVisible || barEditor;
   const { fullscreen, toggleFullscreen } = usePreviewFullscreen(active && fullscreenOffered);
-  const fullscreenAction = previewVisible ? (
-    <PreviewFullscreenButton fullscreen={fullscreen} onToggle={toggleFullscreen} />
-  ) : null;
 
   // Find in the editor: the bar floats over the CodeMirror host and drives
   // CodeMirror's search state (editor-cm/find.ts).
@@ -517,9 +514,11 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   // changes identity — a new identity would make @uiw/react-codemirror
   // reconfigure the whole state, wiping the language compartment.
   const saveRef = useRef(save);
-  saveRef.current = async () => {
+  saveRef.current = async (force) => {
     try {
-      await save();
+      const saved = await save(force);
+      if (saved) onSavedRef.current?.(path);
+      return saved;
     } catch (error) {
       say(/EACCES|EPERM|EROFS|read-only/.test(String(error)) ? "This file is locked" : "Could not save", false, 4000);
       throw error;
@@ -561,12 +560,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
       // so vim must be elevated to win the keymap when enabled.
       vimCompartment.of(prefsRef.current.vimMode ? Prec.highest(vim()) : []),
       vimHandlersExtension(() => ({
-        save: () => {
-          void (async () => {
-            await saveRef.current();
-            onSavedRef.current?.(pathRef.current);
-          })();
-        },
+        save: () => saveRef.current().catch(() => false),
         close: () => onCloseRef.current?.(pathRef.current),
       })),
       ...buildSharedExtensions(),
@@ -620,10 +614,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
           key: "Mod-s",
           preventDefault: true,
           run: () => {
-            void (async () => {
-              await saveRef.current();
-              onSavedRef.current?.(pathRef.current);
-            })();
+            void saveRef.current().catch(() => undefined);
             return true;
           },
         },
@@ -976,6 +967,33 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     value: preferences.readerBackground,
     set: value => void setPreference("readerBackground", value),
   };
+  // The keys an editing button stands for, sent to the editor's own keymap.
+  const press = (key: string, shift = false) => {
+    const view = cmRef.current?.view;
+    if (!view) return;
+    const event = new KeyboardEvent("keydown", {
+      key: shift ? key.toUpperCase() : key,
+      keyCode: key.toUpperCase().charCodeAt(0),
+      metaKey: IS_MAC, ctrlKey: !IS_MAC, shiftKey: shift,
+    });
+    runScopeHandlers(view, event, "editor");
+    view.focus();
+  };
+  const undoable = codeVisible && !readOnly && (isMarkdown || isCsv);
+  const sourceTools = (
+    <EditTools
+      save={dirty && !preferences.autosaveEnabled ? () => void saveRef.current().catch(() => undefined) : undefined}
+      undo={undoable ? () => press("z") : undefined}
+      redo={undoable ? () => (IS_MAC ? press("z", true) : press("y")) : undefined}
+    >
+      {writing && !readOnly && (
+        <>
+          <EditTool label="Bold" keys={fmtShortcut(MOD_KEY, "⇧", "B")} folds onSelect={() => press("b", true)}><b>B</b></EditTool>
+          <EditTool label="Italic" keys={fmtShortcut(MOD_KEY, "I")} folds onSelect={() => press("i")}><i>I</i></EditTool>
+        </>
+      )}
+    </EditTools>
+  );
   const menuInput: Omit<FileMenuInput, "zoom" | "reload" | "devTools"> | null = barKind && {
     background,
     kind: barKind,
@@ -1067,9 +1085,12 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             menu={menuInput}
             // Edit has nothing to show for a page the editor cannot read.
             control={
-              hasViewToggle && (doc.status === "ready" || doc.status === "loading") ? (
-                <ModeSwitch mode={viewMode} onSetMode={setViewMode} notebook={isNotebook} markdown={isMarkdown ? { source, setSource: next => { if (next !== source) keepPlace(); setSource(next); } } : undefined} />
-              ) : null
+              <>
+                {!(isNotebook && previewVisible) && sourceTools}
+                {hasViewToggle && (doc.status === "ready" || doc.status === "loading") && (
+                  <ModeSwitch mode={viewMode} onSetMode={setViewMode} notebook={isNotebook} markdown={isMarkdown ? { source, setSource: next => { if (next !== source) keepPlace(); setSource(next); } } : undefined} />
+                )}
+              </>
             }
             viewButtonRef={viewButtonRef}
             boundsRef={paneRef}
@@ -1108,27 +1129,15 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             tab={fileTab}
             controls={controlsStore}
             table={viewMode === "preview"}
-            control={<ModeSwitch mode={viewMode} onSetMode={setViewMode} table />}
+            control={<>{viewMode === "edit" && sourceTools}<ModeSwitch mode={viewMode} onSetMode={setViewMode} table /></>}
             wrap={codeVisible ? { on: wrapOn, chord: wrapChord } : null}
             toggleWrap={toggleWrap}
-          />
-        )}
-        {!menuInput && !isCsv && hasViewToggle && doc.status === "ready" && (
-          <MarkdownToolbar
-            mode={viewMode}
-            copied={notice?.ok === true}
-            onCopy={handleCopy}
-            onSetMode={setViewMode}
-            fullscreenAction={viewMode === "preview" ? fullscreenAction : null}
-            forceLocalToolbar={fullscreen}
           />
         )}
         {previewOnly && secretKnown && (
           <FilePreview
             path={path}
             kind={previewKind!}
-            toolbarAction={fullscreenAction}
-            forceLocalToolbar={fullscreen}
             onDirtyChange={handleWhiteboardDirty}
             onSaved={handleWhiteboardSaved}
           />
@@ -1143,43 +1152,8 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
           />
         )}
         {doc.status === "ready" && conflict && (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              padding: "6px 12px",
-              flex: "0 0 auto",
-              background: "color-mix(in oklch, var(--warn) 12%, var(--panel))",
-              borderBottom: "1px solid var(--rule-soft)",
-              fontSize: 12,
-            }}
-          >
-            <span style={{ color: "var(--warn)", fontWeight: 600 }}>File changed on disk</span>
-            <span style={{ color: "var(--muted)" }}>
-              Autosave paused so your edits aren&apos;t lost.
-            </span>
-            <span style={{ flex: 1 }} />
-            <button
-              className="spark-btn"
-              style={{ fontSize: 11, padding: "2px 10px" }}
-              onClick={() => reloadRef.current(true)}
-            >
-              Reload from disk
-            </button>
-            <button
-              className="spark-btn"
-              style={{ fontSize: 11, padding: "2px 10px" }}
-              onClick={() => {
-                void (async () => {
-                  await saveRef.current();
-                  onSavedRef.current?.(pathRef.current);
-                })();
-              }}
-            >
-              Keep my edits
-            </button>
-          </div>
+          <DiskConflict gone={conflict === "deleted"} onReload={() => reloadRef.current(true)}
+            onKeep={() => void saveRef.current(true).catch(() => undefined)} />
         )}
         {previewKind === null && doc.status === "loading" && <EditorMessage text="Loading file..." />}
         {!previewOnly && doc.status === "error" && <EditorMessage text={doc.message} danger />}
@@ -1193,19 +1167,14 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         {doc.status === "ready" && isNotebook && previewVisible && (
           <Suspense fallback={<EditorMessage text="Opening notebook..." />}>
             <JupyterNotebook key={path} path={path} text={doc.content} background={background.value}
-              onChange={onChange} onSource={() => setViewMode("edit")} onSave={async () => {
-                await saveRef.current();
-                onSavedRef.current?.(pathRef.current);
-              }} />
+              onChange={onChange} onSource={() => setViewMode("edit")}
+              dirty={dirty && !preferences.autosaveEnabled} onSave={() => saveRef.current()} />
           </Suspense>
         )}
         {doc.status === "ready" && isMarkdown && secretKnown && viewMode === "preview" && (
           <Suspense fallback={null}>
             <MarkdownPreview key={path} text={doc.content} basePath={path} outline={outlineOn} readingStyle={preferences.markdownStyle} background={background.value}
-              onChange={readOnly ? undefined : onChange} onSave={async () => {
-                await saveRef.current();
-                onSavedRef.current?.(pathRef.current);
-              }} placeRef={placeRef} onShown={onPreviewShown} />
+              onChange={readOnly ? undefined : onChange} onSave={() => saveRef.current()} placeRef={placeRef} onShown={onPreviewShown} />
           </Suspense>
         )}
         {doc.status === "ready" && isCsv && secretKnown && (
@@ -1218,10 +1187,8 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
                 text={doc.content}
                 onChange={onChange}
                 dirty={dirty}
-                onSave={async () => {
-                  await saveRef.current();
-                  onSavedRef.current?.(pathRef.current);
-                }}
+                autosaved={preferences.autosaveEnabled}
+                onSave={() => saveRef.current()}
               />
             </Suspense>
           </div>
@@ -1500,7 +1467,8 @@ function FileBar({
   const zoom = menu.preview ? controls.zoom : menu.wrap ? controls.editorZoom : undefined;
   return (
     <ViewerBar
-      control={control}
+      left={menu.preview && controls.facts ? <span className="viewer-bar__facts">{controls.facts}</span> : undefined}
+      control={menu.preview ? <>{controls.control}{control}</> : control}
       menu={fileViewMenu({ ...menu, zoom: zoom ?? null, reload: controls.reload, devTools: controls.devTools })}
       viewButtonRef={viewButtonRef}
       boundsRef={boundsRef}
@@ -1509,40 +1477,6 @@ function FileBar({
       shown={shown}
       menuZIndex={fullscreen ? FULLSCREEN_MENU_Z : undefined}
     />
-  );
-}
-
-// Slim top bar of the SVG files, which keep it until their own turn in the
-// viewer bar: copy icon + a Preview/Edit segmented control.
-function MarkdownToolbar({
-  mode,
-  copied,
-  onCopy,
-  onSetMode,
-  fullscreenAction,
-  forceLocalToolbar,
-}: {
-  mode: ViewMode;
-  copied: boolean;
-  onCopy: () => void;
-  onSetMode: (next: ViewMode) => void;
-  fullscreenAction?: React.ReactNode;
-  forceLocalToolbar?: boolean;
-}) {
-  return (
-    <DockablePaneBar style={{ gap: 8 }} forceLocal={forceLocalToolbar}>
-      <button
-        type="button"
-        onClick={onCopy}
-        title={copied ? "Copied" : "Copy source"}
-        aria-label="Copy source"
-        style={toolbarIconButton}
-      >
-        {copied ? <CheckIcon /> : <CopyIcon />}
-      </button>
-      <ModeSwitch mode={mode} onSetMode={onSetMode} />
-      {fullscreenAction}
-    </DockablePaneBar>
   );
 }
 
@@ -1611,61 +1545,5 @@ function SegmentedButton({ active, onClick, title, label }: {
       </svg>
       <span>{label}</span>
     </button>
-  );
-}
-
-const toolbarIconButton: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  width: 26,
-  height: 22,
-  background: "transparent",
-  color: "var(--muted)",
-  border: "1px solid transparent",
-  borderRadius: 5,
-  cursor: "default",
-  padding: 0,
-  flex: "0 0 auto",
-  // Docked, this lives in the chrome band's pointer-none slot; each control
-  // re-enables the pointer for itself.
-  pointerEvents: "auto",
-  transition:
-    "background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)",
-};
-
-function CopyIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden>
-      <rect
-        x="4.5"
-        y="4.5"
-        width="8"
-        height="9"
-        rx="1.5"
-        stroke="currentColor"
-        strokeWidth="1.3"
-      />
-      <path
-        d="M3.5 11V3.5A1.5 1.5 0 0 1 5 2h6"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
-function CheckIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden>
-      <path
-        d="M3 8.5l3 3 7-7"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
   );
 }

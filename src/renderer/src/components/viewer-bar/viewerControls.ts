@@ -48,8 +48,10 @@ export interface ViewerControls {
   /** The code editor's text size, while the editor is on screen. */
   editorZoom?: ViewerZoomHandle;
   pager?: ViewerPagerHandle;
-  /** The type's own buttons on the bar: a Word document's Edit and Save. */
+  /** The type's own editing controls on the bar (EditTools.tsx). */
   control?: ReactNode;
+  /** What the file holds, at the bar's left: a table's size and the sum of its selection. */
+  facts?: ReactNode;
   reload?: () => void;
   devTools?: () => void;
   csv?: CsvViewHandle;

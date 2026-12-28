@@ -196,7 +196,8 @@ export function CsvBar({
   return (
     <FileTabViewerBar
       tab={tab}
-      control={control}
+      left={table ? <span className="viewer-bar__facts">{published.facts}</span> : null}
+      control={<>{table ? published.control : null}{control}</>}
       menu={csvViewMenu({ table, csv, zoom: shownZoom, tab, wrap: table ? null : wrap, toggleWrap })}
     />
   );
@@ -259,7 +260,7 @@ export function sheetViewMenu({ zoom, tab, table }: SheetMenuInput): ViewMenuSpe
   };
 }
 
-/** "61 rows · 4 columns": what the sheet holds, on the status line. */
+/** "61 rows · 4 columns": what the sheet holds, at the left of the bar. */
 export function sheetFacts(rows: number, columns: number): string {
   const count = (value: number, word: string) => `${value.toLocaleString()} ${word}${value === 1 ? "" : "s"}`;
   return `${count(rows, "row")} · ${count(columns, "column")}`;
@@ -268,9 +269,9 @@ export function sheetFacts(rows: number, columns: number): string {
 /** The bar of a workbook tab. Its sheets are tabs under the grid. Drawn only inside a file tab. */
 export function SheetBar({ table }: { table: SheetTableHandle | null }) {
   const tab = useFileTabBar();
-  const { zoom = null, control } = useViewerControls(useContext(ViewerControlsContext));
+  const { zoom = null, control, facts } = useViewerControls(useContext(ViewerControlsContext));
   if (!tab) return null;
-  return <FileTabViewerBar tab={tab} control={control} menu={sheetViewMenu({ zoom, tab, table })} />;
+  return <FileTabViewerBar tab={tab} left={<span className="viewer-bar__facts">{facts}</span>} control={control} menu={sheetViewMenu({ zoom, tab, table })} />;
 }
 
 // The data rows' glyphs, as the design round drew them on the 14px grid with

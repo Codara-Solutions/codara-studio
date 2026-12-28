@@ -65,7 +65,7 @@ const HARNESS = `
   import { createViewerControlsStore, ViewerControlsContext } from "./src/renderer/src/components/viewer-bar/viewerControls";
   import { useViewerZoom } from "./src/renderer/src/components/zoom/useViewerZoom";
   import { ViewerMemoryContext } from "./src/renderer/src/components/viewerMemory";
-  import { usePreviewFullscreen } from "./src/renderer/src/components/file-preview/PreviewFullscreenButton";
+  import { usePreviewFullscreen } from "./src/renderer/src/components/file-preview/usePreviewFullscreen";
 
   const HEIGHTS = [900, 500, 1300, 700, 1100, 600];
   const params = new URLSearchParams(location.search);

@@ -4,6 +4,7 @@ import FindBar from "../find/FindBar";
 import { useDomFind } from "../find/useDomFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
 import { usePublishDocumentPager, usePublishDocumentRows } from "../viewer-bar/documentPager";
+import { DiskConflict, EditTool, EditTools } from "../viewer-bar/EditTools";
 import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 import { docxText, readDocxParts } from "./documentText";
 import { createDocxEditor, type DocxEditor } from "./docxEditor";
@@ -76,9 +77,10 @@ export default function DocxPreview({ path, mtimeMs, onDirtyChange, onSaved }: P
   const [session, setSession] = useState<Session | null>(null);
   const [editing, setEditing] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const [conflict, setConflict] = useState(false);
+  const [conflict, setConflict] = useState<"modified" | "deleted" | null>(null);
   const [hint, setHint] = useState<string | null>(null);
   const [marks, setMarks] = useState("");
+  const [steps, setSteps] = useState([false, false]);
   const callbacks = useRef({ onDirtyChange, onSaved });
   callbacks.current = { onDirtyChange, onSaved };
   const find = useDomFind({
@@ -91,7 +93,9 @@ export default function DocxPreview({ path, mtimeMs, onDirtyChange, onSaved }: P
 
   const showDirty = useCallback(() => {
     const now = isDirty(sessionRef.current);
+    const editor = sessionRef.current?.editor;
     setDirty(now);
+    setSteps([editor?.canStep(true) ?? false, editor?.canStep(false) ?? false]);
     callbacks.current.onDirtyChange?.(now);
   }, []);
 
@@ -114,7 +118,7 @@ export default function DocxPreview({ path, mtimeMs, onDirtyChange, onSaved }: P
       host.replaceChildren(next.pages);
       if (top && scrollRef.current) scrollRef.current.scrollTop = top;
       setSession(next);
-      setConflict(false);
+      setConflict(null);
       setHint(null);
       showDirty();
     },
@@ -161,7 +165,7 @@ export default function DocxPreview({ path, mtimeMs, onDirtyChange, onSaved }: P
     }
     // Its own save, or edits that a new version on disk must not throw away.
     if (draft?.mtimeMs === mtimeMs) return;
-    if (draft && isDirty(draft)) setConflict(true);
+    if (draft && isDirty(draft)) setConflict("modified");
     else void load(mtimeMs, () => cancelled);
     return () => {
       cancelled = true;
@@ -220,12 +224,12 @@ export default function DocxPreview({ path, mtimeMs, onDirtyChange, onSaved }: P
         const bytes = await now.opened.pack(now.editor.xml());
         const result = await window.spark.fs.writeBytes(path, bytes, overwrite ? undefined : { expectedMtimeMs: now.mtimeMs });
         if (result.kind === "conflict") {
-          setConflict(true);
+          setConflict(result.reason);
           return;
         }
         now.mtimeMs = result.mtimeMs;
         now.saved = edits;
-        setConflict(false);
+        setConflict(null);
         setHint(null);
         showDirty();
         callbacks.current.onSaved?.(path);
@@ -243,29 +247,24 @@ export default function DocxPreview({ path, mtimeMs, onDirtyChange, onSaved }: P
     useMemo(
       () =>
         session && error === null ? (
-          <span className="docx-tools">
+          <EditTools
+            save={dirty ? () => void save() : undefined}
+            undo={editing ? (steps[0] ? () => session.editor?.step(true) : null) : undefined}
+            redo={editing ? (steps[1] ? () => session.editor?.step(false) : null) : undefined}
+          >
             {editing &&
               MARKS.map(({ mark, name, style }) => (
-                <button
+                <EditTool
                   key={mark}
-                  type="button"
-                  className={`bp-tool bp-tool--icon${marks.includes(mark) ? " is-active" : ""}`}
-                  aria-label={name}
-                  aria-pressed={marks.includes(mark)}
-                  title={`${name} (${fmtShortcut(MOD_KEY, mark.toUpperCase())})`}
-                  style={style}
-                  // The text keeps the selection.
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => session.editor?.toggle(mark)}
+                  label={name}
+                  keys={fmtShortcut(MOD_KEY, mark.toUpperCase())}
+                  pressed={marks.includes(mark)}
+                  folds
+                  onSelect={() => session.editor?.toggle(mark)}
                 >
-                  {mark.toUpperCase()}
-                </button>
+                  <span style={style}>{mark.toUpperCase()}</span>
+                </EditTool>
               ))}
-            {dirty && (
-              <button type="button" className="bp-tool" title={`Save (${fmtShortcut(MOD_KEY, "S")})`} onClick={() => void save()}>
-                Save
-              </button>
-            )}
             <button
               type="button"
               className={`bp-tool${editing ? " is-active" : ""}`}
@@ -275,9 +274,9 @@ export default function DocxPreview({ path, mtimeMs, onDirtyChange, onSaved }: P
             >
               Edit
             </button>
-          </span>
+          </EditTools>
         ) : undefined,
-      [session, error, editing, dirty, marks, save, toggleEdit],
+      [session, error, editing, dirty, marks, steps, save, toggleEdit],
     ),
   );
 
@@ -375,19 +374,10 @@ export default function DocxPreview({ path, mtimeMs, onDirtyChange, onSaved }: P
       }}
     >
       {conflict && (
-        <div className="docx-strip" role="alert">
-          <strong>File changed on disk</strong>
-          <span>Your edits are not saved.</span>
-          <button type="button" className="spark-btn" onClick={() => void reload()}>
-            Reload from disk
-          </button>
-          <button type="button" className="spark-btn" onClick={() => void save(true)}>
-            Keep my edits
-          </button>
-        </div>
+        <DiskConflict gone={conflict === "deleted"} onReload={() => void reload()} onKeep={() => void save(true)} />
       )}
       {hint && !conflict && (
-        <div className="docx-strip" role="status">
+        <div className="viewer-strip" role="status">
           <span>{hint}</span>
           <button type="button" className="spark-btn" onClick={() => setHint(null)}>
             Close

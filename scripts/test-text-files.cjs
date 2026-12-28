@@ -81,7 +81,7 @@ async function main() {
       assert.equal(fs.statSync(script).mode & 0o777, 0o755, "a save keeps the permissions");
       if (process.getuid() !== 0) {
         fs.chmodSync(script, 0o444);
-        await assert.rejects(M.writeTextFile(script, "x"), /EACCES/);
+        await assert.rejects(M.writeTextFile(script, "x"), /read-only/);
         assert.equal(fs.readFileSync(script, "utf8"), "echo 2\n");
       }
     }

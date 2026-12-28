@@ -33,25 +33,3 @@
 .docx-host.is-editing [data-lock]:hover { background: rgba(0, 0, 0, 0.05); }
 .docx-host p[hidden] { display: none; }
 .docx-host p [data-fill] { display: inline; }
-.docx-strip {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--rule-soft);
-  background: color-mix(in oklch, var(--warn) 12%, var(--panel));
-  color: var(--muted);
-  font-size: 12px;
-}
-.docx-strip strong { color: var(--warn); font-weight: 600; }
-.docx-strip span { flex: 1 1 200px; }
-.docx-strip button { padding: 2px 10px; font-size: 11px; }
-
-/* Edit, Save and B I U on the tab's bar; docked, its slot takes no pointer. */
-.docx-tools { display: inline-flex; flex: none; align-items: center; gap: 2px; pointer-events: auto; }
-/* A narrow pane has no room for B I U: their keys still work. */
-@container viewer-bar (max-width: 460px) {
-  .docx-tools .bp-tool--icon { display: none; }
-}

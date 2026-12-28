@@ -16,7 +16,7 @@ import type { ViewerZoomHandle } from "./viewerControls";
 // Markdown tab Copy as rich text. An HTML preview adds Phone, tablet and
 // desktop, the browser pane's sizes view on the file.
 
-export type FileMenuKind = "markdown" | "html" | "code" | "notebook";
+export type FileMenuKind = "markdown" | "html" | "svg" | "code" | "notebook";
 
 /** The editor's keys for full screen and Go to line (its keymap in EditorPane). */
 const EDITOR_FULLSCREEN_CHORD: Chord = { ctrl: false, meta: false, alt: false, shift: false, key: "F11" };
@@ -202,9 +202,9 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
   // The file manager cannot show a file on an SSH host.
   if (!input.remote) share.push({ id: "reveal", icon: <FolderIcon />, label: revealLabel(input.platform), onSelect: run.reveal });
 
-  // A remote page has no preview to search: it shows a notice, not the page.
+  // A picture has no text to search, and a remote page shows a notice, not the page.
   const tools: MenuItemRow[] =
-    kind === "html" && input.preview && input.remote
+    kind === "svg" && input.preview || kind === "html" && input.preview && input.remote
       ? []
       : [{ id: "find", icon: <SearchIcon />, label: "Find", chord: input.findChord, onSelect: run.find }];
   if (editor) {

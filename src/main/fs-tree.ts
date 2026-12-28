@@ -247,11 +247,11 @@ async function saveBytes(path: string, bytes: Uint8Array, expectedMtimeMs: numbe
   return { kind: "ok", path, size: st.size, mtimeMs: st.mtimeMs };
 }
 
-// Conflict-aware editor save. When `expectedMtimeMs` is provided (autosave),
+// Conflict-aware editor save. When `expectedMtimeMs` is provided,
 // the write is refused if the file on disk changed since the buffer was
 // loaded — an agent in a terminal, a git operation, or a checkpoint restore
-// may have rewritten it, and a stale buffer must not silently win. Manual
-// Ctrl+S omits the option and always writes (explicit user intent).
+// may have rewritten it, and a stale buffer must not silently win. Only
+// "Keep my edits" omits the option.
 export async function writeTextFile(
   path: string,
   content: string,

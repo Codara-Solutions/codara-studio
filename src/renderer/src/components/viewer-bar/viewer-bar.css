@@ -123,3 +123,32 @@
   max-height: min(420px, 70vh);
   overflow-y: auto;
 }
+
+/* Editing controls (EditTools.tsx). Save keeps its place longest. */
+.viewer-tools { display: inline-flex; flex: none; align-items: center; gap: 2px; pointer-events: auto; }
+.bp-tool.viewer-tools__save { color: var(--accent-text); }
+@container viewer-bar (max-width: 620px) {
+  .viewer-tools__word { display: none; }
+  .bp-tool.viewer-tools__save { width: 26px; padding: 0; justify-content: center; }
+}
+@container viewer-bar (max-width: 480px) {
+  .bp-tool.viewer-tools__folds { display: none; }
+}
+
+/* A line under the bar: a file changed on disk, or what an edit cannot do. */
+.viewer-strip {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--rule-soft);
+  background: color-mix(in oklch, var(--warn) 12%, var(--bg));
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.viewer-strip strong { color: var(--warn); font-weight: 600; }
+.viewer-strip span { flex: 1 1 200px; }
+.viewer-strip button { padding: 2px 10px; font-size: 11px; }

@@ -19,6 +19,8 @@ export interface DocxEditor {
   enable: (on: boolean) => void;
   toggle: (mark: Mark) => void;
   active: (mark: Mark) => boolean;
+  step: (back: boolean) => void;
+  canStep: (back: boolean) => boolean;
   edits: () => Edits;
   xml: () => string;
 }
@@ -342,5 +344,5 @@ export function createDocxEditor(host: HTMLElement, opened: OpenedDocx, hooks: H
     document[listen]("selectionchange", onSelectionChange);
   }
 
-  return { enable, toggle, active, edits: () => edits, xml: () => applyEdits(base, sources, edits) };
+  return { enable, toggle, active, step, canStep: (back) => (back ? undo : redo).length > 0, edits: () => edits, xml: () => applyEdits(base, sources, edits) };
 }

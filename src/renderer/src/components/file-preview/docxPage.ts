@@ -88,7 +88,12 @@ export function finishPages(host: HTMLElement, zoom: number): void {
   pages.forEach((page) => {
     if (pages.length > 1 && ![...page.querySelectorAll("article")].some((article) => article.childElementCount)) page.remove();
   });
-  const left = host.querySelectorAll("section.docx");
+  const left = host.querySelectorAll<HTMLElement>("section.docx");
+  // A file that names no page size or margins is a Letter page with one inch around, as in Word.
+  for (const { style } of left) {
+    if (!style.width) Object.assign(style, { width: "612pt", minHeight: "792pt" });
+    if (!style.paddingLeft) style.padding = "72pt";
+  }
   left.forEach((page, i) => {
     for (const start of page.querySelectorAll(`span[id^="${FIELD}"]`)) {
       const code = start.id.slice(FIELD.length);

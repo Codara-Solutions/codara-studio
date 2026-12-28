@@ -595,10 +595,10 @@ test("Notebook runs trusted cells in sequence and saves their outputs", async ()
     const notebook = page.locator(".jp-host");
     await expect(notebook.getByRole("heading")).toHaveText("Monthly hosting costs");
     await expect(notebook.locator(".jp-outputs")).toHaveCount(0);
-    await notebook.getByRole("button", { name: "Run All" }).click();
+    await page.getByRole("button", { name: "Run All" }).click();
     await expect(notebook.getByRole("alert")).toContainText("cancelled");
     await expect(notebook.locator(".jp-outputs")).toHaveCount(0);
-    await notebook.getByRole("button", { name: "Run All" }).click();
+    await page.getByRole("button", { name: "Run All" }).click();
     await expect(notebook.locator(".jp-outputs pre")).toHaveText(["32", "34"]);
     await expect(notebook.locator(".jp-timing")).toHaveCount(2);
     await notebook.locator('[data-cell="1"]').focus();

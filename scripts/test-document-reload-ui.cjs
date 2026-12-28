@@ -87,14 +87,14 @@ function zip(files) {
 }
 
 /** A one-paragraph Word file. */
-function wordFile(text) {
+function wordFile(text, page = '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>') {
   const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
   const rels = "http://schemas.openxmlformats.org/package/2006/relationships";
   return zip({
     "[Content_Types].xml":
       '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
     "_rels/.rels": `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="${rels}"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
-    "word/document.xml": `<?xml version="1.0" encoding="UTF-8"?><w:document ${W}><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`,
+    "word/document.xml": `<?xml version="1.0" encoding="UTF-8"?><w:document ${W}><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p>${page}</w:body></w:document>`,
   });
 }
 
@@ -298,6 +298,18 @@ async function main() {
       await page.getByRole("button", { name: "Reload from disk" }).click();
       await expect(page.getByText("A made-up memo, saved again.")).toBeVisible();
       await expect(save).toHaveCount(0);
+    });
+
+    await test("a Word file that names no page size opens as a Letter page", async () => {
+      await page.goto(url);
+      await page.waitForFunction(() => typeof window.__write === "function");
+      await write("docx", wordFile("No page size.", "").toString("base64"));
+      await expect(page.getByText("No page size.")).toBeVisible({ timeout: 30_000 });
+      const size = await page.locator("section.docx").evaluate((el) => {
+        const { minHeight, paddingLeft, width } = getComputedStyle(el);
+        return [width, minHeight, paddingLeft];
+      });
+      assert.deepEqual(size, ["816px", "1056px", "96px"]);
     });
 
     await test("a reload during a show keeps it on its slide; Escape while the file is read ends it for good", async () => {

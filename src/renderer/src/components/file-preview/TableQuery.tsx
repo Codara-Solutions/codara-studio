@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import { csvColumnLabel } from "./csv";
 import { conditions, initialFilter, isFiltering, needsValue, numeric, summarize, type RowFilter } from "./queryRows";
+import { EditTool } from "../viewer-bar/EditTools";
+import { Glyph } from "../viewer-bar/icons";
 import "./table-query.css";
 
 export default function TableQuery({ columns, filter, onChange, total, matches, values }: {
@@ -63,9 +65,8 @@ export default function TableQuery({ columns, filter, onChange, total, matches, 
 
 export function FilterButton({ open, active, onToggle }: { open: boolean; active: boolean; onToggle: () => void }) {
   return (
-    <button type="button" className={`grid-button${active ? " is-active" : ""}`} aria-expanded={open} onClick={onToggle}>
-      <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" aria-hidden><path d="M2 3.5h10M4 7h6M6 10.5h2" /></svg>
-      Filter
-    </button>
+    <EditTool label="Filter" pressed={active || undefined} expanded={open} onSelect={onToggle}>
+      <Glyph><path d="M2 3.5h10M4 7h6M6 10.5h2" /></Glyph>
+    </EditTool>
   );
 }

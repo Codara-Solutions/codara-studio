@@ -68,7 +68,7 @@ async function main() {
               writeBytes: async (path, bytes, options) => write(path, bytes, options),
               sqlitePreview: async (_, table) => ({ tables: ["people", "teams"], active: table === "teams" ? 1 : 0, rows: table === "teams" ? [["id"], [7]] : [["id", "name"], [1, "Ada"], [2, null]] }),
             },
-            clipboard: { writeText: async (value) => { window.clip = value; } }, share: { status: async () => ({ available: false }) },
+            clipboard: { writeText: async (value) => { window.clip = value; } },
           };
           function Harness() {
             const [path, setPath] = useState(null);
@@ -106,8 +106,8 @@ async function main() {
     const value = page.getByLabel("Cell value");
     const grid = page.getByRole("grid");
     const editor = page.getByLabel("Edit selected cell");
-    const status = page.locator(".grid-status");
-    const saveButton = page.locator(".grid-button.is-primary");
+    const status = page.locator(".viewer-bar__facts");
+    const saveButton = page.locator(".viewer-bar").getByRole("button", { name: "Save", exact: true });
     const save = async () => { await page.keyboard.press("ControlOrMeta+s"); await expect(saveButton).toHaveCount(0); };
     const paste = (text) => grid.evaluate((element, text) => {
       const data = new DataTransfer();
@@ -152,7 +152,7 @@ async function main() {
             return 0.2126 * r + 0.7152 * g + 0.0722 * b;
           };
           const view = document.querySelector(".grid-view");
-          return [[".grid-text", view], [".grid-body .grid-gutter", null], [".grid-facts", document.querySelector(".grid-status")]].map(([selector, under]) => {
+          return [[".grid-text", view], [".grid-body .grid-gutter", null], [".grid-facts", document.querySelector(".viewer-bar")]].map(([selector, under]) => {
             const element = document.querySelector(selector);
             const [ink, paper] = [luminance(getComputedStyle(element).color), luminance(getComputedStyle(under ?? element).backgroundColor)];
             return (Math.max(ink, paper) + 0.05) / (Math.min(ink, paper) + 0.05);
@@ -270,8 +270,30 @@ async function main() {
     await page.getByRole("menuitem", { name: "Delete column" }).click();
     await save();
     assert.equal(await saved("/w/small.csv"), 'Name;;Amount\r\nDan;;1\r\n"two\nlines";;2\r\n');
+    // Another program saves the file under unsaved edits: Save asks first.
+    const diskOnly = 'Name;;Amount\r\nTheirs;;1\r\n';
+    await cell(0, 0).click();
+    await page.keyboard.type("Mine");
+    await page.keyboard.press("Enter");
+    await put("/w/small.csv", diskOnly);
+    await saveButton.click();
+    await expect(page.getByRole("alert")).toContainText("changed on disk");
+    await page.keyboard.press("ControlOrMeta+s");
+    assert.equal(await saved("/w/small.csv"), diskOnly);
+    await page.getByRole("button", { name: "Keep my edits" }).click();
+    await expect(saveButton).toHaveCount(0);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    const mine = await saved("/w/small.csv");
+    assert.match(mine, /Mine/);
+    // Touched with the same text in it: nothing to ask.
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(cell(0, 0)).toHaveText("Dan");
+    await put("/w/small.csv", mine);
+    await saveButton.click();
+    await expect(saveButton).toHaveCount(0);
+    assert.match(await saved("/w/small.csv"), /Dan/);
     await open("/w/broken.csv");
-    await expect(page.locator(".grid-notice")).toContainText("Fix them in Source");
+    await expect(page.locator(".viewer-strip")).toContainText("Fix them in Source");
     await cell(0, 0).click();
     await page.keyboard.type("5");
     await expect(editor).toHaveCount(0);
@@ -289,14 +311,14 @@ async function main() {
     await page.keyboard.type("1300");
     await page.keyboard.press("Enter");
     await expect(cell(2, 2)).toHaveText("$1,300.00");
-    await expect(page.locator(".grid-notice")).toContainText("they update when you open the file in Excel");
+    await expect(page.locator(".viewer-strip")).toContainText("they update when you open the file in Excel");
     await page.keyboard.type("=1+1");
     await page.keyboard.press("Enter");
-    await expect(page.locator(".grid-notice").first()).toContainText("cannot add or change formulas");
+    await expect(page.locator(".viewer-strip").first()).toContainText("cannot add or change formulas");
     await page.keyboard.press("Escape");
     await cell(2, 3).click();
     await page.keyboard.type("1");
-    await expect(page.locator(".grid-notice").first()).toContainText("Change it in Excel");
+    await expect(page.locator(".viewer-strip").first()).toContainText("Change it in Excel");
     assert.equal(await page.evaluate(() => window.dirty), true);
     await page.keyboard.press("ControlOrMeta+z");
     await expect(cell(2, 2)).toHaveText("$1,250.00");
@@ -343,7 +365,7 @@ async function main() {
     await expect(cell(1, 0)).toHaveText("00042");
     await cell(0, 0).click();
     await page.keyboard.type("x");
-    await expect(page.locator(".grid-notice").first()).toContainText("Table headings");
+    await expect(page.locator(".viewer-strip").first()).toContainText("Table headings");
     await viewRow("menuitemcheckbox", "Freeze top row");
     await closeView();
     await expect(page.locator("[data-frozen-row]")).toHaveCount(1);
@@ -354,7 +376,7 @@ async function main() {
     await expect(cell(1, 1)).toHaveText("Ada");
     await cell(1, 1).click();
     await page.keyboard.type("x");
-    await expect(page.locator(".grid-notice")).toHaveText("Databases are read-only here.");
+    await expect(page.locator(".viewer-strip")).toHaveText("Databases are read-only here.");
     await page.getByRole("tab", { name: "teams" }).click();
     await expect(cell(1, 0)).toHaveText("7");
     console.log("PASS a database opens in the same grid");
@@ -362,12 +384,11 @@ async function main() {
     // ── The View menu, zoom and find.
     await open("/w/orders.csv");
     await expect(cell(0, 1)).toHaveText("Globex");
-    await viewRow("menuitem", "Zoom in");
+    await page.getByRole("button", { name: "Zoom in" }).click();
     await expect(page.locator(".grid-view")).toHaveAttribute("style", /--grid-zoom: 1.1/);
     await expect(cell(0, 0)).toBeInViewport();
     assert.equal(await page.locator(".grid-scroll").evaluate((el) => el.scrollTop), 0, "a zoom from the top stays at the top");
-    await closeView();
-    await page.getByRole("button", { name: /^Zoom \d+%, reset$/ }).click();
+    await page.getByRole("button", { name: "Zoom out" }).click();
     await expect(page.locator(".grid-view")).toHaveAttribute("style", /--grid-zoom: 1;/);
     await viewRow("menuitemcheckbox", "Wrap cell text");
     await closeView();

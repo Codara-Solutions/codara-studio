@@ -91,6 +91,7 @@ export function wrappedHeight(text: string, width: number, single: number): numb
 }
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
+const show = (value: number, digits = 10) => Number(value.toPrecision(12)).toLocaleString(undefined, { maximumFractionDigits: digits });
 /** Index of the last offset at or before `at`. */
 function indexAt(offsets: Float64Array, at: number): number {
   let low = 0, high = offsets.length - 2;
@@ -107,7 +108,7 @@ function offsetsOf(count: number, size: (index: number) => number): Float64Array
 }
 const between = (value: number, a: number, b: number) => value >= Math.min(a, b) && value <= Math.max(a, b);
 
-export default function SheetGrid({ model, background, label, stripes = false, gutter = true, sort, onSort, onResize, onUndo, onRedo, onSave, menu, tools, panel, status, facts, onEditing, place = "", gridRef }: {
+export default function SheetGrid({ model, background, label, stripes = false, gutter = true, sort, onSort, onResize, onUndo, onRedo, onSave, menu, panel, status, facts, onEditing, place = "", gridRef }: {
   model: GridModel;
   background: ReaderBackground;
   label: string;
@@ -121,12 +122,11 @@ export default function SheetGrid({ model, background, label, stripes = false, g
   onSave?: () => void;
   /** Right-click on row numbers or column letters. */
   menu?: (axis: "row" | "column", from: number, to: number) => GridMenuItem[];
-  /** At the end of the value bar. */
-  tools?: ReactNode;
   /** Under the value bar: the filter, notices. */
   panel?: ReactNode;
-  /** The left of the status line: sheet tabs. */
+  /** Under the grid: sheet tabs. */
   status?: ReactNode;
+  /** On the viewer bar, after the sum of the selection. */
   facts: string;
   onEditing?: (editing: boolean) => void;
   /** What is on screen: another sheet starts at its top. */
@@ -485,7 +485,13 @@ export default function SheetGrid({ model, background, label, stripes = false, g
     }
     return { count, numbers, sum };
   }, [selection, model]);
-  const show = (value: number, digits = 10) => Number(value.toPrecision(12)).toLocaleString(undefined, { maximumFractionDigits: digits });
+  usePublishViewerControl("facts", useMemo(() => <>
+    {stats && <span className="grid-stats" aria-label="Selection">
+      {stats.numbers > 0 && <><span>Sum <strong>{show(stats.sum)}</strong></span><span>Average <strong>{show(stats.sum / stats.numbers, Math.abs(stats.sum / stats.numbers) < 1 ? 6 : 2)}</strong></span></>}
+      <span>Count <strong>{stats.count.toLocaleString()}</strong></span>
+    </span>}
+    <span className="grid-facts" role="status">{facts}</span>
+  </>, [stats, facts]));
 
   const row = (index: number, head: boolean) => {
     if (tops[index + 1] === tops[index]) return null;
@@ -556,9 +562,8 @@ export default function SheetGrid({ model, background, label, stripes = false, g
             }}
             onKeyDown={(event) => { if (live.current.edit) onEditKey(event); else if (event.key === "Escape") { event.stopPropagation(); focusGrid(); } }} />
         </div>
-        {tools}
       </div>
-      {message && <div className="grid-notice" role="alert">{message}</div>}
+      {message && <div className="viewer-strip" role="alert">{message}</div>}
       {panel}
       <div className="grid-host codara-find-host">
         <div ref={scrollerRef} className="grid-scroll" role="grid" tabIndex={0} aria-label={label} aria-rowcount={model.rows} aria-colcount={model.columns}
@@ -602,14 +607,7 @@ export default function SheetGrid({ model, background, label, stripes = false, g
         </div>
         {find.bar && <FindBar {...find.bar} />}
       </div>
-      <footer className="grid-status">
-        {status}
-        <span className="grid-facts" role="status">{facts}</span>
-        {stats && <span className="grid-stats" aria-label="Selection">
-          {stats.numbers > 0 && <><span>Sum <strong>{show(stats.sum)}</strong></span><span>Average <strong>{show(stats.sum / stats.numbers, Math.abs(stats.sum / stats.numbers) < 1 ? 6 : 2)}</strong></span></>}
-          <span>Count <strong>{stats.count.toLocaleString()}</strong></span>
-        </span>}
-      </footer>
+      {status}
       <AnchoredMenu anchorRef={menuAnchor} open={menuAt !== null} onClose={(reason) => { setMenuAt(null); if (reason === "escape") focusGrid(); }}
         className="spark-menu" role="menu" ariaLabel={menuAt?.axis === "row" ? "Row" : "Column"} placement="below" menuItems>
         {menuAt?.items.map((item) => (

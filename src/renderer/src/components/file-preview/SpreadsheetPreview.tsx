@@ -8,6 +8,8 @@ import {
   cellText, editText, MAX_COLUMNS, MAX_ROWS, openWorkbook, typedValue,
   type CellEdit, type CellLook, type Sheet, type SheetCell, type SheetEdits, type Workbook,
 } from "./xlsx";
+import { DiskConflict, EditTools } from "../viewer-bar/EditTools";
+import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 import { SheetBar, sheetFacts, type SheetTableHandle } from "../viewer-bar/dataMenus";
 import { useFileTabBar } from "../viewer-bar/fileTabBar";
 import { markdownTable } from "../viewer-bar/markdownCopy";
@@ -67,7 +69,7 @@ export default function SpreadsheetPreview({ path, mtimeMs, sqlite = false, onDi
   const [history, setHistory] = useState(draft?.history ?? { steps: [] as Step[], at: 0, saved: 0 });
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [conflict, setConflict] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<"modified" | "deleted" | null>(null);
   const [formulas, setFormulas] = useState(draft?.formulas ?? false);
   const [told, setTold] = useState(false);
   const gridRef = useRef<SheetGridHandle>(null);
@@ -101,7 +103,7 @@ export default function SpreadsheetPreview({ path, mtimeMs, sqlite = false, onDi
     const discard = loadedMtime.current === null;
     const keepEdits = () => {
       if (discard || !dirtyRef.current) return false;
-      setConflict("The file changed on disk. Your edits are not saved yet.");
+      setConflict("modified");
       return true;
     };
     if (keepEdits()) return;
@@ -158,6 +160,7 @@ export default function SpreadsheetPreview({ path, mtimeMs, sqlite = false, onDi
   };
 
   const sheet = opened?.sheet ?? null;
+  const ready = sheet !== null && error === null;
   const book = opened?.book ?? null;
   const own = edits.get(active);
   const cellAt = useCallback((row: number, column: number): SheetCell | undefined =>
@@ -293,8 +296,8 @@ export default function SpreadsheetPreview({ path, mtimeMs, sqlite = false, onDi
     setHistory({ ...history, at: history.at + (back ? -1 : 1) });
   };
 
-  const latest = useRef({ edits, history, saving });
-  latest.current = { edits, history, saving };
+  const latest = useRef({ edits, history, saving, travel });
+  latest.current = { edits, history, saving, travel };
   const save = async (force = false) => {
     // The cell being typed in was applied just now; its state lands first.
     await new Promise((resolve) => setTimeout(resolve));
@@ -306,7 +309,7 @@ export default function SpreadsheetPreview({ path, mtimeMs, sqlite = false, onDi
       const bytes = await book.save(edits);
       const result = await window.spark.fs.writeBytes(path, bytes, force ? undefined : { expectedMtimeMs: loadedMtime.current ?? undefined });
       if (result.kind === "conflict") {
-        setConflict(result.reason === "deleted" ? "The file was deleted or moved. Your edits are not saved yet." : "The file changed on disk. Your edits are not saved yet.");
+        setConflict(result.reason);
         return;
       }
       loadedMtime.current = result.mtimeMs;
@@ -317,6 +320,18 @@ export default function SpreadsheetPreview({ path, mtimeMs, sqlite = false, onDi
       setNotice(`Could not save: ${(reason as Error).message}`);
     } finally { setSaving(false); }
   };
+
+  // The cell being typed in is applied first, and its state lands before the step.
+  const settled = (run: () => void) => () => { if (gridRef.current?.commit() !== false) setTimeout(run); };
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  const [canUndo, canRedo] = [history.at > 0, history.at < history.steps.length];
+  usePublishViewerControl("control", useMemo(() => ready ? <EditTools
+    save={dirty ? settled(() => void saveRef.current()) : undefined}
+    undo={sqlite ? undefined : canUndo ? settled(() => latest.current.travel(true)) : null}
+    redo={sqlite ? undefined : canRedo ? settled(() => latest.current.travel(false)) : null}>
+    <FilterButton open={filtering} active={searching} onToggle={() => setFiltering((now) => !now)} />
+  </EditTools> : undefined, [ready, dirty, sqlite, canUndo, canRedo, filtering, searching]));
 
   const shown = useRef({ order, extent, textAt });
   shown.current = { order, extent, textAt };
@@ -348,7 +363,7 @@ export default function SpreadsheetPreview({ path, mtimeMs, sqlite = false, onDi
         <div className="grid-message" role="alert">
           <strong>{sqlite ? "This database could not be opened" : "This workbook could not be opened"}</strong>
           <span>{error}</span>
-          {pickedTable !== undefined && <button type="button" className="grid-button" onClick={() => setPickedTable(undefined)}>Return to first table</button>}
+          {pickedTable !== undefined && <button type="button" className="spark-btn" onClick={() => setPickedTable(undefined)}>Return to first table</button>}
         </div>
       ) : !model || !sheet || !opened ? <div className="grid-message">Reading cells…</div> : (
         <SheetGrid gridRef={gridRef} model={model} place={`${loads}:${active}`} background={background} label="spreadsheet"
@@ -356,11 +371,6 @@ export default function SpreadsheetPreview({ path, mtimeMs, sqlite = false, onDi
           onResize={(column, width) => setWidths((current) => ({ ...current, [`${active}:${column}`]: width }))}
           onUndo={() => travel(true)} onRedo={() => travel(false)} onSave={() => void save()}
           facts={[searching ? `${(order.length - heading).toLocaleString()} of ${facts}` : facts, sort && "sorted here only", sheet.readOnly && !sqlite && "read-only", sheet.drawings && "charts and pictures are kept but not shown"].filter(Boolean).join(" · ")}
-          tools={<>
-            {(dirty || saving) && <button type="button" className="grid-button is-primary" disabled={saving}
-              onClick={() => { if (gridRef.current?.commit() !== false) void save(); }}>{saving ? "Saving…" : "Save"}</button>}
-            <FilterButton open={filtering} active={searching} onToggle={() => setFiltering(!filtering)} />
-          </>}
           status={opened.sheets.length > 1 && <div className="grid-tabs" role="tablist" aria-label={sqlite ? "Tables" : "Sheets"}>
             {opened.sheets.map((name, index) => <button key={index} type="button" role="tab" aria-selected={index === active} onClick={() => void pick(index)}>{name}</button>)}
           </div>}
@@ -368,16 +378,14 @@ export default function SpreadsheetPreview({ path, mtimeMs, sqlite = false, onDi
             {filtering && extent.columns > 0 && <TableQuery key={`${active}:${loads}`}
               columns={Array.from({ length: extent.columns }, (_, column) => textAt(heading - 1, column) || `Column ${csvColumnLabel(column)}`)}
               filter={filter} onChange={setFilter} total={extent.rows - heading} matches={order.length - heading} values={values} />}
-            {conflict && <div className="grid-notice" role="alert"><span>{conflict}</span>
-              <button type="button" className="grid-button" onClick={reload}>Reload from disk</button>
-              <button type="button" className="grid-button" onClick={() => void save(true)}>Keep my edits</button></div>}
-            {notice && <div className="grid-notice" role="alert">{notice}</div>}
-            {formulas && !told && history.steps.length > 0 && <div className="grid-notice" role="status">
+            {conflict && <DiskConflict gone={conflict === "deleted"} onReload={reload} onKeep={() => void save(true)} />}
+            {notice && <div className="viewer-strip" role="alert">{notice}</div>}
+            {formulas && !told && history.steps.length > 0 && <div className="viewer-strip" role="status">
               <span>This workbook has formulas. Studio shows their last results; they update when you open the file in Excel.</span>
-              <button type="button" className="grid-button" onClick={() => setTold(true)}>OK</button></div>}
-            {sheet.truncated && <div className="grid-notice" role="status">Showing the first {MAX_ROWS.toLocaleString()} rows and {MAX_COLUMNS} columns. Sorting, filters and sums cover only these.</div>}
-            {opened.database?.checkpoint && <div className="grid-notice" role="status">Showing the last saved checkpoint. Newer writes still in the log are not included.</div>}
-            {opened.database?.limited && <div className="grid-notice" role="status">Only part of this table is loaded. Sorting, filters and sums cover these rows.</div>}
+              <button type="button" className="spark-btn" onClick={() => setTold(true)}>OK</button></div>}
+            {sheet.truncated && <div className="viewer-strip" role="status">Showing the first {MAX_ROWS.toLocaleString()} rows and {MAX_COLUMNS} columns. Sorting, filters and sums cover only these.</div>}
+            {opened.database?.checkpoint && <div className="viewer-strip" role="status">Showing the last saved checkpoint. Newer writes still in the log are not included.</div>}
+            {opened.database?.limited && <div className="viewer-strip" role="status">Only part of this table is loaded. Sorting, filters and sums cover these rows.</div>}
           </>} />
       )}
     </div>

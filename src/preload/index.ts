@@ -739,9 +739,9 @@ const api = {
       ipcRenderer.invoke("fs:sqlitePreview", path, table),
     readFileBytes: (path: string): Promise<Uint8Array> =>
       ipcRenderer.invoke("fs:readFileBytes", path),
-    // Editor save. `expectedMtimeMs` (autosave) makes the write conditional:
+    // Editor save. `expectedMtimeMs` makes the write conditional:
     // the main process refuses with kind:"conflict" if the file on disk
-    // changed since the buffer loaded. Omitted (manual save) = always write.
+    // changed since the buffer loaded. Omitted ("Keep my edits") = always write.
     writeText: (
       path: string,
       content: string,

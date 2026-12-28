@@ -10,6 +10,7 @@ import SheetGrid, { fitWidth, wrappedHeight, type GridModel, type SheetGridHandl
 import TableQuery, { FilterButton } from "./TableQuery";
 import { CSV_SEPARATORS, sheetFacts, type CsvViewHandle } from "../viewer-bar/dataMenus";
 import { markdownTable } from "../viewer-bar/markdownCopy";
+import { EditTools } from "../viewer-bar/EditTools";
 import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 
 interface ViewSettings {
@@ -77,13 +78,15 @@ function stepBetween(before: string, after: string): Step {
   return { at, before: before.slice(at, before.length - end), after: after.slice(at, after.length - end) };
 }
 
-export default function CsvPreview({ path, text, onChange, dirty, onSave, background = "theme" }: {
+export default function CsvPreview({ path, text, onChange, dirty, onSave, autosaved = false, background = "theme" }: {
   background?: ReaderBackground;
   path: string;
   text: string;
   onChange: (text: string) => void;
   dirty: boolean;
-  onSave: () => Promise<void>;
+  onSave: () => Promise<unknown>;
+  /** The tab saves its text by itself: no Save on the bar. */
+  autosaved?: boolean;
 }) {
   const [settings, setSettings] = useState(() => readSettings(path));
   const [filtering, setFiltering] = useState(false);
@@ -273,6 +276,19 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave, backgr
     catch (reason) { setSaveError(`Could not save: ${(reason as Error).message}`); }
     finally { setSaving(false); }
   };
+  const latest = useRef({ save, travel });
+  latest.current = { save, travel };
+  // The cell being typed in is applied first.
+  const settled = (run: () => void) => () => { if (gridRef.current?.commit() !== false) run(); };
+  const unsaved = dirty && !autosaved || saveError !== null;
+  const { undo, redo } = sync.current;
+  usePublishViewerControl("control", useMemo(() => <EditTools
+    save={unsaved ? settled(() => void latest.current.save()) : undefined}
+    undo={undo.length ? settled(() => latest.current.travel("undo", "redo")) : null}
+    redo={redo.length ? settled(() => latest.current.travel("redo", "undo")) : null}>
+    <FilterButton open={filtering} active={searching} onToggle={() => setFiltering((now) => !now)} />
+  </EditTools>, [unsaved, undo.length > 0, redo.length > 0, filtering, searching]));
+
   const menu = (axis: "row" | "column", from: number, to: number) => {
     const { malformed } = parsed;
     const count = to - from + 1;
@@ -316,16 +332,11 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave, backgr
         searching ? `${matches.toLocaleString()} of ${sheetFacts(sourceRows, parsed.sourceColumns)}` : sheetFacts(sourceRows, parsed.sourceColumns),
         hidden.length > 0 && `${hidden.length} hidden`, sort && "sorted here only", uneven && "rows of uneven length",
       ].filter(Boolean).join(" · ")}
-      tools={<>
-        {(dirty || saving || saveError) && <button type="button" className="grid-button is-primary grid-save" disabled={saving}
-          onClick={() => { if (gridRef.current?.commit() !== false) void save(); }}>{saving ? "Saving…" : "Save"}</button>}
-        <FilterButton open={filtering} active={searching} onToggle={() => setFiltering(!filtering)} />
-      </>}
       panel={<>
         {filtering && columnCount > 0 && <TableQuery key={schema} columns={columns.map((column) => column.name)} filter={filter}
           onChange={setFilter} total={records - first} matches={matches} values={values} />}
-        {saveError && <div className="grid-notice" role="alert">{saveError}</div>}
-        {(parsed.malformed || truncated) && <div className="grid-notice" role="status">
+        {saveError && <div className="viewer-strip" role="alert">{saveError}</div>}
+        {(parsed.malformed || truncated) && <div className="viewer-strip" role="status">
           {parsed.malformed ? "Some quotes in this file do not match up, so values may look out of place. Fix them in Source to edit here. " : ""}
           {truncated ? `Showing the first ${CSV_ROW_LIMIT.toLocaleString()} rows and ${CSV_COLUMN_LIMIT} columns. Sorting, filters and sums cover only these.` : ""}
         </div>}

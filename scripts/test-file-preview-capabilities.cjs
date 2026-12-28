@@ -13,7 +13,7 @@ const classifierPath = path.join(
 );
 const fullscreenPath = path.join(
   ROOT,
-  "src/renderer/src/components/file-preview/PreviewFullscreenButton.tsx",
+  "src/renderer/src/components/file-preview/usePreviewFullscreen.ts",
 );
 
 const built = esbuild.buildSync({

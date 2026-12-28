@@ -374,7 +374,7 @@ async function commonActions(
   await expect(b.chip).toHaveAccessibleName(/^Zoom Fit width, \d+%$/);
 
   // Full screen from the menu, and back with Escape and from the menu.
-  const fullscreenOn = async () => (await b.view.boundingBox())!.x > 1300;
+  const fullscreenOn = async () => (await b.view.boundingBox())!.x > page.viewportSize()!.width - 100;
   expect(await fullscreenOn()).toBe(false);
   await b.tool("Full screen").click();
   await expect.poll(fullscreenOn).toBe(true);
