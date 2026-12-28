@@ -411,7 +411,6 @@ test("text keeps its room from the edge of its surface", async () => {
     };
     await overlay("jump palette", () => page.keyboard.press("Control+Shift+J"));
     await overlay("quick open", () => page.keyboard.press("Control+P"));
-    await overlay("quick commands", () => page.keyboard.press("Control+Shift+P"));
     await overlay("new session", () => page.getByRole("button", { name: "New session", exact: true }).click(), '[role="dialog"][aria-label="New session"]');
     await overlay("new tab menu", () => page.getByRole("button", { name: "New tab", exact: true }).first().click());
     // The button toggles its menu: press it only while the menu is closed.

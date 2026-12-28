@@ -7,7 +7,6 @@ import { buildDockIndex, canDockTab, isDockLeaf } from "./dock";
 import { CloseIcon, FileIcon, GlobeIcon, HomeIcon, PhoneIcon, PlusIcon } from "../components/icons";
 import { AutomationsGlyph } from "../components/automations/AutomationsGlyph";
 import AutomationsStripButton from "../components/automations/AutomationsStripButton";
-import QuickCommandsButton from "../quick-commands/QuickCommandsButton";
 import { CodaraMark, RuntimeMark, type BrandRuntime } from "../components/BrandMarks";
 import { terminalTabAgents } from "./terminalAgentState";
 import { tabPicked } from "./tabPick";
@@ -1056,7 +1055,6 @@ function TabBar({
       </button>
       {workspaceId && <AutomationsStripButton workspaceId={workspaceId} />}
       {/* Saved shell commands and agent prompts, one click away. */}
-      {workspaceId && <QuickCommandsButton />}
       <button
         ref={pickerRef}
         type="button"

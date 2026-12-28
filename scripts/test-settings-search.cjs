@@ -20,8 +20,6 @@ const esbuild = require("esbuild");
 const ROOT = path.resolve(__dirname, "..");
 const COMPONENTS = path.join(ROOT, "src", "renderer", "src", "components");
 const read = (file) => fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
-// The Quick commands page lives with the rest of the feature.
-const QUICK_COMMANDS_PAGE = path.join(ROOT, "src", "renderer", "src", "quick-commands", "QuickCommandsSettings.tsx");
 // Settings › Accounts › Agent tools lives with the update feature.
 const PI_GOOGLE = path.join(ROOT, "src", "renderer", "src", "components", "settings", "PiGoogle.tsx");
 const SESSION_ACCOUNTS = path.join(ROOT, "src", "renderer", "src", "components", "settings", "SessionAccounts.tsx");
@@ -229,9 +227,6 @@ async function main() {
     for (const row of launchArgsRows()) {
       if (!findable("agents", row.name)) missing.push(`agents › ${row.name} (LaunchArgsSection.tsx)`);
     }
-    for (const row of renderedRows(read(QUICK_COMMANDS_PAGE))) {
-      if (!findable("quick-commands", row.name)) missing.push(`quick-commands › ${row.name} (QuickCommandsSettings.tsx)`);
-    }
     assert.deepEqual(missing, [], `rows without a search entry:\n  ${missing.join("\n  ")}`);
   });
 
@@ -265,6 +260,7 @@ async function main() {
     for (const row of renderedRows(read(path.join(COMPONENTS, "keep-awake", "KeepAwakeSettings.tsx")))) rendered.general.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "session-search", "SessionSearchSettings.tsx")))) rendered.sessions.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "SavedTerminalOutputRow.tsx")))) rendered.terminal.add(row.name);
+    for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "TerminalRightClickRow.tsx")))) rendered.terminal.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "GpuDrawingRow.tsx")))) rendered.general.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "PiProvidersSection.tsx")))) rendered.agents.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "feedback", "FeedbackAdminTokenRow.tsx")))) rendered.about.add(row.name);
@@ -283,7 +279,6 @@ async function main() {
     const toolLabels = [...labels.matchAll(/^  [a-z]+: "([^"]+)",$/gm)].map((match) => match[1]);
     assert.ok(toolLabels.includes("Claude Code") && toolLabels.includes("Pi"), "AGENT_CLI_LABELS read");
     for (const label of toolLabels) rendered.agents.add(label);
-    rendered["quick-commands"] = new Set(renderedRows(read(QUICK_COMMANDS_PAGE)).map((row) => row.name));
     rendered.capabilities = new Set(Object.values(CAPABILITY_PAGE_LABEL));
     const cards = read(path.join(COMPONENTS, "AccountCards.tsx"));
     const families = read(path.join(ROOT, "src", "shared", "agent-families.ts"));
@@ -424,9 +419,6 @@ async function main() {
   check("this round's commands are found by the words people use for them", () => {
     assert.equal(top("jump palette"), "Jump to a workspace, tab or agent");
     assert.ok(rankOf("palette", "Jump to a workspace, tab or agent") >= 0, "the jump palette under palette");
-    assert.ok(rankOf("palette", "Run a quick command") >= 0, "the quick commands palette under palette");
-    assert.equal(top("quick commands"), "Saved commands");
-    assert.ok(rankOf("quick commands", "Run a quick command") >= 0);
     assert.equal(top("clean up worktrees"), "Clean up worktrees");
     assert.ok(rankOf("prune worktrees", "Clean up worktrees") === 0, "prune finds the cleanup screen");
     assert.equal(top("review notes"), "Review changes");

@@ -80,8 +80,7 @@ tabs and panes belong to the renderer.
 1. **Choosing what to launch.** The tab bar's "+" menu (`tabs/TabBar.tsx`),
    the pane toolbar (`AddPaneMenu` in `tabs/TerminalStack.tsx`) and keyboard
    commands (`shortcuts/commands.ts`, handled in `App.tsx`) all end in
-   `App.tsx` helpers such as `handleNewTerminalTab`, `handleNewWorkerPane` and
-   `launchWorkerInNewTerminalTab`. The command strings live in
+   `App.tsx` helpers such as `handleNewTerminalTab` and `handleNewWorkerPane`. The command strings live in
    `workers/launch-commands.ts`: `CLAUDE_LAUNCH_COMMAND`,
    `CODEX_LAUNCH_COMMAND`, `GROK_LAUNCH_COMMAND` and `PI_LAUNCH_COMMAND`
    (plain `pi`).

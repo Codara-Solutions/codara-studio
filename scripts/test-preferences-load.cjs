@@ -163,6 +163,13 @@ const sharedAlias = {
       check("and is saved without the strengths", !/glass(Veil|Blur|Refraction|Chroma)/.test(fs.readFileSync(file, "utf8")));
       check("and can be turned on for good", (await restart().loadPreferences()).glassEffects === true);
     }
+    fs.writeFileSync(file, JSON.stringify({ quickCommands: [{ id: "t", label: "Tests", command: "npm test" }], keybindings: { "quickCommands.open": "mod+shift+x" }, terminalRightClick: "menu" }));
+    const old = restart();
+    check("the right-click choice outlives quick commands", (await old.loadPreferences()).terminalRightClick === "menu");
+    check("an unknown right-click choice pastes", (await old.setPreference("terminalRightClick", "sideways")).terminalRightClick === "paste");
+    await old.flushPreferences();
+    check("commands the user saved stay in the file", JSON.parse(fs.readFileSync(file, "utf8")).quickCommands?.[0]?.command === "npm test");
+    fs.rmSync(file, { force: true });
     const reports = restart();
     await reports.setPreference("agentProblemReports", "never");
     check("setting an old switch changes nothing", (await reports.setPreference("autoReportStudioIssues", true)).agentProblemReports === "never");

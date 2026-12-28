@@ -124,27 +124,6 @@ export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
     },
   },
   {
-    id: "quick-commands",
-    name: "Quick commands",
-    used: "A quick command was run, added or edited.",
-    signals: {
-      commands: ["quickCommands.open"],
-    },
-    tip: {
-      title: "Keep your usual commands one click away",
-      body: "Save the commands and prompts you use often and run them in a terminal without typing them again.",
-      fresh: true,
-      tour: [
-        {
-          target: featureTipTargetSelector("quick-commands"),
-          title: "Quick commands",
-          body: "Pick a saved command to run it, or add a new one. Shortcut: {shortcut:quickCommands.open}.",
-          placement: "bottom",
-        },
-      ],
-    },
-  },
-  {
     id: "agent-board",
     name: "Agents tab",
     used: "The Agents tab in the workspace rail was opened.",

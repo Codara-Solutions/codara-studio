@@ -234,28 +234,6 @@ test("Chat that cannot open offers the terminal back, and a chat survives a relo
   }
 });
 
-test("a quick command's prompt reaches the new agent it starts in Chat", async () => {
-  test.setTimeout(120_000);
-  const f = await prepare();
-  await writeFile(join(f.home, "spark-preferences.json"), JSON.stringify({
-    restoreAgentSessions: true, agentHibernationMinutes: 0,
-    quickCommands: [{ id: "qc-ask", kind: "prompt", label: "Ask Claude", prompt: "Summarize this folder", target: "new", agent: "claude", submit: true, scope: { type: "global" } }],
-  }));
-  const { app, page } = await start(f, false);
-  try {
-    await page.getByRole("button", { name: "Quick commands", exact: true }).click({ timeout: 30_000 });
-    await page.locator('[data-quick-command="qc-ask"]').click();
-    const sent = () => app.evaluate(() => {
-      const { fake } = (globalThis as Record<string, unknown>).__engine as { fake: { last?: { calls: { name: string; args: unknown[] }[] } } };
-      return JSON.stringify(fake.last?.calls.filter((call) => call.name === "send").map((call) => call.args) ?? []);
-    });
-    await expect.poll(sent, { timeout: 45_000 }).toContain("Summarize this folder");
-    await launches(f, 0);
-  } finally {
-    await finish(app, f);
-  }
-});
-
 test("Chat asks about a new folder once, then starts there by itself", async () => {
   test.setTimeout(150_000);
   const f = await prepare(false);

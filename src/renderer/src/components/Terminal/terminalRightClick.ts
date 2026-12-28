@@ -1,5 +1,5 @@
 import type { Terminal } from "@xterm/xterm";
-import { openTerminalContextMenu } from "../../quick-commands/terminal-context-menu";
+import { openTerminalContextMenu } from "./terminal-context-menu";
 
 // Native-terminal right-click: copy the current selection if one exists,
 // otherwise paste from the clipboard. Matches ConHost / Windows Terminal
@@ -51,8 +51,8 @@ export function createTerminalRightClickHandler(
       options.writeClipboard(selection);
       term.clearSelection();
     };
-    // Shift+right-click (or a plain one, by preference) opens the quick
-    // command menu instead; see quick-commands/terminal-context-menu.ts.
+    // Shift+right-click (or a plain one, by preference) opens the
+    // menu instead; see terminal-context-menu.ts.
     if (
       openTerminalContextMenu({
         paneId: options.paneId,

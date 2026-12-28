@@ -50,7 +50,6 @@ export type CommandId =
   | "terminal.copyContext"
   | "terminal.focusNext"
   | "terminal.focusNextAll"
-  | "quickCommands.open"
   | "view.selectByIndex"
   | "view.zoomIn"
   | "view.zoomOut"
@@ -357,15 +356,6 @@ export const COMMANDS: Command[] = [
     label: "Next terminal pane, on into the next workspace",
     group: "Terminal",
     defaultChords: [ctrl("Tab", { shift: true })],
-  },
-  {
-    id: "quickCommands.open",
-    label: "Run a quick command",
-    group: "Terminal",
-    // Mod+Shift+P, the command palette chord of VS Code and Sublime, opens
-    // the palette of saved shell commands and agent prompts. Mod+P stays
-    // Quick Open.
-    defaultChords: [mod("p", { shift: true })],
   },
   {
     id: "view.selectByIndex",

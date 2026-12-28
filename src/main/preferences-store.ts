@@ -28,7 +28,7 @@ import {
 import { normalizeBrowserDefaultZoom, normalizeBrowserZoomScope } from "@shared/browser-zoom";
 import { normalizeKeepAwakeMode } from "@shared/keep-awake";
 import { normalizePiSessionProfileId } from "@shared/pi-session-account";
-import { normalizeQuickCommands, normalizeTerminalRightClick } from "@shared/quick-commands";
+import { normalizeTerminalRightClick } from "@shared/terminal-right-click";
 import { normalizeAgentHibernationMinutes, normalizeAgentHibernationWorkspaces } from "@shared/agent-hibernation";
 import { RELAY_SENDER_MAX_CHARS } from "@shared/session-relay";
 import { normalizeSessionSearchPreferences } from "@shared/session-search";
@@ -352,7 +352,7 @@ function normalize(
     copyBranchSetupCommandByRepo: normalizeStringMap(
       src.copyBranchSetupCommandByRepo,
     ),
-    quickCommands: normalizeQuickCommands(src.quickCommands),
+    ...(Array.isArray(src.quickCommands) && src.quickCommands.length > 0 ? { quickCommands: src.quickCommands } : {}),
     terminalRightClick: normalizeTerminalRightClick(src.terminalRightClick),
     agentWorktreesEnabled:
       typeof src.agentWorktreesEnabled === "boolean"

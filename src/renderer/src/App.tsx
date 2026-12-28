@@ -250,11 +250,8 @@ import ResizeHandle from "./panels/ResizeHandle";
 import { SelectionRoutingProvider } from "./routing/SelectionRoutingContext";
 import { useSelectionRoutingApi } from "./routing/useSelectionRoutingApi";
 import { setFixAgentHost } from "./components/git/fix/agent-launcher";
-import { useQuickCommandsApi } from "./quick-commands/useQuickCommandsApi";
 import type { TeamProject } from "@shared/project-catalog";
-import { QuickCommandsProvider } from "./quick-commands/QuickCommandsContext";
-import QuickCommandsHost from "./quick-commands/QuickCommandsHost";
-import { requestQuickCommands } from "./quick-commands/events";
+import TerminalContextMenuHost from "./components/Terminal/TerminalContextMenu";
 import { isWorkspaceRun, sameRunsList, useGlobalRuns } from "./lib/useGlobalRuns";
 import { onSettingsChanged, publishSettings } from "./lib/useOpenAiFastMode";
 import { isRunningStatus } from "./lib/run-status";
@@ -4999,32 +4996,6 @@ export default function App() {
     [tabs, activeWorkspace?.cwd, prepareWorkerLaunch],
   );
 
-  // The top tab-strip "+" has a different scope from the "+" inside a
-  // terminal. Its worker rows always mint a separate terminal tab, even when
-  // the active terminal has an unused pane. The terminal-local menu splits
-  // its own tab instead (TerminalStack's AddPaneMenu).
-  const launchWorkerInNewTerminalTab = useCallback(
-    (
-      autorun: string,
-      options?: { cwd?: string; session?: TerminalAgentSession | null },
-    ) => {
-      const { command: launchCommand, makeSession } = prepareWorkerLaunch(
-        autorun,
-        options?.session,
-      );
-      const launchRuntime =
-        options?.session?.runtime ?? workerSessionsRuntime(launchCommand);
-      const cwd = options?.cwd ?? activeWorkspace?.cwd ?? undefined;
-      return tabs.newTerminalTab(cwd, launchCommand, {
-        agentSession: makeSession(cwd),
-        view: launchView(cwd),
-        manualAgentRuntime: launchRuntime ?? undefined,
-        color: workerTabBrandColor(launchRuntime, launchCommand),
-      });
-    },
-    [activeWorkspace?.cwd, prepareWorkerLaunch, tabs],
-  );
-
   // "Fix with agent" in Source Control starts a new agent CLI in its own
   // terminal tab of the active workspace and hands it the prompt once its
   // chip says it is ready.
@@ -6152,7 +6123,7 @@ export default function App() {
         setSessionPicker((open) => (open ? null : {}));
       },
       "jump.open": () => {
-        // Not over another dialog (Settings, Fix with agent, quick commands):
+        // Not over another dialog (Settings, Fix with agent):
         // the palette would open under it while the dialog keeps the keyboard.
         // The palette itself is a modal, so the chord still closes it.
         const modal = visibleModalDialog();
@@ -6341,7 +6312,6 @@ export default function App() {
         }
         void copyTerminalContext(active.activePaneId);
       },
-      "quickCommands.open": () => requestQuickCommands({ action: "palette" }),
       "agent.cycleModel": () => {
         if (requestChatPicker(visibleWorkbenchTabs, activeVisibleTabId, "model")) return;
         const target = resolveAgentChordTarget(visibleWorkbenchTabs, activeVisibleTabId);
@@ -6995,21 +6965,6 @@ export default function App() {
     openDraft,
   });
 
-  // Saved shell commands and agent prompts (quick-commands/). A new agent
-  // starts the way the tab strip's worker rows start one.
-  const quickCommandsApi = useQuickCommandsApi({
-    activeWorkspace,
-    workspaces,
-    tabsRef,
-    activeTab: activeViewTab,
-    activePaneId: activeViewPaneId,
-    detectedAgents: terminalAgents[tabs.tabsWorkspaceId ?? ""] ?? NO_DETECTED_AGENTS,
-    shell: defaultShell,
-    paneRuntime: paneRuntimeRef,
-    routing: routingApi,
-    launchAgent: (command, cwd) => launchWorkerInNewTerminalTab(command, cwd ? { cwd } : undefined),
-  });
-
   if (bootError) {
     return (
       <div
@@ -7071,7 +7026,6 @@ export default function App() {
 
   return (
     <SelectionRoutingProvider value={routingApi}>
-    <QuickCommandsProvider value={quickCommandsApi}>
     <BindingTableProvider value={bindingTable}>
     {workspaceReview}
     <div
@@ -7624,11 +7578,10 @@ export default function App() {
         workerCount={workerCount}
         onOpenUsage={handleOpenUsage}
       />
-      <QuickCommandsHost api={quickCommandsApi} />
+      <TerminalContextMenuHost />
       <TooltipHost />
     </div>
     </BindingTableProvider>
-    </QuickCommandsProvider>
     </SelectionRoutingProvider>
   );
 }

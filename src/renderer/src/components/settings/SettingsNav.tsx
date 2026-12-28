@@ -41,12 +41,6 @@ function NavIcon({ tab }: { tab: SettingsTab }) {
           <path d="M10 20.5a2 2 0 0 0 4 0" />
         </svg>
       );
-    case "quick-commands":
-      return (
-        <svg {...common}>
-          <path d="M13 3.5 5.5 13.5H12l-1 7 7.5-10H12z" />
-        </svg>
-      );
     case "git":
       return (
         <svg {...common}>

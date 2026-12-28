@@ -138,7 +138,7 @@ import { isSettingsTab, settingsPage, type SettingsTab } from "../lib/settings-s
 import { bindToggle } from "./settings/setting-toggles";
 import ChromeLinkSection from "./chrome/ChromeLinkSection";
 import KeepAwakeSettings from "./keep-awake/KeepAwakeSettings";
-import QuickCommandsSettings from "../quick-commands/QuickCommandsSettings";
+import TerminalRightClickRow from "./settings/TerminalRightClickRow";
 import { useDiagnostics } from "./settings/DiagnosticsControls";
 import WorktreeSetupSettingsControl from "./worktree-setup/WorktreeSetupSettingsControl";
 import CrossWorkspaceTerminalsSetting from "./cross-workspace/CrossWorkspaceTerminalsSetting";
@@ -425,7 +425,6 @@ export default function SettingsDialog({
         }
       />
     ),
-    "quick-commands": () => <QuickCommandsSettings />,
     git: () => <GitSettings workspaceCwd={workspaceCwd} selection={settings.commitMessageModel}
       onSelect={(commitMessageModel) => onSave({ ...settingsRef.current, commitMessageModel })} />,
     browser: () => <BrowserSettings />,
@@ -848,6 +847,7 @@ function TerminalSettings({
           checked={osc52Clipboard}
           onChange={onOsc52ClipboardChange}
         />
+        <TerminalRightClickRow />
         <SavedTerminalOutputRow />
       </SettingsSection>
 

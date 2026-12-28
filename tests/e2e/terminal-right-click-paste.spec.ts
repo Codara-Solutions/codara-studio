@@ -93,6 +93,46 @@ test("a right-click pastes the clipboard into the terminal exactly once", async 
       await rightClickPaste(app!, page, pane);
     });
 
+    await test.step("the menu on Shift+right-click, and on a plain one by choice", async () => {
+      const host = pane.locator(".xterm-host").first();
+      const menu = page.getByTestId("terminal-context-menu");
+      const input = pane.locator(".xterm-helper-textarea").first();
+      await clearWrites(app!);
+      await host.click({ button: "right", modifiers: ["Shift"] });
+      await expect(menu).toBeVisible();
+      await expect(menu.getByRole("menuitem", { name: "Copy" })).toHaveAttribute("aria-disabled", "true");
+      await expect(menu.getByRole("menuitem", { name: "Paste" })).toBeFocused();
+      expect(pastes(await writes(app!)), "nothing pastes behind the menu").toBe(0);
+      await page.keyboard.press("Enter");
+      await expect(menu).toHaveCount(0);
+      await expect.poll(async () => pastes(await writes(app!))).toBe(1);
+      await expect(input).toBeFocused();
+
+      await host.click({ button: "right", modifiers: ["Shift"] });
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+      await expect(input).toBeFocused();
+
+      await page.evaluate(() => window.spark.preferences.set("terminalRightClick", "menu"));
+      await expect(async () => {
+        await host.click({ button: "right" });
+        await expect(menu).toBeVisible({ timeout: 500 });
+      }).toPass({ timeout: 10_000 });
+      await page.keyboard.press("Escape");
+      const screen = (await pane.locator(".xterm-screen").first().boundingBox())!;
+      await app!.evaluate(({ clipboard }) => clipboard.writeText("before"));
+      await page.mouse.move(screen.x + 2, screen.y + 4);
+      await page.mouse.down();
+      await page.mouse.move(screen.x + screen.width - 4, screen.y + screen.height - 4, { steps: 8 });
+      await page.mouse.up();
+      // xterm on a Mac selects the word under a right-click outside the selection.
+      await page.mouse.click(screen.x + screen.width / 2, screen.y + screen.height / 2, { button: "right" });
+      await menu.getByRole("menuitem", { name: "Copy" }).click();
+      await expect.poll(() => app!.evaluate(({ clipboard }) => clipboard.readText())).not.toBe("before");
+      await page.evaluate(() => window.spark.preferences.set("terminalRightClick", "paste"));
+      await expect(menu).toHaveCount(0);
+    });
+
     await test.step("a program that pastes on a right-click unless the terminal is xterm.js", async () => {
       const input = pane.locator(".xterm-helper-textarea").first();
       await input.focus();

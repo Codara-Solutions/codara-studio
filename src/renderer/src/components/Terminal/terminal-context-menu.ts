@@ -1,8 +1,7 @@
 // The terminal's right-click hands off here before its own quick edit (copy
-// the selection, otherwise paste). App's quick command host installs the
-// handler; it opens the quick command menu and returns true when the click
-// is a menu click (terminalRightClickAction), so the terminal itself does
-// nothing more. Without a handler, as in a pane rendered outside App, the
+// the selection, otherwise paste). TerminalContextMenuHost installs the
+// handler; it opens the menu and returns true when the click is a menu click
+// (terminalRightClickAction), so the terminal itself does nothing more. Without a handler, as in a pane rendered outside App, the
 // terminal keeps its quick edit.
 
 export interface TerminalContextMenuRequest {

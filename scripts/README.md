@@ -890,10 +890,8 @@ another Settings page, and everything not edited follows it),
 card keeps its key while it gains or loses a half), `test-account-card-rejected`
 (a grant the provider refused shows Reconnect, not "Signed in"),
 `test-first-account-ui` (with no account, Accounts shows one sign-in list and
-folds the rest; a failed Google read keeps the full page), `test-quick-commands`
-(saved shell commands and agent prompts: the stored list, repository scope,
-`{branch}` and `{cwd}`, the terminal right-click choice and where a command
-goes), `test-feature-tips` (the feature tips catalog, when a tip may appear
+folds the rest; a failed Google read keeps the full page),
+`test-feature-tips` (the feature tips catalog, when a tip may appear
 and where it goes, the feature-tips.json store and its IPC; a catalog
 selector naming a control the
 renderer no longer has fails here).

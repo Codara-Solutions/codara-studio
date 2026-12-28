@@ -1700,7 +1700,7 @@ export function useTerminalSession({
         return false;
       });
 
-      // Right-click quick edit and the quick command menu. The right button
+      // Right-click quick edit and the terminal menu. The right button
       // is Codara's: the input forwarder below drops its mouse reports; see
       // terminalRightClick.ts.
       const host = container.current;
