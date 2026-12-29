@@ -11,6 +11,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const realTimeout = setTimeout;
 const clock = require("./fake-clock.cjs").installFakeClock();
 const { createWorld, loadStudio } = require("./chat-studio-harness.cjs");
 
@@ -32,6 +33,11 @@ async function settle(promise, ms = 1) {
   let out;
   promise.then((value) => { out = { value }; }, (error) => { out = { error }; });
   for (let round = 0; round < 2_000 && !out; round++) await clock.advance(ms);
+  // The list is written to a real disk, which the fake clock does not speed up.
+  for (let wait = 0; wait < 1_000 && !out; wait++) {
+    await new Promise((resolve) => realTimeout(resolve, 10));
+    await clock.advance(0);
+  }
   assert.ok(out, "still pending");
   if (out.error) throw out.error;
   return out.value;
