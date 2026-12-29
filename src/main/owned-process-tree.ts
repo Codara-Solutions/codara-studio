@@ -40,8 +40,8 @@ type ListedProcess = Omit<OwnedProcessIdentity, "depth"> & {
   // them as unknown.
   sessionId?: number;
   processGroupId?: number;
-  // Exited and not yet reaped by its parent (state Z in /proc). Only the
-  // /proc listing says so; absent means running or unknown.
+  // Exited and not yet reaped by its parent. The /proc listing and the macOS
+  // `ps` say so; absent means running or unknown.
   zombie?: true;
 };
 
@@ -100,6 +100,10 @@ function safePid(pid: unknown): pid is number {
   );
 }
 
+// macOS has no arguments left for a program that has exited: `ps` prints
+// "<defunct>", or the bare name in parentheses while it is still going.
+const MAC_EXITED_RE = /^(?:<defunct>|\([^()]+\))$/;
+
 function parsePsOutput(stdout: string, lineRe: RegExp): ListedProcess[] {
   const processes: ListedProcess[] = [];
   for (const line of stdout.split(/\r?\n/)) {
@@ -115,7 +119,9 @@ function parsePsOutput(stdout: string, lineRe: RegExp): ListedProcess[] {
       !startedAt
     )
       continue;
-    processes.push({ pid, parentPid, startedAt, command: match[4] ?? "" });
+    const command = match[4] ?? "";
+    const exited = process.platform === "darwin" && MAC_EXITED_RE.test(command.trim());
+    processes.push({ pid, parentPid, startedAt, command, ...(exited ? { zombie: true as const } : {}) });
   }
   return processes;
 }

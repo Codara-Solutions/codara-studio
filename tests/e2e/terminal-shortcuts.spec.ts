@@ -27,6 +27,10 @@ test("terminal defaults split in the expected direction and Cmd/Ctrl+W closes on
     });
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
+    // This spec is about terminals; new sessions open in Chat by default.
+    await page.evaluate(() => localStorage.setItem("codara.sessions.launchView", "terminal"));
+    await page.reload();
+    await page.waitForLoadState("domcontentloaded");
 
     const terminalTab = page.getByRole("tab", { name: /terminals/i }).first();
     await expect(terminalTab).toBeAttached();

@@ -64,6 +64,18 @@ async function main() {
   check("the async listing carries the command line", /sleep/.test(below[0].command));
   const cachedBelow = await mod.descendantProcessesWithCommands(root.pid, 5_000);
   check("a cached listing within the window answers the same", Array.isArray(cachedBelow) && cachedBelow.length === 1);
+  if (process.platform === "darwin") {
+    // The parent sleeps in the foreground, so the child it started is not reaped.
+    const holder = spawn("perl", ["-e", "if (!fork) { exit 0 } sleep 30"], { stdio: "ignore" });
+    try {
+      await sleep(500);
+      const under = (await mod.listProcessesWithCommands(0)).filter((entry) => entry.parentPid === holder.pid || entry.pid === holder.pid);
+      check("the macOS listing marks an unreaped child as a zombie and nothing else",
+        under.length === 2 && under.every((entry) => (entry.zombie === true) === (entry.pid !== holder.pid)));
+    } finally {
+      holder.kill("SIGKILL");
+    }
+  }
   // A quiet pane is answered from the last listing past the caller's window;
   // output, an unknown pane or an exact read (0) lists again. Linux reads
   // the pane's own subtree each time.
