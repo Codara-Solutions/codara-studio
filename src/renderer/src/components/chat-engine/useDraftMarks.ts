@@ -4,12 +4,12 @@ import { addPictures, readDraft, writeDraft, type DraftPicture } from "./compose
 import { editText, markAt, MarkHistory, removePicture, type MarkedText } from "./imageMarks";
 
 /**
- * Keeps the marks in the text box and the draft's pictures together. Studio's
- * own changes go through execCommand: a value set from outside would empty
+ * Keeps the marks and mentions in the text box whole, and the marks and the
+ * draft's pictures together. Studio's own changes go through execCommand: a value set from outside would empty
  * the box's undo history.
  */
-export function useImageMarks(draftKey: string, textarea: RefObject<HTMLTextAreaElement | null>, placeCaret: (position: number) => void) {
-  const state = useRef({ key: draftKey, history: new MarkHistory(), lifted: new Map<number, DraftPicture>(), target: null as MarkedText | null, caret: 0 });
+export function useDraftMarks(draftKey: string, textarea: RefObject<HTMLTextAreaElement | null>, placeCaret: (position: number) => void) {
+  const state = useRef({ key: draftKey, history: new MarkHistory(), lifted: new Map<number, DraftPicture>(), target: null as MarkedText | null, pasting: false, caret: 0 });
   const own = state.current;
   const reset = () => {
     own.history.clear();
@@ -58,15 +58,21 @@ export function useImageMarks(draftKey: string, textarea: RefObject<HTMLTextArea
         }
         return write({ text: value, pictures: own.history.restore(value, undo) ?? editText(before, value, selectionEnd).pictures });
       }
-      const pasted = inputType === "insertFromPaste" || inputType === "insertFromDrop";
+      const pasted = own.pasting || inputType === "insertFromPaste" || inputType === "insertFromDrop";
       const next = editText(before, value, selectionEnd, pasted ? own.lifted : undefined);
       if (inputType === "deleteByCut" || inputType === "deleteByDrag") {
         own.lifted = new Map(before.pictures.flatMap((picture, index) => next.pictures.some(({ id }) => id === picture.id) ? [] : [[index + 1, picture] as const]));
       }
-      if (next.pictures.length === before.pictures.length && next.pictures.every(({ id }, index) => id === before.pictures[index].id)) return write({ text: value, pictures: next.pictures });
+      if (next.text === value && next.pictures.length === before.pictures.length && next.pictures.every(({ id }, index) => id === before.pictures[index].id)) return write({ text: value, pictures: next.pictures });
       own.history.record(before, next, value);
       write({ text: value, pictures: next.pictures });
       if (next.text !== value) apply(next);
+    },
+    /** Types what a paste stands for, so undo and a cut picture work as in any paste. */
+    paste(words: string) {
+      own.pasting = true;
+      document.execCommand("insertText", false, words);
+      own.pasting = false;
     },
     /** Returns why a picture was refused. */
     add(files: File[]): string | null {

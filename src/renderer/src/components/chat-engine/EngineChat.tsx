@@ -1,7 +1,8 @@
-import { AGENT_INBOX_NOTICE, type ChatChild } from "@shared/agent-sessions";
+import { isAgentInboxNotice, type ChatChild } from "@shared/agent-sessions";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ChatInput, ChatItem, ChatOpenRequest, ChatRequest, ChatQueued, ChatSnapshot } from "@shared/chat-engine";
 import { withoutImageMarks } from "@shared/image-marks";
+import { plainMentions } from "@shared/tab-links";
 import { MarkdownWorkspaceContext } from "../chat/Markdown";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import { openSubagent } from "../../lib/subagentPanels";
@@ -15,6 +16,7 @@ import { Composer, type ComposerHandle } from "./Composer";
 import {
   dataUrlBytes, draftInput, EMPTY_DRAFT, inputDraft, isEmptyDraft, mergeDraft, readDraft, recalledDraft, seedDraft, writeDraft, type ComposerDraft,
 } from "./composerDraft";
+import { collapseMentions } from "./draftMentions";
 import { rememberAgent, rememberChosenSettings } from "./agentMemory";
 import { takeFirstMessage } from "./firstMessage";
 import { Icon, Spinner } from "./icons";
@@ -99,7 +101,7 @@ function QueueList({ queue, held, canSteer, edit, sendNow, remove, reorder }: {
       On hold. {queue.length === 1 ? "It goes" : "They go"} out after your next message is done.
     </p>}
     {shown.map((item, index) => {
-      const name = item.text.trim().slice(0, 60) || "message";
+      const name = plainMentions(item.text).trim().slice(0, 60) || "message";
       return <div key={item.id} className="ce-queued" role="article" aria-label={`Queued message ${index + 1} of ${queue.length}, not sent`}>
         <div>{item.text && <span><MarkedWords text={item.text} images={item.images} /></span>}<QueuedImages item={item} /></div>
         <p>
@@ -334,7 +336,7 @@ export default function EngineChat(props: EngineChatProps) {
     takeBack: item => {
       const known = client.inputOf(item.clientId);
       Promise.resolve().then(() => known ?? sentInput(item)).then(input => intoComposer(inputDraft(input)), reason => {
-        intoComposer({ ...EMPTY_DRAFT, text: withoutImageMarks(item.text, item.images?.length ?? 0), files: item.files ?? [] });
+        intoComposer({ ...inputDraft({ text: withoutImageMarks(item.text, item.images?.length ?? 0) }), files: item.files ?? [] });
         setError((reason as Error).message);
       });
     },
@@ -452,7 +454,8 @@ export default function EngineChat(props: EngineChatProps) {
     return recalledDraft(item.text, item.images?.length ?? 0, images);
   };
   const history = () => (client.getView().snapshot?.items ?? []).flatMap(item =>
-    item.type === "user" && !item.parentId && item.text.trim() && item.text !== AGENT_INBOX_NOTICE ? [{ id: item.id, text: item.text, recall: () => recalled(item) }] : []);
+    item.type === "user" && !item.parentId && item.text.trim() && !isAgentInboxNotice(item.text)
+      ? [{ id: item.id, text: collapseMentions(item.text).text, recall: () => recalled(item) }] : []);
   const waitsBelow = requests.some(inTimeline) ? "Needs your approval" : unseen ? "New messages" : null;
   const panel = <RequestPanel requests={requests} respond={respond} stop={stop} />;
 

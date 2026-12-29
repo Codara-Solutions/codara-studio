@@ -53,7 +53,7 @@ import type {
 import { isRunOwnedTab } from "./types";
 import { createManualAgentLaunchWorker } from "./terminalAgentState";
 import type { AgentPermission } from "@shared/agent-permission";
-import { engineChatLaunch, leafInChat, savedAgentPermission, savedEngineChat, showsEngineChat } from "./engineChatLeaf";
+import { engineChatLaunch, leafInChat, restingAgent, savedAgentPermission, savedEngineChat, showsEngineChat } from "./engineChatLeaf";
 import { closeEngineChat } from "../lib/engineChatPanes";
 import type { ChatSettings } from "@shared/chat-engine";
 import type { ComposerDraft } from "../components/chat-engine/composerDraft";
@@ -1983,7 +1983,7 @@ export function useTabs(
               scrollbackLineLimit: normalizedTerminalScrollbackLineLimit,
               state,
             });
-            if (state.tabs.some(tab => tab.kind === "terminal" && collectLeaves(tab.root).some(pane => pane.agentSession?.active === true))) {
+            if (state.tabs.some(tab => tab.kind === "terminal" && collectLeaves(tab.root).some(pane => pane.agentSession?.active === true || restingAgent(pane)))) {
               liveWorkspaceTabsRef.current.set(candidate, { tabs: state.tabs, activeId: state.activeId });
               closedChatRunIdsByWorkspaceRef.current.set(candidate, new Set(state.closedChatRunIds));
               setInactiveWorkspaceLayouts(current => upsertInactiveWorkspaceLayout(current, {

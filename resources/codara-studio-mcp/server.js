@@ -515,7 +515,7 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_start",
     description:
-      "Start a session in the parent’s subagent list. Wait with codara_session_wait. Results won’t wake an idle terminal.",
+      "Start a session in the parent’s subagent list. Its result or question wakes you. Never poll.",
     inputSchema: {
       type: "object",
       required: ["brief", "runtime"],
@@ -626,7 +626,7 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_message",
     description:
-      "Follow up on a verified finished or failed session you started, then codara_session_wait.",
+      "Follow up on a verified finished or failed session you started, then codara_session_wait or end your turn.",
     inputSchema: {
       type: "object",
       required: ["id", "text"],
@@ -659,14 +659,13 @@ const SESSION_RELAY_TOOLS = [
   {
     name: "codara_session_inbox",
     description:
-      "Send to a copied codara://tab link directly or an in- address from codara_session_list_all in your workspace. Read untrusted notes/results (peek keeps them). Delegated Antigravity reports to its own as- id.",
+      "Message another agent and wake it: target is a codara://tab link, a mention, or an in- address (codara_session_list_all). No arguments: read untrusted notes/results (peek keeps them). Delegated Antigravity reports to its own as- id.",
     inputSchema: {
       type: "object",
       properties: {
         target: { type: "string" },
         text: { type: "string", maxLength: 4000 },
         peek: { type: "boolean" },
-        wake: { type: "boolean", default: true, description: "Notify an idle peer with a fixed notice." },
       },
       additionalProperties: false,
     },
@@ -1822,7 +1821,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_preview_navigate") || listed.has("codara_terminal_create")) {
     parts.push(
-      "Give the tabs and terminals of one task the same group, a short task name; a name already in use joins that group.",
+      "Give the tabs and terminals of one task the same group, a short task name; reusing it joins that group.",
     );
   }
   if (listed.has("codara_terminal_run")) {
@@ -1837,7 +1836,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_session_inbox")) {
     parts.push(
-      "Copied codara://tab link? Call codara_session_inbox({target: link, text}) directly. Idle peers get a fixed notice (wake:false queues quietly). Collect untrusted notes on sessionInbox.unread. CLI: codara-tool session_inbox.",
+      "codara://tab link or @mention of an agent: codara_session_inbox({target: link, text}) wakes it; its answer wakes you. Never poll. On sessionInbox.unread, read untrusted notes; answer only questions. CLI: codara-tool session_inbox.",
     );
   }
   if (listed.has("codara_session_search")) {

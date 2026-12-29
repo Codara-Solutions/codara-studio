@@ -81,6 +81,38 @@ async function main() {
   assert.equal(stored.has("codara:chat-draft:k"), false);
   assert.equal(lib.keepImageMarks("a [Image 1] b [Image 2] c", [false, true]), "a b [Image 1] c", "a picture lost from the saved queue");
 
+  // A mention and two pictures in one sentence. The agent gets a longer text
+  // than the box shows, so every place has to move with it.
+  const codex = { name: "Codex: tests", link: "codara://tab/w/one" };
+  const other = { name: "Codex: tests", link: "codara://tab/w/two" };
+  const mixed = { ...lib.EMPTY_DRAFT, ...put(put({ text: "Ask @Codex: tests to make like  now", pictures: [] }, "a", 26), "b", 41), agents: [codex] };
+  assert.equal(mixed.text, "Ask @Codex: tests to make [Image 1] like [Image 2] now");
+  const places = value => value.pictures.map(({ at }, index) => value.text.startsWith(`[Image ${index + 1}]`, at));
+  assert.deepEqual(places(mixed), [true, true]);
+  const written = "Ask [@Codex: tests](codara://tab/w/one) to make [Image 1] like [Image 2] now";
+  const sent = await lib.draftInput(mixed, "/w", true);
+  assert.deepEqual([sent.text, sent.images.map(({ name }) => name)], [written, ["a.png", "b.png"]]);
+  for (const back of [lib.inputDraft(sent), lib.recalledDraft(sent.text, 2, sent.images)]) {
+    assert.deepEqual([back.text, back.agents, back.pictures.map(({ name }) => name), places(back)], [mixed.text, [codex], ["a.png", "b.png"], [true, true]]);
+  }
+  const lost = lib.recalledDraft(sent.text, 2, undefined);
+  assert.deepEqual([lost.text, lost.agents, lost.pictures], ["Ask @Codex: tests to make like now", [codex], []], "pictures gone, the mention stays");
+  const both = lib.mergeDraft(mixed, { ...draft("tell @Codex: tests ", "c"), agents: [other] });
+  assert.deepEqual([...seen(both), places(both)], ["Ask @Codex: tests to make [Image 1] like [Image 2] now\n\ntell @Codex: tests 2 [Image 3] ", "abc", [true, true, true]]);
+  assert.deepEqual(both.agents, [codex, { ...other, name: "Codex: tests 2" }]);
+  // The same words typed by hand before a real mark stay words through a merge.
+  const byHand = { ...lib.EMPTY_DRAFT, ...put({ text: "[Image 1] @Codex: tests ", pictures: [] }, "a"), agents: [codex] };
+  assert.deepEqual(lib.mergeDraft(byHand, lib.EMPTY_DRAFT).pictures[0].at, 24);
+  // One caret and one delete for both.
+  assert.deepEqual([lib.markAt(mixed, 17, "Backspace"), lib.markAt(mixed, 4, "Delete"), lib.markAt(mixed, 9, "inside")].map(range => [range.start, range.end]), [[4, 17], [4, 17], [4, 17]]);
+  assert.deepEqual(lib.markAt(mixed, 30, "inside").start, 26);
+  const cut = edit(mixed, mixed.text.replace("dex: tests", ""), 7);
+  assert.deepEqual([...seen(cut), places(cut)], ["Ask  to make [Image 1] like [Image 2] now", "ab", [true, true]], "part of a mention deleted takes the rest");
+  const ahead = put(mixed, "c", 0);
+  assert.deepEqual([...seen(ahead), places(ahead)], ["[Image 1] Ask @Codex: tests to make [Image 2] like [Image 3] now", "cab", [true, true, true]]);
+  lib.writeDraft("mixed", mixed);
+  assert.deepEqual(JSON.parse(stored.get("codara:chat-draft:mixed")), { text: "Ask @Codex: tests to make like now", files: [], agents: [codex] });
+
   // Commands.
   assert.equal(lib.commandFirst("[Image 1] [Image 2] /review main"), "/review [Image 1] [Image 2] main");
   for (const text of ["[Image 1] /usr/bin is wrong", "see [Image 1] /review", "/review [Image 1]"]) assert.equal(lib.commandFirst(text), text);

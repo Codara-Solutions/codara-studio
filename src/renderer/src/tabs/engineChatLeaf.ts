@@ -1,5 +1,5 @@
 import type { ChatOpenRequest, ChatEngineState, ChatSettings } from "@shared/chat-engine";
-import { AGENT_SESSION_RUNTIMES } from "@shared/agent-sessions";
+import { AGENT_SESSION_RUNTIMES, type AgentSessionRuntime } from "@shared/agent-sessions";
 import { isRemotePath } from "@shared/remote";
 import { isSafeSessionId } from "@shared/session-search";
 import type { RuntimeState } from "@shared/types";
@@ -15,6 +15,19 @@ import type { TerminalAgentSession, TerminalLeaf, TerminalLeafEngineChat, Termin
 /** The pane shows Chat. In a handoff it still, or already, shows the terminal. */
 export function showsEngineChat(leaf: Pick<TerminalLeaf, "engineChat">): boolean {
   return Boolean(leaf.engineChat && !leaf.engineChat.handoff);
+}
+
+/**
+ * The conversation a pane comes back with when its agent does not run: asleep,
+ * restored and not started yet, or a chat, whose agent may also run now. An
+ * agent that ended in its terminal has none.
+ */
+export function restingAgent(leaf: TerminalLeaf): { runtime: AgentSessionRuntime; sessionId: string } | null {
+  if (isRemotePath(leaf.cwd) || leaf.engineChat?.handoff) return null;
+  const { engineChat, agentSession } = leaf;
+  if (engineChat) return engineChat.nativeSessionId ? { runtime: engineChat.runtime, sessionId: engineChat.nativeSessionId } : null;
+  return agentSession?.sessionId && (leaf.hibernation || leaf.bootResume === true)
+    ? { runtime: agentSession.runtime, sessionId: agentSession.sessionId } : null;
 }
 
 const ACCOUNT_ID = /^(?:personal|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/;

@@ -228,6 +228,23 @@ const WAKE_DELAY_MS = 450;
 // be told what the remote terminal is still doing.
 const rememberedScreenModes = new Map<string, TerminalScreenModes>();
 
+// Every mounted pane that takes input, with its wake. A layout that holds an
+// agent stays mounted (hasLiveAgentTerminal), so a sleeping one is always here.
+const mountedPanes = new Map<string, () => Promise<string | null>>();
+
+/**
+ * Starts a resting agent for a message: its tab stays where it is and nothing
+ * takes the focus. Resolves to why it did not start, or null.
+ */
+export async function wakePaneInBackground(paneId: string, asleep: boolean): Promise<string | null> {
+  const wake = mountedPanes.get(paneId);
+  if (!wake) return "Its tab is still loading.";
+  if (asleep) return wake();
+  // Restored with its workspace: it only waits for its turn.
+  bootResumeQueue.promote(paneId);
+  return null;
+}
+
 // These registries are remount guards, not durable terminal state. App calls
 // this only after a pane disappears from every active/inactive workspace
 // layout. Exact lifecycle cleanup keeps them bounded without an arbitrary cap
@@ -3439,20 +3456,24 @@ export function useTerminalSession({
       };
 
       // Agent hibernation: bring a sleeping pane back once the user asked for
-      // it (its card's Resume, Enter in the pane) and it is on screen. Same
+      // it (its card's Resume, Enter in the pane) and it is on screen, or out
+      // of sight for a message, which is for the saved conversation only. Same
       // delivery as the death re-arm above (a same-id spawn whose shell runs
       // the resume as its first action). When the session cannot be resumed the
       // pane still comes back as a working shell with a one-line notice.
-      let waking = false;
-      const wakeFromSleep = async () => {
-        if (disposed || waking || !sleepingRef.current || !visibleRef.current) return;
-        if (readOnlyRef.current || inputBlockedRef.current) return;
-        waking = true;
+      const closed = "Its tab closed.";
+      let wakeAfterMount = false;
+      const wakeFromSleep = async (background: boolean): Promise<string | null> => {
+        if (disposed || readOnlyRef.current || inputBlockedRef.current) return closed;
+        if (!sleepingRef.current) {
+          wakeAfterMount = background;
+          return null;
+        }
         try {
           let session = agentSessionRef.current?.sessionId ? agentSessionRef.current : null;
           if (session) {
             const healed = await fetchSessionStartHeal(sessionId, session);
-            if (disposed) return;
+            if (disposed) return closed;
             if (healed) {
               logRestore(
                 `pane=${sessionId} pointer healed from SessionStart hook before wake (${session.sessionId} -> ${healed.sessionId})`,
@@ -3470,7 +3491,7 @@ export function useTerminalSession({
               | Partial<TerminalAgentSession>
               | null
               | undefined;
-            if (disposed) return;
+            if (disposed) return closed;
             if (kept?.runtime === "antigravity" && typeof kept.sessionId === "string" && kept.sessionId !== session.sessionId) {
               logRestore(`pane=${sessionId} wakes with the Antigravity conversation main kept with the sleep`);
               session = { ...session, sessionId: kept.sessionId };
@@ -3478,15 +3499,16 @@ export function useTerminalSession({
               onResumeFallbackRef.current?.(session);
             }
             const refusal = await antigravityHeldElsewhere(session.sessionId, sessionId);
-            if (disposed) return;
+            if (disposed) return closed;
             if (refusal) throw new Error(refusal);
           }
           const plan = session ? await computeResumePlan(session, sessionId, agentPermissionRef.current) : null;
-          if (disposed) return;
+          if (disposed) return closed;
           if (session && plan) session = adoptPlanSession(session, plan);
           // A failed check leaves the pane asleep: its card offers Resume again.
           if (plan?.keepPointer) throw new Error(plan.fallbackNotice ?? "the session could not be checked");
           const command = plan?.resumeCommand ?? null;
+          if (background && (!command || plan?.resumeIsFreshFallback)) throw new Error("it has no saved conversation to resume");
           logRestore(`pane=${sessionId} waking from sleep (${session?.runtime ?? "no session"}) cmd=${command ?? "none"}`);
           if (session && command && !plan?.resumeIsFreshFallback) {
             term.write(`\x1b[2m[waking up: resuming the ${session.runtime} session]\x1b[0m\r\n`);
@@ -3504,7 +3526,7 @@ export function useTerminalSession({
             nativeClaudeProfileId: session?.nativeClaudeProfileId ?? nativeClaudeProfileId,
             nativeGrokProfileId: session?.nativeGrokProfileId ?? nativeGrokProfileId,
           });
-          if (disposed) return;
+          if (disposed) return closed;
           sleepingRef.current = false;
           spawned = true;
           // Input opens only once a shell is there to take it; a failed spawn
@@ -3540,19 +3562,24 @@ export function useTerminalSession({
           }
           onWokeRef.current?.();
           refitAndResizeRef.current?.();
+          return null;
         } catch (err) {
           const message = (err as Error)?.message || "unknown error";
           term.write(`\r\n\x1b[31mcouldn't wake this pane: ${message}\x1b[0m\r\n`);
           // The pane is still asleep; the card offers Resume again.
           if (sleepingRef.current) onWakeFailedRef.current?.(message);
-        } finally {
-          waking = false;
+          return message;
         }
       };
-      const wake = () => void wakeFromSleep();
-      wakeRef.current = wake;
+      let waking: Promise<string | null> | null = null;
+      const wake = (background: boolean) => waking ??= wakeFromSleep(background).finally(() => { waking = null; });
+      const wakeOnScreen = () => void wake(false);
+      const wakeInBackground = () => wake(true);
+      wakeRef.current = wakeOnScreen;
+      if (!readOnlyRef.current) mountedPanes.set(sessionId, wakeInBackground);
       cleanups.push(() => {
-        if (wakeRef.current === wake) wakeRef.current = null;
+        if (wakeRef.current === wakeOnScreen) wakeRef.current = null;
+        if (mountedPanes.get(sessionId) === wakeInBackground) mountedPanes.delete(sessionId);
       });
 
       const offExit = window.spark.pty.onExit(sessionId, (info) => {
@@ -4362,7 +4389,8 @@ export function useTerminalSession({
         armClaudeRefusalWatch(agentSessionRef.current ?? agentSession);
       }
 
-      // A Resume pressed while this mount was still under way.
+      // A Resume pressed, or a message sent, while this mount was still under way.
+      if (sleepingRef.current && wakeAfterMount) void wake(true);
       if (sleepingRef.current && visibleRef.current && hibernationRef.current?.resumeRequested) {
         const timer = window.setTimeout(() => {
           if (!disposed && visibleRef.current) wakeRef.current?.();
@@ -4517,7 +4545,7 @@ export function useTerminalSession({
     }
   }, [visible]);
 
-  // Agent hibernation: a sleeping pane resumes only once the user asked for
+  // Agent hibernation: for the user, a sleeping pane resumes only once they asked for
   // it (Resume, Enter) and it is on screen. Showing it alone never does:
   // opening a workspace full of sleeping agents must not relaunch them all.
   useEffect(() => {

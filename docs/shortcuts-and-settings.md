@@ -206,9 +206,13 @@ Right-click a tab (or a group's chip) for these, next to the group items:
   a docked cell's header puts it back; moved terminal panes drag back out like
   any pane. Shown when the tab can go beside the one on screen; otherwise the
   menu keeps **Open in split**.
-- **Copy link** copies `codara://tab/<workspace>/<tab>` (on a chip,
-  `codara://group/...`). Paste it to an agent so it knows exactly which tab you
-  mean; agents also get these links from their list tools. Clicking a link in a
+- **Copy for another agent** copies the tab's name with its link, as
+  `[@Claude Code: fix the importer](codara://tab/<workspace>/<tab>)` (on a
+  chip, `codara://group/...`). Paste it to an agent, in Terminal or Chat, so it
+  knows exactly which tab or agent you mean and can write to it. In Chat's
+  composer it reads as the name with the agent's mark, as does a bare link.
+  Typing `@` there, or on Home, lists the open agents above the files. Agents
+  also get these links from their list tools. Clicking a link in a
   Codara terminal (plain click, no modifier) or in Cora's chat switches to its
   workspace, unfolds its group and highlights the tab for a moment. A link to a
   closed tab or an empty group says so. Links only open inside Codara; the
@@ -761,7 +765,9 @@ figure is what the pane's processes held when they were stopped (on Linux
 their own memory, not files the system keeps cached); the log line has the
 same figure.
 
-Nothing comes back by itself, not even when you open its workspace: press
+A message from another agent starts the agent it is for, in the background:
+your tab and focus stay where they are, and it may sleep again afterwards.
+Otherwise nothing comes back by itself, not even when you open its workspace: press
 **Resume**, or Enter or any letter in the pane, and the agent resumes its
 exact session in place (the key is not typed into the agent). Shift+click or
 Shift+Enter on **Resume** does the same and pins the pane **Keep running**.
@@ -825,7 +831,7 @@ default) to keep your setting's time whatever the memory.
 
 Cora's worker panes and phone panes never sleep. A pane that is still asleep
 when you quit comes back asleep, with its card: nothing is launched for it
-until you press Resume, while the agents that were running at quit resume on
+until you press Resume or another agent writes to it, while the agents that were running at quit resume on
 their own. If the window reloads while an agent sleeps, its pane stays asleep,
 still shows what the agent last printed, and resumes when you ask. Sending a selection or a
 screenshot to a sleeping agent is refused with a note to open its pane and

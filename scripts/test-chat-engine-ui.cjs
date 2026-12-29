@@ -17,7 +17,7 @@ async function load() {
   const { outputFiles } = await esbuild.build({
     stdin: { resolveDir: path.join(root, "src/renderer/src/components/chat-engine"), loader: "ts", contents: `
       export * from "./chatClient"; export * from "./turns"; export * from "./sessions"; export * from "./continueAgents"; export * from "./composerDraft";
-      export * from "./commandMenu"; export * from "./formSchema"; export { agentAtWork, endedAgents, sessionRow } from "@shared/pane-agent"; export { nextPinned } from "./useStickToBottom";` },
+      export * from "./commandMenu"; export * from "./draftMentions"; export * from "./formSchema"; export { agentAtWork, endedAgents, sessionRow } from "@shared/pane-agent"; export { nextPinned } from "./useStickToBottom";` },
     bundle: true, write: false, platform: "node", format: "cjs", alias: { "@shared": path.join(root, "src/shared") }, external: ["react"],
   });
   const module = { exports: {} };
@@ -439,9 +439,9 @@ async function main() {
 
   test("the hint names only what the agent has", () => {
     const hint = commands => lib.composerPlaceholder(snapshot({ commands }));
-    assert.equal(lib.composerPlaceholder(null), "Ask anything. @ files");
-    assert.equal(hint([]), "Ask anything. @ files, / commands");
-    assert.equal(hint([{ name: "s", kind: "skill" }]), "Ask anything. @ files, $ skills, / commands");
+    assert.equal(lib.composerPlaceholder(null), "Ask anything. @ agents and files");
+    assert.equal(hint([]), "Ask anything. @ agents and files, / commands");
+    assert.equal(hint([{ name: "s", kind: "skill" }]), "Ask anything. @ agents and files, $ skills, / commands");
   });
 
   test("history steps over repeats and ends empty", () => {
@@ -481,6 +481,58 @@ async function main() {
     assert.equal(merged.text, "first [Image 1]\n\nsecond");
     assert.equal(merged.pictures[0].blob.size, 2);
     assert.deepEqual([merged.files, merged.skill], [["/w/n.pdf"], { name: "s" }]);
+  });
+
+  const importer = { name: "Claude Code: fix the importer", link: "codara://tab/ws/one" };
+  const plain = { name: "Claude Code", link: "codara://tab/ws/two" };
+
+  test("a mention is the longest agent name after an @, and nothing else", () => {
+    const names = text => lib.findMentions(text, [plain, importer]).map(({ start, end }) => text.slice(start, end));
+    assert.deepEqual(names("ask @Claude Code: fix the importer, then (@Claude Code)"), ["@Claude Code: fix the importer", "@Claude Code"]);
+    for (const text of ["me@Claude Code", "@Claude Codex", "@Claude", "@src/a.ts"]) assert.deepEqual(names(text), [], text);
+    const ranges = lib.findMentions("a @Claude Code b", [plain]);
+    assert.deepEqual([2, 3, 14, 15].map(caret => !!lib.mentionAt(ranges, caret)), [false, true, true, false]);
+  });
+
+  test("the agent receives a mention's name with its link, and it comes back as the name", async () => {
+    const draft = { text: "Tell @Claude Code: fix the importer to read @src/a.ts", pictures: [], files: [], agents: [importer] };
+    const input = await lib.draftInput(draft, "/w", true);
+    assert.deepEqual(input, { text: "Tell [@Claude Code: fix the importer](codara://tab/ws/one) to read @src/a.ts", files: ["/w/src/a.ts"] });
+    const back = lib.inputDraft(input);
+    assert.deepEqual([back.text, back.agents], [draft.text, [importer]]);
+  });
+
+  test("two agents with one name stay two agents", () => {
+    const other = { name: "Claude Code", link: "codara://tab/ws/three" };
+    const merged = lib.mergeDraft({ text: "@Claude Code first", pictures: [], files: [], agents: [plain] },
+      { text: "@Claude Code second", pictures: [], files: [], agents: [other] });
+    assert.equal(merged.text, "@Claude Code first\n\n@Claude Code 2 second");
+    assert.deepEqual(merged.agents, [plain, { ...other, name: "Claude Code 2" }]);
+    assert.deepEqual(lib.addMention([plain], plain), { agents: [plain], name: "Claude Code" });
+  });
+
+  test("a pasted link takes the tab's name, and a closed one stays a link", () => {
+    const nameOf = link => link.endsWith("/one") ? importer.name : null;
+    assert.deepEqual(lib.collapseMentions("ask codara://tab/ws/one.", [], nameOf), { text: "ask @Claude Code: fix the importer.", agents: [importer] });
+    assert.deepEqual(lib.collapseMentions("ask codara://tab/ws/gone", [], nameOf), { text: "ask codara://tab/ws/gone", agents: [] });
+    // Its own name was written with it, so a copied mention needs no lookup.
+    assert.equal(lib.collapseMentions("[@Codex: tests](codara://tab/ws/gone)", [], nameOf).text, "@Codex: tests");
+  });
+
+  test("a draft keeps whom its mentions mean, and drops a damaged entry", () => {
+    lib.writeDraft("mention", { text: "@Claude Code", pictures: [], files: [], agents: [plain] });
+    assert.deepEqual(JSON.parse(stored.get("codara:chat-draft:mention")).agents, [plain]);
+    stored.set("codara:chat-draft:odd", JSON.stringify({ text: "x", agents: [{ name: "Evil", link: "https://example.com" }, null, plain] }));
+    assert.deepEqual(lib.readDraft("odd").agents, [plain]);
+  });
+
+  test("the @ menu lists agents above files", () => {
+    const agent = (paneId, name, rest) => ({ paneId, name, runtime: "claude", link: "codara://tab/ws/" + paneId, workspaceId: "ws", workspace: null, asleep: false, ...rest });
+    const context = { snapshot: null, cwd: "/w", files: [{ path: "/w/importer.ts" }], agentStates: { one: "Needs you" },
+      agents: [agent("two", "Codex: docs", { workspace: "Site", asleep: true }), agent("one", importer.name)] };
+    const items = query => lib.menuItems({ kind: "file", query, start: 0, end: 0 }, context).map(({ type, label, detail }) => [type, label, detail]);
+    assert.deepEqual(items(""), [["mention", "Codex: docs", "Site, Asleep"], ["mention", importer.name, "Needs you"], ["file", "importer.ts", ""]]);
+    assert.deepEqual(items("impor").map(([type]) => type), ["mention", "file"]);
   });
 
   test("a sent picture is read back from its data URL", () => {

@@ -55,6 +55,11 @@ test("an answer is its opening statement; test counts stay behind it", () => {
   assert.equal(answer("**Changed**\nFixed the dates.\n\n**Verified**\n12 checks passed.").text, "Fixed the dates.");
 });
 
+test("an agent named in an answer shows by its name, a bare link as another tab", () => {
+  assert.equal(answer("I told [@Claude Code: fix the importer](codara://tab/ws-a/t2) that the export is ready.").text, "I told @Claude Code: fix the importer that the export is ready.");
+  assert.equal(answer("I told codara://tab/ws-a/t2 that the export is ready.").text, "I told another tab that the export is ready.");
+});
+
 test("courtesies give way to what the message says, and stay when they are all of it", () => {
   const reply = answer("Thanks, that's clear feedback, and you're right: the home page isn't there yet. I'm starting three things now:\n\n- The menu closes as soon as it opens. I'll trace the click first.\n- A tab shows Sleeping while it works.\n\nI'll report the causes as I find them.");
   assert.match(reply.text, /^The home page isn't there yet\. /);

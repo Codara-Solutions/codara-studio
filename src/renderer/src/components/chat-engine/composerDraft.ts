@@ -1,7 +1,9 @@
 import type { ChatInput } from "@shared/chat-engine";
 import { withoutImageMarks } from "@shared/image-marks";
 import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSAGE } from "@shared/chat-images";
-import { insertPictures, joinMarked, markAll, withoutPictures } from "./imageMarks";
+import { isTabLink, type TabMention } from "@shared/tab-links";
+import { collapseEdits, expandEdits } from "./draftMentions";
+import { insertPictures, joinMarked, markAll, rewrite, withoutPictures, type MarkedText } from "./imageMarks";
 
 export interface DraftPicture {
   id: string;
@@ -19,6 +21,8 @@ export interface ComposerDraft {
   /** Absolute paths attached as chips. Mentions live in the text. */
   files: string[];
   skill?: { name: string; path?: string };
+  /** Whom each "@name" in the text means. */
+  agents?: TabMention[];
 }
 
 export const EMPTY_DRAFT: ComposerDraft = { text: "", pictures: [], files: [] };
@@ -57,6 +61,7 @@ export function readDraft(key: string): ComposerDraft {
         text: saved.text, pictures: [],
         files: Array.isArray(saved.files) ? saved.files.filter(file => typeof file === "string") : [],
         ...(saved.skill && typeof saved.skill.name === "string" ? { skill: saved.skill } : {}),
+        ...(Array.isArray(saved.agents) ? { agents: saved.agents.filter(agent => typeof agent?.name === "string" && isTabLink(agent.link)) } : {}),
       };
     }
   } catch {
@@ -70,9 +75,9 @@ export function writeDraft(key: string, draft: ComposerDraft): void {
   drafts.set(key, draft);
   written.add(key);
   try {
-    const { files, skill } = draft;
+    const { files, skill, agents } = draft;
     const text = withoutPictures(draft);
-    if (text || files.length || skill || seeded.has(key)) storage()?.setItem(STORAGE + key, JSON.stringify({ text, files, skill }));
+    if (text || files.length || skill || seeded.has(key)) storage()?.setItem(STORAGE + key, JSON.stringify({ text, files, skill, agents: agents?.length ? agents : undefined }));
     else storage()?.removeItem(STORAGE + key);
   } catch {
     // Full or blocked storage: the draft still lives in memory.
@@ -112,11 +117,23 @@ export function stepHistory(entries: readonly { id: string; text: string }[], po
   return back ? null : { text: "", position: null };
 }
 
+/** Mentions written out with their links, pictures moved along. */
+function expanded(draft: MarkedText): MarkedText {
+  return rewrite(draft, expandEdits(draft.text, draft.agents));
+}
+
+/** Written mentions as names, pictures moved along. */
+function collapsed(written: MarkedText): MarkedText {
+  const { edits, agents } = collapseEdits(written.text);
+  return { ...rewrite(written, edits), ...(agents.length ? { agents } : {}) };
+}
+
 /** Puts a returned message before whatever the user has typed since. */
 export function mergeDraft(returned: ComposerDraft, current: ComposerDraft): ComposerDraft {
   const skill = returned.skill ?? current.skill;
+  // Written out first: the same name can mean two agents in the two drafts.
   return {
-    ...joinMarked(markAll(returned), markAll(current), "\n\n"),
+    ...collapsed(joinMarked(expanded(markAll(returned)), expanded(markAll(current)), "\n\n")),
     files: [...new Set([...returned.files, ...current.files])],
     ...(skill ? { skill } : {}),
   };
@@ -147,8 +164,9 @@ export function mentionedFiles(text: string, cwd: string): string[] {
 export async function draftInput(draft: ComposerDraft, cwd: string, takesFiles: boolean): Promise<ChatInput> {
   const images = await Promise.all(draft.pictures.map(async ({ name, mime, blob }) =>
     ({ name, mime, bytes: new Uint8Array(await blob.arrayBuffer()) })));
+  const { text: words } = expanded({ text: draft.text.trim(), pictures: [], agents: draft.agents });
   // Pictures alone need no words to say where they go.
-  let text = withoutImageMarks(draft.text, images.length).trim() ? draft.text.trim() : "";
+  let text = withoutImageMarks(words, images.length).trim() ? words : "";
   let files: string[] = [];
   if (takesFiles) files = [...new Set([...draft.files, ...mentionedFiles(text, cwd)])];
   else if (draft.files.length) {
@@ -175,7 +193,7 @@ export function dataUrlBytes(url: string | undefined): Uint8Array | null {
 
 export function inputDraft(input: ChatInput): ComposerDraft {
   return markAll({
-    text: input.text,
+    ...collapsed({ text: input.text, pictures: [] }),
     pictures: (input.images ?? []).map(image => ({
       id: crypto.randomUUID(), name: image.name, mime: image.mime,
       blob: new Blob([image.bytes as BlobPart], { type: image.mime }),
@@ -188,8 +206,8 @@ export function inputDraft(input: ChatInput): ComposerDraft {
 /** An earlier message, by the arrow keys. Marks come with their pictures or not at all. */
 export function recalledDraft(text: string, count: number, images: ChatInput["images"]): ComposerDraft {
   const words = withoutImageMarks(text, count);
-  if (!count || words === text.trim()) return { ...EMPTY_DRAFT, text };
-  return images?.length === count ? inputDraft({ text, images }) : { ...EMPTY_DRAFT, text: words };
+  if (!count || words === text.trim()) return inputDraft({ text });
+  return inputDraft(images?.length === count ? { text, images } : { text: words });
 }
 
 function namesFile(text: string, file: string): boolean {

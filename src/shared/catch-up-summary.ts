@@ -3,6 +3,7 @@
 // names. Plain rules, no model call. Pure and shared:
 // scripts/test-catch-up-summary.cjs runs it without the app.
 
+import { TAB_LINK_TEXT_PATTERN } from "./tab-links";
 import { catchUpPlainText } from "./catch-up";
 
 export type CatchUpSubjectState = "merged" | "approved" | "failed" | "waiting";
@@ -34,7 +35,9 @@ export function catchUpResultWords(line: string): string {
   const text = line
     .replace(BRACKETED_RE, "")
     .replace(MD_LINK_RE, (_whole, label: string) => (ADDRESS_LABEL_RE.test(label) ? "" : label))
-    .replace(ADDRESS_RE, "");
+    .replace(ADDRESS_RE, "")
+    // A bare link names nothing, and the sentence needs its object.
+    .replace(new RegExp(TAB_LINK_TEXT_PATTERN.source, "g"), "another tab");
   const plain = catchUpPlainText(text).replace(/\*\*|__|`/g, "");
   // What pointed at an address that went: "see", "at", "in" before a stop.
   return (text === line ? plain : plain

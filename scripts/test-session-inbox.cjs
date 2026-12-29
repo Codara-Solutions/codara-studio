@@ -106,19 +106,22 @@ for (const from of panes) {
   address(sender);
   read();
   assert.equal(collected.length, 1, "ambiguous readers and replaced senders cannot close an ask");
-  write();
-  assert.equal(sessions.deferNotice(reader, target), true);
-  read({ peek: true });
-  assert.deepEqual(sessions.takeNotice(reader.paneId), { address: target, lastInput: reader.lastInput });
-  assert.equal(sessions.takeNotice(reader.paneId), undefined, "try once per busy turn");
-  assert.equal(sessions.deferNotice(reader, target), true);
   read();
   write();
-  assert.equal(sessions.takeNotice(reader.paneId), undefined, "a later quiet note cannot revive a collected notice");
-  assert.equal(sessions.deferNotice(reader, target), true);
+  read({ peek: true });
+  assert.deepEqual(sessions.owed(), [reader.paneId], "a peek leaves the notice due");
+  read();
+  assert.deepEqual(sessions.owed(), [], "a note that was read needs none");
+  write();
   reader.lastInput++;
   address(reader);
-  assert.equal(sessions.takeNotice(reader.paneId), undefined, "typing while busy cancels the notice");
+  assert.deepEqual(sessions.owed(), [reader.paneId], "typing while busy does not lose it");
+  assert.equal(sessions.notifyIdle(reader, target, (news) => {
+    assert.deepEqual(news, { runtime: sender.runtime, result: false, count: 1 });
+    return ++reader.lastInput;
+  }), true);
+  assert.deepEqual(sessions.owed(), [], "one notice for one note");
+  assert.equal(sessions.notifyIdle(reader, target, () => assert.fail("told twice")), false);
   read();
 }
 
@@ -136,7 +139,7 @@ for (const pane of panes.slice(1)) {
 }
 
 for (const pane of [reader, panes[3]]) {
-  sessions.forget(pane.paneId);
+  sessions.remove(pane.paneId);
   pane.conversationId = null;
   const reserved = address(pane);
   assert.equal(send(sender, reserved).queued, true);
@@ -149,7 +152,7 @@ for (const pane of [reader, panes[3]]) {
     pane.lastInput++;
     assert.notEqual(sessions.key(pane, "remove"), reserved, "resuming an older Pi file can leave a stale ID");
   }
-  sessions.forget(pane.paneId);
+  sessions.remove(pane.paneId);
   pane.conversationId = null;
   const pending = address(pane);
   assert.equal(send(sender, pending).queued, true);
@@ -157,7 +160,7 @@ for (const pane of [reader, panes[3]]) {
   pane.conversationId = "possibly-resumed";
   assert.notEqual(sessions.key(pane, "remove"), pending);
   assert.deepEqual(inbox.call(pane, {}).messages, []);
-  sessions.forget(pane.paneId);
+  sessions.remove(pane.paneId);
   pane.conversationId = null;
   const beforeResume = address(pane);
   pane.conversationId = "resumed";
@@ -166,7 +169,7 @@ for (const pane of [reader, panes[3]]) {
 }
 
 for (const pane of [third, panes[4]]) {
-  sessions.forget(pane.paneId);
+  sessions.remove(pane.paneId);
   pane.conversationId = null;
   const temporary = address(pane);
   assert.equal(sessions.key(pane, "create"), undefined);
@@ -190,20 +193,33 @@ reader.workspaceId = "one";
 for (const peer of panes.slice(1)) {
   peer.conversationId = "verified-" + peer.runtime;
   const to = address(peer);
-  for (let n = 0; n < 3; n++) {
+  const never = () => assert.fail("unexpected notice");
+  const wake = (pane, target) => sessions.notifyIdle(pane, target, () => ++pane.lastInput);
+  for (let n = 0; n < 6; n++) {
     assert.equal(send(sender, to).queued, true);
-    assert.equal(sessions.notifyIdle(peer, to, () => ++peer.lastInput), true);
+    assert.equal(wake(peer, to), true, "what its own user has an agent say always wakes the other");
     assert.equal(inbox.call(peer, {}).messages.length, 1, peer.runtime + " keeps its address after a notice");
   }
-  const never = () => assert.fail("unexpected notice");
+  let turns = 0;
+  for (let n = 0; n < 20; n++) {
+    const [from, pane] = n % 2 ? [sender, peer] : [peer, sender];
+    assert.equal(send(from, address(pane)).queued, true);
+    if (wake(pane, address(pane))) turns++;
+    inbox.call(pane, {});
+  }
+  assert.ok(turns >= 4 && turns <= 6, "two agents that answer each other come to rest: " + turns);
   assert.equal(send(sender, to).queued, true);
-  assert.equal(sessions.notifyIdle(peer, to, never), false, "stop endless replies");
-  assert.equal(inbox.call(peer, {}).messages.length, 1);
+  assert.equal(sessions.notifyIdle(peer, to, never), false);
+  assert.deepEqual(sessions.owed(), []);
+  sender.lastInput++;
+  assert.equal(send(sender, to).queued, true);
+  assert.deepEqual(sessions.owed(), [peer.paneId], "the user wrote to the sender again");
+  assert.equal(inbox.call(peer, {}).messages.length, 2);
   peer.lastInput++;
   const current = address(peer);
   assert.equal(sessions.notifyIdle(peer, current, never), false, "nothing unread");
   assert.equal(send(sender, current).queued, true);
-  assert.equal(sessions.notifyIdle(peer, current, () => ++peer.lastInput), true);
+  assert.equal(wake(peer, current), true);
   peer.conversationId += "-new";
   assert.deepEqual(inbox.call(peer, {}).messages, []);
   assert.equal(sessions.notifyIdle(peer, current, never), false, "new conversation");
@@ -216,6 +232,72 @@ assert.equal(inbox.hint(reader.paneId).sessionInbox.unread, 6);
 now += 24 * 60 * 60 * 1000;
 assert.deepEqual(inbox.hint(reader.paneId), {});
 assert.deepEqual(inbox.call(reader, {}).messages, []);
+// An agent that sleeps gets its notes when the same conversation runs again.
+{
+  const asleep = { paneId: third.paneId, runtime: third.runtime, conversationId: third.conversationId };
+  const hold = (to = asleep) => sessions.hold(sender, to, "for later", live);
+  assert.equal(hold().queued, true);
+  sessions.key({ ...third, process: "77@9000", conversationId: null });
+  assert.deepEqual(sessions.owed(), [third.paneId]);
+  Object.assign(third, { process: "77@9000", sessionSince: now });
+  const again = address(third);
+  assert.deepEqual(inbox.call(third, {}).messages, [{ from: address(sender), runtime: sender.runtime, target: again, at: now, text: "for later" }]);
+  assert.equal(hold().queued, true);
+  third.conversationId += "-other";
+  address(third);
+  assert.deepEqual(inbox.call(third, {}).messages, [], "another conversation in that pane does not");
+  for (let i = 0; i < 5; i++) assert.equal(hold({ ...asleep, paneId: "far" }).queued, true);
+  assert.match(hold({ ...asleep, paneId: "far" }), /full/);
+  sessions.remove("far");
+}
+// A sleep between them is no way around the limit on notices.
+{
+  const pane = panes.at(-1);
+  const rests = { paneId: pane.paneId, runtime: pane.runtime, conversationId: pane.conversationId };
+  const wake = () => sessions.notifyIdle(pane, address(pane), () => ++pane.lastInput);
+  const typed = pane.lastInput;
+  third.lastInput++;
+  assert.equal(send(third, address(pane)).queued, true);
+  assert.equal(wake(), true);
+  assert.equal(send(pane, address(third)).queued, true);
+  assert.equal(sessions.notifyIdle(third, address(third), () => ++third.lastInput), true);
+  for (let n = 2; n <= 3; n++) {
+    inbox.call(pane, {});
+    assert.equal(sessions.spent(rests), false);
+    assert.equal(sessions.hold(third, rests, "again", live).queued, true);
+    assert.deepEqual(sessions.waitsFor(pane.paneId), rests);
+    Object.assign(pane, { process: "88@" + n, sessionSince: now + n, lastInput: typed });
+    assert.equal(wake(), true, "it slept and was started");
+    assert.equal(sessions.waitsFor(pane.paneId), undefined);
+  }
+  assert.equal(sessions.spent(rests), true);
+  assert.equal(sessions.hold(third, rests, "again", live).queued, true);
+  assert.equal(sessions.spent(rests), true, "another agent alone does not start it again");
+  third.lastInput++;
+  assert.equal(sessions.hold(third, rests, "my user asks", live).queued, true);
+  assert.equal(sessions.spent(rests), false, "the sender's user does");
+  sessions.remove(pane.paneId);
+}
+// The user can point an agent at one in another workspace, which may answer.
+{
+  const far = sessions.key(elsewhere);
+  assert.match(send(sender, far), /your workspace/);
+  const point = (paneId) => sessions.call(sender, { target: far, text: "hi" }, live, undefined, paneId);
+  assert.match(point("another"), /your workspace/);
+  assert.equal(point(elsewhere.paneId).queued, true);
+  assert.equal(send(elsewhere, address(sender), "hello back").queued, true);
+  assert.match(send(elsewhere, address(panes[3])), /your workspace/);
+  inbox.call(sender, {});
+}
+// Typing renews Pi's address. What was accepted for it is still its own.
+{
+  const pi = panes[3];
+  const before = address(pi);
+  assert.equal(send(sender, before).queued, true);
+  pi.lastInput++;
+  assert.notEqual(address(pi), before);
+  assert.equal(inbox.call(pi, {}).messages.length, 1);
+}
 live = [sender];
 assert.match(send(sender, target), /live inbox/);
 assert.match(inbox.call(reader, {}), /live agent/);

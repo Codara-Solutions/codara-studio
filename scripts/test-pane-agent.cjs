@@ -587,7 +587,9 @@ async function check() {
     chip = null;
     assert.deepEqual(writes, []);
     if (runtime === "claude" || runtime === "codex") await checkPrompt(runtime, send);
-    const inbox = { notifyIdle: (_pane, _address, notify) => { notify(); return true; } };
+    const news = { runtime: "codex", result: false, count: 1 };
+    let told = 0;
+    const inbox = { news: () => news, notifyIdle: (_pane, _address, notify) => { notify(news); return true; }, told: () => { told++; } };
     const peer = { ...target, process: "20@1000", conversationId: id, lastInput: 12 };
     const wake = () => wakeInboxRecipient(inbox, peer, "in-test");
     Object.assign(state, { chipState: "idle", lastUserInputAt: 12, lastSubmitAt: 12 });
@@ -609,9 +611,26 @@ async function check() {
     assert.equal(await wake(), null, runtime + " accepts idle notice");
     const notice = userInput.pop();
     assert.equal(notice[1], undefined, "a notice is not a user reply");
-    assert.match(notice[2], /^Studio inbox:/);
+    assert.match(notice[2], /^Studio inbox: Codex left you a message\./);
     assert.equal(notice[4], true, "a notice is marked as Studio's own");
     assert.deepEqual(writes.pop(), ["demo", "\x1b[200~" + notice[2] + "\x1b[201~\r"]);
+    Object.assign(state, { chipState: "background", backgroundRunning: 1, scheduledWork: "a wake-up" });
+    assert.equal(await wake(), null, "work left running does not hold an idle prompt");
+    Object.assign(state, { chipState: "idle", backgroundRunning: 0, scheduledWork: null });
+    writes.pop();
+    userInput.pop();
+    // Claude Code takes a notice as a hook's, so a draft or a turn does not hold it.
+    const mailbox = [];
+    const leave = outcome => ({ mailbox: async (_pane, text) => { mailbox.push(text); return outcome; } });
+    state.lastComposerEditAt = 30;
+    for (const outcome of ["taken", "unsure", "not-ready"]) {
+      const refused = await wakeInboxRecipient(inbox, peer, "in-test", leave(outcome));
+      assert.equal(refused === null, runtime === "claude" && outcome !== "not-ready", runtime + " " + outcome);
+    }
+    assert.deepEqual([mailbox.length, told], runtime === "claude" ? [3, 2] : [0, 0]);
+    for (const text of mailbox) assert.match(text, /the user did not type it.*Studio inbox: /);
+    state.lastComposerEditAt = 0;
+    assert.deepEqual(writes, [], "nothing was typed over the draft");
     state.state = "working";
     assert.ok(await wake(), "busy turns are left alone");
     rollout = previousRollout;

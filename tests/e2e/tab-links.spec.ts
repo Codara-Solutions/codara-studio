@@ -361,14 +361,19 @@ test("copy a tab's link, click it in a terminal, split right; an agent closes ta
     ({ app, page } = await fixture.launch());
     const target = await openUserTab(fixture, page, "/target");
 
-    // Copy link writes the tab's codara://tab link.
+    // Copying a tab writes its name and its codara://tab link. The user's own
+    // clipboard stays as it is.
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("clipboard:writeText");
+      ipcMain.handle("clipboard:writeText", (_event, text: string) => { (globalThis as Record<string, unknown>).__copied = text; });
+    });
     await page.locator(tab(target)).click({ button: "right" });
-    const copy = page.getByRole("button", { name: /^Copy link/ });
+    const copy = page.getByRole("button", { name: "Copy for another agent" });
     await expect(copy).toBeVisible();
     await shot(page, "tab-context-menu.png");
     await copy.click();
     const link = `codara://tab/ws-a/${target}`;
-    await expect.poll(() => app!.evaluate(({ clipboard }) => clipboard.readText())).toBe(link);
+    await expect.poll(() => app!.evaluate(() => (globalThis as Record<string, unknown>).__copied)).toMatch(new RegExp(`^\\[@[^\\]]+\\]\\(${link}\\)$`));
 
     // Clicking the link in a terminal brings its tab on screen. The typed
     // command spells it with quotes so only the echoed line is a link.

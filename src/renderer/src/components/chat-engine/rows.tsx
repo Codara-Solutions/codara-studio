@@ -1,10 +1,12 @@
-import { AGENT_INBOX_NOTICE } from "@shared/agent-sessions";
+import { isAgentInboxNotice } from "@shared/agent-sessions";
 import React, { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import type { ChatImage, ChatItem, ChatQueued } from "@shared/chat-engine";
 import { eachImageMark } from "@shared/image-marks";
+import { writtenLinks } from "@shared/tab-links";
 import type { RecordedFile } from "@shared/recorded-file";
 import Markdown from "../chat/Markdown";
+import TabLinkChip from "../chat/TabLinkChip";
 import { escapeImageMarks, ImageMarkContext } from "../chat/image-marks";
 import CopyMessageControl from "../chat/CopyMessageControl";
 import { shouldCollapseUserMessage } from "../chat/turn-fold";
@@ -96,7 +98,17 @@ function LocalImage({ name, mime, bytes, number }: { name: string; mime: string;
   return url || number ? <SentImage image={{ id: name, name, mime, ...(url ? { url } : {}) }} number={number} /> : null;
 }
 
-/** Plain text whose marks open their pictures. */
+function linkedWords(text: string): React.ReactNode[] {
+  let from = 0;
+  const parts = writtenLinks(text).flatMap(({ start, end, link, name }) => {
+    const before = text.slice(from, start);
+    from = end;
+    return [before, <TabLinkChip key={link + start} href={link} text={name ?? link} />];
+  });
+  return [...parts, text.slice(from)];
+}
+
+/** Plain text whose marks open their pictures, with its tab links as chips. */
 export function MarkedWords({ text, images = [] }: { text: string; images?: ChatImage[] }) {
   let from = 0;
   const parts = eachImageMark(text).flatMap(match => {
@@ -104,9 +116,9 @@ export function MarkedWords({ text, images = [] }: { text: string; images?: Chat
     if (!image) return [];
     const before = text.slice(from, match.index);
     from = match.index! + match[0].length;
-    return [before, <SentImage key={match.index} image={image} number={Number(match[1])} missing="No preview for this picture" />];
+    return [...linkedWords(before), <SentImage key={match.index} image={image} number={Number(match[1])} missing="No preview for this picture" />];
   });
-  return <>{parts}{text.slice(from)}</>;
+  return <>{parts}{linkedWords(text.slice(from))}</>;
 }
 
 export function Bubble({ text, pictures, mark, files, faded }: { text: string; pictures?: React.ReactNode; mark?(number: number): React.ReactNode; files?: string[]; faded?: boolean }) {
@@ -138,7 +150,7 @@ export const UserMessage = React.memo(function UserMessage({ item }: { item: Use
   const [resent, setResent] = useState(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  if (item.text === AGENT_INBOX_NOTICE) return <p className="ce-quiet">Studio told the agent that its inbox has an answer or a message.</p>;
+  if (isAgentInboxNotice(item.text)) return <p className="ce-quiet">Studio told the agent that its inbox has an answer or a message.</p>;
   return <div className="ce-user" role="article" aria-label="You" data-message={item.id}>
     <Bubble text={item.text} files={item.files} faded={item.delivery === "sending"} mark={item.images?.length ? number => {
       const image = item.images![number - 1];

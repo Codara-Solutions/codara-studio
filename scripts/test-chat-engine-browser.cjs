@@ -226,6 +226,92 @@ async function main() {
     await expectSoon(page.getByRole("dialog", { name: "b.png" })).toBeVisible();
   });
 
+  test("a mention and two pictures in one sentence hold through edits, undo, sending and coming back", async page => {
+    const words = text => page.evaluate(text => {
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      document.querySelector("textarea").dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+    }, text);
+    const chips = texts => expectSoon(page.locator(".ce-draft-mark")).toHaveText(texts);
+    await start(page);
+    await expectSoon(box(page)).toBeFocused();
+    await page.keyboard.type("Ask ");
+    await words("[@Codex: tests](codara://tab/w/one)");
+    await page.keyboard.type(" to make ");
+    await paste(page, "a");
+    await page.keyboard.type("like ");
+    await paste(page, "b");
+    await page.keyboard.type("now");
+    const full = "Ask @Codex: tests to make [Image 1] like [Image 2] now";
+    await shows(page, full, ["a", "b"]);
+    await chips(["@Codex: tests", "[Image 1]", "[Image 2]"]);
+
+    // The caret steps over a mention as it does over a mark.
+    await caret(page, 4);
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(() => box(page).evaluate(node => node.selectionStart)).toBe(17);
+    const gone = "Ask to make [Image 1] like [Image 2] now";
+    for (const [key, at] of [["Backspace", 17], ["Delete", 4], ["Alt+Backspace", 17]]) {
+      await caret(page, at);
+      await page.keyboard.press(key);
+      await shows(page, gone, ["a", "b"]);
+      await chips(["[Image 1]", "[Image 2]"]);
+      await page.keyboard.press("ControlOrMeta+z");
+      await shows(page, full, ["a", "b"]);
+      await chips(["@Codex: tests", "[Image 1]", "[Image 2]"]);
+    }
+    await box(page).evaluate(node => node.setSelectionRange(10, 14));
+    await page.keyboard.press("Backspace");
+    await shows(page, "Ask  to make [Image 1] like [Image 2] now", ["a", "b"]);
+    await page.keyboard.press("ControlOrMeta+z");
+    await shows(page, full, ["a", "b"]);
+    await page.getByRole("button", { name: "Remove a.png" }).click();
+    await shows(page, "Ask @Codex: tests to make like [Image 1] now", ["b"]);
+    await chips(["@Codex: tests", "[Image 1]"]);
+    await page.keyboard.press("ControlOrMeta+z");
+    await shows(page, full, ["a", "b"]);
+    await caret(page, 0);
+    await paste(page, "c");
+    await shows(page, "[Image 1] Ask @Codex: tests to make [Image 2] like [Image 3] now", ["c", "a", "b"]);
+    await chips(["[Image 1]", "@Codex: tests", "[Image 2]", "[Image 3]"]);
+    await page.keyboard.press("ControlOrMeta+z");
+    await shows(page, full, ["a", "b"]);
+
+    await page.keyboard.press("Enter");
+    const written = "Ask [@Codex: tests](codara://tab/w/one) to make [Image 1] like [Image 2] now";
+    await expect.poll(async () => (await calls(page, "send"))[0]?.[2].text).toBe(written);
+    assert.deepEqual((await calls(page, "send"))[0][2].images.map(({ name }) => name), ["a.png", "b.png"]);
+    const bubble = page.getByRole("article", { name: "You" }).locator(".ce-bubble");
+    await expectSoon(bubble.locator(".cora-tab-chip")).toContainText("Codex: tests");
+    await expectSoon(bubble.getByRole("button", { name: /^Open image/ })).toHaveCount(2);
+    await box(page).press("ArrowUp");
+    await shows(page, full, ["a", "b"]);
+    await chips(["@Codex: tests", "[Image 1]", "[Image 2]"]);
+
+    // Refused, it comes back in front of what was typed since.
+    await page.evaluate(() => { window.engine.replies.send = () => new Promise(resolve => { window.refuse = () => resolve({ ok: false, error: "No." }); }); });
+    await page.keyboard.press("Enter");
+    await expectSoon(box(page)).toHaveValue("");
+    await words("Also [@Codex: tests](codara://tab/w/two) ");
+    await paste(page, "d");
+    await page.waitForFunction(() => window.refuse);
+    await page.evaluate(() => window.refuse());
+    await shows(page, full + "\n\nAlso @Codex: tests 2 [Image 3] ", ["a", "b", "d"]);
+    await chips(["@Codex: tests", "[Image 1]", "[Image 2]", "@Codex: tests 2", "[Image 3]"]);
+    await page.evaluate(() => window.show({ initialDraft: "ignored" }));
+    await chips(["@Codex: tests", "[Image 1]", "[Image 2]", "@Codex: tests 2", "[Image 3]"]);
+  });
+
+  test("a queued message shows a mention and its pictures as chips", async page => {
+    const url = "data:image/png;base64," + PNG.toString("base64");
+    const images = ["a", "b"].map(name => ({ id: name, name: name + ".png", mime: "image/png", url }));
+    await start(page, { state: "working", turnId: "t", queue: [{ id: "q", text: "Ask [@Codex: tests](codara://tab/w/one) to make [Image 1] like [Image 2]", imageCount: 2, at: 1, images }] });
+    const queued = page.getByRole("group", { name: "Queued messages" });
+    await expectSoon(queued.locator(".cora-tab-chip")).toContainText("Codex: tests");
+    await expectSoon(queued.getByRole("button", { name: /^Open image/ })).toHaveCount(2);
+    await expectSoon(queued.getByRole("button", { name: /^Edit: / })).toHaveAccessibleName("Edit: Ask @Codex: tests to make [Image 1] like [Image 2]");
+  });
+
   test("a message sent while the agent starts goes out, and a failed start returns it", async page => {
     await page.evaluate(() => {
       window.engine.replies.open = () => new Promise(resolve => { window.finish = resolve; });

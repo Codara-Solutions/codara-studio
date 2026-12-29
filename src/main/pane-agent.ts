@@ -1,10 +1,12 @@
-import { AGENT_INBOX_NOTICE } from "@shared/agent-sessions";
+import { agentInboxNotice } from "@shared/agent-sessions";
 import { readFileSync } from "node:fs";
 import { judgeAgentEvidence, unsentInputBelieved, type AgentHibernationEvidence } from "@shared/agent-hibernation";
+import type { PaneMailboxOutcome } from "./pane-mailbox";
 import type { InboxPane, SessionInbox } from "./session-inbox";
 import { KNOWN_PUBLIC_RUNTIMES, runtimeFromProcessCommand } from "@shared/agent-patterns";
 import { endedAgents, sessionRow, type PaneAgentChild, type PaneAgentTarget } from "@shared/pane-agent";
 import { isSafeSessionId } from "@shared/session-search";
+import { studioMailboxText } from "@shared/studio-message";
 import { bracketedPaste, plainTerminalText } from "@shared/terminal-text";
 import type { RuntimeState } from "@shared/types";
 import { agentStepLine } from "@shared/agent-step";
@@ -65,9 +67,11 @@ async function inspect(
   let resumed = false;
   if (verifySession && runtime === "codex") {
     const files = await openRollouts([pid]);
-    if (!files || !sessionId) return unavailable;
+    if (!files) return unavailable;
     const paths = files.get(pid) ?? [];
-    if (paths.length) {
+    if (!sessionId) {
+      if (paths.length) return unavailable;
+    } else if (paths.length) {
       const active = await sessionFromOpenRollouts(paths);
       if (!active || active.sessionId !== sessionId) return unavailable;
       rollout = active.transcriptPath;
@@ -290,44 +294,89 @@ export async function readPaneChildren(target: PaneAgentTarget): Promise<PaneAge
 }
 
 const pending = new Set<string>();
+const NO_NEWS = "The inbox changed or reached its automatic notice limit.";
 
-// Only this constant crosses the PTY. Peer content stays in the inbox,
+/** Idle for a message: work the agent left running, or a later wake-up, does not hold its prompt. */
+function atPrompt(evidence: AgentHibernationEvidence, runtime: PaneAgentTarget["runtime"]): boolean {
+  const { chipState } = evidence;
+  return !judgeAgentEvidence({
+    ...evidence, backgroundRunning: 0, scheduledWork: null, chipState: chipState === "background" ? "idle" : chipState ?? null,
+  }, runtime);
+}
+
+// These name a conversation only once it has a first turn. One nobody has
+// typed into yet is surely the one the note was written for.
+const NAMED_LATER = new Set(["codex", "pi", "omp"]);
+
+export interface InboxWakeDeps {
+  /** Claude Code's own channel into a session, busy or with a draft at its prompt too. */
+  mailbox?(paneId: string, text: string): Promise<PaneMailboxOutcome>;
+}
+
+// Only Studio's own words cross the PTY. Peer content stays in the inbox,
 // including any commands, escape sequences or claimed approvals.
-export async function wakeInboxRecipient(inbox: SessionInbox, pane: InboxPane, address: string): Promise<string | null> {
+// Resolves to why the agent was not told, or null.
+export async function wakeInboxRecipient(inbox: SessionInbox, pane: InboxPane, address: string, deps: InboxWakeDeps = {}): Promise<string | null> {
   const { paneId, runtime, conversationId } = pane;
-  if (!conversationId) return "Studio hasn’t verified the conversation yet.";
+  if (!conversationId && !(NAMED_LATER.has(runtime) && pane.lastInput <= pane.sessionSince)) return "Studio hasn’t verified the conversation yet.";
+  const news = inbox.news(pane, address);
+  if (!news) return NO_NEWS;
   const chat = chatInPane(paneId);
   if (chat) {
     if (chat.nativeSessionId !== conversationId || !chatIsFree(chat)) return "The recipient isn’t ready for input.";
     let delivery: Promise<string | null> = Promise.resolve(null);
     const sent = inbox.notifyIdle(pane, address, () => {
-      delivery = sendToChat(chat, AGENT_INBOX_NOTICE, "studio");
+      delivery = sendToChat(chat, agentInboxNotice(news), "studio");
       return terminalAgentHibernationEvidence(paneId)?.lastUserInputAt ?? pane.lastInput;
     });
-    return sent ? delivery : "The inbox changed or reached its automatic notice limit.";
+    return sent ? delivery : NO_NEWS;
   }
   if (pending.has(paneId)) return "Another message is in progress.";
+  if (runtime === "claude" && deps.mailbox) {
+    pending.add(paneId);
+    const left = await deps.mailbox(paneId, studioMailboxText(agentInboxNotice(news))).catch(() => "not-taken" as const)
+      .finally(() => pending.delete(paneId));
+    // One that could not be withdrawn may still be read: never typed as well.
+    if (left === "taken" || left === "unsure") {
+      inbox.told(pane, address);
+      return null;
+    }
+  }
   const input = pty.inputRevision(paneId);
   let reason: string | null = "Studio couldn’t confirm the agent is at its prompt.";
-  await inspect({ paneId, runtime, sessionId: conversationId }, (check, evidence, _file, pid) => {
+  await prepareTerminalAgentComposer(paneId, "send").catch(() => undefined);
+  await inspect({ paneId, runtime, sessionId: conversationId ?? null }, (check, evidence, _file, pid) => {
     if (!pane.process.startsWith(pid + "@") || pending.has(paneId)) return;
     if (pty.inputRevision(paneId) !== input || evidence.lastUserInputAt !== pane.lastInput ||
-        evidence.lastUserInputAt > evidence.lastSubmitAt) {
+        evidence.composerOnScreen !== "empty" && evidence.lastUserInputAt > evidence.lastSubmitAt) {
       reason = "The recipient may have an unsent draft.";
       return;
     }
-    if (check.refusal || check.state !== "idle" || judgeAgentEvidence(evidence, runtime)) {
+    if (check.refusal || check.state !== "idle" && check.state !== "background" || !atPrompt(evidence, runtime)) {
       reason = "The recipient isn’t ready for input.";
       return;
     }
-    const sent = inbox.notifyIdle(pane, address, () => {
-      pty.write(paneId, bracketedPaste(AGENT_INBOX_NOTICE) + "\r");
-      noteTerminalUserInput(paneId, undefined, AGENT_INBOX_NOTICE, undefined, true);
+    const sent = inbox.notifyIdle(pane, address, (now) => {
+      const notice = agentInboxNotice(now);
+      pty.write(paneId, bracketedPaste(notice) + "\r");
+      noteTerminalUserInput(paneId, undefined, notice, undefined, true);
       return terminalAgentHibernationEvidence(paneId)?.lastUserInputAt ?? pane.lastInput;
     });
-    reason = sent ? null : "The inbox changed or reached its automatic notice limit.";
+    reason = sent ? null : NO_NEWS;
   }, true);
   return reason;
+}
+
+/** The agent has this conversation and waits at an empty prompt: what a wake needs, too. */
+export async function agentAtPrompt({ paneId, runtime, conversationId }: { paneId: string; runtime: PaneAgentTarget["runtime"]; conversationId: string }): Promise<boolean> {
+  const chat = chatInPane(paneId);
+  if (chat) return chat.nativeSessionId === conversationId && chatIsFree(chat);
+  let ready = false;
+  await prepareTerminalAgentComposer(paneId, "send").catch(() => undefined);
+  await inspect({ paneId, runtime, sessionId: conversationId }, (check, evidence) => {
+    ready = !check.refusal && (check.state === "idle" || check.state === "background") && atPrompt(evidence, runtime);
+  }, true).catch(() => undefined);
+  return ready;
 }
 
 /**

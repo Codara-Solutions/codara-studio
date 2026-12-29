@@ -6,7 +6,7 @@
 // scripts/test-live-sessions.cjs loads it without the app.
 
 import { agentBoardLine, agentBoardRuntimeLabel, terminalAgentPlacement, type TerminalAgentActivity } from "./agent-board";
-import { parseTabLink } from "./tab-links";
+import { parseTabLink, tabLinkIn } from "./tab-links";
 import type { RuntimeState } from "./types";
 
 export type LiveSessionState = "working" | "needs_you" | "idle" | "done";
@@ -88,7 +88,7 @@ export type SessionTargetRef = { kind: "plain" } | { kind: "pane"; paneId: strin
 const BARE_TAB_ID = /^[A-Za-z0-9_.:-]{1,120}$/;
 const SESSION_LIST_HINT = "codara_session_list_all lists the live sessions";
 
-/** An inbox link names exactly one agent in the sender's workspace. */
+/** An inbox link names exactly one agent, in the workspace the sender may write to. */
 export function resolveInboxTab(
   link: string,
   workspaceId: string,
@@ -116,14 +116,16 @@ export function resolveSessionTarget(raw: string, panes: readonly SessionTabPane
   const text = raw.trim();
   let workspaceId: string | null = null;
   let tabId: string;
-  if (/^codara:/i.test(text)) {
-    const ref = parseTabLink(text);
+  const link = tabLinkIn(text);
+  if (link || /^codara:/i.test(text)) {
+    const ref = parseTabLink(link);
     if (!ref) return { kind: "refused", error: `that is not a codara://tab link Codara can read; copy the tab's link again, or ${SESSION_LIST_HINT}` };
     if (ref.kind === "group") {
       return { kind: "refused", error: `a group link names several tabs; pass one tab's codara://tab link, or a session id (${SESSION_LIST_HINT})` };
     }
     workspaceId = ref.workspaceId;
     tabId = ref.id;
+    if (ref.paneId) panes = panes.filter((pane) => pane.paneId === ref.paneId);
   } else {
     if (panes.some((pane) => pane.paneId === text)) return { kind: "plain" };
     if (!BARE_TAB_ID.test(text) || !panes.some((pane) => pane.tabId === text)) return { kind: "plain" };

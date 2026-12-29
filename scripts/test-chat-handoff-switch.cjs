@@ -673,6 +673,23 @@ async function main() {
     assert.equal(w.chat.native, SESSION);
   });
 
+  await test("a message opens a sleeping chat out of sight, once, and it may sleep again", async () => {
+    const w = world(mod, chatLeaf());
+    assert.deepEqual(await Promise.all([w.panes.wake("p1"), w.panes.wake("p1")]), [null, null]);
+    assert.equal(w.chat.native, SESSION);
+    assert.equal(w.calls.filter(([call]) => call === "open").length, 1);
+    await clock.advance(120_000);
+    await w.panes.sleepIdle(() => 60_000);
+    assert.equal(w.chat, null);
+    w.openError = "Sign in to Claude first.";
+    assert.equal(await w.panes.wake("p1"), "Sign in to Claude first.");
+    assert.equal(w.panes.view("p1").mounted, false, "it sleeps on, and opens again when shown");
+    w.openError = null;
+    w.panes.setVisible("p1", true);
+    await clock.advance(10);
+    assert.equal(w.chat.native, SESSION);
+  });
+
   await test("the leaf follows the chat: id, settings and chip", async () => {
     const w = await openChat(mod, { nativeSessionId: null });
     w.emit({ type: "patch", patch: { nativeSessionId: SESSION, settings: { model: "opus", permissionMode: "bypassPermissions" } } });

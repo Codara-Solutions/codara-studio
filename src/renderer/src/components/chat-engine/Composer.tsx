@@ -4,17 +4,21 @@ import {
 } from "react";
 import type { ChatEngineRuntime, ChatSettings, ChatSnapshot } from "@shared/chat-engine";
 import { commandFirst } from "@shared/image-marks";
+import { TAB_LINK_SCHEME } from "@shared/tab-links";
 import { PANE_CHAT_PICKER_EVENT } from "../../tabs/agentChordTarget";
+import { linkTarget, openAgents, openAgentStates, type OpenAgent, type OpenAgentState } from "../agent-board/openAgents";
 import LazyFileNodeIcon from "../file-icons/LazyFileNodeIcon";
-import { editText } from "./imageMarks";
-import { useImageMarks } from "./useImageMarks";
+import { editText, heldMarks } from "./imageMarks";
+import { useDraftMarks } from "./useDraftMarks";
 import { pasteDraftImages } from "./pasteImages";
 import { completeMention } from "./fileMentions";
 import { composerPlaceholder, findTrigger, menuItems, reportPrompt, scopeLabel, type MenuItem, type StudioAction, type Trigger } from "./commandMenu";
 import {
   EMPTY_DRAFT, isEmptyDraft, readDraft, stepHistory, subscribeDraft, writeDraft, type ComposerDraft, type HistoryPosition,
 } from "./composerDraft";
-import { Icon, Spinner } from "./icons";
+import { DraftMarks, type DraftMark } from "./DraftMarks";
+import { addMention, collapseMentions, expandMentions, findMentions, mentionAt } from "./draftMentions";
+import { AgentMark, Icon, Spinner } from "./icons";
 import { DraftPictureView } from "./pictures";
 import { currentModel, ModelPicker, PermissionPicker, UsageMeter, type AgentChoice } from "./pickers";
 
@@ -74,16 +78,19 @@ export const Composer = forwardRef<ComposerHandle, {
   const [highlighted, setHighlighted] = useState(0);
   const [open, setOpen] = useState<"model" | "permissions" | null>(null);
   const [files, setFiles] = useState<{ cwd: string; list: { path: string }[]; error?: string } | null>(null);
+  const [agents, setAgents] = useState<{ list: OpenAgent[]; states: Record<string, OpenAgentState> } | null>(null);
   const [alternate, setAlternate] = useState(false);
   const position = useRef<HistoryPosition | null>(null);
   const menuId = useId();
   const empty = isEmptyDraft(draft);
   const canSteer = !!capabilities?.steer;
 
-  const marks = useImageMarks(draftKey, textarea, position => {
+  const marks = useDraftMarks(draftKey, textarea, position => {
     setCaret(position);
     setPlaced({ position });
   });
+  const marksRef = useRef(marks);
+  marksRef.current = marks;
   const update = (patch: Partial<ComposerDraft>) => writeDraft(draftKey, { ...readDraft(draftKey), ...patch });
 
   // Shows what a click would do while the key is down.
@@ -157,7 +164,17 @@ export const Composer = forwardRef<ComposerHandle, {
   useEffect(() => {
     const node = textarea.current;
     if (!node) return;
-    const paste = (event: ClipboardEvent) => { pasteDraftImages(event, added => attachRef.current(added)); };
+    const paste = (event: ClipboardEvent) => {
+      if (pasteDraftImages(event, added => attachRef.current(added))) return;
+      const pasted = event.clipboardData?.getData("text/plain") ?? "";
+      if (event.defaultPrevented || !pasted.includes(TAB_LINK_SCHEME + "//")) return;
+      const current = readDraft(draftKey);
+      const named = collapseMentions(pasted, current.agents, link => linkTarget(link)?.name ?? null);
+      if (named.text === pasted) return;
+      event.preventDefault();
+      writeDraft(draftKey, { ...current, agents: named.agents });
+      marksRef.current.paste(named.text);
+    };
     const pick = (event: Event) => {
       // The app has one chord for the model and one for effort. One menu holds both.
       if ((event as CustomEvent).detail === "model" || (event as CustomEvent).detail === "effort") setOpen("model");
@@ -168,9 +185,18 @@ export const Composer = forwardRef<ComposerHandle, {
       node.removeEventListener("paste", paste);
       node.removeEventListener(PANE_CHAT_PICKER_EVENT, pick);
     };
-  }, []);
+  }, [draftKey]);
 
-  const trigger = useMemo<Trigger | null>(() => caret === null ? null : findTrigger(draft.text, caret), [draft.text, caret]);
+  const mentions = useMemo(() => findMentions(draft.text, draft.agents), [draft.text, draft.agents]);
+  const chips = useMemo<DraftMark[]>(() => [
+    ...mentions.map(({ start, end, mention }) => {
+      const runtime = linkTarget(mention.link)?.runtime;
+      return { start, end, icon: runtime ? <AgentMark runtime={runtime} size={12} /> : <Icon name="external" size={12} /> };
+    }),
+    ...heldMarks(draft).map(({ start, end }) => ({ start, end })),
+  ].sort((a, b) => a.start - b.start), [mentions, draft.text, draft.pictures]);
+  const trigger = useMemo<Trigger | null>(() => caret === null || mentionAt(mentions, caret) ? null : findTrigger(draft.text, caret),
+    [draft.text, mentions, caret]);
   const triggerKey = trigger && trigger.kind + ":" + trigger.start;
   const wantsFiles = trigger?.kind === "file";
   useEffect(() => {
@@ -182,9 +208,18 @@ export const Composer = forwardRef<ComposerHandle, {
     );
     return () => { current = false; };
   }, [wantsFiles, cwd]);
+  const ownPane = snapshot?.paneId;
+  useEffect(() => {
+    if (!wantsFiles) return;
+    let current = true;
+    const list = openAgents(ownPane);
+    setAgents({ list, states: {} });
+    if (list.length) void openAgentStates().then(states => { if (current) setAgents({ list, states }); }, () => undefined);
+    return () => { current = false; };
+  }, [wantsFiles, ownPane]);
   const known = files?.cwd === cwd ? files : null;
-  const items = useMemo(() => trigger ? menuItems(trigger, { snapshot, cwd, files: known?.list ?? null, terminal: !!props.openInTerminal }) : [],
-    [trigger, snapshot?.commands, snapshot?.capabilities, snapshot?.models, cwd, known]);
+  const items = useMemo(() => trigger ? menuItems(trigger, { snapshot, cwd, files: known?.list ?? null, agents: agents?.list, agentStates: agents?.states, terminal: !!props.openInTerminal }) : [],
+    [trigger, snapshot?.commands, snapshot?.capabilities, snapshot?.models, cwd, known, agents]);
   const menuOpen = !!trigger && triggerKey !== dismissed && (items.length > 0 || trigger.kind === "file" || !draft.text.slice(0, trigger.start).trim());
   const active = Math.min(highlighted, Math.max(0, items.length - 1));
   useEffect(() => setHighlighted(0), [trigger?.query, triggerKey]);
@@ -216,7 +251,13 @@ export const Composer = forwardRef<ComposerHandle, {
   const accept = (item: MenuItem) => {
     if (!trigger) return;
     const without = draft.text.slice(0, trigger.start) + draft.text.slice(trigger.end).replace(/^ /, "");
-    if (item.type === "file") {
+    if (item.type === "mention") {
+      const added = addMention(draft.agents ?? [], item.agent);
+      const rest = draft.text.slice(trigger.end);
+      const text = draft.text.slice(0, trigger.start) + "@" + added.name + (/^\s/.test(rest) ? "" : " ");
+      update({ agents: added.agents });
+      place(text + rest, text.length);
+    } else if (item.type === "file") {
       const next = completeMention(draft.text, trigger, item.path);
       place(next.draft, next.caret);
     } else if (item.type === "studio" && item.action !== "report") {
@@ -248,7 +289,7 @@ export const Composer = forwardRef<ComposerHandle, {
     position.current = null;
     if (issue) props.submit({ ...taken, text: issue }, !queue && working && canSteer);
     else if (local && local.type === "studio") act(local.action);
-    else if (props.decline && taken.text.trim() && !taken.pictures.length && !taken.files.length && !taken.skill) props.decline(taken.text.trim());
+    else if (props.decline && taken.text.trim() && !taken.pictures.length && !taken.files.length && !taken.skill) props.decline(expandMentions(taken.text.trim(), taken.agents));
     else props.submit(taken, !queue && working && canSteer);
   };
 
@@ -288,10 +329,10 @@ export const Composer = forwardRef<ComposerHandle, {
       const step = stepHistory(entries, position.current, draft.text, back);
       if (!step) return;
       event.preventDefault();
-      const { text, pictures } = entries.find(entry => entry.id === step.position?.id)?.recall() ?? EMPTY_DRAFT;
+      const { text, pictures, agents } = entries.find(entry => entry.id === step.position?.id)?.recall() ?? EMPTY_DRAFT;
       position.current = step.position && { ...step.position, recalled: text };
       marks.reset();
-      update({ text, pictures });
+      update({ text, pictures, agents });
       setPlaced({ position: text.length });
     } else if (event.key === "Backspace" && draft.skill && !event.currentTarget.selectionStart && !event.currentTarget.selectionEnd) {
       event.preventDefault();
@@ -308,11 +349,12 @@ export const Composer = forwardRef<ComposerHandle, {
   return <div className="ce-dock-inner">
     <div className="ce-composer">
       {menuOpen && <div ref={menuRef} id={menuId} className="ce-command-menu" role="listbox"
-        aria-label={trigger.kind === "file" ? "Files and folders" : trigger.kind === "skill" ? "Skills" : "Commands"}>
+        aria-label={trigger.kind === "file" ? "Agents and files" : trigger.kind === "skill" ? "Skills" : "Commands"}>
         {items.map((item, index) => <button key={item.id} id={menuId + index} type="button" role="option" tabIndex={-1} aria-selected={index === active}
           // The text keeps the focus, so typing goes on filtering.
           onMouseDown={event => event.preventDefault()} onMouseMove={() => setHighlighted(index)} onClick={() => accept(item)}>
           {item.type === "file" ? <LazyFileNodeIcon name={item.label} isDir={false} size={16} />
+            : item.type === "mention" ? <AgentMark runtime={item.agent.runtime} />
             : <Icon name={item.type === "agent" && item.command.kind === "skill" ? "skill" : "command"} />}
           <strong>{item.label}</strong><span title={item.detail}>{item.detail}</span>
           {item.type === "agent" && item.command.scope && <small>{scopeLabel(item.command, trigger.kind === "skill")}</small>}
@@ -331,7 +373,7 @@ export const Composer = forwardRef<ComposerHandle, {
           </span>;
         })}
       </div>}
-      <textarea ref={textarea} rows={1} value={draft.text} data-pane-chat-composer="" aria-label={"Message " + label} spellCheck
+      <div className="ce-draft"><textarea ref={textarea} rows={1} value={draft.text} data-pane-chat-composer="" aria-label={"Message " + label} spellCheck
         placeholder={props.decline ? "Send feedback to decline this request" : composerPlaceholder(snapshot)}
         aria-autocomplete="list" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} role="combobox"
         aria-activedescendant={menuOpen && items.length ? menuId + active : undefined}
@@ -349,6 +391,7 @@ export const Composer = forwardRef<ComposerHandle, {
         // Safari's engine sends the closing Enter after compositionend.
         onCompositionEnd={() => { setTimeout(() => { composing.current = false; }); }}
         onKeyDown={onKeyDown} />
+        <DraftMarks text={draft.text} marks={chips} textarea={textarea} /></div>
       <div className="ce-composer-bar">
         <input ref={picker} type="file" multiple hidden onChange={event => {
           attach([...event.target.files ?? []]);

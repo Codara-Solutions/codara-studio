@@ -1,10 +1,18 @@
 import { eachImageMark, imageMark, imageMarks, markWithSpace } from "@shared/image-marks";
+import type { TabMention } from "@shared/tab-links";
 import type { DraftPicture } from "./composerDraft";
+import { findMentions, replaced } from "./draftMentions";
 
 // The rules that keep a draft's "[Image 1]" marks and its pictures together.
-// Pure: useImageMarks applies them to the text box.
+// Pure: useDraftMarks applies them to the text box.
 
-export interface MarkedText { text: string; pictures: DraftPicture[] }
+export interface MarkedText {
+  text: string;
+  pictures: DraftPicture[];
+  /** Whom each "@name" in the text means: a mention is one piece too, but holds no picture. */
+  agents?: TabMention[];
+}
+export interface TextEdit { start: number; end: number; words: string }
 interface Held { start: number; end: number; picture: DraftPicture }
 
 /** Each picture's own mark. `at` tells it from the same words typed by hand. */
@@ -17,6 +25,19 @@ export function heldMarks({ text, pictures }: MarkedText): Held[] {
   });
   if (known) return pictures.map((picture, index) => ({ picture, start: picture.at!, end: picture.at! + imageMark(index + 1).length }));
   return imageMarks(text, pictures.length).map(({ start, end, number }) => ({ start, end, picture: pictures[number - 1] }));
+}
+
+/** What the caret, a delete and the chips treat as one piece: marks and mentions. */
+function pieces(draft: MarkedText): { start: number; end: number }[] {
+  return [...draft.pictures.length ? heldMarks(draft) : [], ...findMentions(draft.text, draft.agents)];
+}
+
+/** Replaces stretches between the marks, in order. The marks move, their numbers stay. */
+export function rewrite(before: MarkedText, edits: readonly TextEdit[]): { text: string; pictures: DraftPicture[] } {
+  if (!edits.length) return { text: before.text, pictures: before.pictures };
+  const shift = (at: number) => edits.reduce((sum, { start, end, words }) => end <= at ? sum + words.length - (end - start) : sum, 0);
+  const moved = new Map(heldMarks(before).map(({ picture, start }) => [picture, start + shift(start)]));
+  return { text: replaced(before.text, edits), pictures: before.pictures.map(picture => moved.has(picture) ? { ...picture, at: moved.get(picture) } : picture) };
 }
 
 /** Numbers the marks by their place and moves the caret along. */
@@ -53,7 +74,7 @@ function splice(before: MarkedText, start: number, end: number, words: string, a
  * mark pasted back brings its picture.
  */
 export function editText(before: MarkedText, text: string, caret: number, lifted?: ReadonlyMap<number, DraftPicture>): MarkedText & { caret: number } {
-  if (!before.pictures.length && !lifted?.size) return { text, pictures: before.pictures, caret };
+  if (!before.pictures.length && !before.agents?.length && !lifted?.size) return { text, pictures: before.pictures, caret };
   const old = before.text;
   let tail = text.length - caret;
   if (tail > old.length || old.slice(old.length - tail) !== text.slice(caret)) {
@@ -64,8 +85,8 @@ export function editText(before: MarkedText, text: string, caret: number, lifted
   let start = 0;
   while (start < Math.min(end, text.length - tail) && old[start] === text[start]) start++;
   const words = text.slice(start, text.length - tail);
-  // Part of a mark deleted takes the rest of it along.
-  if (!words) for (const mark of heldMarks(before)) {
+  // Part of a mark or a mention deleted takes the rest of it along.
+  if (!words) for (const mark of pieces(before)) {
     if (mark.start < end && mark.end > start) {
       start = Math.min(start, mark.start);
       end = Math.max(end, mark.end);
@@ -136,10 +157,9 @@ export function withoutPictures(draft: MarkedText): string {
   return text;
 }
 
-/** The mark a key at this caret would break. */
+/** The mark or mention a key at this caret would break. */
 export function markAt(draft: MarkedText, caret: number, key: "Backspace" | "Delete" | "inside"): { start: number; end: number } | null {
-  if (!draft.pictures.length) return null;
-  return heldMarks(draft).find(({ start, end }) =>
+  return pieces(draft).find(({ start, end }) =>
     caret > start && caret < end || key === "Backspace" && caret === end || key === "Delete" && caret === start) ?? null;
 }
 

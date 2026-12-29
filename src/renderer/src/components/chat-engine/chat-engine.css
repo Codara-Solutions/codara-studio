@@ -281,6 +281,14 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
 .ce-dock > * { flex: none; }
 .ce-composer { position: relative; background: var(--panel); border: 1px solid var(--rule); border-radius: 16px; transition: border-color var(--motion-fast) var(--ease-out); }
 .ce-composer:focus-within { border-color: var(--rule-strong); }
+.ce-draft { --ce-chip: color-mix(in oklab, var(--accent) 16%, transparent); position: relative; }
+.ce-draft-marks { position: absolute; inset: 0; overflow: hidden; pointer-events: none; border-radius: 16px 16px 0 0; }
+.ce-draft-marks > div { box-sizing: border-box; padding: 14px 16px 6px; font-size: 14px; line-height: 1.625; white-space: pre-wrap; overflow-wrap: break-word; color: transparent; }
+.ce-draft-mark { padding: 2px 0; border-radius: 5px; background: var(--ce-chip); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.ce-draft-mark.is-picture { background: var(--hover-strong); }
+.ce-draft-mark > i { position: relative; font-style: normal; }
+/* The icon stands on the "@" below it, so its ground hides that. */
+.ce-draft-mark > i > :is(.ce-mark, svg) { position: absolute; inset: -1px 0; margin: auto; display: grid; place-items: center; border-radius: 5px 0 0 5px; background: linear-gradient(var(--ce-chip), var(--ce-chip)), var(--panel); color: var(--ink-dim); }
 .ce-composer textarea { display: block; box-sizing: border-box; width: 100%; min-height: 66px; margin: 0; padding: 14px 16px 6px; border: 0; background: none; resize: none; font-size: 14px; line-height: 1.625; outline: none; }
 .ce-root .ce-composer textarea:focus-visible { box-shadow: none; }
 .ce-composer textarea::placeholder, .ce-root input::placeholder { color: var(--muted); opacity: 1; }
@@ -330,9 +338,9 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
 .ce-command-menu { position: absolute; z-index: 5; left: 21px; right: 21px; bottom: 100%; max-height: min(288px, 50cqh); overflow: auto; overscroll-behavior: contain; padding: 6px; background: var(--panel-2); border: 1px solid var(--rule); border-bottom: 0; border-radius: 16px 16px 0 0; box-sizing: border-box; scroll-padding: 6px; }
 .ce-root .ce-command-menu button { width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 5px 10px; border-radius: 10px; font-size: 12px; }
 .ce-command-menu [aria-selected=true] { background: var(--hover-strong); }
-.ce-command-menu svg { flex: none; color: var(--ink-dim); }
+.ce-command-menu svg:not(.ce-mark svg) { flex: none; color: var(--ink-dim); }
 .ce-command-menu strong { font-weight: 500; flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ce-command-menu button > span { flex: 1; min-width: 0; color: var(--ink-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ce-command-menu button > span:not(.ce-mark) { flex: 1; min-width: 0; color: var(--ink-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ce-command-menu small { color: var(--ink-dim); font-size: 11px; }
 .ce-command-menu .ce-quiet { padding: 6px 10px; }
 

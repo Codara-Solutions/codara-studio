@@ -49,6 +49,13 @@ export function setWorkspaceActionHandler(handler: typeof workspaceActionHandler
   workspaceActionHandler = handler;
 }
 
+/** Starts a pane's resting agent out of sight. Resolves to why it did not start, or null. */
+let agentWaker: ((paneId: string) => Promise<string | null>) | null = null;
+
+export function setAgentWaker(waker: typeof agentWaker): void {
+  agentWaker = waker;
+}
+
 export function registerTerminalRpcHandler(): void {
   if (registered) return;
   registered = true;
@@ -130,6 +137,9 @@ async function dispatch(req: BridgeRequest): Promise<unknown> {
     case "workspaceAction":
       if (!workspaceActionHandler) throw new Error("Workspace layout is still loading.");
       return workspaceActionHandler(req.params);
+    case "wakeAgent":
+      if (!agentWaker) throw new Error("Studio is still loading.");
+      return { refused: await agentWaker(readString(req.params, "paneId") ?? "") };
     case "openFile":
       return openFile(req.params);
     default:
