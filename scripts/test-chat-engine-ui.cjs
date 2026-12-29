@@ -264,6 +264,18 @@ async function main() {
     assert.deepEqual(kept(reply, { ...asked("s"), steered: true }, tool("x"), tool("y"), said("end", "Done.")), ["reply", "s", "end"]);
   });
 
+  test("a run the agent starts by itself does not hide what it said before", () => {
+    const run = (turnId, item) => ({ ...item, turnId });
+    const items = [
+      asked("u"), run("t1", tool("x")), run("t1", said("n", "Looking")), run("t1", said("first", "Fixed. Should I go in that order?")),
+      run("t2", tool("y")), run("t2", said("still", "Still waiting for the checks.")),
+      run("t3", tool("z")), run("t3", said("ask", "One check failed. Should I run it again?")),
+      run("t4", tool("w")), run("t4", said("last", "All checks passed. ".repeat(30))),
+    ];
+    const [turn] = lib.createTimeline()({ ...base, items });
+    assert.deepEqual(turn.kept.map(block => block.key), ["first", "ask", "last"]);
+  });
+
   test("a delta keeps every other turn and block object", () => {
     const derive = lib.createTimeline();
     const items = [asked("u1"), tool("x"), said("a1", "One"), asked("u2"), tool("y"), said("a2", "Two")];

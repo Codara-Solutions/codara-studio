@@ -57,13 +57,33 @@ function answerBefore(blocks: Block[], last: number): number {
   return -1;
 }
 
+/**
+ * The last reply of each run. Work that ends in the background wakes the agent
+ * for a run of its own, with no message from the user in between.
+ */
+function runEnds(blocks: Block[]): number[] {
+  const ends: number[] = [];
+  let run: string | null = null;
+  blocks.forEach((block, index) => {
+    if (block.type !== "item" || block.item.type !== "assistant") return;
+    const { turnId } = block.item;
+    if (ends.length && (!turnId || !run || turnId === run)) ends.pop();
+    ends.push(index);
+    run = turnId ?? run;
+  });
+  return ends;
+}
+
 export function keptReplies(blocks: Block[]): Set<number> {
   const kept = new Set<number>();
-  const last = blocks.findLastIndex(block => replyOf(block) !== null);
-  if (last < 0) return kept;
-  kept.add(last);
-  const answer = answerBefore(blocks, last);
-  if (answer >= 0) kept.add(answer);
+  const ends = runEnds(blocks);
+  ends.forEach((end, order) => {
+    const text = replyOf(blocks[end]) ?? "";
+    const answer = answerBefore(blocks, end);
+    if (answer >= 0) kept.add(answer);
+    // A short "still running" between the first answer and the last is old news; a question is not.
+    if (order === 0 || order === ends.length - 1 || !isSignOff(text) || text.endsWith("?")) kept.add(end);
+  });
   // A message sent into the turn speaks to what stood right above it.
   for (let index = 1; index < blocks.length; index++) {
     const block = blocks[index];
