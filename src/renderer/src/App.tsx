@@ -127,6 +127,7 @@ import RemoteAuthPrompt from "./components/remote/RemoteAuthPrompt";
 import ChromePairingPrompt from "./components/chrome/ChromePairingPrompt";
 import FirefoxReloadNotice from "./components/chrome/FirefoxReload";
 import HostKeyPrompt from "./components/remote/HostKeyPrompt";
+import { sameTmuxTarget, type TmuxSession } from "@shared/tmux";
 import { isRemotePath, makeRemotePath, type RemoteHostConfig } from "@shared/remote";
 import {
   useTabs,
@@ -1207,6 +1208,13 @@ export default function App() {
     setWorkspaceAgentCounts(agentsByWorkspaceId);
     return () => setWorkspaceAgentCounts(null);
   }, [agentsByWorkspaceId]);
+
+  const updateTerminalLeaf = tabs.updateTerminalLeaf;
+  useEffect(() => window.spark.tmux?.onPane(({ paneId, tmux }) => updateTerminalLeaf(paneId, (leaf) => {
+    if (sameTmuxTarget(leaf.tmux, tmux)) return leaf;
+    const { tmux: _left, ...rest } = leaf;
+    return tmux ? { ...rest, tmux } : rest;
+  })), [updateTerminalLeaf]);
 
   // Panes whose shell runs a command, across every workspace. Main pushes each
   // change; the first read covers a renderer that loaded after them.
@@ -4308,6 +4316,11 @@ export default function App() {
     tabs.newTerminalTab(activeWorkspace?.cwd ?? undefined);
   }, [tabs, activeWorkspace?.cwd]);
 
+  const activeCwd = activeWorkspace?.cwd;
+  const handleOpenTmux = useCallback((session: TmuxSession) => {
+    tabs.newTerminalTab(activeCwd ?? undefined, session.command, { title: session.name });
+  }, [tabs, activeCwd]);
+
   const handleNewBalancedTerminalPane = useCallback(() => {
     const active = tabs.tabs.find((t) => t.id === tabs.activeId);
     const target =
@@ -6627,6 +6640,7 @@ export default function App() {
                 onTerminalPaneAgentState={onTerminalPaneAgentState}
                 onTerminalPaneRuntimeState={onTerminalPaneRuntimeState}
                 onNewTerminalTab={handleNewTerminalTab}
+                onOpenTmux={isRemotePath(activeCwd) ? undefined : handleOpenTmux}
                 onNewPreviewTab={handleNewPreviewTab}
                 onOpenUsage={handleOpenUsage}
                 onOpenHome={handleOpenHome}
@@ -7059,6 +7073,7 @@ interface WorkspaceProps {
   ) => void;
   onTerminalPaneRuntimeState: (tabId: string, paneId: string, state: RuntimeState) => void;
   onNewTerminalTab: () => void;
+  onOpenTmux?: (session: TmuxSession) => void;
   onNewPreviewTab: () => void;
   onOpenUsage: () => void;
   onNewChat: () => void;
@@ -7115,6 +7130,7 @@ const Workspace = React.memo(function Workspace({
   onTerminalPaneAgentState,
   onTerminalPaneRuntimeState,
   onNewTerminalTab,
+  onOpenTmux,
   onNewPreviewTab,
   onOpenUsage,
   onOpenHome,
@@ -7538,6 +7554,7 @@ const Workspace = React.memo(function Workspace({
         onSelect={handleTabSelect}
         onClose={handleTabClose}
         onNewTerminal={onNewTerminalTab}
+        onOpenTmux={onOpenTmux}
         onNewPreview={onNewPreviewTab}
         onOpenUsage={onOpenUsage}
         onOpenHome={onOpenHome}

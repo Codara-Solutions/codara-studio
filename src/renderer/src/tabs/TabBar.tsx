@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import AnchoredMenu from "../components/chat/composer/AnchoredMenu";
+import TmuxMenuItems from "./TmuxMenuItems";
+import type { TmuxSession } from "@shared/tmux";
 import WorkspaceMenuItems, { WorkspaceToolIcon } from "./WorkspaceMenuItems";
 import "./tab-strip-menus.css";
 import type { ChatTab, Tab, TabGroup, TabGroupColor, TabId, TerminalTab } from "./types";
@@ -67,6 +69,8 @@ interface Props {
   onSelect: (id: TabId) => void;
   onClose: (id: TabId) => void;
   onNewTerminal: () => void;
+  /** Absent where a tab would not run on this computer. */
+  onOpenTmux?: (session: TmuxSession) => void;
   onNewPreview: () => void;
   // Focuses the Usage tab when there is one: it covers every project.
   onOpenUsage: () => void;
@@ -149,6 +153,7 @@ function TabBar({
   onSelect,
   onClose,
   onNewTerminal,
+  onOpenTmux,
   onNewPreview,
   onOpenUsage,
   onOpenHome,
@@ -735,6 +740,7 @@ function TabBar({
           {pickerHints?.preview && <kbd>{pickerHints.preview}</kbd>}
         </button>
         <WorkspaceMenuItems close={() => setPickerOpen(false)} />
+        {onOpenTmux && <TmuxMenuItems onPick={(session) => { setPickerOpen(false); onOpenTmux(session); }} />}
         <hr />
         <button type="button" className="spark-menu-item" role="menuitem" aria-label="Usage"
           onClick={() => { setPickerOpen(false); onOpenUsage(); }}>

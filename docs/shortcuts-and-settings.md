@@ -398,6 +398,18 @@ first refused copy shows a "Terminal copy blocked" notice. For tmux, set
 `set -g set-clipboard on`; Neovim 0.10 and later uses OSC 52 on its own
 over SSH.
 
+**tmux.** With tmux installed and sessions running, the **+** menu and a
+terminal's **Add pane** menu list this computer's sessions; picking one opens
+it in a tab or beside the pane. Closing that terminal detaches and the session
+goes on, and so does whatever runs in it. After a restart of Codara a terminal
+that showed a session, opened from the menu or by typing `tmux`, attaches to it
+again if it still exists. An agent inside tmux is named, timed and announced
+like any other. Codara never changes your tmux configuration. A session opened
+from the menus gets clickable links and curly underlines; for ones you attach
+by typing, add `set -as terminal-features ",xterm-256color:hyperlinks:usstyle"`
+to your `~/.tmux.conf`. The list shows the default server's sessions, on macOS
+and Linux.
+
 **Copy terminal context.** The button in the pane toolbar, or the
 `terminal.copyContext` command, copies up to the pane's last 200 lines of output (or
 the selection, when there is one) with its working directory and shell, as a

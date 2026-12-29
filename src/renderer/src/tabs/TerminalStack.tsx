@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import TmuxMenuItems from "./TmuxMenuItems";
 import WorkspaceMenuItems, { WorkspaceMenuContext } from "./WorkspaceMenuItems";
 import { isRewinding, subscribeRewindStatus } from "../components/Terminal/codexRewindStatus";
 import { isRemotePath } from "@shared/remote";
@@ -1420,6 +1421,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 leaf.worker?.nativeGrokProfileId
               }
               bootResume={leaf.bootResume === true}
+              tmux={leaf.tmux}
               hibernation={leaf.hibernation ?? null}
               onWoke={bundle.onWoke}
               onAsleep={bundle.onAsleep}
@@ -2920,6 +2922,7 @@ const AddPaneMenu = React.forwardRef<
               </div>
               {!agents.length && <div className="pane-agent-note" role="status">{loadingAgents ? "Loading agents…" : unread ? "Couldn’t check agents on this machine." : "No agents available here."}</div>}
               {!remote && agents.length > 0 && <LaunchViewSwitch />}
+              {!remote && !isRemotePath(paneCwd) && <TmuxMenuItems onPick={(session) => onPick(session.command)} />}
             </>;
           }}
         </WhereLaunch>

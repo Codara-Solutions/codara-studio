@@ -10,6 +10,7 @@ import { isAgentHibernationRuntime, validSleepSummary } from "@shared/agent-hibe
 import { WORKSPACE_VIEWS, type WorkspaceView } from "../components/catch-up/workspace-views";
 import { makeId } from "@shared/ids";
 import { isRemotePath } from "@shared/remote";
+import { savedTmuxTarget } from "@shared/tmux";
 import { SPLIT_TITLE_BASE, TERMINAL_TITLE_BASE } from "@shared/tab-default-titles";
 import { basename } from "../path-utils";
 import { tabFilePaths } from "./tabsShowingPath";
@@ -727,6 +728,9 @@ export function cleanupTransientTerminalState(node: PaneNode, rootCwd?: string):
     delete node.origin;
     delete node.openedBy;
     delete node.nativeClaudeProfileId;
+    const tmux = isRemotePath(node.cwd) ? null : savedTmuxTarget(node.tmux);
+    if (tmux) node.tmux = tmux;
+    else delete node.tmux;
     // A sleeping pane is process state of the run that put it to sleep; one
     // that was asleep at quit comes back asleep through restoreAsleep below.
     delete node.hibernation;

@@ -98,6 +98,8 @@ test("idle, finished, starting, failed, exited and sleeping agents close at once
     leaf("asleep", { worker: agent("working"), hibernation: { runtime: "claude", since: 1 } }),
     leaf("shell"),
   ];
+  const inTmux = terminal("t-tmux", leaf("tmux", { worker: agent("working"), tmux: { session: "work" } }));
+  assert.deepEqual(mod.closingAgents([inTmux], [{ tabId: "t-tmux" }]), [], "closing a tmux pane only detaches");
   for (const item of quiet) assert.equal(mod.closingAgentState(item), null, item.paneId);
   const tabs = quiet.map((item) => terminal(`t-${item.paneId}`, item));
   assert.equal(mod.closeConfirmText(mod.closingAgents(tabs, tabs.map((tab) => ({ tabId: tab.id })))), null);
