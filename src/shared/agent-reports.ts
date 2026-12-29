@@ -11,6 +11,15 @@ export const DEFAULT_AGENT_REPORT_MODE: AgentReportMode = "ask";
 /** Problem report questions Studio shows in one UTC day, all agents together. */
 export const AGENT_REPORT_QUESTIONS_PER_DAY = 3;
 
+/** Problem reports sent without asking in one UTC day, all agents together. */
+export const AGENT_REPORTS_SENT_PER_DAY = 5;
+
+/** Of those, how many can be about one area and kind of problem. */
+export const AGENT_REPORTS_PER_PROBLEM = 2;
+
+/** Days before the same report can go again. */
+export const AGENT_REPORT_REPEAT_DAYS = 7;
+
 export const AGENT_REPORT_CONTENTS =
   "A report has a problem category, a short description limited to common Studio words, your Studio version and your operating system. It has no files, transcripts or installation ID.";
 
@@ -21,7 +30,7 @@ export const AGENT_REPORT_OPTIONS: ReadonlyArray<{ value: AgentReportMode; label
     label: "Ask me every time",
     hint: `Studio shows you the exact report and sends it only if you press Send. It asks at most ${AGENT_REPORT_QUESTIONS_PER_DAY} times a day.`,
   },
-  { value: "auto", label: "Send automatically", hint: "Studio sends problem reports to Codara without asking you." },
+  { value: "auto", label: "Send automatically", hint: `Studio sends problem reports to Codara without asking you, at most ${AGENT_REPORTS_SENT_PER_DAY} a day and never the same one twice in a week.` },
 ];
 
 /**

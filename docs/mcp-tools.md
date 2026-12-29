@@ -1469,7 +1469,7 @@ the welcome screen, decides what happens to problem reports:
 |---|---|
 | Never send | Agents are not offered problem reports, and Studio refuses any that arrive (`disabled`). |
 | Ask me every time (default) | Studio shows the exact report in the same card and sends it only on Send. No answer sends nothing. |
-| Send automatically | Studio sends the report without a card. |
+| Send automatically | Studio sends the report without a card, at most five a day and two a day for each `area` and `issue` (`day_limit`, `duplicate`). |
 
 A problem report takes `area`, `issue`, `affected` and an optional `summary`
 instead of `kind` and `message`. The tool asks the agent to report concrete
@@ -1486,7 +1486,7 @@ under Never send was not offered the fields: start a new session after
 choosing another option.
 
 Studio suppresses repeats with the same area, issue and filtered summary
-until the next UTC day after a successful submission (`duplicate`). A failed
+for seven days after a successful submission (`duplicate`). A failed
 send can be retried. Studio asks one question at a time (`busy`) and at most
 three a day across all agents (`ask_limit`). A report the user declined or
 did not answer is not sent that day, and neither is another with the same
