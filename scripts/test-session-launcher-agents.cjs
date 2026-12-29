@@ -19,7 +19,7 @@ const beside = {
   name: "beside",
   setup(build) {
     build.onResolve({ filter: /\/(HomeWidgets|HomeComposer|GuestSessionHistory)$/ }, ({ path: at }) => ({ path: at, namespace: "beside" }));
-    build.onLoad({ filter: /.*/, namespace: "beside" }, () => ({ contents: "export default () => null;", loader: "js" }));
+    build.onLoad({ filter: /.*/, namespace: "beside" }, () => ({ contents: "export default () => null; export const PlacePicker = () => null;", loader: "js" }));
   },
 };
 

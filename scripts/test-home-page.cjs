@@ -28,6 +28,8 @@ const { outputFiles } = esbuild.buildSync({
       export { modelRows } from "./src/renderer/src/components/chat-engine/pickers";
       export { claudeModelLabel } from "./src/shared/chat-permission-modes";
       export * from "./src/renderer/src/components/chat-engine/firstMessage";
+      export * from "./src/renderer/src/components/home/worktreeStart";
+      export { readDraft, writeDraft, EMPTY_DRAFT } from "./src/renderer/src/components/chat-engine/composerDraft";
       export * from "./src/renderer/src/components/session-search/last-view";
       export { HOME_WIDGET_KINDS } from "./src/shared/home-layout";
     `,
@@ -165,4 +167,88 @@ test("the library lists every widget in one order and marks what the page shows"
   assert.equal(home.WIDGETS.custom.title(added, [trains]), "Trains");
 });
 
-console.log(`${passed} home page checks passed`);
+test("a worktree is named after the message, with a name git still has free", () => {
+  assert.equal(home.worktreeName("Fix the coupon total, it's off by a cent on tax-free orders", []), "fix-the-coupon-total-its-off-by-a-cent");
+  assert.equal(home.worktreeName("Fix tax", ["Fix-Tax", "fix-tax-2/part"]), "fix-tax-3");
+  assert.equal(home.worktreeName("[Image 1] /review Größe überprüfen", []), "review-große-uberprufen");
+  assert.equal(home.worktreeName("[Image 1] ?!", []), "new-chat");
+  assert.equal(home.worktreeName("x".repeat(90), []).length, 40);
+});
+
+async function worktrees() {
+  const message = (text) => ({ ...home.EMPTY_DRAFT, text });
+  const text = (id) => home.readDraft(home.homeDraft(id)).text;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+  let runs = 0;
+  async function begin({ setup = null, fail } = {}) {
+    const [from, id] = [`from-${++runs}`, `tree-${runs}`];
+    const listeners = new Set();
+    let now = setup;
+    const opened = [];
+    window.spark = {
+      git: { branches: async () => ({ local: [{ name: "main" }] }) },
+      worktreeSetup: { onChanged: (listener) => { listeners.add(listener); return () => listeners.delete(listener); }, get: async () => now },
+    };
+    const done = home.startInNewWorktree({
+      from, source: { id: "source", cwd: "/repo" }, message: message("Fix tax"),
+      create: async (branch) => {
+        assert.equal(branch, "fix-tax");
+        assert.deepEqual([text(from), home.startNote(from).state], ["Fix tax", "creating"]);
+        if (fail) throw new Error(fail);
+        return { workspace: { id, cwd: "/tree" }, setup: Promise.resolve(setup) };
+      },
+      open: (workspace, sent) => opened.push([workspace.id, sent.text]),
+    });
+    await settle();
+    return { from, id, opened, done, listeners, change: (state) => { now = { ...setup, state }; for (const listener of [...listeners]) listener(now); } };
+  }
+  const check = async (name, run) => { await run(); passed += 1; console.log(`ok - ${name}`); };
+  const setup = { id: "s", state: "preparing", waitForSetup: true };
+
+  await check("a message goes to its new worktree and leaves both boxes empty", async () => {
+    const run = await begin();
+    await run.done;
+    assert.deepEqual(run.opened, [[run.id, "Fix tax"]]);
+    assert.deepEqual([text(run.from), text(run.id), home.startNote(run.from), home.startNote(run.id)], ["", "", null, null]);
+  });
+  await check("a worktree that cannot be made keeps the message and says why", async () => {
+    const run = await begin({ fail: "No space left." });
+    await run.done;
+    assert.deepEqual([text(run.from), run.opened.length], ["Fix tax", 0]);
+    assert.deepEqual(home.startNote(run.from), { state: "failed", text: "The worktree could not be created. No space left." });
+  });
+  await check("it waits for a setup that asks for it, and only for the files of another", async () => {
+    const run = await begin({ setup });
+    assert.deepEqual([text(run.from), text(run.id), home.startNote(run.id).state], ["", "Fix tax", "waiting"]);
+    run.change("awaiting-approval");
+    run.change("running");
+    await settle();
+    assert.equal(run.opened.length, 0);
+    run.change("succeeded");
+    await run.done;
+    assert.deepEqual([run.opened.length, run.listeners.size, text(run.id)], [1, 0, ""]);
+    const free = await begin({ setup: { ...setup, waitForSetup: false } });
+    assert.equal(free.opened.length, 0);
+    free.change("running");
+    await free.done;
+    assert.equal(free.opened.length, 1);
+  });
+  await check("a failed setup keeps the message and says so", async () => {
+    const run = await begin({ setup });
+    run.change("failed");
+    await run.done;
+    assert.deepEqual([run.opened.length, text(run.id), home.startNote(run.id).state], [0, "Fix tax", "failed"]);
+  });
+  await check("a message edited or sent while it waits does not go out by itself as well", async () => {
+    for (const draft of [message("Fix tax and totals"), home.EMPTY_DRAFT]) {
+      const run = await begin({ setup });
+      home.writeDraft(home.homeDraft(run.id), draft);
+      assert.equal(home.startNote(run.id), null);
+      run.change("succeeded");
+      await run.done;
+      assert.deepEqual([run.opened.length, text(run.id)], [0, draft.text]);
+    }
+  });
+}
+
+worktrees().then(() => console.log(`${passed} home page checks passed`));

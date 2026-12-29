@@ -1377,8 +1377,12 @@ What a workspace shows with no tab open, and a tab of its own from the plus
 menu. One question, one message box, widgets below.
 
 - The title names the workspace. The message box is the Chat composer itself,
-  so what works in a chat works here. One quiet row under it: checkout and
+  so what works in a chat works here. One quiet row under it: folder and
   branch on the left, permission mode on the right.
+- The folder is a small menu: the current folder, or a new worktree for this
+  message. The message stays in the box until its chat takes it, first here,
+  then on the new worktree's Home while the setup runs, with one line below
+  that says what happens. Editing or sending it there ends the automatic send.
 - The page keeps the plain background of the other tabs, with nothing drawn
   behind the message box or the cards. Nothing on the page moves by itself.
 - A card has an icon and a title at the top left, one short fact at the top

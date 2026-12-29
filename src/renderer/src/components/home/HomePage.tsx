@@ -20,7 +20,7 @@ import { launchView, setLaunchView, type LaunchView } from "../session-search/la
 import LaunchViewSwitch from "../session-search/LaunchViewSwitch";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 import { requestSessionSearch } from "../session-search/sessionSearchStore";
-import HomeComposer from "./HomeComposer";
+import HomeComposer, { PlacePicker } from "./HomeComposer";
 import "../session-search/session-launcher.css";
 import "./home.css";
 
@@ -37,6 +37,8 @@ export interface HomeSessionStart {
   message?: ComposerDraft;
   /** Leaves the Home tab open beside it. */
   keepHome?: boolean;
+  /** Starts it in a new worktree of the project instead of this folder. */
+  newWorktree?: boolean;
 }
 
 /** Past the first paint and the window's own start, which the widgets' reads must not slow down. */
@@ -64,7 +66,9 @@ export default function HomePage({ workspace, hints, onStart, onGuestResume, onS
   const cwd = workspace && !hostId ? workspace.cwd : null;
   const { tools: installed, state, refresh } = useWorkspaceAgentTools(hostId);
   const agents = workspace ? SESSION_LAUNCHERS.filter(([id]) => installed?.includes(id)) : [];
-  const branch = useAgentBoardSources().branches[workspace?.id ?? ""] ?? workspace?.copyBranch?.branch;
+  const { branches } = useAgentBoardSources();
+  const branch = branches[workspace?.id ?? ""] ?? workspace?.copyBranch?.branch;
+  const [newWorktree, setNewWorktree] = useState(false);
   const [history, setHistory] = useState(false);
   // The install list stays after the first agent lands, for its next step.
   const [adding, setAdding] = useState(false);
@@ -129,10 +133,12 @@ export default function HomePage({ workspace, hints, onStart, onGuestResume, onS
     rows[((at < 0 && back ? 0 : at) + (back ? -1 : 1) + rows.length) % rows.length]?.focus();
   }
 
-  const folder = workspace?.copyBranch ? `Worktree of ${basename(workspace.copyBranch.repoCwd)}` : "Current checkout";
+  const folder = workspace?.copyBranch ? `Worktree of ${basename(workspace.copyBranch.repoCwd)}` : "Current folder";
+  // Null once read and none was found; a branch not read yet says nothing.
+  const git = !workspace || branches[workspace.id] !== null;
   const place = <>
-    <span className="home-place" title={cwd ?? undefined}><Line d="M2 4.5v8h12v-7H8L6.5 3.5h-4z" /><span>{folder}</span></span>
-    {branch && <span className="home-place" title="Branch"><Line d="M5 5v6m0-6a1.5 1.5 0 1 0 0-.01M5 11a1.5 1.5 0 1 0 .01 0M11 5a1.5 1.5 0 1 0-.01 0m0 0c0 3-6 2-6 5" /><span>{branch}</span></span>}
+    <PlacePicker folder={folder} cwd={cwd ?? undefined} git={git} newWorktree={newWorktree && git} choose={setNewWorktree} />
+    {branch && !newWorktree && <span className="home-place" title="Branch"><Line d="M5 5v6m0-6a1.5 1.5 0 1 0 0-.01M5 11a1.5 1.5 0 1 0 .01 0M11 5a1.5 1.5 0 1 0-.01 0m0 0c0 3-6 2-6 5" /><span>{branch}</span></span>}
   </>;
 
   return <div ref={root} className="session-home home-page" onKeyDown={keys}>
@@ -141,8 +147,8 @@ export default function HomePage({ workspace, hints, onStart, onGuestResume, onS
         <section className="home-top" aria-label="Start a session">
           <h1>{workspace ? <>What should we build in <b>{workspace.name}</b>?</> : "What should we build?"}</h1>
           {hostId && <p className="home-under">Remote agents open in Terminal.</p>}
-          {cwd && agents.length > 0 && <HomeComposer agents={agents} cwd={cwd} draftKey={`home:${workspace?.id}`} place={place}
-            onSend={([, command], settings, message) => onStart({ command, view: "chat", settings, message })}
+          {cwd && agents.length > 0 && <HomeComposer agents={agents} cwd={cwd} workspaceId={workspace!.id} place={place}
+            onSend={([, command], settings, message) => onStart({ command, view: "chat", settings, message, newWorktree: newWorktree && git })}
             onTerminal={([, command]) => onStart({ command, view: "terminal", settings: {} })} />}
           {cwd && agents.length > 0 && onFirstTaskDone && <Suspense fallback={null}>
             <FirstTask draftKey={`home:${workspace?.id}`} onDone={onFirstTaskDone} /></Suspense>}

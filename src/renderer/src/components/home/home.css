@@ -35,7 +35,8 @@
 .home-place { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding: 0 8px; color: var(--ink-dim); font-size: 12px; }
 .home-place > svg { flex: none; }
 .home-place > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.home-composer-error { margin: 6px 8px 0; color: var(--danger); }
+.home-composer-error, .home-composer-note { margin: 6px 8px 0; color: var(--danger); overflow-wrap: anywhere; }
+.home-composer-note { color: var(--ink-dim); }
 
 .home-launch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; padding: 6px; border: 1px solid var(--home-line); border-radius: 14px; }
 .home-launch .home-past { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; }
