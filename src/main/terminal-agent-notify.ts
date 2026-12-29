@@ -25,7 +25,8 @@ import { AgentComposerScreen, CLAUDE_PROMPT_FOOTER_RE, type ComposerReading } fr
 import type { CodexRolloutTail, CodexRolloutEvent } from "./codex-rollout-tail";
 import { latestSessionStart, saveSessionCronHolds, savedSessionCronHolds } from "./agent-session-registry";
 import { lastAgentTurnAt, noteAgentTurn } from "./agent-turn-ledger";
-import { descendantProcessesWithCommands, type OwnedProcessIdentity } from "./owned-process-tree";
+import { descendantProcessesWithCommands, processTreesWithCommands, type OwnedProcessIdentity } from "./owned-process-tree";
+import { tmuxClientView, tmuxServerArgs, type TmuxClientView } from "./tmux";
 import { parseProcStatForegroundGroup } from "./terminal-foreground";
 import { emitTerminalAgentState, paneSourceKey, publish, rearm } from "./notify";
 import { nudgeUsageRefresh } from "./orchestration/usage-activity-refresh";
@@ -35,6 +36,7 @@ import { ScheduledWork, cronDeletesInTranscript } from "./agent-scheduled-work";
 import { nextWorkingSince, type TerminalAgentActivity } from "@shared/agent-board";
 import { agentStepText } from "@shared/agent-step";
 import { STUDIO_MAILBOX_LABEL } from "@shared/studio-message";
+import { sameTmuxTarget, type TmuxTarget } from "@shared/tmux";
 import type { RuntimeState, TerminalAgentStatePayload } from "@shared/types";
 import { judgeAgentEvidence, type AgentHibernationEvidence } from "@shared/agent-hibernation";
 import type { AgentSessionLive } from "@shared/agent-sessions";
@@ -389,6 +391,13 @@ interface PaneWatcher {
   lastAgentProcCheckAt: number;
   agentProcGone: boolean;
   agentProcCheckInflight: boolean;
+  // The tmux session the pane shows, as last told to the renderer; undefined
+  // before the first look. `tmuxView` is reused while the pane prints nothing.
+  tmux?: TmuxTarget | null;
+  tmuxView?: { clientPid: number; outputAt: number; view: TmuxClientView } | null;
+  // No agent runs in the pane's tmux session, and nothing there reaches another
+  // machine, so a banner tmux paints again is old text.
+  tmuxNoAgent?: boolean;
   lastOutputAt: number;
   // Last RuntimeState pushed to the renderer chip; dedups the chip channel.
   lastEmittedState: RuntimeState | null;
@@ -2545,11 +2554,12 @@ export interface TerminalAgentMidTurn {
 // Terminal agents a quit or an update restart would cut off in the middle of
 // a turn. Synchronous and memory-only, like liveWorkForQuit in run-store.ts,
 // because the quit guard decides inside before-quit. Cora worker panes are
-// excluded: run-store already counts their runs.
+// excluded: run-store already counts their runs. So are agents inside tmux,
+// which outlive the quit.
 export function terminalAgentsMidTurn(): TerminalAgentMidTurn[] {
   const out: TerminalAgentMidTurn[] = [];
   for (const w of watchers.values()) {
-    if (w.excluded || w.disposing || !w.runtime || !agentRuns(w)) continue;
+    if (w.excluded || w.disposing || w.tmux || !w.runtime || !agentRuns(w)) continue;
     const state =
       w.state === "working"
         ? "working"
@@ -2953,7 +2963,7 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
     identifyRuntime(w, launchedRuntime, "command marker");
     if (launchedRuntime === "codex") w.codexLaunchPrompted = codexLaunchPrompted(launchCommand);
     rearm(paneSourceKey(w.paneId));
-  } else if (!w.runtime || w.lastEmittedState === null) {
+  } else if ((!w.runtime || w.lastEmittedState === null) && !w.tmuxNoAgent) {
     const window = w.ring.slice(-(decoded.length + SNIFF_OVERLAP));
     const banner = sniffRuntime(window);
     let sniffed = screenPublicRuntime(banner);
@@ -3319,6 +3329,49 @@ async function foregroundShell(pid: number): Promise<boolean> {
     isShellProcessCommand(stat.slice(stat.indexOf("(") + 1, stat.lastIndexOf(")")));
 }
 
+let tmuxSink: ((change: { paneId: string; tmux: TmuxTarget | null }) => void) | null = null;
+
+export function setTmuxPaneSink(sink: typeof tmuxSink): void {
+  tmuxSink = sink;
+}
+
+const REMOTE_SHELL_RE = /^(?:\S*\/)?(?:ssh|mosh-client|et|docker|podman|kubectl|limactl|orb)(?:\s|$)/;
+
+// tmux runs its panes under its server, not under this pane's shell. While a
+// client is attached here, the processes of its session count as the pane's.
+// Those of the other windows count as deeper, so an agent on screen names it.
+async function withTmuxPanes(
+  w: PaneWatcher,
+  below: OwnedProcessIdentity[],
+  outputAt: number,
+): Promise<OwnedProcessIdentity[] | null> {
+  const client = below.find((proc) => tmuxServerArgs(proc.command) !== null);
+  let view: TmuxClientView | null = null;
+  if (client) {
+    const known = w.tmuxView;
+    view = known?.clientPid === client.pid && known.outputAt === outputAt
+      ? known.view
+      : await tmuxClientView(client.pid, client.command);
+  }
+  if (watchers.get(w.paneId) !== w || w.disposing) return null;
+  w.tmuxNoAgent = false;
+  w.tmuxView = client && view ? { clientPid: client.pid, outputAt, view } : null;
+  // A client still attaching, or a server that did not answer, says nothing.
+  if (client && !view) return w.tmux ? null : below;
+  const target = view?.target ?? null;
+  if (w.tmux === undefined || !sameTmuxTarget(w.tmux, target)) {
+    w.tmux = target;
+    if (!w.excluded) tmuxSink?.({ paneId: w.paneId, tmux: target });
+  }
+  if (!view) return below;
+  const inside = await processTreesWithCommands(view.visiblePids, PROCESS_LIST_MAX_AGE_MS);
+  const hidden = await processTreesWithCommands(view.hiddenPids, PROCESS_LIST_MAX_AGE_MS);
+  if (!inside || !hidden) return null;
+  w.tmuxNoAgent = ![...inside, ...hidden].some((proc) =>
+    runtimeFromProcessCommand(proc.command) || REMOTE_SHELL_RE.test(proc.command));
+  return [...below, ...inside, ...hidden.map((proc) => ({ ...proc, depth: proc.depth + 1_000 }))];
+}
+
 // Recover missed launches even when an idle agent emits no more output, and
 // return true once a previously seen agent is gone. A process proves
 // presence, never busy state.
@@ -3328,7 +3381,10 @@ function checkAgentProcess(w: PaneWatcher, now: number): boolean {
     return true;
   }
   if (w.agentProcCheckInflight) return false;
-  const recheckMs = w.runtime && w.agentProcSeen ? agentProcKnownRecheckMs : AGENT_PROC_RECHECK_MS;
+  // An agent that quits inside tmux leaves neither the alternate screen nor a
+  // shell marker behind, so new output between turns is worth a look.
+  const quitUnseen = w.tmux && w.state !== "working" && w.lastOutputAt > w.lastAgentProcCheckAt;
+  const recheckMs = w.runtime && w.agentProcSeen && !quitUnseen ? agentProcKnownRecheckMs : AGENT_PROC_RECHECK_MS;
   if (now - w.lastAgentProcCheckAt < recheckMs) return false;
   w.lastAgentProcCheckAt = now;
   const rootPid = pty.sessionPid(w.paneId);
@@ -3337,7 +3393,8 @@ function checkAgentProcess(w: PaneWatcher, now: number): boolean {
   const outputAt = w.lastOutputAt;
   w.agentProcCheckInflight = true;
   void descendantProcessesWithCommands(rootPid, PROCESS_LIST_MAX_AGE_MS)
-    .then(async (below) => {
+    .then(async (listed) => {
+      const below = listed && await withTmuxPanes(w, listed, outputAt);
       const shellAlone = runtime && !w.agentProcSeen && w.lastEmittedState !== null &&
         below?.length === 0 && await foregroundShell(rootPid);
       if (
@@ -3383,7 +3440,7 @@ function checkAgentProcess(w: PaneWatcher, now: number): boolean {
         if (w.lastEmittedState === null) {
           emitPaneState(w, w.state === "failed" ? "error" : w.state);
         }
-      } else if (w.agentProcSeen || (shellAlone && outputAt === w.lastOutputAt)) {
+      } else if (w.agentProcSeen || w.tmuxNoAgent || (shellAlone && outputAt === w.lastOutputAt)) {
         w.agentProcGone = true;
       }
     })
