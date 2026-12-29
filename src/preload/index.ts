@@ -201,6 +201,8 @@ import type {
   PtyExitInfo,
   PtyResourceSnapshot,
   SystemResourceSnapshot,
+  SystemQuitRequest,
+  SystemQuitResult,
   SystemResourceSnapshotOptions,
   RenameRunInput,
   ResumeRunInput,
@@ -1137,6 +1139,8 @@ const api = {
   system: {
     resourceSnapshot: (options?: SystemResourceSnapshotOptions): Promise<SystemResourceSnapshot> =>
       ipcRenderer.invoke("system:resourceSnapshot", { detail: options?.detail === true, focus: options?.focus }),
+    /** Asks another app to quit the normal way. Main checks the target again before it acts. */
+    quitApp: (request: SystemQuitRequest): Promise<SystemQuitResult> => ipcRenderer.invoke("system:quitApp", request),
   },
   // Manual Claude/Codex terminal-pane session restore. Capture a launched
   // session's id, probe whether it still exists before resuming, and pre-seed

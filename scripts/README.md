@@ -618,6 +618,9 @@ byte per character: escaping a regular expression literal keeps its meaning,
 flags `u` and `v`, astral characters, accented group names, `\c`, `\x` and
 `\u` included; the escape's source map; and, after a build, every `.js` under
 `out/`, the thread workers included),
+`test-system-apps` (`src/main/system-apps.ts`: other apps' real names and
+helpers per platform, which may be asked to quit, and the check main makes
+again before it asks; it quits nothing),
 `test-system-activity-model` (the popover's model: how each pane's row is
 named, where a click on it goes, each resource's rows and top processes,
 formatting and the minute of chart history),

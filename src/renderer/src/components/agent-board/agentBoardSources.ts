@@ -6,7 +6,7 @@ import type {
   Workspace,
 } from "@shared/types";
 import type { WorktreeRailState } from "@shared/worktree-cleanup";
-import type { Tab } from "../../tabs/types";
+import type { Tab, TerminalAgentSession, TerminalLeafHibernation } from "../../tabs/types";
 
 // What App knows that the Agents view needs: the workspaces, every run, the
 // tab layouts it holds, the alerts not seen yet and how to navigate. App
@@ -37,6 +37,9 @@ export interface AgentBoardSources {
   branches: Readonly<Record<string, string | null>>;
   /** Closes one terminal pane wherever its workspace is, ending its agent. */
   closePane: ((workspaceId: string, tabId: string, paneId: string) => void) | null;
+  /** What a sleep asked for outside the pane reports back (System activity). */
+  markPaneAsleep?: (paneId: string, hibernation: TerminalLeafHibernation) => void;
+  adoptPaneSession?: (paneId: string, session: TerminalAgentSession) => void;
   openMachineTab?: (cwd: string, command?: string, session?: import("@shared/machines").MachineAttachment) => void;
   /** Opens a chat as a tab. With `paneId` the tab takes over the chat that runs under that id. */
   openChatTab?: (chat: import("@shared/chat-engine").ChatOpenRequest, title: string, paneId?: string) => void;

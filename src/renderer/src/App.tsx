@@ -2827,6 +2827,8 @@ export default function App() {
       navigate: navigateToNotifyTarget,
       branches: branchByWorkspaceId,
       closePane: closeAgentBoardPane,
+      markPaneAsleep,
+      adoptPaneSession: tabs.setPaneAgentSession,
       openMachineTab: (cwd, command, machineAttachment) => {
         tabsRef.current.newTerminalTab(cwd, command, {
           machineAttachment,
@@ -2855,6 +2857,8 @@ export default function App() {
     navigateToNotifyTarget,
     branchByWorkspaceId,
     closeAgentBoardPane,
+    markPaneAsleep,
+    tabs.setPaneAgentSession,
     worktreeByWorkspaceId,
   ]);
   useEffect(() => () => publishAgentBoardSources(null), []);
