@@ -35,8 +35,8 @@ const CASES = {
   },
   async "a frame of another site"(t) {
     await t.go("/frames");
-    const line = (await t.read()).split("\n").find((entry) => /"Payment"/.test(entry));
-    const [, x, y, width, height] = /at (-?\d+),(-?\d+) (\d+)x(\d+)/.exec(line) ?? assert.fail(`no box in: ${line}`);
+    // The other site's frame gets its place a moment after the page has loaded.
+    const [, x, y, width, height] = await until(async () => /"Payment".* at (-?\d+),(-?\d+) (\d+)x(\d+)/.exec(await t.read()), "the frame's box", 3_000);
     assert.ok(width > 0 && height > 0);
     if (t.kind === "firefox") return;
     await t.tool("scroll", { x: 5, y: 5, deltaY: 400 });
@@ -254,7 +254,8 @@ const CASES = {
   },
   async "a listed tab that moves to a page agents may not use"(t) {
     if (t.kind === "firefox") return;
-    const url = t.site.url("/rtl");
+    // An address of its own: the list can still show the last case's for a moment.
+    const url = t.site.url("/rtl?listed");
     const id = await t.open(url);
     await t.context.pages().find((page) => page.url() === url).goto("chrome://version");
     await until(async () => !(await t.tabs()).some((tab) => tab.id === id), "the tab to leave the list", 3_000);
