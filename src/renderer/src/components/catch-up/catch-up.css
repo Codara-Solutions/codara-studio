@@ -151,7 +151,7 @@ button.catch-up__line { cursor: pointer; }
 }
 
 /* Still on purpose: a spinner per line would keep the GPU busy all day. */
-.catch-up__mark.is-now { border-color: var(--info); border-right-color: transparent; }
+.catch-up__mark.is-now { width: 7px; height: 7px; margin-top: 5.5px; border: 0; background: var(--info); }
 .catch-up__mark.is-merged { border-color: var(--ok); }
 .catch-up__mark.is-failing { border-color: var(--danger); }
 

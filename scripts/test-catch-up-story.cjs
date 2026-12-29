@@ -108,7 +108,7 @@ test("Now: the active items of its list, its subagents, what runs in the backgro
   assert.deepEqual(story({ note: note("Old news", T - MIN) }).now, [], "a note from before this stretch");
   assert.deepEqual(story({ note: note("On it", T + MIN) }).now, []);
   assert.deepEqual(words(story({ live: [step] }).now), ["Runs npm test"]);
-  assert.deepEqual(words(story({ line: line({ background: "2 shells running" }) }).now), ["2 shells running"]);
+  assert.deepEqual(words(story({ line: line({ background: "2 commands running" }) }).now), ["2 commands running"]);
   assert.deepEqual(story({ live: [step], line: idle }).now, [], "idle: nothing is happening now");
 });
 

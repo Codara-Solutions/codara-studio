@@ -90,7 +90,7 @@ export interface AgentLine {
   tabTitle?: string;
   /** What its newest tool call of the turn does, in words; set while it works and its hooks say. */
   step?: string;
-  /** What still runs in the background of a terminal agent whose own turn ended ("2 shells running"). */
+  /** What still runs in the background of a terminal agent whose own turn ended ("2 commands running"). */
   background?: string;
   /** When the agent entered its state; 0 when unknown. */
   since: number;

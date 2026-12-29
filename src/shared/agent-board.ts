@@ -99,12 +99,12 @@ export interface AgentBackgroundSummary {
   other: number;
 }
 
-/** "2 agents and 1 shell"; null when nothing runs. */
+/** "2 agents and 1 command"; null when nothing runs. */
 export function describeAgentBackground(summary: AgentBackgroundSummary | null | undefined): string | null {
   if (!summary) return null;
   const parts: string[] = [];
   if (summary.agents > 0) parts.push(`${summary.agents} agent${summary.agents === 1 ? "" : "s"}`);
-  if (summary.shells > 0) parts.push(`${summary.shells} shell${summary.shells === 1 ? "" : "s"}`);
+  if (summary.shells > 0) parts.push(`${summary.shells} command${summary.shells === 1 ? "" : "s"}`);
   if (summary.other > 0) parts.push(`${summary.other} task${summary.other === 1 ? "" : "s"}`);
   if (parts.length === 0) return null;
   return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;

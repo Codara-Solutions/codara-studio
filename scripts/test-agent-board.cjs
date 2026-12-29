@@ -380,14 +380,14 @@ async function testBuilder() {
   const bgCard = background.working.find((card) => card.key === "pane:p-bg");
   check(
     "a pane working in the background sits with the working agents and says what runs",
-    bgCard && bgCard.status === "In background" && bgCard.detail === "2 agents and 1 shell running" && bgCard.since === NOW - 20 * MIN,
+    bgCard && bgCard.status === "In background" && bgCard.detail === "2 agents and 1 command running" && bgCard.since === NOW - 20 * MIN,
     bgCard,
   );
   check(
     "without counts (an older main) it still says background work runs",
     background.working.find((card) => card.key === "pane:p-bg-old")?.detail === "Background work running",
   );
-  check("describing background work", board.describeAgentBackground({ agents: 1, shells: 2, other: 1 }) === "1 agent, 2 shells and 1 task");
+  check("describing background work", board.describeAgentBackground({ agents: 1, shells: 2, other: 1 }) === "1 agent, 2 commands and 1 task");
   check("nothing running is described as nothing", board.describeAgentBackground({ agents: 0, shells: 0, other: 0 }) === null);
   check(
     "a pane card opens its terminal",
