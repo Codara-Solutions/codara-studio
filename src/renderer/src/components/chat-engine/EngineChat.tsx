@@ -1,6 +1,7 @@
-import { isAgentInboxNotice, type ChatChild } from "@shared/agent-sessions";
+import { isAgentInboxNotice, isSessionPane, type ChatChild } from "@shared/agent-sessions";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ChatInput, ChatItem, ChatOpenRequest, ChatRequest, ChatQueued, ChatSnapshot } from "@shared/chat-engine";
+import { limitStop } from "@shared/chat-limit";
 import { withoutImageMarks } from "@shared/image-marks";
 import { plainMentions } from "@shared/tab-links";
 import { MarkdownWorkspaceContext } from "../chat/Markdown";
@@ -22,7 +23,7 @@ import { takeFirstMessage } from "./firstMessage";
 import { Icon, Spinner } from "./icons";
 import { publishChat } from "./openChats";
 import { inTimeline, RequestPanel, requestTitle } from "./Requests";
-import { MarkedWords, PendingMessage, QueuedImages, TaskList, Time, type TodoItem } from "./rows";
+import { atTime, MarkedWords, PendingMessage, QueuedImages, TaskList, Time, type TodoItem } from "./rows";
 import { chatAgentRows, createSessionRows, useChatChildren } from "./sessions";
 import { Timeline } from "./Timeline";
 import { createTimeline, type Turn, type UserItem } from "./turns";
@@ -348,6 +349,7 @@ export default function EngineChat(props: EngineChatProps) {
       }
       setError("There is no message to send again.");
     },
+    continueAtReset: async item => { await client.run((api, id) => api.continueAtReset(id, item.id)); },
     rewind: async item => {
       const result = await client.run((api, id) => api.rewind(id, item.id));
       if (!result) return;
@@ -393,14 +395,16 @@ export default function EngineChat(props: EngineChatProps) {
   const canFork = !!snapshot?.capabilities.fork && !!onForked;
   const canStopBackground = !!snapshot?.capabilities.stopBackground;
   const settled = state === "idle";
+  const continuesAt = snapshot?.continuesAt ?? null;
+  const continuable = snapshot && settled && !continuesAt && paneId && !isSessionPane(paneId) ? limitStop(snapshot.items)?.id ?? null : null;
   const asking = useMemo(() => askingAgents(snapshot?.items ?? [], snapshot?.requests ?? []), [snapshot?.items, snapshot?.requests]);
   const askedIds = useMemo(() => askedToContinue(snapshot?.items ?? [], [
     ...(snapshot?.queue ?? []).map(item => item.text), ...pending.map(item => item.input.text),
   ]).join("\n"), [snapshot?.items, snapshot?.queue, pending]);
   const asked = useMemo(() => new Set(askedIds.split("\n")), [askedIds]);
   const rows = useMemo(() => ({
-    chatId: id, runtime: opening.runtime, label, cwd: opening.cwd, canRewind, canFork, settled, canStopBackground, asking, asked, actions,
-  }), [id, opening.runtime, label, opening.cwd, canRewind, canFork, settled, canStopBackground, asking, asked, actions]);
+    chatId: id, runtime: opening.runtime, label, cwd: opening.cwd, canRewind, canFork, settled, continuable, canStopBackground, asking, asked, actions,
+  }), [id, opening.runtime, label, opening.cwd, canRewind, canFork, settled, continuable, canStopBackground, asking, asked, actions]);
 
   const earlier = !!snapshot?.earlier;
   const ready = !!snapshot && state !== "starting";
@@ -520,6 +524,10 @@ export default function EngineChat(props: EngineChatProps) {
         {tasks && !requests.length && <TaskDock key={turns[turns.length - 1].key} item={tasks} />}
         {error && <div className="ce-alert ce-banner" role="alert"><Icon name="alert" /><p>{error}</p>
           <button type="button" className="ce-ghost" aria-label="Dismiss" onClick={() => setError(null)}><Icon name="close" size={14} /></button></div>}
+        {continuesAt && paneId && <div className="ce-alert ce-banner" data-level="info" role="status"><Icon name="waiting" />
+          <p>{label} continues {continuesAt > Date.now() ? atTime(continuesAt) : "soon"}.</p>
+          <button type="button" className="ce-btn" onClick={() => void client.run(api => api.cancelContinue(paneId))}>Cancel</button>
+        </div>}
         {ended && view.needsTrust && <div className="ce-alert ce-banner" data-level="info" role="alert"><Icon name="info" />
           <p>{nothing ? `${label} starts once you trust this folder. Chat remembers your answer.` : view.openError}</p>
           {props.onOpenInTerminal && <button type="button" className="ce-btn" onClick={props.onOpenInTerminal}>Open in Terminal</button>}

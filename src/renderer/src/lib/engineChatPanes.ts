@@ -381,6 +381,7 @@ export class EngineChatPanes {
   private async closeChat(paneId: string, chatId: string | null): Promise<void> {
     const api = this.host.chat();
     if (!api) return;
+    void api.cancelContinue(paneId).catch(() => undefined);
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const id = chatId ?? (await api.forPane(paneId).catch(() => null))?.id;
       if (!id) return;
@@ -628,6 +629,7 @@ export class EngineChatPanes {
   // itself (useTerminalSession's `fromChat`, or autorun without a saved
   // conversation): it owns accounts, resume checks and shell integration.
   private async enterTerminal(paneId: string, chat: TerminalLeafEngineChat): Promise<void> {
+    void this.host.chat()?.cancelContinue(paneId).catch(() => undefined);
     for (;;) {
       this.leaf(paneId);
       this.host.forgetTerminal(paneId);

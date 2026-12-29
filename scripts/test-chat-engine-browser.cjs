@@ -57,6 +57,30 @@ async function main() {
     await expectSoon(page.getByRole("button", { name: "Preview shot.png" })).toHaveCount(0);
   });
 
+  const limitStop = resetsAt => [user("u1", "Go on"), { id: "n1", type: "notice", turnId: "t", at: 2, level: "warning", text: "You have used all of your 5 hour limit.", limit: { label: "5 hour limit", ...resetsAt && { resetsAt } }, canRetry: true }];
+
+  test("a chat stopped by a limit offers to continue at the reset, waits in sight and can be cancelled", async page => {
+    await start(page, { items: limitStop(Date.now() + 2 * 3600e3) });
+    const button = page.getByRole("button", { name: /^Continue at \d/ });
+    await button.click();
+    assert.deepEqual((await calls(page, "continueAtReset")).map(call => call.slice(1)), [["chat-1", "n1"]]);
+    await expectSoon(page.getByText(/^Claude continues at \d.*\.$/)).toBeVisible();
+    await expectSoon(button).toHaveCount(0);
+    await page.getByRole("button", { name: "Cancel" }).click();
+    assert.deepEqual((await calls(page, "cancelContinue")).map(call => call.slice(1)), [["pane-1"]]);
+    await expectSoon(page.getByText(/^Claude continues/)).toHaveCount(0);
+    await expectSoon(button).toBeVisible();
+  });
+
+  test("no button to continue without a reset time, or once the chat went on", async page => {
+    await start(page, { items: limitStop(null) });
+    await expectSoon(page.getByText("5 hour limit reached")).toBeVisible();
+    await expectSoon(page.getByRole("button", { name: /^Continue/ })).toHaveCount(0);
+    await start(page, { items: [...limitStop(Date.now() + 3600e3), user("u2", "Try the other way")] });
+    await expectSoon(page.getByText("Try the other way")).toBeVisible();
+    await expectSoon(page.getByRole("button", { name: /^Continue/ })).toHaveCount(0);
+  });
+
   test("pasted and dropped pictures attach", async page => {
     await start(page);
     await expectSoon(box(page)).toBeFocused();

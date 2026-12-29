@@ -38,6 +38,8 @@ export interface ChatEngineDeps {
   appContext?(chatId: string): Promise<ChatInput["appContext"]>;
   /** Why closing now would lose something the agent still waits for, or null. */
   awaiting?(chat: OpenChat): string | null;
+  /** When this chat goes on by itself after a usage limit (limit-waits.ts). */
+  continuesAt?(chat: OpenChat): number | null;
   /** A chat exists, and its agent has not started yet. */
   opened?(chat: OpenChat): void;
 }
@@ -206,6 +208,9 @@ export class OpenChat {
   wakesSoon(now: number): boolean {
     return this.phase === "live" && this.session?.wakesSoon?.(now) === true;
   }
+  setContinuesAt(continuesAt: number | null): void {
+    if (this.phase === "live" && (this.view.continuesAt ?? null) !== continuesAt) this.commit({ type: "patch", patch: { continuesAt } });
+  }
   private get agent(): string { return AGENT_NAMES[this.runtime]; }
 
   // ---- Opening -----------------------------------------------------------
@@ -302,6 +307,7 @@ export class OpenChat {
     this.phase = "live";
     this.commit({ type: "patch", patch: {
       capabilities: session.capabilities, queue: this.queued(), queueHeld: this.queueHeld, earlier: this.hasEarlier(), state: this.liveState(),
+      continuesAt: this.deps.continuesAt?.(this) ?? null,
     } });
     this.persist();
   }

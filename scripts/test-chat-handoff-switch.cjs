@@ -74,6 +74,7 @@ function world(mod, leaf) {
       return { ok: true, value: snapshot() };
     },
     async trustFolder(cwd) { w.calls.push(["trust", cwd]); w.untrusted = false; return { ok: true, value: undefined }; },
+    async cancelContinue() { return { ok: true, value: undefined }; },
     async snapshot() { return snapshot(); },
     async forPane() { if (w.forPaneError) throw new Error(w.forPaneError); return snapshot(); },
     async stop() { w.calls.push(["stop"]); if (w.stopEnds) w.setState("idle"); return { ok: true, value: undefined }; },

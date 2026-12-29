@@ -236,6 +236,7 @@ const states = {
       make.item("notice", { level: "error", text: "The model provider closed the connection.", canRetry: true }), { ...make.user("Continue"), turnId: "t2" },
       { ...make.item("notice", { level: "warning", text: "You have used all of your 5 hour limit.", limit: { label: "5 hour limit", resetsAt: Date.now() + 5000e3 }, canRetry: true }), turnId: "t2" }] });
   },
+  "limit-waiting": ({ make }) => { states.notices({ make }); window.click = [/^Continue (at|on)/]; },
   uncertain: ({ make }) => { window.engine.set({ items: [make.user("Deploy the preview", { delivery: "uncertain", clientId: "c1" })], state: "failed", error: "Claude exited while it was taking your message." }); },
   closed: ({ make, DIFF, ANSWER }) => { states.conversation({ make, DIFF, ANSWER }); window.engine.chat.state = "closed"; },
   attachments: () => { window.engine.set({}); window.pictures = true; },

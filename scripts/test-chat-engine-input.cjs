@@ -139,7 +139,8 @@ async function ipc() {
   const entry = await bundle("ipc", `
     export * from ${JSON.stringify(source("chat-engine", "ipc.ts"))};
     export { chatEngineApi } from ${JSON.stringify(path.join(ROOT, "src", "preload", "areas", "chat-engine.ts"))};`, {
-    electron: `export const ipcRenderer = {
+    electron: `export const powerMonitor = { on() {} };
+    export const ipcRenderer = {
       invoke: (channel, ...args) => globalThis.__chat.handlers[channel]({}, ...args),
       on: (channel, listener) => { globalThis.__chat.listener = listener; }, off: () => { globalThis.__chat.listener = null; } };`,
     "../file-log": "export const logMain = (_area, text) => { globalThis.__chat.logs.push(text); };",
@@ -149,6 +150,11 @@ async function ipc() {
     // What Studio does with these events is test-chat-studio.cjs.
     "./studio-events": "export class StudioChats { opened() {} event() {} }",
     "../agent-hibernation": "export const chatAwaits = (...args) => { globalThis.__chat.asked = args; return globalThis.__chat.awaits ?? null; };",
+    "../agent-board-signal": "export const signalAgentBoardChanged = () => {};",
+    "../terminal-bridge": "export const requestTerminalOp = async () => ({ refused: null });",
+    "../orchestration/unified-account-registry": "export const onActiveAccountsChanged = () => () => {};",
+    "../orchestration/native-claude-profile-runtime": "export const nativeClaudeProfileStore = { snapshot: async () => ({ defaultProfileId: 'personal' }) };",
+    "../orchestration/native-codex-profile-runtime": "export const nativeCodexProfileStore = { snapshot: async () => ({ defaultProfileId: 'personal' }) };",
     "./studio-transcripts": "export const findChatTranscript = async () => null;",
     "./launch-trust": "export const trustFolder = async (cwd) => { globalThis.__chat.trustedFolder = cwd; };",
     "./launch": "export const prepareChatLaunch = async () => ({ binary: 'x', env: {}, launchArgs: [], release() {} });",

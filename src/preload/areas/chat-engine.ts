@@ -20,6 +20,8 @@ export const chatEngineApi: ChatEngineApi = {
   editQueued: call("editQueued"),
   reorderQueue: call("reorderQueue"),
   stop: call("stop"),
+  continueAtReset: call("continueAtReset"),
+  cancelContinue: call("cancelContinue"),
   stopBackground: call("stopBackground"),
   respond: call("respond"),
   configure: call("configure"),

@@ -251,6 +251,8 @@ export interface ChatSnapshot {
   queue: ChatQueued[];
   /** The queue waits for the user: after a stop, a failed turn or a restart. */
   queueHeld?: boolean;
+  /** When the chat goes on by itself after a usage limit, as the user asked. */
+  continuesAt?: number | null;
   /** The newest turns this chat saw, by id. History the agent replays has none. */
   turns?: Record<string, ChatTurn>;
   /** True when older items exist before items[0]. */
@@ -271,7 +273,7 @@ export type ChatEvent =
   /** The engine fills in `at` when the driver leaves it out. */
   | { type: "turn-ended"; turnId: string; status: "done" | "error" | "stopped"; at?: number }
   | { type: "patch"; patch: Partial<Pick<ChatSnapshot,
-      "state" | "error" | "nativeSessionId" | "title" | "capabilities" | "settings" | "models" | "commands" | "usage" | "queue" | "queueHeld" | "earlier">> };
+      "state" | "error" | "nativeSessionId" | "title" | "capabilities" | "settings" | "models" | "commands" | "usage" | "queue" | "queueHeld" | "continuesAt" | "earlier">> };
 
 export interface ChatEventEnvelope { id: ChatEngineId; seq: number; event: ChatEvent }
 
@@ -323,6 +325,10 @@ export interface ChatEngineApi {
   /** Every queued id, in the new order. */
   reorderQueue(id: ChatEngineId, queuedIds: string[]): Promise<ChatResult>;
   stop(id: ChatEngineId): Promise<ChatResult>;
+  /** Goes on once the limit in this notice is over (chat-limit.ts), also after a restart. */
+  continueAtReset(id: ChatEngineId, itemId: string): Promise<ChatResult>;
+  /** By pane: its chat may be asleep. */
+  cancelContinue(paneId: string): Promise<ChatResult>;
   /** Ends work left running: these items, or all of it. */
   stopBackground(id: ChatEngineId, itemIds?: string[]): Promise<ChatResult>;
   respond(id: ChatEngineId, requestId: string, response: ChatResponse): Promise<ChatResult>;

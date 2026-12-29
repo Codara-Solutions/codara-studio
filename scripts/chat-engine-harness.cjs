@@ -13,6 +13,7 @@ const PAGE = `
   import React from "react";
   import { createRoot } from "react-dom/client";
   import { applyChatEvent } from "@shared/chat-engine";
+  import { continueTime } from "@shared/chat-limit";
   import EngineChat from "${chatDir}/EngineChat";
   import PaneAgents from "${root}/src/renderer/src/components/Terminal/PaneAgents";
   import SubagentPanel from "${root}/src/renderer/src/tabs/SubagentPanel";
@@ -96,6 +97,14 @@ const PAGE = `
         engine.emit({ type: "patch", patch: { settings: { ...engine.chat.settings, ...settings } } });
         return { ok: true, value: undefined };
       }), compact: call("compact"),
+      continueAtReset: call("continueAtReset", async (id, item) => {
+        engine.emit({ type: "patch", patch: { continuesAt: continueTime(engine.chat.items.find(entry => entry.id === item).limit.resetsAt) } });
+        return { ok: true, value: undefined };
+      }),
+      cancelContinue: call("cancelContinue", async () => {
+        engine.emit({ type: "patch", patch: { continuesAt: null } });
+        return { ok: true, value: undefined };
+      }),
       rewind: call("rewind", async (id, item) => ({ ok: true, value: { text: engine.chat.items.find(entry => entry.id === item).text } })),
       fork: call("fork", async () => ({ ok: true, value: { nativeSessionId: "forked" } })), close: call("close"),
       onEvent: listener => { listeners.add(listener); return () => listeners.delete(listener); },

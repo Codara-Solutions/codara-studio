@@ -2,6 +2,7 @@ import { isAgentInboxNotice } from "@shared/agent-sessions";
 import React, { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import type { ChatImage, ChatItem, ChatQueued } from "@shared/chat-engine";
+import { continueTime } from "@shared/chat-limit";
 import { eachImageMark } from "@shared/image-marks";
 import { writtenLinks } from "@shared/tab-links";
 import type { RecordedFile } from "@shared/recorded-file";
@@ -612,8 +613,23 @@ function PlanCard({ item }: { item: Extract<ChatItem, { type: "plan" }> }) {
   </section>;
 }
 
+/** "at 3:01 PM", with the day once that is not today's or tonight's. */
+export function atTime(at: number, now = Date.now()): string {
+  return at - now < 20 * 3600_000 ? `at ${shortTime.format(at)}` : `on ${dayTime.format(at)}`;
+}
+
+function ContinueButton({ item, resetsAt }: { item: ChatItem; resetsAt: number }) {
+  const { actions } = useChatRows();
+  const [busy, setBusy] = useState(false);
+  const at = continueTime(resetsAt);
+  return <button type="button" className="ce-btn" disabled={busy} onClick={() => {
+    setBusy(true);
+    void actions.continueAtReset(item).finally(() => setBusy(false));
+  }}>{at > Date.now() ? `Continue ${atTime(at)}` : "Continue now"}</button>;
+}
+
 function Notice({ item }: { item: Extract<ChatItem, { type: "notice" }> }) {
-  const { settled, actions } = useChatRows();
+  const { settled, continuable, actions } = useChatRows();
   if (item.level === "info" && !item.limit && !item.canRetry) {
     return <div className="ce-row is-note"><span className="ce-row-icon"><Icon name="info" /></span><span className="ce-row-text is-wrapped">{item.text}</span></div>;
   }
@@ -624,6 +640,7 @@ function Notice({ item }: { item: Extract<ChatItem, { type: "notice" }> }) {
       <p className={item.limit ? undefined : "is-title"}>{item.text}</p>
       {item.limit?.resetsAt && <p className="ce-num">{resetText(item.limit.resetsAt)}</p>}
     </div>
+    {item.limit?.resetsAt && continuable === item.id && <ContinueButton item={item} resetsAt={item.limit.resetsAt} />}
     {item.canRetry && <button type="button" className="ce-btn" disabled={!settled} onClick={() => actions.retry(item)}>
       <Icon name="retry" size={14} />Retry
     </button>}

@@ -117,6 +117,10 @@ its name or logo. When a detail is open, use T3 Code's value.
   carries the same number. Mark and picture go together, both ways, and count
   in reading order. In a sent message the mark is a small chip that opens the
   picture.
+- A chat stopped by a usage limit offers one button in that notice, "Continue
+  at 3:01 PM", only when the reset time is known. While it waits, a line above
+  the composer says when, with Cancel. It is asked for each stop, never set to
+  happen by itself.
 - Text written for a waiting approval declines it with that text, and the
   composer says so. A draft that was there first stays a message.
 - Ours, not T3 Code's: send uses the workspace accent, permission and usage
