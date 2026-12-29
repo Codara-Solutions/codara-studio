@@ -41,7 +41,7 @@ import { applyUnicode11Widths } from "@shared/terminal-unicode";
 import { detectMonoFontFamily } from "../../lib/fonts";
 import { subscribeAppTokens } from "../../lib/theme-tokens";
 import { createFileLinkProvider } from "./file-link-provider";
-import { disposeTerminalInstance } from "./terminalDispose";
+import { altArrowWordJump } from "./altArrows";
 import { createReplayTracker } from "./replayTracker";
 import {
   bytesAcceptedBefore,
@@ -1617,6 +1617,13 @@ export function useTerminalSession({
         ) {
           event.preventDefault();
           openSearch();
+          return false;
+        }
+        const wordJump = altArrowWordJump(event);
+        if (wordJump) {
+          event.preventDefault();
+          event.stopPropagation();
+          term.input(wordJump);
           return false;
         }
         // Shift+Enter: insert a line break instead of submitting. The right
@@ -4501,7 +4508,11 @@ export function useTerminalSession({
       // process. Terminal panes unmount during workspace switches and hidden
       // tab restoration; those are view lifecycle events, not user intent to
       // close the shell. Explicit close actions dispose the PTY in useTabs.
-      disposeTerminalInstance(termRef.current);
+      try {
+        termRef.current?.dispose();
+      } catch {
+        /* ignore */
+      }
       termRef.current = null;
       sliceWriterRef.current = null;
       fitRef.current = null;
