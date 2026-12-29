@@ -96,6 +96,10 @@ its name or logo. When a detail is open, use T3 Code's value.
 - While a turn runs, Enter steers and Command+Enter (Control+Enter elsewhere)
   queues. The send icon shows which. Stop takes its place when the composer
   is empty.
+- A picture leaves a mark, `[Image 1]`, where the cursor was, and its thumbnail
+  carries the same number. Mark and picture go together, both ways, and count
+  in reading order. In a sent message the mark is a small chip that opens the
+  picture.
 - Text written for a waiting approval declines it with that text, and the
   composer says so. A draft that was there first stays a message.
 - Ours, not T3 Code's: send uses the workspace accent, permission and usage

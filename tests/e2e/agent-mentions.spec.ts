@@ -86,6 +86,22 @@ const paste = (page: Page, pane: string, text: string): Promise<void> => page.lo
   field.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
 }, text);
 
+/** A pasted picture: a small made-up screen in one colour. */
+const picture = (page: Page, pane: string, name: string, colour: string): Promise<void> =>
+  page.locator(`${pane} .ce-composer textarea`).evaluate(async (field, { name, colour }) => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 320, height: 200 });
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#f4f4f4";
+    context.fillRect(0, 0, 320, 200);
+    context.fillStyle = colour;
+    context.fillRect(0, 0, 320, 48);
+    context.fillRect(24, 80, 180, 20);
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((made) => resolve(made!)));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([blob], name, { type: "image/png" }));
+    field.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, { name, colour });
+
 async function shot(page: Page, name: string): Promise<void> {
   if (!process.env.CODARA_MENTION_SHOTS) return;
   for (const theme of ["dark", "light"]) {
@@ -195,22 +211,26 @@ test("@ names an open agent, its link reads as a chip, and a note wakes that age
     // One key takes the whole mention away, and undo brings it back.
     await page.keyboard.press("Backspace");
     await page.keyboard.press("Backspace");
-    await expect(composer).toHaveValue("Ask ");
+    await expect(composer).toHaveValue("Ask");
     await page.keyboard.press("ControlOrMeta+z");
     await expect(composer).toHaveValue(/^Ask @Claude Code: fix the importer/);
     await expect(page.locator(`${one} .ce-draft-mark`)).toHaveCount(1);
 
     // A pasted link reads as the same mention.
     await composer.fill("");
-    await paste(page, one, "Tell codara://tab/ws-a/t2 that the export is ready, then check with ");
+    await paste(page, one, "Tell codara://tab/ws-a/t2 to make ");
+    await picture(page, one, "now.png", "#4b7bec");
+    await page.keyboard.type("look like ");
+    await picture(page, one, "wanted.png", "#20bf6b");
+    await page.keyboard.type("and check with ");
     await paste(page, one, `[@An old name](codara://tab/ws-a/${created.result.tabId})`);
-    await expect(composer).toHaveValue("Tell @Claude Code: fix the importer that the export is ready, then check with @Grok: check the numbers");
-    await page.keyboard.type(" which rows it could not read and what it did with them.");
-    await expect(page.locator(`${one} .ce-draft-mark`)).toHaveCount(2);
+    await expect(composer).toHaveValue("Tell @Claude Code: fix the importer to make [Image 1] look like [Image 2] and check with @Grok: check the numbers");
+    await expect(page.locator(`${one} .ce-draft-mark`)).toHaveText(["@Claude Code: fix the importer", "[Image 1]", "[Image 2]", "@Grok: check the numbers"]);
     await shot(page, "composer");
     await page.keyboard.press("Enter");
     await expect.poll(() => sends(app)).toEqual([{ paneId: "p1",
-      text: `Tell [@Claude Code: fix the importer](codara://tab/ws-a/t2) that the export is ready, then check with [@Grok: check the numbers](codara://tab/ws-a/${created.result.tabId}) which rows it could not read and what it did with them.` }]);
+      text: `Tell [@Claude Code: fix the importer](codara://tab/ws-a/t2) to make [Image 1] look like [Image 2] and check with [@Grok: check the numbers](codara://tab/ws-a/${created.result.tabId})` }]);
+    await expect(page.locator(`${one} .ce-bubble .ce-image-chip`)).toHaveText(["Image 1", "Image 2"]);
     const chips = page.locator(`${one} .ce-bubble .cora-tab-chip`);
     await expect(chips).toHaveText(["Claude Code: fix the importer", "Grok: check the numbers"]);
     await reply(app, "p1", "I told codara://tab/ws-a/t2 and will hear from it.");

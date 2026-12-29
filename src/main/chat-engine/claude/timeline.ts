@@ -1,4 +1,5 @@
 import type { ChatDelivery, ChatEvent, ChatImage, ChatInput, ChatItem, ChatStatus } from "@shared/chat-engine";
+import { joinImagePart } from "@shared/image-marks";
 import {
   contentText, describeTool, failureStatus, isRecord, isSubagentTool, isTodoTool, text, toolOutcome, type McpServer, type ToolItem,
 } from "./tools";
@@ -23,15 +24,17 @@ export function withFiles(words: string, files: string[] | undefined): string {
 /** A saved user message as the composer had it, or null for what the user did not write. */
 export function writtenByUser(content: unknown): { text: string; files: string[]; images: { name: string; mime: string; data: string }[] } | null {
   const blocks: Block[] = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
-  const words: string[] = [];
+  let words = "";
+  let afterImage = false;
   const images: { name: string; mime: string; data: string }[] = [];
   for (const block of blocks) {
-    if (block?.type === "text" && !NOTE.test(text(block.text))) words.push(text(block.text));
+    if (block?.type === "text" && !NOTE.test(text(block.text))) words = joinImagePart(words, text(block.text), afterImage, images.length);
+    afterImage = block?.type === "image";
     if (block?.type === "image" && isRecord(block.source)) {
       images.push({ name: `Image ${images.length + 1}`, mime: text(block.source.media_type) || "image/png", data: text(block.source.data) });
     }
   }
-  let written = words.join("\n").trim();
+  let written = words.trim();
   const command = /^<command-(?:name|message)>/.test(written) ? /<command-name>([\s\S]*?)<\/command-name>/.exec(written)?.[1].trim() : undefined;
   if (command) written = `${command.startsWith("/") ? "" : "/"}${command} ${/<command-args>([\s\S]*?)<\/command-args>/.exec(written)?.[1] ?? ""}`.trim();
   else if (/^(<(task-notification|local-command-|system-reminder|bash-)|\[Request interrupted by user)/.test(written)) return null;

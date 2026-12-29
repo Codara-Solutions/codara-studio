@@ -4,18 +4,21 @@ import {
 } from "react";
 import type { ChatChild, ChatParent } from "@shared/agent-sessions";
 import type { ChatEngineRuntime, ChatSettings, ChatSnapshot } from "@shared/chat-engine";
+import { commandFirst } from "@shared/image-marks";
 import { TAB_LINK_SCHEME } from "@shared/tab-links";
 import { PANE_CHAT_PICKER_EVENT } from "../../tabs/agentChordTarget";
 import { linkTarget, openAgents, openAgentStates, type OpenAgent, type OpenAgentState } from "../agent-board/openAgents";
 import LazyFileNodeIcon from "../file-icons/LazyFileNodeIcon";
 import { DelegateForm } from "../Terminal/DelegateForm";
+import { editText, heldMarks } from "./imageMarks";
+import { useDraftMarks } from "./useDraftMarks";
 import { pasteDraftImages } from "./pasteImages";
 import { completeMention } from "./fileMentions";
 import { composerPlaceholder, findTrigger, menuItems, reportPrompt, scopeLabel, type MenuItem, type StudioAction, type Trigger } from "./commandMenu";
 import {
-  addPictures, EMPTY_DRAFT, isEmptyDraft, readDraft, stepHistory, subscribeDraft, writeDraft, type ComposerDraft, type HistoryPosition,
+  EMPTY_DRAFT, isEmptyDraft, readDraft, stepHistory, subscribeDraft, writeDraft, type ComposerDraft, type HistoryPosition,
 } from "./composerDraft";
-import { DraftMarks } from "./DraftMarks";
+import { DraftMarks, type DraftMark } from "./DraftMarks";
 import { addMention, collapseMentions, expandMentions, findMentions, mentionAt } from "./draftMentions";
 import { AgentMark, Icon, Spinner } from "./icons";
 import { DraftPictureView } from "./pictures";
@@ -42,7 +45,7 @@ export const Composer = forwardRef<ComposerHandle, {
   label: string;
   runtime: ChatEngineRuntime;
   /** The user's own earlier messages, oldest first. */
-  history(): { id: string; text: string }[];
+  history(): { id: string; text: string; recall(): ComposerDraft }[];
   /** Set while text typed here answers a waiting approval with "no". */
   decline?(text: string): void;
   snapshot: ChatSnapshot | null;
@@ -90,6 +93,12 @@ export const Composer = forwardRef<ComposerHandle, {
   const empty = isEmptyDraft(draft);
   const canSteer = !!capabilities?.steer;
 
+  const marks = useDraftMarks(draftKey, textarea, position => {
+    setCaret(position);
+    setPlaced({ position });
+  });
+  const marksRef = useRef(marks);
+  marksRef.current = marks;
   const update = (patch: Partial<ComposerDraft>) => writeDraft(draftKey, { ...readDraft(draftKey), ...patch });
 
   // Shows what a click would do while the key is down.
@@ -124,10 +133,8 @@ export const Composer = forwardRef<ComposerHandle, {
       if (path) paths.push(path);
       else error = file.type.startsWith("image/") ? `${model?.label ?? label} does not take images.` : `“${file.name}” has no path on this computer.`;
     }
-    const current = readDraft(draftKey);
-    const result = addPictures(current, pictures);
-    writeDraft(draftKey, { ...result.draft, files: [...new Set([...current.files, ...paths])] });
-    report(result.error ?? error);
+    if (paths.length) update({ files: [...new Set([...readDraft(draftKey).files, ...paths])] });
+    report((pictures.length ? marks.add(pictures) : null) ?? error);
   };
   const attachRef = useRef(attach);
   attachRef.current = attach;
@@ -141,9 +148,15 @@ export const Composer = forwardRef<ComposerHandle, {
     const node = textarea.current;
     if (!node || !visible) return;
     const fit = () => {
+      // Measuring takes the text's height away for a moment. The conversation
+      // above would grow into it and lose its scroll position for good.
+      const box = node.parentElement!;
+      box.style.minHeight = box.offsetHeight + "px";
       node.style.height = "0";
-      node.style.height = Math.min(node.scrollHeight, MAX_HEIGHT) + "px";
-      node.style.overflowY = node.scrollHeight > MAX_HEIGHT ? "auto" : "hidden";
+      const height = node.scrollHeight;
+      node.style.height = Math.min(height, MAX_HEIGHT) + "px";
+      node.style.overflowY = height > MAX_HEIGHT ? "auto" : "hidden";
+      box.style.minHeight = "";
     };
     fit();
     let width = node.clientWidth;
@@ -168,8 +181,7 @@ export const Composer = forwardRef<ComposerHandle, {
       if (named.text === pasted) return;
       event.preventDefault();
       writeDraft(draftKey, { ...current, agents: named.agents });
-      // The one way to change a textarea that its own undo knows about.
-      document.execCommand("insertText", false, named.text);
+      marksRef.current.paste(named.text);
     };
     const pick = (event: Event) => {
       // The app has one chord for the model and one for effort. One menu holds both.
@@ -184,10 +196,13 @@ export const Composer = forwardRef<ComposerHandle, {
   }, [draftKey]);
 
   const mentions = useMemo(() => findMentions(draft.text, draft.agents), [draft.text, draft.agents]);
-  const marks = useMemo(() => mentions.map(({ start, end, mention }) => {
-    const runtime = linkTarget(mention.link)?.runtime;
-    return { start, end, icon: runtime ? <AgentMark runtime={runtime} size={12} /> : <Icon name="external" size={12} /> };
-  }), [mentions]);
+  const chips = useMemo<DraftMark[]>(() => [
+    ...mentions.map(({ start, end, mention }) => {
+      const runtime = linkTarget(mention.link)?.runtime;
+      return { start, end, icon: runtime ? <AgentMark runtime={runtime} size={12} /> : <Icon name="external" size={12} /> };
+    }),
+    ...heldMarks(draft).map(({ start, end }) => ({ start, end })),
+  ].sort((a, b) => a.start - b.start), [mentions, draft.text, draft.pictures]);
   const trigger = useMemo<Trigger | null>(() => caret === null || mentionAt(mentions, caret) ? null : findTrigger(draft.text, caret),
     [draft.text, mentions, caret]);
   const triggerKey = trigger && trigger.kind + ":" + trigger.start;
@@ -221,9 +236,10 @@ export const Composer = forwardRef<ComposerHandle, {
   }, [active, menuOpen]);
 
   const place = (text: string, position: number) => {
-    update({ text });
-    setCaret(position);
-    setPlaced({ position });
+    const next = editText(readDraft(draftKey), text, position);
+    update({ text: next.text, pictures: next.pictures });
+    setCaret(next.caret);
+    setPlaced({ position: next.caret });
   };
   // Before the next key: a caret set a frame later would jump under fast typing.
   useLayoutEffect(() => {
@@ -267,13 +283,15 @@ export const Composer = forwardRef<ComposerHandle, {
   // While a turn runs a message joins it. With the key held it waits for the end.
   const send = (queue: boolean) => {
     if (empty) return;
-    const taken = readDraft(draftKey);
+    const written = readDraft(draftKey);
+    const taken = written.pictures.length ? { ...written, text: commandFirst(written.text) } : written;
     const typed = /^\/([\w-]+)$/.exec(taken.text.trim());
     const local = typed && !taken.pictures.length && !taken.files.length && !taken.skill &&
       menuItems({ kind: "command", query: typed[1], start: 0, end: 0 }, { snapshot, cwd, files: null, delegate: !!props.delegate, terminal: !!props.openInTerminal })
         .find(item => item.type === "studio" && item.action !== "report" && item.label === "/" + typed[1]);
     const issue = props.decline ? null : reportPrompt(taken.text, snapshot);
     writeDraft(draftKey, EMPTY_DRAFT);
+    marks.reset();
     setCaret(null);
     report(null);
     position.current = null;
@@ -315,23 +333,19 @@ export const Composer = forwardRef<ComposerHandle, {
       if (node.selectionStart !== node.selectionEnd || node.selectionStart !== (back ? 0 : draft.text.length) && draft.text !== position.current?.recalled) return;
       // In a recalled message of several lines the arrows first move through it.
       if (draft.text && (back ? draft.text.slice(0, node.selectionStart) : draft.text.slice(node.selectionStart)).includes("\n")) return;
-      const sent = props.history().map(entry => ({ id: entry.id, ...collapseMentions(entry.text) }));
-      const step = stepHistory(sent, position.current, draft.text, back);
+      const entries = props.history();
+      const step = stepHistory(entries, position.current, draft.text, back);
       if (!step) return;
       event.preventDefault();
-      position.current = step.position;
-      update({ text: step.text, agents: sent.find(entry => entry.id === step.position?.id)?.agents });
-      setPlaced({ position: step.text.length });
+      const { text, pictures, agents } = entries.find(entry => entry.id === step.position?.id)?.recall() ?? EMPTY_DRAFT;
+      position.current = step.position && { ...step.position, recalled: text };
+      marks.reset();
+      update({ text, pictures, agents });
+      setPlaced({ position: text.length });
     } else if (event.key === "Backspace" && draft.skill && !event.currentTarget.selectionStart && !event.currentTarget.selectionEnd) {
       event.preventDefault();
       update({ skill: undefined });
-    } else if (event.key === "Backspace" && event.currentTarget.selectionStart === event.currentTarget.selectionEnd) {
-      const mention = mentions.find(range => range.end === event.currentTarget.selectionEnd);
-      if (!mention) return;
-      event.preventDefault();
-      event.currentTarget.setSelectionRange(mention.start, mention.end);
-      document.execCommand("delete");
-    }
+    } else if ((event.key === "Backspace" || event.key === "Delete") && !event.metaKey) marks.beforeDelete(event.currentTarget, event.key);
   };
 
   const queues = working && (!canSteer || alternate);
@@ -379,8 +393,7 @@ export const Composer = forwardRef<ComposerHandle, {
         {!items.length && <p className="ce-quiet">{emptyMenu}</p>}
       </div>}
       {(draft.pictures.length > 0 || draft.files.length > 0 || draft.skill) && <div className="ce-attachments">
-        {draft.pictures.map(picture => <DraftPictureView key={picture.id} picture={picture}
-          remove={() => update({ pictures: readDraft(draftKey).pictures.filter(item => item.id !== picture.id) })} />)}
+        {draft.pictures.map((picture, index) => <DraftPictureView key={picture.id} picture={picture} number={index + 1} remove={() => marks.remove(picture.id)} />)}
         {draft.skill && <span className="ce-file is-removable"><Icon name="skill" size={13} />{draft.skill.name}
           <button type="button" aria-label={"Remove skill " + draft.skill.name} onClick={() => update({ skill: undefined })}><Icon name="close" size={11} /></button>
         </span>}
@@ -396,17 +409,20 @@ export const Composer = forwardRef<ComposerHandle, {
         aria-autocomplete="list" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} role="combobox"
         aria-activedescendant={menuOpen && items.length ? menuId + active : undefined}
         onChange={event => {
-          update({ text: event.target.value });
+          marks.change(event.target, (event.nativeEvent as InputEvent).inputType);
           setCaret(event.target.selectionStart);
           setDismissed(null);
         }}
-        onSelect={event => setCaret(event.currentTarget.selectionStart === event.currentTarget.selectionEnd ? event.currentTarget.selectionStart : null)}
+        onSelect={event => {
+          marks.skip(event.currentTarget);
+          setCaret(event.currentTarget.selectionStart === event.currentTarget.selectionEnd ? event.currentTarget.selectionStart : null);
+        }}
         onBlur={() => setCaret(null)}
         onCompositionStart={() => { composing.current = true; }}
         // Safari's engine sends the closing Enter after compositionend.
         onCompositionEnd={() => { setTimeout(() => { composing.current = false; }); }}
         onKeyDown={onKeyDown} />
-        <DraftMarks text={draft.text} marks={marks} textarea={textarea} /></div>
+        <DraftMarks text={draft.text} marks={chips} textarea={textarea} /></div>
       <div className="ce-composer-bar">
         <input ref={picker} type="file" multiple hidden onChange={event => {
           attach([...event.target.files ?? []]);

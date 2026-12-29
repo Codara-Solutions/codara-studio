@@ -434,7 +434,7 @@ async function main() {
     const draft = { text: "first", pictures: [{ id: "1", name: "a.png", mime: "image/png", blob: new Blob([new Uint8Array([1, 2])]) }], files: ["/w/n.pdf"], skill: { name: "s" } };
     const back = lib.inputDraft(await lib.draftInput(draft, "/w", true));
     const merged = lib.mergeDraft(back, { text: "second", pictures: [], files: [] });
-    assert.equal(merged.text, "first\n\nsecond");
+    assert.equal(merged.text, "first [Image 1]\n\nsecond");
     assert.equal(merged.pictures[0].blob.size, 2);
     assert.deepEqual([merged.files, merged.skill], [["/w/n.pdf"], { name: "s" }]);
   });

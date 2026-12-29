@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 
-/** A stretch of the draft drawn as a chip. Its first character gives its place to `icon`. */
-export interface DraftMark { start: number; end: number; icon: ReactNode }
+/** A stretch of the draft drawn as a chip. With an `icon`, that takes the place of its first character. */
+export interface DraftMark { start: number; end: number; icon?: ReactNode }
 
 // A textarea holds only plain text, so chips are a copy of the text laid over
 // it: same box, font and wrapping, all of it transparent except the marks.
@@ -32,7 +32,9 @@ export function DraftMarks({ text, marks, textarea }: { text: string; marks: rea
   const parts: ReactNode[] = [];
   let last = 0;
   for (const { start, end, icon } of marks) {
-    parts.push(text.slice(last, start), <span key={start} className="ce-draft-mark"><i>{text[start]}{icon}</i>{text.slice(start + 1, end)}</span>);
+    parts.push(text.slice(last, start), icon
+      ? <span key={start} className="ce-draft-mark"><i>{text[start]}{icon}</i>{text.slice(start + 1, end)}</span>
+      : <span key={start} className="ce-draft-mark is-picture">{text.slice(start, end)}</span>);
     last = end;
   }
   return <div className="ce-draft-marks" aria-hidden="true"><div ref={copy}>{parts}{text.slice(last)}</div></div>;

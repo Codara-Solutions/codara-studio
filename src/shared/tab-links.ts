@@ -81,7 +81,7 @@ export interface TabMention {
 
 export const MENTION_NAME_MAX = 60;
 
-const MENTION_PATTERN = new RegExp(String.raw`\[@([^\[\]\n]{1,120})\]\((${TAB_LINK_TEXT_PATTERN.source})\)`, "g");
+const WRITTEN_PATTERN = new RegExp(String.raw`\[@([^\[\]\n]{1,120})\]\((${TAB_LINK_TEXT_PATTERN.source})\)|${TAB_LINK_TEXT_PATTERN.source}`, "g");
 
 /** A title as a mention can hold it: one line, without what Markdown would read. */
 export function mentionName(title: string): string {
@@ -93,14 +93,29 @@ export function mentionText({ name, link }: TabMention): string {
   return `[@${name}](${link})`;
 }
 
-/** Replaces every mention in `text`. */
-export function replaceMentions(text: string, replace: (mention: TabMention) => string): string {
-  return text.includes("](codara://")
-    ? text.replace(MENTION_PATTERN, (whole, name: string, link: string) => isTabLink(link) ? replace({ name, link }) : whole)
-    : text;
+export interface WrittenLink {
+  start: number;
+  end: number;
+  link: string;
+  /** Null for a bare link. */
+  name: string | null;
+}
+
+/** Every mention and bare link in `text`, in order. */
+export function writtenLinks(text: string): WrittenLink[] {
+  if (!text.includes("codara://")) return [];
+  return [...text.matchAll(WRITTEN_PATTERN)].flatMap(({ 0: whole, 1: name, 2: link = whole, index }) =>
+    isTabLink(link) ? [{ start: index!, end: index! + whole.length, link, name: name ?? null }] : []);
 }
 
 /** Text for a title or a one-line preview, where the address says nothing. */
 export function plainMentions(text: string): string {
-  return replaceMentions(text, ({ name }) => `@${name}`);
+  let out = "";
+  let from = 0;
+  for (const { start, end, name } of writtenLinks(text)) {
+    if (name === null) continue;
+    out += `${text.slice(from, start)}@${name}`;
+    from = end;
+  }
+  return out + text.slice(from);
 }

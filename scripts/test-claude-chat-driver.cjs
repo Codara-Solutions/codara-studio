@@ -371,6 +371,29 @@ async function unreadMessage(built) {
   pass("a message Claude had not read when it was stopped stays whole, as not delivered");
 }
 
+async function marksAndPictures(built) {
+  const frames = [];
+  const driver = built.createClaudeDriver(scripted([], {
+    user(child, frame) {
+      frames.push(frame.message.content);
+      for (const state of ["queued", "started"]) child.say({ type: "command_lifecycle", command_uuid: frame.uuid, state });
+    },
+  }));
+  const chat = await openChat(built, driver, { env: { HOME: TMP, CLAUDE_CONFIG_DIR: path.join(TMP, "config") }, cwd: CWD });
+  const images = ["one", "two"].map((name) => ({ name, mime: "image/png", bytes: Buffer.from(name) }));
+  const parts = (content) => content.map((part) => part.text ?? Buffer.from(part.source.data, "base64").toString());
+  const text = "make [Image 1] look like [Image 2] /compact";
+  await chat.session.steer({ text, images, files: ["/tmp/x.txt"] }, randomUUID()).catch(() => chat.session.send({ text, images, files: ["/tmp/x.txt"] }, randomUUID()));
+  assert.deepEqual(parts(frames[0]), ["make ", "one", "[Image 1] look like ", "two", "[Image 2] /compact\n\n@/tmp/x.txt"]);
+  assert.deepEqual([built.toChatInput(frames[0]).text, built.toChatInput(frames[0]).images.length], [text, 2]);
+  await chat.session.steer({ text: "/review [Image 1] then [Image 2]", images }, randomUUID());
+  assert.deepEqual(parts(frames[1]), ["one", "two", "/review [Image 1] then [Image 2]"], "a command stays whole and last");
+  await chat.session.steer({ text: "", images }, randomUUID());
+  assert.deepEqual(parts(frames[2]), ["one", "two"]);
+  await chat.session.close();
+  pass("pictures go to Claude at their marks, and a command stays in one piece");
+}
+
 async function endsAndTimes(built) {
   const events = [];
   const timeline = new built.Timeline(CWD, (event) => events.push(event), true);
@@ -502,6 +525,7 @@ async function main() {
   await savedConversations(built);
   await closedWhileGoingBack(built);
   await unreadMessage(built);
+  await marksAndPictures(built);
   await endsAndTimes(built);
   await emptyAnswers(built);
   approvals(built);

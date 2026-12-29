@@ -17,6 +17,7 @@ import {
   resolveChatPath,
 } from "./markdown-links";
 import { chatUrlTransform, remarkTabLinks } from "./remark-tab-links";
+import { ImageMark, remarkImageMarks } from "./image-marks";
 import { splitMarkdownBlocks } from "./markdown-blocks";
 import { cachedMermaidSvg, rememberMermaidSvg } from "./mermaid-cache";
 import { isTabLink } from "@shared/tab-links";
@@ -28,7 +29,7 @@ import { useConversationLinks } from "../Terminal/TerminalLinkMenu";
 // remark-breaks keeps single newlines as line breaks: chat prose is written
 // line-by-line, and collapsing soft breaks is what produced wall-of-text
 // question cards.
-const REMARK_PLUGINS = [remarkGfm, remarkBreaks, remarkTabLinks];
+const REMARK_PLUGINS = [remarkGfm, remarkBreaks, remarkTabLinks, remarkImageMarks];
 // react-markdown still rebuilds its processor per render; the shared plugin
 // keeps the highlighter it attaches from being rebuilt with it.
 type PluggableList = NonNullable<MarkdownOptions["rehypePlugins"]>;
@@ -266,6 +267,7 @@ const COMPONENTS: Components = {
   ),
   th: ({ children, style }) => <th style={{ ...TABLE_HEAD_STYLE, ...style }}>{children}</th>,
   td: ({ children, style }) => <td style={{ ...TABLE_CELL_STYLE, ...style }}>{children}</td>,
+  mark: ({ children }) => <ImageMark>{children}</ImageMark>,
   p: ({ children }) => <p style={PARA_STYLE}>{children}</p>,
   ul: ({ children }) => <ul style={LIST_STYLE}>{children}</ul>,
   ol: ({ children }) => <ol style={LIST_STYLE}>{children}</ol>,

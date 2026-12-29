@@ -185,6 +185,7 @@ const states = {
   uncertain: ({ make }) => { window.engine.set({ items: [make.user("Deploy the preview", { delivery: "uncertain", clientId: "c1" })], state: "failed", error: "Claude exited while it was taking your message." }); },
   closed: ({ make, DIFF, ANSWER }) => { states.conversation({ make, DIFF, ANSWER }); window.engine.chat.state = "closed"; },
   attachments: () => { window.engine.set({}); window.pictures = true; },
+  "attachments-sent": () => { window.engine.set({}); window.pictures = "send"; },
   "working-typed": ({ make }) => { states.streaming({ make }); window.after = "Use the shared limiter from the billing service"; window.hold = true; },
   "diff-dialog": ({ make, DIFF, ANSWER }) => { states.conversation({ make, DIFF, ANSWER }); window.click = [/Open diff/]; },
   models: () => { window.engine.set({}); window.click = [/^Model:/]; },
@@ -217,10 +218,20 @@ async function main() {
         if (!plan.hold) await page.locator("textarea").press("Enter");
       }
       if (plan.pictures) {
-        const red = await page.evaluate(() => { const c = document.createElement("canvas"); c.width = 300; c.height = 200; const x = c.getContext("2d"); const g = x.createLinearGradient(0, 0, 300, 200); g.addColorStop(0, "#4b7bec"); g.addColorStop(1, "#f7b731"); x.fillStyle = g; x.fillRect(0, 0, 300, 200); return c.toDataURL().split(",")[1]; });
-        const buffer = Buffer.from(red, "base64");
-        await page.locator("input[type=file]").setInputFiles([{ name: "before.png", mimeType: "image/png", buffer }, { name: "after.png", mimeType: "image/png", buffer }, { name: "notes.pdf", mimeType: "application/pdf", buffer }]);
-        await page.locator("textarea").fill("Compare these two screens.\nThe second one loses the header on small windows.");
+        const [before, after] = await page.evaluate(() => [["#4b7bec", "#f7b731"], ["#20bf6b", "#eb3b5a"]].map(([from, to]) => {
+          const c = document.createElement("canvas"); c.width = 300; c.height = 200;
+          const x = c.getContext("2d"), g = x.createLinearGradient(0, 0, 300, 200);
+          g.addColorStop(0, from); g.addColorStop(1, to); x.fillStyle = g; x.fillRect(0, 0, 300, 200);
+          return c.toDataURL().split(",")[1];
+        }));
+        const attach = (name, mimeType, data) => page.locator("input[type=file]").setInputFiles([{ name, mimeType, buffer: Buffer.from(data, "base64") }]);
+        await page.keyboard.type("Make the header in ");
+        await attach("before.png", "image/png", before);
+        await page.keyboard.type("look like the one in ");
+        await attach("after.png", "image/png", after);
+        await page.keyboard.type("and keep it on small windows.");
+        if (plan.pictures === "send") await page.keyboard.press("Enter");
+        else await attach("notes.pdf", "application/pdf", before);
       }
       for (const source of plan.click) await page.getByRole("button", { name: new RegExp(source) }).first().click();
       await page.waitForTimeout(350);

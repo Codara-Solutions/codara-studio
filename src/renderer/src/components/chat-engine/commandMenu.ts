@@ -25,8 +25,8 @@ export function scopeLabel(command: ChatCommand, inSkillMenu: boolean): string |
 export interface Trigger { kind: "file" | "command" | "skill"; query: string; start: number; end: number }
 
 export function findTrigger(text: string, caret: number): Trigger | null {
-  // A command is only a command at the start: "and/or" and paths are prose.
-  const command = /^\s*([/$])([\p{L}\p{N}_.:-]*)$/u.exec(text.slice(0, caret));
+  // A command is only a command at the start, pictures aside: "and/or" and paths are prose.
+  const command = /^\s*(?:\[Image \d+\]\s*)*([/$])([\p{L}\p{N}_.:-]*)$/u.exec(text.slice(0, caret));
   if (command) {
     return { kind: command[1] === "/" ? "command" : "skill", query: command[2], start: caret - command[2].length - 1, end: caret };
   }
