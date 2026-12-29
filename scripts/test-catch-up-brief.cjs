@@ -82,7 +82,8 @@ test("what the user was told to do, not what they may do and not a list of chang
     ["Done. To try it, open the app menu.", "To try it, open the app menu."],
     ["I moved the parser. Should I also delete the old file?", "Should I also delete the old file?"],
   ]) assert.equal(told(text), want);
-  for (const text of ["Fixed. If you want, run it in a terminal.", "You don't need to restart the app.", "Changed:\n- Run the parser first\n- Open the socket later", "The tests run in the CI.", "No tienes que reiniciar la app."]) assert.equal(told(text), null, text);
+  assert.equal(told("You need to restart the app to see it."), "You need to restart the app to see it.");
+  for (const text of ["Fixed. If you want, run it in a terminal.", "You don't need to restart the app.", "Changed:\n- Run the parser first\n- Open the socket later", "The tests run in the CI.", "No tienes que reiniciar la app.", "I can't tell which step it was. Click that line to open it and see.", "Open the menu to see the old ones."]) assert.equal(told(text), null, text);
 });
 
 test("a long run of the same words is read at once", () => {

@@ -11,6 +11,8 @@ type Fields = Record<string, unknown>;
 type Clean = (value: unknown, limit?: number) => string | undefined;
 const MAX_RUNS = 40;
 const DETAIL_MAX = 160;
+/** How long before its notice a run's own report can arrive. */
+const REPORT_LEAD_MS = 60_000;
 const object = (value: unknown) => value && typeof value === "object" && !Array.isArray(value) ? value as Fields : undefined;
 const id = (value: unknown) => typeof value === "string" && value.length <= 128 ? value : undefined;
 
@@ -20,7 +22,14 @@ function said(value: unknown, clean: Clean): Pick<CatchUpAgentRun, "detail"> {
   return brief ? { detail: catchUpCutAtWord(brief.text, DETAIL_MAX) } : {};
 }
 
+// A background agent can hand its report back as a message of its own; the
+// notice that follows then only points at that message.
+const REPORT_RE = /^(?:Another Claude session sent a message:\s*)?<agent-message from="([^"]+)">\s*\[Subagent hand-back\][\s\S]*?The report follows:\s*\n([\s\S]*?)(?:<\/agent-message>|$)/;
+const POINTER_RE = /^This agent's report was delivered to you as a message\b/;
+
 function notice(text: unknown, at: number, clean: Clean): AgentRunEvent[] {
+  const report = typeof text === "string" ? REPORT_RE.exec(text) : null;
+  if (report) return [{ id: id(report[1]), end: { state: "done", at, ...said(report[2].replace(/^ {2}/gm, ""), clean) } }];
   if (typeof text !== "string" || !text.startsWith("<task-notification>")) return [];
   const field = (name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text)?.[1].trim();
   // A shell in the background leaves the same notice, and so does an agent
@@ -28,8 +37,9 @@ function notice(text: unknown, at: number, clean: Clean): AgentRunEvent[] {
   const [, title, rest = ""] = /^Agent "([\s\S]*)" ([\s\S]*)$/.exec(field("summary") ?? "") ?? [];
   const status = field("status");
   if (!title || /^is waiting/.test(rest) || status !== "completed" && status !== "failed") return [];
+  const result = field("result");
   const reason = status === "failed" ? /^failed:\s*([\s\S]+)$/.exec(rest)?.[1] : undefined;
-  return [{ id: id(field("task-id")), title: clean(title), end: { state: status === "failed" ? "failed" : "done", at, ...said(reason ?? field("result"), clean) } }];
+  return [{ id: id(field("task-id")), title: clean(title), end: { state: status === "failed" ? "failed" : "done", at, ...said(reason ?? (POINTER_RE.test(result ?? "") ? undefined : result), clean) } }];
 }
 
 /** What one transcript row says of the subagents. */
@@ -60,14 +70,18 @@ export function agentRunEvents(row: Fields, at: number, clean: Clean): AgentRunE
 export function foldAgentRuns(before: CatchUpAgentRun[] | undefined, events: AgentRunEvent[]): CatchUpAgentRun[] | undefined {
   const runs = new Map((before ?? []).map(run => [run.id, run]));
   const titles = new Map<string, string>();
+  const reports = new Map<string, Pick<CatchUpAgentRun, "detail" | "at">>();
   for (const { call, id: agent, title, end } of events) {
     const name = title ?? (call && titles.get(call)) ?? (agent && (titles.get(agent) ?? runs.get(agent)?.title));
     if (name) for (const key of [call, agent]) if (key) titles.set(key, name);
     const key = agent ?? call;
     // Only an Agent call has a name: any other failed tool ends here.
-    if (!end || !key || !name) continue;
+    if (!end || !key) continue;
+    if (end.detail) reports.set(key, end);
+    if (!name) continue;
+    const report = reports.get(key) ?? runs.get(key);
     runs.delete(key);
-    runs.set(key, { id: key, title: name, ...end });
+    runs.set(key, { id: key, title: name, ...(report && end.at - report.at < REPORT_LEAD_MS ? { detail: report.detail } : {}), ...end });
   }
   return runs.size ? [...runs.values()].slice(-MAX_RUNS) : undefined;
 }

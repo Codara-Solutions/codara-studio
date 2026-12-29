@@ -352,6 +352,23 @@ test("subagents: how each ended, from its call or its notice; a pause, a shell a
   assert.match(runs[3].detail, /the runner went away/i);
 });
 
+test("subagents: a report handed back as its own message is what the run says, not the notice's pointer to it", () => {
+  const notice = '<task-notification>\n<task-id>a7</task-id>\n<status>completed</status>\n<summary>Agent "Picture marks" finished</summary>\n<result>This agent\'s report was delivered to you as a message from "a7" (its SubagentHandback call). Read it there; it is not repeated here.\n</result>\n</task-notification>';
+  const report = '<agent-message from="a7">\n[Subagent hand-back] The text below is the final report of a subagent. The report follows:\n  Pictures now show where they belong in the text.\n  \n  **Checks**\n  - All pass.\n</agent-message>';
+  const typed = (n, content) => ({ type: "user", uuid: "u" + n, parentUuid: n ? "u" + (n - 1) : null, timestamp: at(n), message: { role: "user", content } });
+  const queued = (n, prompt) => ({ type: "attachment", uuid: "u" + n, parentUuid: "u" + (n - 1), timestamp: at(n), attachment: { type: "queued_command", prompt } });
+  const fold = (rows) => mod.foldAgentRuns(undefined, read("claude", [typed(0, "Mark the pictures."), ...rows, claude(rows.length + 1, [{ type: "text", text: "Both are in." }])]).agents ?? []);
+  for (const rows of [
+    [queued(1, report), queued(2, notice)],
+    [typed(1, "Another Claude session sent a message:\n" + report + "\n\nThat session is an agent of yours."), typed(2, notice)],
+  ]) {
+    const [run, ...rest] = fold(rows);
+    assert.deepEqual([run.title, run.state, rest.length], ["Picture marks", "done", 0]);
+    assert.match(run.detail, /^Pictures now show where they belong in the text/);
+  }
+  assert.equal(fold([typed(1, notice)])[0].detail, undefined, "a pointer alone is no result");
+});
+
 test("the store keeps the list beside the brief, and a filler opening leaves its real words", () => {
   const rows = [
     { type: "user", uuid: "u0", parentUuid: null, timestamp: at(0), message: { role: "user", content: "Fix the build." } },

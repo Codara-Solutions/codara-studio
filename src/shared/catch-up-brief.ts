@@ -220,10 +220,14 @@ const TOLD_RE = new RegExp([
 ].join("|"), "iu");
 // What he may do is not what he needs to do.
 const OPTIONAL_RE = /\b(?:if you(?:'d)? (?:want|like|prefer|wish)|if needed|optional(?:ly)?|(?:don't|do not|no longer) (?:need|have)|nothing (?:else )?to do|si (?:quieres|prefieres)|opcional|no (?:hace falta|necesitas|tienes que))\b/i;
+// An order to only look at something ("Click that line to open it and see") explains the screen; "Restart the app to see it" does not.
+const LOOK_RE = /\b(?:click|press|open|look at|haz clic|pulsa|abre|mira)\b.* (?:to|and|para|y) (?:see|view|expand|read (?:more|it)|ver(?:l[oa]s?)?)\b/i;
+const CHANGES_RE = /\b(?:run|restart|relaunch|quit|paste|install|reload|approve|sign in|log in|ejecuta|reinicia|pega|instala|recarga|aprueba)\b/i;
+const NEEDED_RE = /\b(?:you(?:'ll| will)? (?:still |also |just )?(?:need|have) to|you must|i need you|tell me|let me know|tienes|tendrás|debes|necesito|dime|avísame)\b/i;
 const ASKS_RE = /\b(?:you|your|should (?:i|we)|shall (?:i|we)|do (?:i|we)|want me|may i|can i|quieres|prefieres|puedes|puedo|debo|hago|te (?:parece|gustar\u00eda))\b.*\?$/i;
 
-/** What a message told the user to do, or asked away from its end, in its own words; null when nothing. */
-export function catchUpToldToDo(markdown: string): string | null {
+/** What a message told the user to do, or asked away from its end, in its own words; null when nothing. `looks` counts orders to only look at something too. */
+export function catchUpToldToDo(markdown: string, looks = false): string | null {
   const paragraphs = markdown.replace(/\u2019/g, "'").split(/\r?\n[ \t]*\r?\n/);
   const texts = paragraphs.filter((entry) => !/^\s*```/.test(entry));
   for (const [index, paragraph] of paragraphs.entries()) {
@@ -234,6 +238,7 @@ export function catchUpToldToDo(markdown: string): string | null {
         const told = TOLD_RE.test(sentence) && (!block.item || /\b(?:you|tienes|tendr\u00e1s|debes|necesito)\b/i.test(sentence));
         const asked = !block.item && paragraph === texts.at(-1) && ASKS_RE.test(sentence);
         if ((!told && !asked) || OPTIONAL_RE.test(sentence)) continue;
+        if (!looks && !asked && LOOK_RE.test(sentence) && !CHANGES_RE.test(sentence) && !NEEDED_RE.test(sentence)) continue;
         const words = catchUpResultWords(sentence);
         return catchUpCutAtWord(/:\s*$/.test(sentence) && code ? `${words.replace(/:$/, "")}: ${code.trim()}` : words, CATCH_UP_LINE_MAX);
       }

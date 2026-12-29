@@ -77,7 +77,7 @@ const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 function standing(clause: string): string | null {
   const text = clause.replace(LEAD_RE, "").replace(TAIL_RE, "").trim();
   if (!text || /[?\uff1f]["')\]]*$/.test(text) || TALK_RE.test(text) || LISTS_RE.test(text) || PRONOUN_RE.test(text)) return null;
-  if (catchUpIsProgress(text) || !catchUpTopic(text).size || catchUpToldToDo(text) !== null) return null;
+  if (catchUpIsProgress(text) || !catchUpTopic(text).size || catchUpToldToDo(text, true) !== null) return null;
   return upper(text);
 }
 
@@ -105,7 +105,7 @@ export function catchUpStatement(sentence: string): CatchUpStatement | null {
 /** Whether a sentence says more than the line it would stand under. */
 export function catchUpAdds(sentence: string, line: string, part = false): boolean {
   const text = sentence.replace(/[\u2019]/g, "'").replace(LEAD_RE, "").trim();
-  if (!text || /[?\uff1f]$/.test(text) || TALK_RE.test(text) || LISTS_RE.test(text) || catchUpIsProgress(text) || catchUpToldToDo(text) !== null) return false;
+  if (!text || /[?\uff1f]$/.test(text) || TALK_RE.test(text) || LISTS_RE.test(text) || catchUpIsProgress(text) || catchUpToldToDo(text, true) !== null) return false;
   if (part && PRONOUN_RE.test(text)) return false;
   const known = catchUpTopic(line);
   return [...catchUpTopic(text)].some((word) => !known.has(word));
