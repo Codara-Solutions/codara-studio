@@ -234,10 +234,9 @@ test("the Firefox extension pairs, shares a tab with agents, and reads, acts on 
 
     // Settings > Browser with Firefox paired and nothing shared: Share a tab,
     // the popup's own questions named, and the way to connect another browser.
-    const guide = codara.getByRole("dialog", { name: /Your next idea/ });
+    const guide = codara.getByRole("dialog", { name: "Welcome to Codara Studio" });
     if (await guide.isVisible().catch(() => false)) {
-      await codara.getByRole("button", { name: "Let's get started" }).click();
-      await codara.getByRole("button", { name: "Finish later" }).click();
+      await codara.getByRole("button", { name: "Skip for now" }).click();
       await expect(guide).toBeHidden();
     }
     const settings = codara.getByRole("dialog", { name: "Settings" });

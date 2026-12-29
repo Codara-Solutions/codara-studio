@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { KeepAwakeBattery } from "@shared/keep-awake";
 
 // The battery as the lid hold needs it (controller.ts): on battery power or
-// not, and its charge. Only Linux offers the lid hold, and there the kernel
+// not, and its charge. A Mac's is read in mac-lid.ts; on Linux the kernel
 // lists every power supply under /sys/class/power_supply: the laptop's
 // batteries (type Battery, scope System or none), its mains adapter (type
 // Mains) and the batteries of a mouse or a headset (scope Device), which do

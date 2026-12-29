@@ -171,7 +171,7 @@ test("phone mode taps and swipes the page and leaves the user's pointer alone", 
     await request("preview.navigate", { url: `${origin}/?desktop`, runId, tabId });
     expect(await evaluate("navigator.maxTouchPoints")).toBe(0);
     expect((await request("preview.click", { tabId, runId, selector: "#tap" })).touch).toBeUndefined();
-    expect(await events()).toEqual(["pointerdown:synthetic", "mousedown:synthetic", "click:synthetic"]);
+    expect(await events()).toEqual(["pointerdown:mouse:synthetic", "mousedown:synthetic", "click:synthetic"]);
     expect((await request("preview.mouse", { tabId, runId, selector: "#tap" })).touch).toBeUndefined();
     await expect.poll(async () => (await evaluate("window.log.slice()")).includes("click:mouse")).toBe(true);
     expect(await events()).toEqual(["pointerdown:mouse", "mousedown", "click:mouse"]);

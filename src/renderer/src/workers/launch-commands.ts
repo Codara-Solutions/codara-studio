@@ -3,6 +3,11 @@
 // Kept in a tiny module so the pane-toolbar dropdown (TerminalStack) and the
 // keybind handlers (App.tsx) share one source of truth.
 
+import { withAgentPermission, type AgentPermission } from "@shared/agent-permission";
+import { validSessionModel } from "@shared/agent-sessions";
+
+export { terminalKeepsPermission, withAgentPermission, type AgentPermission } from "@shared/agent-permission";
+
 export const CLAUDE_LAUNCH_COMMAND = "claude --dangerously-skip-permissions";
 export const CODEX_LAUNCH_COMMAND = "codex --yolo";
 export const GROK_LAUNCH_COMMAND = "grok --yolo";
@@ -18,6 +23,16 @@ export const OMP_LAUNCH_COMMAND = "omp";
 // own Google sign-in, typed into an ordinary shell, Settings' startup flags
 // added by the pane's `agy` function. Codara never runs it non-interactively.
 export const ANTIGRAVITY_LAUNCH_COMMAND = "agy";
+
+const LAUNCH_COMMANDS: Record<AgentSessionRuntime, string> = {
+  claude: CLAUDE_LAUNCH_COMMAND, codex: CODEX_LAUNCH_COMMAND, grok: GROK_LAUNCH_COMMAND,
+  pi: PI_LAUNCH_COMMAND, omp: OMP_LAUNCH_COMMAND, antigravity: ANTIGRAVITY_LAUNCH_COMMAND,
+};
+
+/** The command a new session of this agent starts with. */
+export function agentLaunchCommand(runtime: AgentSessionRuntime): string {
+  return LAUNCH_COMMANDS[runtime];
+}
 
 export const SESSION_LAUNCHERS = [
   ["claude", CLAUDE_LAUNCH_COMMAND],
@@ -65,6 +80,8 @@ export interface AgentSessionResumeRequest {
   fork?: boolean;
   /** The tab's name, when the session has one the person gave it. */
   title?: string;
+  /** Where to open it. Absent: where new sessions open. */
+  view?: "chat" | "terminal";
 }
 
 // Fresh Claude launch with a Codara-minted session id. Forcing `--session-id`
@@ -90,9 +107,9 @@ export function runtimeFromAgentSessionLaunchCommand(
 ): AgentSessionRuntime | null {
   const cmd = command?.trim();
   if (!cmd) return null;
-  if (cmd.startsWith(CLAUDE_LAUNCH_COMMAND)) return "claude";
-  if (cmd.startsWith(CODEX_LAUNCH_COMMAND) || cmd.startsWith("codex resume ") || cmd.startsWith("codex fork ")) return "codex";
-  if (cmd.startsWith(GROK_LAUNCH_COMMAND) || cmd.startsWith("grok --resume ") || cmd.startsWith("grok -r ")) {
+  if (cmd.startsWith(CLAUDE_LAUNCH_COMMAND) || cmd.startsWith("claude --permission-mode ")) return "claude";
+  if (cmd.startsWith(CODEX_LAUNCH_COMMAND) || cmd.startsWith("codex --ask-for-approval ") || /^codex(?: -m \S+)?(?: -c model_reasoning_effort=\S+)?$/.test(cmd) && cmd !== "codex" || cmd.startsWith("codex resume ") || cmd.startsWith("codex fork ")) return "codex";
+  if (cmd.startsWith(GROK_LAUNCH_COMMAND) || cmd.startsWith("grok --permission-mode ") || cmd.startsWith("grok --session-id ") || cmd.startsWith("grok --resume ") || cmd.startsWith("grok -r ")) {
     return "grok";
   }
   return null;
@@ -166,11 +183,37 @@ export function buildAgentForkCommand(
 export function buildAgentResumeCommand(session: {
   runtime: AgentSessionRuntime;
   sessionId: string;
-}): string {
+}, permission?: AgentPermission | null): string {
+  return withAgentPermission(plainResumeCommand(session), session.runtime, permission);
+}
+
+function plainResumeCommand(session: { runtime: AgentSessionRuntime; sessionId: string }): string {
   if (session.runtime === "claude") return buildClaudeResumeCommand(session.sessionId);
   if (session.runtime === "grok") return buildGrokResumeCommand(session.sessionId);
   if (session.runtime === "omp") return `${OMP_LAUNCH_COMMAND} --resume ${session.sessionId}`;
   if (session.runtime === "pi") return buildPiResumeCommand(session.sessionId);
   if (session.runtime === "antigravity") return buildAntigravityResumeCommand(session.sessionId);
   return buildCodexResumeCommand(session.sessionId);
+}
+
+/**
+ * A command with the model and effort the session had in Chat. A value no CLI
+ * flag can carry is left out, never approximated.
+ */
+export function withChatSettings(
+  command: string,
+  runtime: AgentSessionRuntime,
+  settings: { model?: string; effort?: string } | undefined,
+): string {
+  let line = command;
+  const model = settings?.model;
+  if (model && validSessionModel(runtime, model)) {
+    line += ` ${runtime === "codex" ? "-m" : "--model"} ${/^[\w./:@-]+$/.test(model) ? model : `'${model}'`}`;
+  }
+  const effort = settings?.effort;
+  if (effort && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(effort)) {
+    line += runtime === "codex" ? ` -c model_reasoning_effort=${effort}`
+      : ` ${runtime === "pi" || runtime === "omp" ? "--thinking" : "--effort"} ${effort}`;
+  }
+  return line;
 }

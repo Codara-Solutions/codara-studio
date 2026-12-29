@@ -1654,7 +1654,7 @@ async function main() {
     /queuedDirectMessages = queuedManagerInputMessages\(run\)/.test(storeSource) &&
       /startFinishedDirectChatQueue\(run, queuedDirectMessages\)/.test(storeSource) &&
       /queuedMessageIds: queued\.map/.test(storeSource) &&
-      /renderBundledManagerInput\(directInputMessages\)/.test(storeSource),
+      /buildDirectTurnPrompt\(run, directInputMessages\)/.test(storeSource),
   );
   const sharedTypesSource = fs.readFileSync(SHARED_TYPES_TS, "utf8");
   const directIterationInput = sharedTypesSource.slice(

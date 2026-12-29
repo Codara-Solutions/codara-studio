@@ -5,9 +5,9 @@
 // useTerminalSession's control flow — the boot-once gate, the inactive-pointer
 // hint, and the in-place death re-arm — across the full cross-product of:
 //
-//   pointer state   × hook record      × probe result × prefs × attempts
-//   (none/active/   (none/older/newer- (missing/still (on/   (0/1/2/aged)
-//    inactive/empty)  same/newer-diff/   born/healthy/  off)
+//   pointer state   × hook record      × probe result × attempts
+//   (none/active/   (none/older/newer- (missing/still (0/1/2/aged)
+//    inactive/empty)  same/newer-diff/   born/healthy/
 //                      no-cwd/bad-ts)    repairable)
 //
 // Two layers:
@@ -69,6 +69,7 @@ async function main() {
     newerSame: { paneId: "p", runtime: "claude", sessionId: "ptr-id", cwd: "C:/hook", transcriptPath: "C:/t/ptr.jsonl", timestamp: T_NEW },
     newerDiff: { paneId: "p", runtime: "claude", sessionId: "hook-id", cwd: "C:/hook", transcriptPath: "C:/t/hook.jsonl", timestamp: T_NEW },
     newerNoCwd: { paneId: "p", runtime: "claude", sessionId: "hook-id", timestamp: T_NEW },
+    unprompted: { paneId: "p", runtime: "claude", sessionId: "ptr-id", cwd: "C:/hook", timestamp: T_NEW, unprompted: true },
     badTs: { paneId: "p", runtime: "claude", sessionId: "hook-id", cwd: "C:/hook", timestamp: "garbage" },
   };
 
@@ -81,25 +82,21 @@ async function main() {
 
   // Faithful simulation of the mount-time flow in useTerminalSession:
   // gate entry needs bootResume (minted iff pointer.active===true && sessionId)
-  // → prefs → hook heal → decideResume; the hint path needs a pointer without
-  // gate entry; prefs-off deactivates an active pointer and does nothing else.
-  function simulateMount({ pointer, hook, probe, prefsOn }) {
-    const out = { entered: false, action: "none", targetId: null, hintId: null, deactivated: false };
+  // → hook heal → decideResume; the hint path needs a pointer without gate
+  // entry.
+  function simulateMount({ pointer, hook, probe }) {
+    const out = { entered: false, action: "none", targetId: null, hintId: null };
     const bootResume = pointer?.active === true && !!pointer.sessionId;
     if (bootResume) {
       out.entered = true;
-      if (!prefsOn) {
-        out.deactivated = true;
-        return out;
-      }
       const healed = mergeSessionStart(pointer, hook);
       const target = healed ?? pointer;
       out.targetId = target.sessionId;
-      out.action = decideResume(probe, target.runtime).kind;
+      const unprompted = hook?.unprompted === true && hook.sessionId === target.sessionId;
+      out.action = decideResume(probe, target.runtime, unprompted).kind;
       return out;
     }
     if (pointer?.sessionId) {
-      if (!prefsOn) return out;
       const healed = mergeSessionStart(pointer, hook);
       out.hintId = (healed ?? pointer).sessionId;
     }
@@ -110,79 +107,77 @@ async function main() {
   const table = [
     // Baseline restores with no hook record (pre-hook behavior unchanged).
     ["active ptr, no hook, healthy → resume ptr-id",
-      { pointer: "active", hook: "none", probe: "healthy", prefsOn: true },
+      { pointer: "active", hook: "none", probe: "healthy" },
       { entered: true, action: "resume", targetId: "ptr-id" }],
     ["active ptr, no hook, repairable → repair-resume",
-      { pointer: "active", hook: "none", probe: "repairable", prefsOn: true },
+      { pointer: "active", hook: "none", probe: "repairable" },
       { entered: true, action: "repair-resume", targetId: "ptr-id" }],
     ["active ptr, no hook, missing → keep",
-      { pointer: "active", hook: "none", probe: "missing", prefsOn: true },
+      { pointer: "active", hook: "none", probe: "missing" },
       { entered: true, action: "keep", targetId: "ptr-id" }],
-    ["active ptr, no hook, stillborn → keep",
-      { pointer: "active", hook: "none", probe: "stillborn", prefsOn: true },
-      { entered: true, action: "keep", targetId: "ptr-id" }],
+    ["active ptr, no hook, stillborn → fresh",
+      { pointer: "active", hook: "none", probe: "stillborn" },
+      { entered: true, action: "fresh", targetId: "ptr-id" }],
+    ["active ptr, never prompted, missing → fresh",
+      { pointer: "active", hook: "unprompted", probe: "missing" },
+      { entered: true, action: "fresh", targetId: "ptr-id" }],
+    ["active ptr, never prompted per the hook, healthy → resume all the same",
+      { pointer: "active", hook: "unprompted", probe: "healthy" },
+      { entered: true, action: "resume", targetId: "ptr-id" }],
 
     // THE bug class: user /resume'd or /clear'ed → hook holds the real id.
     ["active ptr, newer-diff hook, healthy → resume HOOK id",
-      { pointer: "active", hook: "newerDiff", probe: "healthy", prefsOn: true },
+      { pointer: "active", hook: "newerDiff", probe: "healthy" },
       { entered: true, action: "resume", targetId: "hook-id" }],
     ["active ptr, newer-diff hook, missing → keep",
-      { pointer: "active", hook: "newerDiff", probe: "missing", prefsOn: true },
+      { pointer: "active", hook: "newerDiff", probe: "missing" },
       { entered: true, action: "keep", targetId: "hook-id" }],
     ["active ptr, newer-diff hook, repairable → repair-resume on HOOK id",
-      { pointer: "active", hook: "newerDiff", probe: "repairable", prefsOn: true },
+      { pointer: "active", hook: "newerDiff", probe: "repairable" },
       { entered: true, action: "repair-resume", targetId: "hook-id" }],
 
     // Stale / malformed hook records never displace the pointer.
     ["active ptr, older hook → resume ptr-id",
-      { pointer: "active", hook: "older", probe: "healthy", prefsOn: true },
+      { pointer: "active", hook: "older", probe: "healthy" },
       { entered: true, action: "resume", targetId: "ptr-id" }],
     ["active ptr, bad-ts hook → resume ptr-id",
-      { pointer: "active", hook: "badTs", probe: "healthy", prefsOn: true },
+      { pointer: "active", hook: "badTs", probe: "healthy" },
       { entered: true, action: "resume", targetId: "ptr-id" }],
     ["active ptr, newer-same hook → identity unchanged",
-      { pointer: "active", hook: "newerSame", probe: "healthy", prefsOn: true },
+      { pointer: "active", hook: "newerSame", probe: "healthy" },
       { entered: true, action: "resume", targetId: "ptr-id" }],
     ["active ptr, newer hook without cwd → still heals (pointer cwd)",
-      { pointer: "active", hook: "newerNoCwd", probe: "healthy", prefsOn: true },
+      { pointer: "active", hook: "newerNoCwd", probe: "healthy" },
       { entered: true, action: "resume", targetId: "hook-id" }],
 
     // Running-at-close-only design: inactive pointers hint, never auto-resume.
     ["inactive ptr, no hook → hint ptr-id, no resume",
-      { pointer: "inactive", hook: "none", probe: "healthy", prefsOn: true },
+      { pointer: "inactive", hook: "none", probe: "healthy" },
       { entered: false, action: "none", hintId: "ptr-id" }],
     ["inactive ptr, newer-diff hook → hint heals to HOOK id",
-      { pointer: "inactive", hook: "newerDiff", probe: "healthy", prefsOn: true },
+      { pointer: "inactive", hook: "newerDiff", probe: "healthy" },
       { entered: false, action: "none", hintId: "hook-id" }],
 
     // No pointer: mount paths never adopt out of thin air (live-event only).
     ["no ptr, newer-diff hook → nothing at mount",
-      { pointer: "none", hook: "newerDiff", probe: "healthy", prefsOn: true },
+      { pointer: "none", hook: "newerDiff", probe: "healthy" },
       { entered: false, action: "none", hintId: null }],
 
     // Empty session id (pending codex capture) mints no bootResume marker.
     ["empty-id ptr → no gate, no hint",
-      { pointer: "emptyId", hook: "none", probe: "healthy", prefsOn: true },
-      { entered: false, action: "none", hintId: null }],
-
-    // Prefs off: deactivate, run nothing — hook or not.
-    ["prefs off, active ptr → deactivated only",
-      { pointer: "active", hook: "newerDiff", probe: "healthy", prefsOn: false },
-      { entered: true, action: "none", deactivated: true }],
-    ["prefs off, inactive ptr → no hint either",
-      { pointer: "inactive", hook: "newerDiff", probe: "healthy", prefsOn: false },
+      { pointer: "emptyId", hook: "none", probe: "healthy" },
       { entered: false, action: "none", hintId: null }],
 
     // Codex: no hooks fire for it; a missing rollout keeps its id.
     ["codex ptr, no hook, healthy → resume rollout",
-      { pointer: "codexActive", hook: "none", probe: "healthy", prefsOn: true },
+      { pointer: "codexActive", hook: "none", probe: "healthy" },
       { entered: true, action: "resume", targetId: "roll-id" }],
     ["codex ptr, no hook, missing → keep",
-      { pointer: "codexActive", hook: "none", probe: "missing", prefsOn: true },
+      { pointer: "codexActive", hook: "none", probe: "missing" },
       { entered: true, action: "keep", targetId: "roll-id" }],
     // A claude hook in a codex pane = the user ran claude there last → heal.
     ["codex ptr, newer claude hook → resume claude session",
-      { pointer: "codexActive", hook: "newerDiff", probe: "healthy", prefsOn: true },
+      { pointer: "codexActive", hook: "newerDiff", probe: "healthy" },
       { entered: true, action: "resume", targetId: "hook-id" }],
   ];
 
@@ -191,7 +186,6 @@ async function main() {
       pointer: POINTERS[input.pointer],
       hook: HOOKS[input.hook],
       probe: PROBES[input.probe],
-      prefsOn: input.prefsOn,
     });
     const ok = Object.entries(expected).every(([k, v]) => got[k] === v);
     count(name, ok);
@@ -202,41 +196,37 @@ async function main() {
   for (const [pName, pointer] of Object.entries(POINTERS)) {
     for (const [hName, hook] of Object.entries(HOOKS)) {
       for (const [prName, probe] of Object.entries(PROBES)) {
-        for (const prefsOn of [true, false]) {
-          const label = `${pName}/${hName}/${prName}/prefs=${prefsOn}`;
-          const got = simulateMount({ pointer, hook, probe, prefsOn });
+        const label = `${pName}/${hName}/${prName}`;
+        const got = simulateMount({ pointer, hook, probe });
 
-          // I1: nothing ever runs with the pref off.
-          if (!prefsOn) {
-            count(`I1 ${label}: prefs off runs nothing`, got.action === "none" && got.hintId === null);
-            continue;
-          }
-          // I2: only running-at-quit pointers enter the gate.
-          count(
-            `I2 ${label}: gate needs active pointer`,
-            got.entered === (pointer?.active === true && !!pointer?.sessionId),
-          );
-          // I3: a valid strictly-newer different-id hook record ALWAYS wins
-          // identity, on whichever path (gate target or hint).
-          const hookWins = hook && hook.timestamp === T_NEW && hook.sessionId !== pointer?.sessionId;
-          if (hookWins && pointer?.sessionId) {
-            const effective = got.entered ? got.targetId : got.hintId;
-            count(`I3 ${label}: newer hook id wins`, effective === hook.sessionId);
-          }
-          // I4: a stale/invalid hook record never displaces the pointer.
-          const hookStale = hook && (hook.timestamp === T_OLD || hook.timestamp === "garbage");
-          if (hookStale && got.entered) {
-            count(`I4 ${label}: stale hook ignored`, got.targetId === pointer.sessionId);
-          }
-          if (got.entered) {
-            count(`I5 ${label}: preserve conversation`, ["resume", "repair-resume", "keep"].includes(got.action));
-            const unavailable = prName === "missing" || prName === "stillborn";
-            count(`I6 ${label}: keep only unavailable transcripts`, (got.action === "keep") === unavailable);
-          }
-          // I7: mount paths never invent a pointer for pointer-less panes.
-          if (!pointer) {
-            count(`I7 ${label}: no adoption at mount`, got.action === "none" && got.hintId === null && !got.entered);
-          }
+        // I1: only running-at-quit pointers enter the gate.
+        count(
+          `I1 ${label}: gate needs active pointer`,
+          got.entered === (pointer?.active === true && !!pointer?.sessionId),
+        );
+        // I2: a valid strictly-newer different-id hook record ALWAYS wins
+        // identity, on whichever path (gate target or hint).
+        const hookWins = hook && hook.timestamp === T_NEW && hook.sessionId !== pointer?.sessionId;
+        if (hookWins && pointer?.sessionId) {
+          const effective = got.entered ? got.targetId : got.hintId;
+          count(`I2 ${label}: newer hook id wins`, effective === hook.sessionId);
+        }
+        // I3: a stale/invalid hook record never displaces the pointer.
+        const hookStale = hook && (hook.timestamp === T_OLD || hook.timestamp === "garbage");
+        if (hookStale && got.entered) {
+          count(`I3 ${label}: stale hook ignored`, got.targetId === pointer.sessionId);
+        }
+        if (got.entered) {
+          // I4: a saved conversation is always resumed.
+          const saved = prName === "healthy" || prName === "repairable";
+          count(`I4 ${label}: resume every saved conversation`, ["resume", "repair-resume"].includes(got.action) === saved);
+          // I5: an id is given up only when nothing was ever said.
+          const empty = prName === "stillborn" || (prName === "missing" && hName === "unprompted");
+          count(`I5 ${label}: start fresh only without a conversation`, (got.action === "fresh") === empty);
+        }
+        // I6: mount paths never invent a pointer for pointer-less panes.
+        if (!pointer) {
+          count(`I6 ${label}: no adoption at mount`, got.action === "none" && got.hintId === null && !got.entered);
         }
       }
     }

@@ -1,7 +1,6 @@
-// The View menus of the media viewers and the board: an image, a video, a
-// sound and a .coraboard. What their bars say (size and type, a player's time,
+// The View menus of the media viewers: an image, a video and a sound. What their bars say (size and type, a player's time,
 // its speed), the rows each one gets and only those (a sound has no full
-// screen; a board has its zoom and Find), and the volume row's steps.
+// screen), and the volume row's steps.
 //
 //   node scripts/test-viewer-menu-media.cjs
 //
@@ -104,7 +103,6 @@ async function main() {
   const image = (calls, patch = {}) =>
     M.imageViewMenu({
       zoom: { level: 0.5, apply: noop, focus: noop },
-      actualPixels: () => calls.push("actual"),
       background: "checker",
       setBackground: (next) => calls.push(`background:${next}`),
       copyImage: () => calls.push("copy-image"),
@@ -112,31 +110,30 @@ async function main() {
       ...patch,
     });
 
-  test("an image: Zoom, Actual pixels, Background and Full screen, then Copy image first in Share", () => {
+  test("an image: Background and Full screen, then Copy image first in Share", () => {
     const calls = [];
     const spec = image(calls);
-    assert.deepEqual(titles(M, spec), ["zoom", "View", "Share"]);
-    assert.equal(spec.zoom.text, "50%");
-    assert.deepEqual(ids(spec.view), ["actual-pixels", "background", "fullscreen"]);
+    assert.deepEqual(titles(M, spec), ["View", "Share"]);
+    assert.equal(spec.zoom.level, 0.5);
+    assert.deepEqual(ids(spec.view), ["background", "fullscreen"]);
     assert.deepEqual(ids(spec.share), ["copy-image", "copy-path", "reveal"]);
     // A remote file has no Reveal: the tab gives none.
     assert.deepEqual(ids(image([], { tab: tab([], { reveal: null }) }).share), ["copy-image", "copy-path"]);
-    spec.view[0].onSelect();
-    spec.view[2].onSelect();
+    spec.view[1].onSelect();
     spec.share[0].onSelect();
-    assert.deepEqual(calls, ["actual", "fullscreen", "copy-image"]);
+    assert.deepEqual(calls, ["fullscreen", "copy-image"]);
   });
 
   test("an image's Background: Checkerboard by default, light and dark, the one in use ticked and shown", () => {
     const calls = [];
-    const row = image(calls).view[1];
+    const row = image(calls).view[0];
     assert.equal(row.label, "Background");
     assert.equal(row.value, "Checkerboard");
     assert.deepEqual(row.options.map((option) => option.label), ["Checkerboard", "Light", "Dark"]);
     assert.deepEqual(row.options.map((option) => Boolean(option.selected)), [true, false, false]);
     row.options[2].onSelect();
     assert.deepEqual(calls, ["background:dark"]);
-    const dark = image([], { background: "dark" }).view[1];
+    const dark = image([], { background: "dark" }).view[0];
     assert.equal(dark.value, "Dark");
     assert.deepEqual(dark.options.map((option) => Boolean(option.selected)), [false, false, true]);
   });
@@ -201,22 +198,11 @@ async function main() {
     assert.deepEqual(ids(spec.view), ["fullscreen"]);
   });
 
-  test("a board: Zoom, Full screen, Share and Find", () => {
-    const calls = [];
-    const spec = M.boardViewMenu({ zoom: { level: 1, apply: noop, focus: noop }, tab: tab(calls), markdown: () => "" });
-    assert.deepEqual(titles(M, spec), ["zoom", "View", "Share", "Tools"]);
-    assert.equal(spec.zoom.text, "100%");
-    assert.deepEqual(ids(spec.view), ["fullscreen"]);
-    assert.deepEqual(ids(spec.tools), ["find"]);
-    spec.tools[0].onSelect();
-    assert.deepEqual(calls, ["find"]);
-  });
-
   test("full screen on: the row leaves it, with Escape on it", () => {
-    const spec = M.boardViewMenu({ zoom: null, tab: tab([], { fullscreen: true }), markdown: () => "" });
+    const spec = player([], { pip: null, tab: tab([], { fullscreen: true }) });
     assert.equal(spec.view[0].label, "Leave full screen");
     assert.ok(spec.view[0].chord, "Escape is shown on the row");
-    assert.equal(M.boardViewMenu({ zoom: null, tab: tab([]), markdown: () => "" }).view[0].chord, undefined);
+    assert.equal(player([], { pip: null }).view[0].chord, undefined);
   });
 
   test("the volume row steps by 5% from the player's volume now, and stays within 0 and 100%", () => {
@@ -263,7 +249,7 @@ async function main() {
     const failed = bar({ text: "Copy failed", ok: false });
     assert.match(failed, />Copy failed</);
     assert.ok(!failed.includes(check), "a copy that failed shows no check mark");
-    assert.match(bar(null), />View</);
+    assert.match(bar(null), /aria-label="View"/);
   });
 
   test("Copy image's word on View is the tab's one notice, not a second one in the image viewer", () => {

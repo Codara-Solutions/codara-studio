@@ -39,7 +39,7 @@ import { holdUntilRendererReady, isRendererReady, isStartingUp, onRendererNotRea
 // terminal pane with its workspace, the agents in them or not. "group" moves
 // the tab of an existing pane into a named tab group. "tabs" resolves a tab
 // or group link and "tabAct" focuses, closes, splits or unsplits what one
-// names (codara_tab).
+// names (codara_tab). "wakeAgent" starts a pane's resting agent out of sight.
 export type TerminalOpName =
   | "create"
   | "destroy"
@@ -56,7 +56,8 @@ export type TerminalOpName =
   | "tabs"
   | "tabAct"
   | "workspaceAction"
-  | "openFile";
+  | "openFile"
+  | "wakeAgent";
 
 export interface TerminalOpParams {
   [key: string]: unknown;

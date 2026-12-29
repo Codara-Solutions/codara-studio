@@ -1,13 +1,9 @@
 "use strict";
 
-// Regression guards for terminal close leaks:
-// 1. disposeTerminalInstance disposes xterm's unregistered ScreenDprMonitor
-//    before Terminal.dispose() so window.resize and matchMedia listeners are
-//    not leaked per closed terminal.
-// 2. forgetTerminalSessionMemory drops the pane's xterm buffer snapshot. The
-//    snapshot cache holds at most 16 entries and 16 MB, so a closed pane's
-//    snapshot used to take one of the 16 slots and push a hidden workspace's
-//    snapshot out.
+// Regression guard for a leak on closing a terminal: forgetTerminalSessionMemory
+// drops the pane's xterm buffer snapshot. The snapshot cache holds at most 16
+// entries and 16 MB, so a closed pane's snapshot used to take one of the 16
+// slots and push a hidden workspace's snapshot out.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -44,85 +40,8 @@ function snapshot(chars) {
 }
 
 function main() {
-  const { disposeTerminalInstance } = loadTerminalModule("terminalDispose.ts");
-
-  // 1. Order and listener release when _screenDprMonitor is present.
-  const order = [];
-  let resizeListeners = 1;
-  let mediaListeners = 1;
-  const fakeTerm = {
-    _core: {
-      _coreBrowserService: {
-        _screenDprMonitor: {
-          dispose() {
-            order.push("dpr-monitor");
-            resizeListeners -= 1;
-            mediaListeners -= 1;
-          },
-        },
-      },
-    },
-    dispose() {
-      order.push("term");
-    },
-  };
-  disposeTerminalInstance(fakeTerm);
-  assert.deepEqual(order, ["dpr-monitor", "term"]);
-  assert.equal(resizeListeners, 0, "window.resize listener released");
-  assert.equal(mediaListeners, 0, "matchMedia listener released");
-
-  // 2. Null, undefined, missing internals, and throwing handlers do not crash.
-  disposeTerminalInstance(null);
-  disposeTerminalInstance(undefined);
-  let bareDisposed = false;
-  disposeTerminalInstance({
-    dispose() {
-      bareDisposed = true;
-    },
-  });
-  assert.equal(bareDisposed, true);
-
-  let termDisposedAfterThrow = false;
-  disposeTerminalInstance({
-    _core: {
-      _coreBrowserService: {
-        _screenDprMonitor: {
-          dispose() {
-            throw new Error("boom");
-          },
-        },
-      },
-    },
-    dispose() {
-      termDisposedAfterThrow = true;
-    },
-  });
-  assert.equal(termDisposedAfterThrow, true, "term.dispose still runs if monitor dispose throws");
-
-  disposeTerminalInstance({
-    dispose() {
-      throw new Error("term boom");
-    },
-  });
-
-  // 3. Pinned @xterm/xterm still carries the internal field names we guard.
-  const xtermBundle = fs.readFileSync(
-    path.join(ROOT, "node_modules", "@xterm", "xterm", "lib", "xterm.js"),
-    "utf8",
-  );
-  assert.match(
-    xtermBundle,
-    /this\._coreBrowserService=this\.register/,
-    "xterm attaches _coreBrowserService on its internal core",
-  );
-  assert.match(
-    xtermBundle,
-    /this\._screenDprMonitor=new /,
-    "xterm constructs _screenDprMonitor on CoreBrowserService",
-  );
-
-  // 4. Closing a pane forgets its buffer snapshot, so it no longer holds one
-  //    of the 16 cache slots that hidden workspaces need.
+  // Closing a pane forgets its buffer snapshot, so it no longer holds one
+  // of the 16 cache slots that hidden workspaces need.
   // xterm's browser bundle reads `self` when it loads; nothing here renders.
   globalThis.self ??= globalThis;
   const { forgetTerminalSessionMemory, xtermBufferSnapshotsForTests: cache } =
@@ -144,18 +63,7 @@ function main() {
   forgetTerminalSessionMemory("never-had-a-snapshot");
   assert.equal(cache.count(), 16);
 
-  // 5. The unmount path disposes through disposeTerminalInstance.
-  const sessionSrc = fs.readFileSync(path.join(TERMINAL_DIR, "useTerminalSession.ts"), "utf8");
-  assert.ok(
-    sessionSrc.includes("disposeTerminalInstance(termRef.current)"),
-    "useTerminalSession unmount must dispose via disposeTerminalInstance",
-  );
-  assert.ok(
-    !sessionSrc.includes("termRef.current?.dispose()"),
-    "raw termRef.current?.dispose() must not bypass disposeTerminalInstance",
-  );
-
-  console.log("PASS: terminal dispose leak guards (ScreenDprMonitor + xtermBufferSnapshots)");
+  console.log("PASS: a closed terminal leaves the snapshot cache");
 }
 
 main();

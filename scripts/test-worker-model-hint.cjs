@@ -3,8 +3,7 @@
 // legacy-Codex id normalization, and the pinned no-hint Claude default.
 //
 // That module imports ONLY types (@shared/types), all erased by esbuild, so
-// this harness bundles it with no stubs (same approach as
-// scripts/test-loom-model.cjs) and exercises the REAL sanitizeWorkerModelHint.
+// this harness bundles it with no stubs and exercises the REAL sanitizeWorkerModelHint.
 //
 //   node scripts/test-worker-model-hint.cjs
 //

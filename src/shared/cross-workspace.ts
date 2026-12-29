@@ -5,7 +5,10 @@
 
 export type CrossWorkspaceAnswer = "once" | "always" | "all" | "deny";
 
-export type CrossWorkspaceAction = "terminal" | "worktree" | "worktree-remove";
+// "unasked-agent" is not about another workspace: a chat that asks before it
+// acts wants to start an agent whose CLI cannot, `targetName`. Only Allow once
+// and Deny answer it.
+export type CrossWorkspaceAction = "terminal" | "worktree" | "worktree-remove" | "unasked-agent";
 
 export interface CrossWorkspaceApprovalRequest {
   id: string;
@@ -14,7 +17,7 @@ export interface CrossWorkspaceApprovalRequest {
   // The agent CLI or Cora, when Codara can tell; display only.
   agent: string | null;
   // A terminal (absent), a worktree of the target's repository, or the
-  // removal of one.
+  // removal of one, or an agent that will not ask.
   action?: CrossWorkspaceAction;
   expiresAt: number;
 }

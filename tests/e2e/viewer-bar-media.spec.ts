@@ -2,15 +2,14 @@ import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
-import { bar, clipboardText, fullScreen, hiddenTabClosesMenu, shots, studio } from "./viewer-bar-kit";
+import { bar, clipboardText, fullScreen, hiddenTabClosesMenu, shots, studio, pickZoom, zoomLevel } from "./viewer-bar-kit";
 
-// The viewer bar and its View menu on an image, a video, a sound and a
-// .coraboard. Every action the old bar, the floating full screen button and
-// the board's own zoom buttons had is on the bar or a row, and works: an
-// image's zoom, actual pixels and fit; a player's speed (the chip), volume,
-// picture in picture and full screen; a board's zoom, fit (the chip) and
-// Save. Each type also walks the menu by keyboard, loses it with its hidden
-// tab, and gives focus back to the viewer after a row. With VIEWER_BAR_SHOTS
+// The viewer bar and its View menu on an image, a video and a sound. Every
+// action the old bar and the floating full screen button had is on the bar or
+// a row, and works: an image's zoom, actual pixels and fit; a player's speed
+// (the chip), volume, picture in picture and full screen. Each type also walks
+// the menu by keyboard, loses it with its hidden tab, and gives focus back to
+// the viewer after a row. With VIEWER_BAR_SHOTS
 // set to a folder, it saves the bar and the open menu in dark and light, at
 // the default width and with a 480 px pane.
 
@@ -62,37 +61,16 @@ function wav(): Buffer {
   return out;
 }
 
-const BOARD = JSON.stringify({
-  format: "codara.whiteboard",
-  version: 1,
-  board: {
-    version: 1,
-    title: "Release plan",
-    nodes: [
-      { id: "a", kind: "topic", title: "Ship the bar", x: 0, y: 0 },
-      { id: "b", kind: "note", title: "Write the tests", x: 320, y: 0 },
-      { id: "c", kind: "note", title: "Take the pictures", x: 160, y: 220 },
-    ],
-    edges: [
-      { id: "ab", from: "a", to: "b" },
-      { id: "bc", from: "b", to: "c" },
-    ],
-  },
-});
-
 async function files() {
   return {
     "notes.md": MARKDOWN,
     "wide.png": png(2400, 1800),
     "tone.wav": wav(),
     "clip.webm": await readFile(join(__dirname, "fixtures", "sample-clip.webm")),
-    "plan.coraboard": BOARD,
   };
 }
 
 const share = ["Copy path", "Open in default app", expect.stringMatching(/^Reveal in /)];
-/** A board is Studio's own file: no Open in default app. */
-const boardShare = ["Copy path", expect.stringMatching(/^Reveal in /)];
 
 /** After a row ran from a mouse-opened menu, focus is back on what had it. */
 async function copyPathKeepsFocus(page: Page, focused: () => Promise<boolean>) {
@@ -105,7 +83,7 @@ async function copyPathKeepsFocus(page: Page, focused: () => Promise<boolean>) {
   await expect(b.view).toContainText("Copied");
 }
 
-test("image: size and type, the chip, Actual pixels and every View row, by keyboard too", async () => {
+test("image: size and type, the zoom list and every View row, by keyboard too", async () => {
   test.setTimeout(180_000);
   const { app, page, cwd, open } = await studio(await files());
   try {
@@ -115,43 +93,36 @@ test("image: size and type, the chip, Actual pixels and every View row, by keybo
     const scroller = page.locator("[data-image-viewport]:visible");
     await expect(scroller).toBeVisible({ timeout: 15_000 });
     await expect(page.locator(".viewer-bar__facts:visible")).toHaveText(/^2400 × 1800 · PNG · \d+(\.\d)? (KB|MB)$/);
-    // Fit is below 100%; the old Fit and 100% buttons are gone.
-    await expect(b.chip).not.toHaveText("100%");
-    const fitted = (await b.chip.textContent())!.trim();
-    await expect(page.getByRole("button", { name: /^Fit/ })).toHaveCount(0);
+    // Fitted, the level says so, and its name says which percent that is.
+    await expect(b.chip).toHaveText("Fit");
+    expect(await zoomLevel(b.chip)).toBeLessThan(100);
     await shots(page, "image");
 
-    // By keyboard: Actual pixels is 100%, and focus is on the image after it.
     await b.view.focus();
     await page.keyboard.press("Enter");
     await expect(b.menu).toBeVisible();
     expect(await b.rows()).toEqual([
-      "Zoom out",
-      `Zoom ${fitted}, reset`,
-      "Zoom in",
-      "Actual pixels",
       "Background, Checkerboard",
-      "Full screen",
       "Copy image",
       ...share,
     ]);
-    await b.walkTo("Actual pixels");
+    await b.close();
+    // By keyboard: the level opens its list on the choice shown, and focus is
+    // on the image after a pick.
+    await b.chip.focus();
     await page.keyboard.press("Enter");
-    await expect(b.menu).toHaveCount(0);
-    await expect(b.chip).toHaveText("100%");
-    const onImage = () => scroller.evaluate((el) => el.contains(document.activeElement));
-    await expect.poll(onImage).toBe(true);
-    // The chip goes back to fit.
-    await b.chip.click();
-    await expect(b.chip).toHaveText(fitted);
-    await expect.poll(onImage).toBe(true);
-    // A zoom step from the menu; Escape gives the keys back to the image.
-    await b.open();
-    await b.row("Zoom in").click();
-    await expect(b.chip).not.toHaveText(fitted);
+    await expect(page.getByRole("menuitemradio", { name: "Fit", exact: true })).toBeFocused();
     await page.keyboard.press("Escape");
+    await expect(b.chip).toBeFocused();
+    const onImage = () => scroller.evaluate((el) => el.contains(document.activeElement));
+    await pickZoom(page, "100%");
+    await expect(b.chip).toHaveText("100%");
     await expect.poll(onImage).toBe(true);
-    await b.chip.click();
+    await b.tool("Zoom in").click();
+    await expect(b.chip).toHaveText("110%");
+    await expect.poll(onImage).toBe(true);
+    await pickZoom(page, "Fit");
+    await expect(b.chip).toHaveText("Fit");
 
     await fullScreen(page);
     await copyPathKeepsFocus(page, onImage);
@@ -175,8 +146,8 @@ test("video: time and size, the speed chip, Playback and every View row, by keyb
     await open("clip.webm");
     const video = page.locator("video:visible");
     await expect(page.locator(".viewer-bar__facts:visible")).toHaveText("0:00 / 0:03 · 320 × 180", { timeout: 15_000 });
-    // The floating full screen button is gone: full screen is in View.
-    await expect(page.getByRole("button", { name: /full screen/i })).toHaveCount(0);
+    // One full screen button: the bar's.
+    await expect(page.getByRole("button", { name: /full screen/i })).toHaveCount(1);
     const speed = page.getByTestId("viewer-speed").filter({ visible: true });
     await expect(speed).toHaveText("1×");
     await expect(b.chip).toHaveCount(0);
@@ -197,13 +168,12 @@ test("video: time and size, the speed chip, Playback and every View row, by keyb
     await b.view.focus();
     await page.keyboard.press("Enter");
     await expect(b.menu).toBeVisible();
-    await expect(b.menu).toContainText("Playback");
+    await expect(b.menu.getByRole("group", { name: "Playback" })).toBeVisible();
     expect(await b.rows()).toEqual([
       "Volume, 100%",
       "Speed, 1×",
       "Loop",
       ...(pip ? ["Picture in picture"] : []),
-      "Full screen",
       ...share,
     ]);
     await b.walkTo("Volume, 100%");
@@ -289,93 +259,6 @@ test("audio: time, type and size, the speed chip and every View row, by keyboard
     await expect.poll(() => clipboardText(app)).toBe(join(cwd, "tone.wav"));
 
     await hiddenTabClosesMenu(page, "tone.wav");
-  } finally {
-    await app.close();
-  }
-});
-
-test("board: the title on the left, the zoom chip, Save, and every View row, by keyboard too", async () => {
-  test.setTimeout(180_000);
-  const { app, page, cwd, open } = await studio(await files());
-  try {
-    const b = bar(page);
-    await open("notes.md");
-    await open("plan.coraboard");
-    const editor = page.getByTestId("cora-whiteboard-file-editor");
-    const canvas = page.getByTestId("cora-whiteboard-canvas").filter({ visible: true });
-    await expect(page.getByText("Ship the bar", { exact: true })).toBeVisible({ timeout: 15_000 });
-    const left = page.locator(".viewer-bar__board:visible");
-    await expect(left).toContainText("Release plan");
-    await expect(left).toContainText("Saved");
-    await expect(left).toContainText("3 cards · 2 links");
-    // The title is left of the chip; the board's own zoom buttons are gone.
-    expect((await left.boundingBox())!.x).toBeLessThan((await b.chip.boundingBox())!.x);
-    await expect(editor.getByRole("button", { name: "Fit board" })).toHaveCount(0);
-    await expect(editor.locator(".react-flow__controls")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
-    await expect(b.chip).toHaveText(/^\d+%$/);
-    // The board frames itself once its cards are measured: wait until the level holds.
-    const level = async () => {
-      const first = (await b.chip.textContent())!.trim();
-      await page.waitForTimeout(400);
-      return first === (await b.chip.textContent())!.trim() ? first : "";
-    };
-    await expect.poll(level).not.toBe("");
-    const fitted = (await b.chip.textContent())!.trim();
-    await shots(page, "board");
-
-    // By keyboard: a zoom step, and Escape gives the keys back to the board.
-    await b.view.focus();
-    await page.keyboard.press("Enter");
-    expect(await b.rows()).toEqual([
-      "Zoom out",
-      `Zoom ${fitted}, reset`,
-      "Zoom in",
-      "Full screen",
-      "Copy as Markdown",
-      ...boardShare,
-      "Find",
-    ]);
-    await b.walkTo("Zoom out");
-    await page.keyboard.press("Enter");
-    await expect(b.chip).not.toHaveText(fitted);
-    await page.keyboard.press("Escape");
-    await expect(b.menu).toHaveCount(0);
-    const onBoard = () => canvas.evaluate((el) => el.contains(document.activeElement));
-    await expect.poll(onBoard).toBe(true);
-    // The zoom keys and the chip agree; the chip fits the board again.
-    await page.keyboard.press("Control+=");
-    await page.keyboard.press("Control+=");
-    await expect(b.chip).not.toHaveText(fitted);
-    await b.chip.click();
-    await expect(b.chip).toHaveText(fitted);
-
-    await fullScreen(page);
-
-    await b.open();
-    await b.row("Find").click();
-    await expect(page.getByRole("textbox", { name: /Find on board/i }).filter({ visible: true })).toBeFocused();
-    await page.keyboard.press("Escape");
-
-    // An edit shows Save on the bar until it is saved.
-    await editor.getByRole("button", { name: /Add card/ }).click();
-    const title = page.getByRole("complementary", { name: "Whiteboard card inspector" }).getByRole("textbox", { name: "Title" });
-    await title.fill("Fourth card");
-    await title.press("Tab");
-    await expect(left).toContainText("Unsaved changes");
-    await expect(left).toContainText("4 cards · 2 links");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(left).toContainText("Saved");
-    await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
-    await expect
-      .poll(async () => JSON.parse(await readFile(join(cwd, "plan.coraboard"), "utf8")).board.nodes.length)
-      .toBe(4);
-
-    await canvas.focus();
-    await copyPathKeepsFocus(page, onBoard);
-    await expect.poll(() => clipboardText(app)).toBe(join(cwd, "plan.coraboard"));
-
-    await hiddenTabClosesMenu(page, "plan.coraboard");
   } finally {
     await app.close();
   }

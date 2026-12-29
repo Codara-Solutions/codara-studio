@@ -2,7 +2,7 @@
 
 Remote access lets the Codara phone app watch and drive this computer: follow
 Cora runs and answer their questions, edit boards, browse files and git,
-manage automations, open terminals, and get notifications, on your wifi or
+open terminals, and get notifications, on your wifi or
 from anywhere. It is off until you turn it on. This page starts with how to
 use it and what a paired phone is allowed to do, then describes the security
 design for anyone reviewing or changing it. The code is in
@@ -37,7 +37,9 @@ A paired phone can:
   (review, publish, merge, auto-merge);
 - follow Cora runs, send messages, stop, resume and undo, and edit a run's
   board;
-- run, pause, resume and toggle automations, and use their worker terminals;
+- read agents open in Chat (not in Terminal), send them
+  messages, stop a turn and answer their approvals and questions. The computer
+  side of this is ready; the phone app must add screens for it;
 - open, attach to and type into terminals (up to eight per device): a shell,
   or Claude Code, Codex, Grok, Pi, Oh My Pi or Antigravity (as the phone app
   offers them), new or resuming a past session of that workspace. Studio
@@ -125,6 +127,11 @@ encrypted stream, and `production.ts` binds it to the app's live services.
   not resumed: the agent deleted its transcript. If a hit includes
   `relativeCwd`, pass it as `cwd` to `terminal.create` with that workspace.
   The desktop checks the folder again before launching the agent.
+- Agents in Chat are reached with `chats.list`, `chats.read`, `chats.send`,
+  `chats.stop` and `chats.respond` (`engine-chats.ts`), and `chats.changed`
+  names the chats to read again. An approval too large for a frame is counted, not
+  shortened: it is answered on the computer. `chats.send` shares the
+  `cora.send` budget.
 - Mutations carry idempotency keys recorded in a ledger
   (`mutation-ledger.ts`), so a retry over a flaky link never applies twice.
 - Notifications reach the phone through `phone-notify.ts`, which bridges the

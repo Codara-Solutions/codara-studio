@@ -1,8 +1,8 @@
 # MCP tools
 
 Codara Studio ships one MCP server, `codara-studio`, that lets agents use the
-app: drive the built-in browser, open and read terminals, edit a chat's board
-and whiteboard, and, for Cora, run workers and automations. This page explains
+app: drive the built-in browser, open and read terminals, edit a chat's board,
+and, for Cora, run workers. This page explains
 who gets the server, which tool set each kind of agent sees, and what every
 tool does. The tool definitions are the source of truth: browser tools live
 in per-area modules under `resources/codara-studio-mcp/tools/`, the rest in
@@ -83,7 +83,7 @@ credentials" rather than a bare HTTP 401.
   wait, a terminal run) and the call gets no reply. Long calls with a
   `progressToken` send a progress heartbeat every 10 seconds;
   `codara_preview_run` reports each step.
-- A request body is limited to 64 KB, or 1 MB for whiteboard and board
+- A request body is limited to 64 KB, or 1 MB for board
   updates. The server refuses a larger call before sending it, and the socket
   answers an oversized one with a JSON-RPC error rather than a reset.
 - Tools never take a `runId`. The chat comes from the environment Codara
@@ -96,26 +96,24 @@ environment variable that Codara sets for the agent:
 
 | Set | Who sees it | What it adds |
 |---|---|---|
-| `studio` (default) | Agents you run yourself in any terminal | Browser, terminals, sessions, `codara_tab`, `codara_notify_user`, `codara_workspace_status`, `codara_workspace` in a Studio pane, the task list tools, `codara_session_search`, `codara_catch_up_read`, `codara_catch_up_pin`, `codara_share_offer`, `codara_open_file`, `codara_feedback_send` and the worktree tools. Whiteboard and board are available inside a Cora chat. |
-| `worker` | Workers in automation passes | `studio` with the whiteboard and board read-only and without `codara_tab` or the session tools, plus `codara_ask_user` and `codara_request_next_iteration` |
-| `execute` | A Cora chat that orchestrates work | `studio`, plus orchestration, automation management, the task list tools, `codara_session_search`, the worktree tools, `codara_share_offer`, `codara_open_file` and `codara_feedback_send` |
-| `automation` | The chat that designs automations | `studio`, plus automation management, `codara_ask_user` and `codara_name_chat` |
+| `studio` (default) | Agents you run yourself in any terminal | Browser, terminals, sessions, `codara_tab`, `codara_notify_user`, `codara_workspace_status`, `codara_workspace` in a Studio pane, the task list tools, `codara_session_search`, `codara_catch_up_read`, `codara_catch_up_pin`, `codara_open_file`, `codara_feedback_send` and the worktree tools. The board is available inside a Cora chat. |
+| `execute` | A Cora chat that orchestrates work | `studio`, plus orchestration, the task list tools, `codara_session_search`, the worktree tools, `codara_open_file` and `codara_feedback_send` |
 
 A Cora chat that answers directly, without workers, gets `studio` plus
-`codara_remember`, `codara_share_offer`, `codara_open_file` and the worktree tools, with the whiteboard and board
-read-only. Cora's chat workers and Talk chats do not get the worktree tools. Requests to draw
-on the whiteboard, change the board or schedule work therefore go to the
+`codara_remember`, `codara_open_file` and the worktree tools, with the board
+read-only. Cora's chat workers and Talk chats do not get the worktree tools. Requests to
+change the board therefore go to the
 orchestrating chat, and a direct chat hands over to it when a follow-up needs
-those tools. The whiteboard and board belong to a chat, so they are only
+those tools. The board belongs to a chat, so its tools are only
 listed when Codara started the agent for one (`SPARK_RUN_ID` is set); an
 agent you run yourself does not see them, and a call without a chat fails
 with "only works inside a Cora chat". When Cora works on an imported pull request from an
 untrusted source, it only gets the orchestration tools that spawn, wait for,
 and message workers, ask you, name the chat and complete the run: no browser,
-terminal, memory or automation tools.
+terminal or memory tools.
 
-Inside Cora's own runtime (Pi), the browser, terminal, whiteboard, board,
-automation and worktree tools start inactive in the orchestrating chat and are loaded on
+Inside Cora's own runtime (Pi), the browser, terminal, board
+and worktree tools start inactive in the orchestrating chat and are loaded on
 demand with `codara_tools`, which also returns how to use them. A request that
 plainly needs a family loads it on the first turn. This keeps every request
 smaller. Cora and her workers also have `fetch_url`, which reads one web page
@@ -140,9 +138,9 @@ workspace on screen.
 | `codara_preview_list` | Lists the browser tabs in the workspace, with id, `link`, title, URL, tab group and which one is active. |
 | `codara_preview_navigate` | Loads a URL (http, https or file) in a tab, creating one for the run if needed. `group` puts a tab it opens in a tab group; with `tabId` it moves that tab into the group, and `url` may then be left out. |
 | `codara_preview_close` | Closes a browser tab: this session's own by default, or the `tabId` given. A `chrome:` tabId closes a Chrome tab an agent opened or the user shared. |
-| `codara_preview_snapshot` | Reads the page as a compact outline with `@references` that other tools accept as selectors, link targets (`-> /path`) and names for icon-only links and buttons. Can return only what changed since a previous snapshot. |
-| `codara_preview_click` | Clicks an `@reference` or CSS selector. Use `trusted: true`, coordinates or `mouseAction` for mouse input. |
-| `codara_preview_type` | Types into a field, or picks an option in a native dropdown. |
+| `codara_preview_snapshot` | Reads the page as a compact outline with `@references` that other tools accept as selectors, link targets (`-> /path`) and names for icon-only links and buttons. It reads into open shadow roots and frames of the same site; a canvas, a frame of another site and a closed component show as a box with `at x,y WxH` to click by coordinates. Can return only what changed since a previous snapshot. |
+| `codara_preview_click` | Clicks an `@reference` or CSS selector. Use `trusted: true`, coordinates or `mouseAction` for mouse input. A covered element is refused with the name of what covers it and its buttons. |
+| `codara_preview_type` | Types into a field, or picks an option in a native dropdown by value or label. |
 | `codara_preview_press_key` | Sends a key to the focused element or a selector. Focus the target first for chords like `Mod+K` or `trusted: true`. |
 | `codara_preview_evaluate` | Runs JavaScript in the page and returns the result. |
 | `codara_preview_wait_for` | Waits for page conditions: a selector (optionally only elements added since the last action), a URL, a committed navigation, load or network idle, a quiet DOM, or a finished dev-server hot update. A timeout says what it saw. |
@@ -165,7 +163,7 @@ workspace on screen.
 | `codara_preview_audit` | Audits the page: `kind: "accessibility"` (axe-core) or `kind: "quality"` (performance, best-practice and SEO checks). |
 | `codara_preview_performance` | Core Web Vitals, traced page loads and interactions, and memory with heap snapshots. |
 | `codara_preview_inspect` | Describes one element (an `@reference`, a unique selector, or `x`,`y` in viewport CSS pixels) for editing it: selector, role, name and text, box model, the computed styles that matter, the CSS rules that set them with their stylesheet, the DOM path, the component names and the source file and line, and a cropped image (also saved as a file, its `path` returned). |
-| `codara_preview_inbox` | Reads what the user queued for this agent from Codara (picked elements, page comments, screenshots): text, source tab and URL, and attached file paths. Read items are removed, except when a Cora run reads the workspace's items: those stay for the agent the user works with. |
+| `codara_preview_inbox` | Reads what the user queued for this agent from Codara (a git problem to fix): the text and any attached file paths. Read items are removed, except when a Cora run reads the workspace's items: those stay for the agent the user works with. |
 | `codara_preview_run` | Runs a fixed list of the steps above in one call. |
 | `codara_browser_use` | Runs JavaScript against a Playwright-style browser API in a persistent session, so one call can drive a whole flow, branch on what the page shows and return only what matters. Includes the tab's network log and DevTools protocol access. See [Code mode](#code-mode). |
 | `codara_preview_chrome` | The user's own browser through the Codara extension: `status` (connected browsers and their shared `chrome:` tabs), `open` a URL in a new tab (in a Chrome tab group with `group`), `close` a tab an agent opened or the user shared, `activate` a shared tab. |
@@ -245,33 +243,10 @@ return await tab.snapshot({ diff: true });
 
 Design and measurements: [browser-code-mode.md](browser-code-mode.md).
 
-### Pointing at the page
+### Where an element comes from
 
-The user can show an agent what they mean instead of describing it:
-
-- **Point at an element** (the crosshair button, or Ctrl/Cmd+Shift+E). Hovering
-  draws the element's box model (margin, border, padding, content) and its
-  tag. A click picks it; Shift-click picks several; Up and Down walk to the
-  parent and the first child; the Outline button lists the page as a tree to
-  pick from without the mouse. The popover shows each element's crop and its
-  source file, takes a note, and sends to any agent pane, a Cora chat or the
-  inbox.
-- **Comment on the page** (the speech-bubble button, or Ctrl/Cmd+Shift+X).
-  Boxes, arrows and freehand marks over the live page, or over a frozen
-  screenshot of it, each with its own note.
-
-The agent receives plain text that reads the same in every runtime, with the
-images as files: a pick gives one block per element (selector, source
-`file:line`, box, styles, rules, text, `@reference`) and the path of a JSON
-file with everything the blocks summarize (every style, each rule's
-declarations, all source candidates), a comment gives each
-mark's page coordinates, its note and the elements under it, and one
-annotated screenshot whose numbers match the list. A send to a terminal pane
-is a bracketed paste into the agent's prompt; **Paste** leaves it unsent for
-the user to add to, **Send** also presses Enter. A send to the inbox waits
-for `codara_preview_inbox`.
-
-Where a source file comes from, in order: React's `_debugSource` (React 18 and
+`codara_preview_inspect` names the source file, from the first of these that
+answers: React's `_debugSource` (React 18 and
 earlier), React 19 owner stacks mapped through the dev server's source maps,
 Vue's component `__file`, Svelte's `__svelte_meta`, Angular's
 `ng.getOwningComponent`, `data-*` attributes that dev plugins add
@@ -312,6 +287,13 @@ own. With two browsers paired, ids carry the browser:
   blocked site. Without `group` the
   tab goes in a group named after the caller's workspace, so it never lands
   loose among the user's own tabs.
+- When a click in a tab an agent opened makes the page open another tab, the
+  answer carries `openedTab`. With "Let agents open new tabs" on, that tab is
+  shared and grouped like its opener, and the user's own tab keeps the focus;
+  otherwise the answer holds only its address. A tab the user shared never
+  passes its sharing on.
+- Codara lets go of a tab's debugger after 10 minutes without a command; the
+  next tool call attaches again.
 - **Keep agents in your Chrome** (Settings > Browser > Chrome extension, on
   by default) keeps agents off browser tools that start a Chrome of their
   own, with a separate profile and the "controlled by automated test
@@ -798,8 +780,11 @@ it never groups a tab the user shared or joins a group the user made. Without
 Every tab and tab group has a link: `codara://tab/<workspace>/<tab>` and
 `codara://group/<workspace>/<group>`, made from the ids the layout already
 saves, so a link keeps working across restarts for as long as its tab is
-open. The user copies one with **Copy link** in a tab's or a group's menu and
-pastes it to an agent; `codara_preview_list` and `codara_terminal_list` return
+open. A tab that holds several agents has a link for each, with the pane at the
+end: `codara://tab/<workspace>/<tab>/<pane>`. The user copies one with **Copy
+for another agent** in a tab's or a group's menu, which writes the tab's name
+with it: `[@Claude Code: fix the importer](codara://tab/...)`. Every tool that
+takes a link takes that whole text too. `codara_preview_list` and `codara_terminal_list` return
 them too. Clicking a link in a Codara terminal or in Cora's chat brings the tab
 on screen (see [Tab menu](shortcuts-and-settings.md#tab-menu)). Codara does not
 register `codara://` with the operating system, so a link clicked outside
@@ -845,7 +830,7 @@ card or a stored grant approves: a pasted link or an agent saying the user
 agreed does not. A tab in another workspace is refused unless the user
 already allowed this workspace's agents there for terminals (see [Terminals in
 another workspace](#terminals-in-another-workspace)). Imported pull request
-runs and automation workers never get the tool.
+runs never get the tool.
 
 Ownership of a terminal an agent created survives a restart: the pane saves
 which run, or which agent CLI session in which workspace, opened it. After a
@@ -912,7 +897,7 @@ number unless that one is taken on this computer. When nothing listens there,
 the error says so. See
 [SSH port forwarding](./codebase-tour.md#ssh-port-forwarding).
 
-The status view in the status bar (the **STATUS** chip) shows the same servers
+The status view in the status bar (the "0 servers · 1 agent" chip at its right end) shows the same servers
 with their health, which agents in the workspace's panes reached Codara's
 tools (each codara-studio server reports itself once its client has
 initialized), the browser tabs each agent or run drives, and recordings in
@@ -920,16 +905,20 @@ progress, with open, stop, start, restart, logs, edit and copy-id actions.
 
 ## Sessions
 
-An agent can hand work to Claude Code, Codex, Grok, Pi or Antigravity in a
-visible tab of any local workspace. The session can outlive the agent that
-started it. Open the tab in the workspace's rail to read the conversation,
-answer a permission prompt or type a message.
+An agent can hand work to Claude Code, Codex, Grok, Pi, Oh My Pi or
+Antigravity in any local workspace. The session has no tab: it is listed under
+**Subagents** in the chat or terminal that started it. Press Open to read the
+conversation in a panel beside it, answer a question or type a message. "Open
+as tab" moves it to a tab of its own. It can outlive the agent that started it.
+
+A session still gets a terminal tab when Chat cannot run it: the agent does
+not start in Chat, its folder waits for you to trust it, or Studio cannot tell
+which agent asked.
 
 Prefer the current harness's native subagents. Only when the user explicitly
 requests a different harness, use `codara_session_start` with
 `userRequestedHarness: true`. Studio requires this declaration when switching
-harnesses or when it cannot identify the caller. A direct click on Delegate
-already specifies the harness. Pass the requested runtime, model and effort, a title, and a brief
+harnesses or when it cannot identify the caller. Pass the requested runtime, model and effort, a title, and a brief
 that starts with the task. Name the relevant files, limits and expected
 result once. For example, “Review the rollout plan in PLAN.md. Read only.
 Return a verdict and cite the strongest evidence against it.”
@@ -948,21 +937,24 @@ macOS. These tasks have no separate tab or Studio inbox reply.
 
 | Tool | What it does |
 |---|---|
-| `codara_session_start` | Opens a persistent tab for a `brief` and `runtime` (`claude`, `codex`, `grok`, `pi`, `omp` or `antigravity`). Optional fields include `model`, `effort`, `workspace`, `title`, `group` and `worktree` (`branch`, `base`, `purpose`). Returns the session's `id` and its tab. |
-| `codara_session_run` | Runs one `brief` and waits for the answer. Studio can infer the runtime from `model`. The same harness permission applies. With `autoClose` on by default, Studio closes the tab only after a verified answer with no further input. Check `closed` and any `closeError`. |
+| `codara_session_start` | Starts a session for a `brief` and `runtime` (`claude`, `codex`, `grok`, `pi`, `omp` or `antigravity`). Optional fields include `model`, `effort`, `workspace`, `title`, `group` and `worktree` (`branch`, `base`, `purpose`). Returns the session's `id`, and its tab if it has one. |
+| `codara_session_run` | Runs one `brief` and waits for the answer. Studio can infer the runtime from `model`. The same harness permission applies. With `autoClose` on by default, Studio closes the session only after a verified answer with no further input. Check `closed` and any `closeError`. |
 | `codara_session_wait` | Waits for any session in `ids` to finish, fail, close or need you. Set `mode: "all"` to wait for all of them. |
 | `codara_session_status` | Returns a session's current result by `id`, or lists sessions newest first with messages cut to 500 characters. A [tab link](#naming-a-session-by-its-tab), tab id or pane id also works. Sessions started elsewhere show the same details as `codara_session_list_all`. |
 | `codara_session_message` | Sends a follow-up to a session you started, as a new turn, and clears its previous answer. |
-| `codara_session_interrupt` | Requests a stop for your session's active turn by `as-` id. Wait to confirm the turn ended. The tab stays open. |
-| `codara_session_close` | Closes your verified idle session by `as-` id. Refuses active work, pending prompts, drafts or a changed conversation. |
+| `codara_session_interrupt` | Requests a stop for your session's active turn by `as-` id. Wait to confirm the turn ended. The session stays open. |
+| `codara_session_close` | Closes your idle session by `as-` id and lists it under Finished in Subagents. Refuses active work and pending prompts, and in a terminal also drafts or a changed conversation. |
 
-Studio checks model IDs before opening a tab. For example, it translates
+Studio checks model IDs before it starts a session. For example, it translates
 `claude-opus-5.5` to `claude-opus-5-5`. For an unknown model, use an ID
 from the error or omit `model` to use the default.
 
 Both run and wait accept `timeoutSeconds` (default 120, maximum 540).
 On `reason: "timeout"`, the session keeps running. Wait again with the
-returned id. A result in the verified parent’s inbox leaves an idle parent asleep.
+returned id. When a session finishes or needs an answer, its idle parent is
+woken once with a short notice, in Chat and in a terminal, unless it is already
+waiting for that session or has read the result. So start a session and end the
+turn: there is nothing to poll.
 
 Status and wait return the turn number, `promptAt` while active, and
 `finishedAt` and `finalMessageAt` when available. Use `verbose: true` for pane, tab, workspace
@@ -977,14 +969,20 @@ pane open if it is active, has changed conversations or is still needed
 for follow-up or by the user. This guidance applies only to children you
 launched, never to tabs opened by the user.
 
-A session's `status` is `starting`, `working`, `needs_you` (it stopped for you
-in its tab, and `detail` says why), `finished`, `failed` or `closed`. When a
+A session's `status` is `starting`, `working`, `needs_you` (it stopped for you,
+and `detail` says why), `finished`, `failed` or `closed`. When a
 turn ends, `finalMessage` holds up to 16,000 characters of the answer when
 available. Studio checks the Pi or Grok transcript against the initial brief
 and latest message. Pi also needs a successful final response. If the tab
 switches to another conversation, the original session keeps its last
 answer. A follow-up requires a fresh match to the original conversation.
-For Antigravity, read the answer and send follow-ups in its tab.
+For Antigravity in a terminal, read the answer and send follow-ups in its tab.
+
+A session without a tab stops its process two minutes after a turn and keeps
+its conversation. The next message, yours or the agent's, continues it. What
+you ask it yourself does not replace the answer its agent waits for. Stopping
+a chat's turn also stops the sessions it started. If Studio quits during a
+turn, the session shows as failed and can be messaged to continue.
 
 Studio stores the brief (up to 60,000 characters) in a private file until
 the first turn ends. Grok, Pi and Antigravity receive a prompt to read the
@@ -1001,15 +999,31 @@ Rules:
   can message it. A later agent cannot, and starts a new session instead.
 - A message is refused while the session is working, is waiting for you, is
   closed, or has text you were typing. Its owner can still steer a working
-  session with `codara_terminal_write`.
+  session with `codara_terminal_write`, unless it is under a limit (below).
+- A session started from Chat may never do more without asking than
+  that chat. When the chat asks before it acts, Claude Code starts in its
+  default mode, Codex asks and stays inside the workspace, and Grok and
+  Antigravity get no flag that skips their prompts. From a plan or read-only
+  chat, or a mode Studio does not know, they start in plan mode, Codex read
+  only. From a chat with full access they start as from a terminal.
+  - The limit stays with the tab through sleep and a restart. It also covers
+    what the session starts, what an agent starts in a terminal the chat
+    opened, and what a chat starts after it moved to Terminal.
+  - In a terminal, Pi and Oh My Pi cannot ask, and flags in Settings can stop
+    another agent asking. Studio then asks you about that one start. Neither
+    Always nor the switch for any workspace answers it.
+  - An agent under a limit cannot type into the tab of a session it started,
+    so it cannot answer that session's prompts. It also cannot message one
+    that may do more than its chat may now, such as one from before you
+    changed the mode.
 - At most 12 sessions run at once, so a caller in a loop cannot run up your
   subscription.
 - Use an installed CLI with bash, zsh or PowerShell. A pinned Studio account
   for Pi requires bash or zsh and supplies its own model. Omit `model` for it.
-- A session keeps running when its caller ends. Verified parents can receive
-  replies in the session inbox. Use short `codara_session_wait` calls with
-  the returned id and tell the user when a child needs their input.
-- Workers, Talk chats, automations and agents in an imported pull request
+- A session keeps running when its caller ends its turn. Its result or question
+  wakes a verified parent through the session inbox. Tell the user when a
+  child needs their input.
+- Workers, Talk chats and agents in an imported pull request
   cannot start sessions, and a session cannot start on a remote workspace or
   inside an imported pull request.
 
@@ -1026,23 +1040,50 @@ outside a Cora chat get it, and an agent in an imported pull request is refused.
 
 ### Agent inbox
 
-Claude Code, Codex, Grok, Pi and Antigravity can exchange notes in the same
-local workspace. Right-click a tab and choose **Copy link**. Give the agent
-that link and the message. It can call `codara_session_inbox` directly
-with the link as `target` and up to 4,000 characters of `text`. A tab link
-addresses the single live agent currently in that tab. For a split with
-several agents, use the intended pane’s `inbox` from `codara_session_list_all`.
+Claude Code, Codex, Grok, Pi, Oh My Pi and Antigravity can write to each
+other, in Terminal and in Chat. Tell an agent whom to talk to: type `@` in
+Chat and pick the agent, or right-click its tab, choose **Copy for another
+agent** and paste. The agent calls `codara_session_inbox` with that mention or
+link as `target` and up to 4,000 characters of `text`. A link to a tab with
+several agents needs the pane in it, or the pane's `inbox` from
+`codara_session_list_all`.
 
-Studio queues the text and tries to start a turn in an idle, verified
-conversation with a fixed notice to check the inbox. The sender’s text
-stays out of the terminal prompt. Set `wake: false` for quiet delivery.
-`queued` confirms storage and `wakeSent` confirms the notice was submitted.
-Neither confirms the recipient read it. During a turn Studio checks once
-more after it finishes successfully, unless the agent collected the note
-or the user typed. Dialogs and unsent drafts keep notes queued for collection.
-Studio does not restart
-closed or sleeping processes. After three automatic notices to a conversation,
-further notes wait for collection until the pane receives other input.
+Agents write to agents in their own workspace. One in another workspace can be
+reached once you name it to the sender with a mention or a link, and it can
+answer. Otherwise the sender needs `codara_session_relay` and your approval.
+
+A message always wakes its agent. Studio starts a turn in an idle, verified
+conversation with a fixed notice: who left a message and how to read it. The
+sender's own text never appears in the prompt, so it cannot pass for yours. In
+a terminal running Claude Code the notice arrives through Studio's hook, in
+other terminals it is pasted into an empty prompt and sent, and in Chat it goes
+through the agent's protocol. Neither side polls: a send is one call, and the
+answer wakes the sender the same way. A message that asks nothing still costs
+the other agent one short turn.
+
+`queued` confirms storage and `delivery` says what happens next:
+
+| `delivery` | Meaning |
+|---|---|
+| `woken` | The agent was idle and is reading its inbox now (`wakeSent` is true). |
+| `busy` | It is working and gets the note when its turn ends. |
+| `asks` | It waits for your answer first. Studio never answers a permission prompt. |
+| `draft` | You have unsent text in its prompt. Studio leaves that alone. |
+| `waiting` | Studio could not confirm an empty prompt yet and tries again within the minute, then at the agent's next turn end. |
+| `limit` | Agents have woken it three times without any input from you. The note waits, so two agents cannot keep each other going forever. |
+| `waking` | It slept. Studio started it and hands the note over once it is ready. |
+| `needs_user` | It slept. Studio started it, but it waits for you in its tab, such as a sign-in or a trust question. It gets the note afterwards. |
+| `asleep` | It sleeps and Studio could not start it. `note` says why. It gets the note when it next runs. |
+
+None of these confirms that the recipient read the note.
+
+An agent that sleeps, or that came back asleep when Studio opened, is started
+for the note in its own tab, in Terminal and in Chat. It resumes the same
+conversation, out of sight: no tab opens and the focus stays. The call answers
+once the notice is out, or after 20 seconds. Several notes start it once, and
+one that reached its `limit` stays asleep. An agent whose tab is closed, or
+that ended in its tab, is not started. `codara_session_message` starts a
+sleeping session the same way, and sends nothing when that fails.
 
 Catch-up clears a matching request to nudge the recipient when that agent
 collects the note. A peek, an ambiguous recipient or a separate question
@@ -1222,8 +1263,57 @@ Only in `studio` outside a Cora chat (a Cora run announces its own outcome).
 
 | Tool | What it does |
 |---|---|
-| `codara_present` | Show a comparison inside the calling Terminal or Chat pane. Provide `title`, `columns`, optional `unit` and `rows` with a `label` and numeric `values` in column order. Optional `quantities` turn unit rates into an editable calculator. Edits stay local. Chat keeps up to twelve comparisons in the open pane, placed by transcript time. Terminal shows the newest beside output where it fits, with a toolbar toggle. Close removes that card. Cards are not saved to disk. No markup or script runs. |
+| `codara_present` | Show a card in the calling pane's Chat or beside its Terminal. `title` is required and `type` picks the card. **numbers** (default): a comparison with `columns`, optional `unit` and `rows` of `label` and `values`; `quantities` turn unit rates into an editable calculator. **bar**, **line**, **area**, **pie**: the same `rows` and `columns` as x labels and series, with `null` for a gap (pie takes one column and 2 to 8 rows; bar up to 40 rows, line and area up to 200; up to 8 series). **table**: `columns` and `rows` of `cells`, up to 12 by 200. **diagram**: `mermaid` source. **gallery**: 1 to 12 `images` with `path` and `caption`. **compare**: two `images`, before then after. **choices**: a `prompt` and 2 to 8 `options` with `label` and `description`; the pick arrives as the user's next message, `<title>: <label>`, so end the turn after it. While the agent works, or when the composer holds a draft, the pick waits in the composer. Images must be PNG, JPEG, GIF, WebP or AVIF files of up to 4 MB inside the caller's local workspace; a link that leaves it, a hidden credential path and SSH workspaces are refused. The card shows the file as it is when opened. An invalid call answers with the field to fix. Cards are saved in `chat-visuals/` under Codara's home, owner-only, and come back with the agent's session after a pane close or restart: 100 per session, 1,000 and 256 MB in all. Past that the oldest cards of closed sessions go first and leave their title. Removing a card, or deleting the session, deletes it. No markup or script runs. |
+| `codara_html_preview` | Renders a page out of sight at the chat's width and returns pictures in light and dark, its height, its text and its console messages. Nothing is shown to the user. Takes `html`, or `path` to an HTML file in the agent's folder or the temporary folder. |
+| `codara_html_render` | Shows the page in the calling pane's Chat, live and as tall as its content, and keeps it with the session. Same `html` or `path`, plus `title`. See [HTML visuals and MCP Apps](#html-visuals-and-mcp-apps). |
+| `codara_home_widget` | Makes and changes widgets on the user's Home page. `action` **list** returns their widgets and the guide to writing one; **save** adds one (`name`, and `html` or `path`) or changes the one with `id`, and returns pictures in light and dark and the console messages; **read** returns a page. See [Home widgets](#home-widgets). |
 | `codara_notify_user` | Sends a Codara notification from the agent's own pane: `done` when it finished a long task, `needs_input` when it is blocked on you. Clicking it opens the pane, and nothing shows while you are already looking at that pane. When Codara already reads the agent's own turn signals in that pane (Claude Code hooks or status reports, the Codex notify program or its session file), the call returns `published: false` with `reason: "announced_by_codara"`, because an alert sent mid-turn would arrive before the real end and displace the exact one. Otherwise it shares the pane's notification key with Codara's own end-of-turn alert, so the two arrive as one. At most one per kind every 5 seconds. An agent outside a Codara terminal, or with Codara closed, gets `published: false` back rather than an error. |
+
+### HTML visuals and MCP Apps
+
+A page an agent shows, and the page an MCP server attaches to a tool result
+(an [MCP App](https://modelcontextprotocol.io/extensions/apps/overview)), run in
+the Chat in a sandboxed frame with an origin of its own. It has no access to
+Studio, files, cookies or logins, and cannot navigate, open windows, download,
+nest frames or ask for permissions.
+
+- **Where it shows.** In a Chat, in the conversation. Beside a terminal, it opens
+  over the output and stays until you close it; the button with its title in the
+  pane's corner brings it back. Settings, Browser, **Let agents show visuals**
+  turns all of this off, `codara_present` included.
+- **Pages.** At most 512,000 characters of `html`, and 4 MB with images. An image
+  named by its absolute path is read into the page when it is in the agent's
+  folder or the temporary folder and its bytes are an image. Viewport heights
+  such as `100vh` are refused, because the frame is as tall as the page. Colors
+  come as CSS variables (`--background`, `--foreground`, `--chart-1`, ...).
+- **Internet.** Allowed over `https` and `wss` to public addresses only. The
+  address is checked for every request and redirect, so local, private and
+  cloud metadata addresses are refused. Behind a proxy or VPN that answers DNS
+  with private addresses, visuals load nothing. Settings, Browser, **Let visuals
+  load from the internet** turns it off, also for visuals already open. A page
+  can still make Chromium look up a host name, so this setting is not a guarantee
+  that nothing leaves the machine.
+- **MCP Apps.** An app reaches only the domains its server declares, and calls
+  only that server's tools, while the agent is connected to it. A call that the
+  server does not mark as read-only, a message to the agent and a link each ask
+  the user first. What an app tells the agent goes with the user's next message
+  and is not saved. Downloads, nested frames and device permissions are not
+  supported.
+
+### Home widgets
+
+A widget is a page in the same sandbox as an HTML visual, with the same limits
+and the same internet rules and setting: public `https` and `wss` addresses load
+without a question, and files, logins, cookies and the local network are out of
+reach. A site must allow any origin (CORS) for the page to read its data.
+
+- **Where they are.** One library for all of Studio, in `home-widgets/` of the
+  Codara home. Saving again with an `id` changes the widget on every page. A new
+  one also joins the Home page of the caller's project, unless that page is full.
+- **Memory.** `codaraWidget.state` is what the page saved last, and
+  `codaraWidget.save(value)` keeps up to 64 KB of JSON for it. It stays when the
+  page is changed.
+- **Deleting.** Agents cannot. The user does it in the widget library.
 
 ## Organizing workspaces
 
@@ -1370,15 +1460,6 @@ Imported pull request runs cannot call them. The rail shows the count line
 under the workspace's name, and the reason in red when a task needs you.
 From a shell: `cora task list|add|move|merge|worktree` and `cora inbox add`.
 
-## Share offer
-
-In `studio` outside a Cora chat, in `execute`, and in a Cora chat that answers
-directly. Never for workers or an imported pull request.
-
-| Tool | What it does |
-|---|---|
-| `codara_share_offer` | Takes `path`, an HTML or Markdown file (absolute, or relative to the agent's working directory) in a folder open in Codara, at most 5 MB. Codara opens the file and shows its Share prompt; nothing is uploaded unless you click Share there, and the agent never gets the link. Returns `offered: true`, or `offered: false` with a `reason` (`unavailable` while this build has no share service, `invalid`, `not_shareable`, `missing`, `too_large`, `not_allowed`, `rate_limited`, `no_window`, `codara_offline`). One prompt per agent every 10 seconds. See [share-links.md](./share-links.md). |
-
 ## Opening a file for the user
 
 In `studio` outside a Cora chat, in `execute`, and in a Cora chat that answers
@@ -1387,7 +1468,7 @@ directly. Never for workers or an imported pull request.
 Choose the finished files you want to show. Creating a file or mentioning it
 in a reply leaves it closed. To render a local HTML or Markdown result in
 Studio, call `codara_open_file` with `{"path":"report.md","view":"preview"}`.
-This opens a file tab without a browser or a Share prompt. The user's usual
+This opens a file tab without a browser. The user's usual
 opening mode stays unchanged. Omit `view` to use that mode or show a source
 line. An unsaved edit stays in the editor.
 
@@ -1398,7 +1479,7 @@ line. An unsaved edit stays in the editor.
 ## Feedback to Codara
 
 In `studio` outside a Cora chat and in `execute`. Never for workers,
-automations, a Cora chat that answers directly (its worker filters Studio
+a Cora chat that answers directly (its worker filters Studio
 tools) or an imported pull request. In Cora, Stop withdraws the card.
 
 | Tool | What it does |
@@ -1408,8 +1489,8 @@ tools) or an imported pull request. In Cora, Stop withdraws the card.
 In Studio Chat, type `/report` or `/report <problem>` to ask the current agent
 for one written report about Studio, including related issues it observed.
 If you or the project already have a `/report` command or skill, that one runs
-instead. If Studio cannot read all your commands, it leaves `/report` in the
-terminal for you to review. The agent needs Studio MCP access. You always see
+instead. Until the agent has listed its commands, `/report` is not offered. The
+agent needs Studio MCP access. You always see
 the written report before it is sent, whatever you chose for problem reports.
 
 **When an agent finds a problem in Studio**, in **Settings > Privacy** and on
@@ -1419,7 +1500,7 @@ the welcome screen, decides what happens to problem reports:
 |---|---|
 | Never send | Agents are not offered problem reports, and Studio refuses any that arrive (`disabled`). |
 | Ask me every time (default) | Studio shows the exact report in the same card and sends it only on Send. No answer sends nothing. |
-| Send automatically | Studio sends the report without a card. |
+| Send automatically | Studio sends the report without a card, at most five a day and two a day for each `area` and `issue` (`day_limit`, `duplicate`). |
 
 A problem report takes `area`, `issue`, `affected` and an optional `summary`
 instead of `kind` and `message`. The tool asks the agent to report concrete
@@ -1436,7 +1517,7 @@ under Never send was not offered the fields: start a new session after
 choosing another option.
 
 Studio suppresses repeats with the same area, issue and filtered summary
-until the next UTC day after a successful submission (`duplicate`). A failed
+for seven days after a successful submission (`duplicate`). A failed
 send can be retried. Studio asks one question at a time (`busy`) and at most
 three a day across all agents (`ask_limit`). A report the user declined or
 did not answer is not sent that day, and neither is another with the same
@@ -1661,7 +1742,7 @@ carries `baseBehindRemote` (how many); when it has commits the remote lacks,
 Offline, it forks from the last fetched `origin/main` with a warning, and
 from the local branch only when that remote branch was never fetched or the
 remote no longer has it. `baseRef` is what Codara records as the worktree's
-base, so the Review panel's diff and the merge check before removal compare
+base, so its lane in Source Control and the merge check before removal compare
 against it, not against the local branch.
 `fetch: false` forks from the base as it is here: a local branch at its own
 commit, a remote-tracking ref at its last fetched commit. `HEAD`, tags,
@@ -1734,24 +1815,17 @@ something running in a worktree it made. A worktree it gave up (pushed, its
 pull request closed) it can also remove itself with `codara_worktree_remove`,
 without asking.
 
-## Whiteboard and board
+## Board
 
-Every Cora chat has a whiteboard (a free-form canvas) and a board (a kanban of
-task cards). Both are shared with you, so the tools check revisions and never
-overwrite your edits. [whiteboard-review.md](./whiteboard-review.md) explains
-the review workflow.
+Every Cora chat has a board (a kanban of task cards). It is shared with you,
+so the tools check revisions and never overwrite your edits.
 
 | Tool | What it does | Sets |
 |---|---|---|
-| `codara_whiteboard_get` | Reads the chat's whiteboard, its revision and your latest edits. | all |
-| `codara_whiteboard_update` | Creates, replaces, extends or clears the whiteboard. Every edit is a draft. | not `worker` |
-| `codara_whiteboard_arrange` | Lays the cards out automatically. | not `worker` |
-| `codara_whiteboard_inspect` | Renders the whiteboard to a PNG with layout and source-reference checks. | all |
-| `codara_whiteboard_review` | Records Cora's review of the exact revision it inspected. | not `worker` |
 | `codara_board_get` | Reads the chat's board: cards, lanes and revision. | all |
-| `codara_board_update` | Creates, moves and edits cards. Cards you wrote can only be deleted by you. | not `worker` |
+| `codara_board_update` | Creates, moves and edits cards. Cards you wrote can only be deleted by you. | all |
 
-Updates answer with the new revision and counts, not the whole graph or
+Updates answer with the new revision and counts, not the whole
 board; call the get tool to read it back.
 
 ## Orchestration
@@ -1765,78 +1839,8 @@ Only in `execute`, except where noted.
 | `codara_get_worker_status` | A one-off status check of one worker. |
 | `codara_message_workers` | Sends a message to one worker or all of them. |
 | `codara_check_messages` | Reads messages workers sent to Cora. |
-| `codara_ask_user` | Asks you a question, with options, when Cora cannot decide safely. Also in `worker` and `automation`. |
+| `codara_ask_user` | Asks you a question, with options, when Cora cannot decide safely. |
 | `codara_complete` | Marks the run complete once workers finished and their work was verified. With `accept_unverified` (a reason and the task ids of every blocking verifier), Cora can overrule a verdict she judged out of contract; the run lands as completed but unverified and the reason is added to the summary you see. |
 | `codara_plan_update` | Records Cora's plan for multi-phase work: your request, milestones with status, decisions and next steps. The plan survives compaction and restarts, and `codara_complete` is refused while a milestone is still open. |
-| `codara_name_chat` | Gives the chat a better title when the one derived from your first message is wrong or the topic shifts. Also in `automation`. |
-| `codara_remember` | Saves a lasting fact to Cora's memory, for you or for this workspace. Workers in chat runs get a read-only copy of the memory; automation workers do not. |
-| `codara_request_next_iteration` | In an automation loop, decides whether another pass runs. Also in `worker`. |
-
-## Automations
-
-In `execute` and `automation`. Changes that enable, edit or delete an
-automation are shown to you for approval in the chat first.
-
-| Tool | What it does |
-|---|---|
-| `codara_list_automations` | Lists the workspace's automations and their state. |
-| `codara_get_automation` | Reads one automation's full definition. |
-| `codara_create_automation` | Creates an automation in this chat's workspace. |
-| `codara_update_automation` | Changes an automation (asks you first). |
-| `codara_run_automation` | Runs an automation now. |
-| `codara_wait_for_automation` | Waits for an automation's current pass to finish. |
-| `codara_set_automation_enabled` | Turns an automation's trigger on or off (asks you first). |
-| `codara_pause_automation` | Pauses a running automation loop. |
-| `codara_resume_automation` | Resumes a paused loop. |
-| `codara_stop_automation` | Stops the current loop; the automation stays. |
-| `codara_delete_automation` | Deletes an automation (asks you first). |
-
-`codara_create_automation` and `codara_update_automation` also take
-`precheck` (`{command, timeoutSeconds, shell}`: a shell command of at most
-4000 characters that must exit 0 for a trigger or cadence pass to run) and `missed_runs` (`{policy: "skip" |
-"runOnce", graceMinutes}`: what happens to a cron or interval time missed while
-Codara was closed or the computer slept). In an update, an empty command or
-`null` removes the precheck, and `null` restores the default policy, skip. The
-approval shows the full precheck command, since it runs on your machine.
-`codara_list_automations` and `codara_get_automation` report both, with the
-latest skipped passes.
-
-`own_branch` (`{draft_pr}`, `null` to remove) makes an automation work on a new
-branch in a separate copy of the repository, starting from the default branch.
-With `draft_pr` it also pushes that branch and opens a draft pull request when a
-run goes well. Off by default, and the approval shows the change.
-
-`guard` (`{monthly_cap_usd, pause_after_failures}`, `null` to remove) sets
-spending limits. Once a calendar month's spend reaches the cap, no new run starts
-until next month or until the cap is raised, including Run now. After that many
-failed runs in a row the automation pauses until it is resumed or run by hand.
-Limits are checked between runs, so a run already going can finish over the cap,
-estimates count as spend, and a run counts in the month it started. Off by default,
-and the approval shows any change.
-`codara_list_automations` and `codara_get_automation` report the limits with
-`spentThisMonthUsd`.
-
-The `github` trigger takes `events` (`prOpened`, `ciFailed`), an optional
-`branch` the pull request must target, and an optional `includeDrafts`. It reads
-the repository behind the workspace's origin remote with your `gh` sign-in, while
-Codara is open. Only authors who are owners, members or collaborators of that
-repository count, and one pull request starts at most 3 runs in 24 hours. Prompts
-and steps can use `{{pr_number}}`, `{{pr_url}}` and `{{pr_head}}`.
-
-## Workflows
-
-Only in `execute`, and never for an imported pull request. A workflow is a
-script that fans work out to many agents; see Workflows in
-[architecture.md](architecture.md#orchestration-cora).
-
-| Tool | What it does |
-|---|---|
-| `codara_workflow_list` | Lists saved workflows. |
-| `codara_workflow_get` | Reads one saved workflow's source. |
-| `codara_workflow_check` | Checks a script without running it: syntax, `meta`, and an estimate of agents and tokens. |
-| `codara_workflow_run` | Runs a saved workflow or an inline script, with optional caps. Asks you first. |
-| `codara_workflow_status` | A workflow run's progress tree, and its result once it finished. |
-| `codara_workflow_wait` | Waits until a workflow run finishes, stops or needs you. |
-| `codara_workflow_stop` | Stops a workflow run; it can be resumed. |
-| `codara_workflow_resume` | Resumes it; agents that finished are answered from the journal. Switching the run to an edited saved script asks you first. |
-| `codara_workflow_save` | Saves a script for you or the project. Asks you first. |
+| `codara_name_chat` | Gives the chat a better title when the one derived from your first message is wrong or the topic shifts. |
+| `codara_remember` | Saves a lasting fact to Cora's memory, for you or for this workspace. Workers get a read-only copy of the memory. |

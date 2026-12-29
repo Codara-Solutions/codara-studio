@@ -1,9 +1,8 @@
 "use strict";
 
-// `cora inbox` and `cora inspect`: pointing at the page from a shell. They
-// are short names for two `cora tool` calls, so an agent without MCP pulls
-// what the user picked or commented on, and describes an element, with the
-// same results MCP clients get.
+// `cora inbox` and `cora inspect` are short names for two `cora tool` calls,
+// so an agent without MCP pulls what the user sent it, and describes an
+// element, with the same results MCP clients get.
 //
 //   cora inbox [--peek] [--limit N] [--json]
 //   cora inspect <@ref|selector> [--tabId ID] [--json]

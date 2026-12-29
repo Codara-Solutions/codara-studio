@@ -96,7 +96,7 @@ export function hibernationCandidates(
         const session = leaf.agentSession;
         if (!session?.sessionId || session.active !== true) continue;
         if (!isAgentHibernationRuntime(session.runtime)) continue;
-        if (leaf.keepAwake === true || leaf.hibernation) continue;
+        if (leaf.keepAwake === true || leaf.hibernation || leaf.engineChat) continue;
         if (leaf.origin?.kind === "phone") continue;
         if (leaf.worker?.source === "spark") continue;
         if (leaf.worker?.runtimeState && BUSY_CHIP_STATES.has(leaf.worker.runtimeState)) continue;

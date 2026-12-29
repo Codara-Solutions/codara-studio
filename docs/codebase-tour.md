@@ -5,7 +5,7 @@ then keep it open as a map.
 
 - For **why** things work the way they do (design choices, rules, security
   boundaries), read [architecture.md](./architecture.md).
-- For the words the code uses (run, step, worker, loom, account), read
+- For the words the code uses (run, step, worker, account), read
   [glossary.md](./glossary.md).
 
 File names below are real. Where a function name is given, search for it: line
@@ -16,7 +16,7 @@ numbers change too often to be worth listing.
 | Path | What is there |
 |---|---|
 | `src/main/` | The Electron main process (Node.js). Windows, IPC, terminals, the agent socket, notifications, git and GitHub, remote access. |
-| `src/main/orchestration/` | Cora and everything around her: runs, steps, workers, the Pi runtime, automations and looms, accounts. Nearly half of the main-process code. |
+| `src/main/orchestration/` | Cora and everything around her: runs, steps, workers, the Pi runtime, accounts. Nearly half of the main-process code. |
 | `src/preload/` | `index.ts` is the bridge the UI calls (`window.spark`). `inspector-preload.ts` runs inside pages shown in the preview browser. |
 | `src/renderer/` | The React UI. `index.html` loads `src/main.tsx`, which renders `src/App.tsx`. |
 | `src/shared/` | Types and pure helpers used by both main and renderer, imported as `@shared/...`. `types.ts` holds most data shapes (`RunState`, `AppSettings`, ...). |
@@ -80,8 +80,7 @@ tabs and panes belong to the renderer.
 1. **Choosing what to launch.** The tab bar's "+" menu (`tabs/TabBar.tsx`),
    the pane toolbar (`AddPaneMenu` in `tabs/TerminalStack.tsx`) and keyboard
    commands (`shortcuts/commands.ts`, handled in `App.tsx`) all end in
-   `App.tsx` helpers such as `handleNewTerminalTab`, `handleNewWorkerPane` and
-   `launchWorkerInNewTerminalTab`. The command strings live in
+   `App.tsx` helpers such as `handleNewTerminalTab` and `handleNewWorkerPane`. The command strings live in
    `workers/launch-commands.ts`: `CLAUDE_LAUNCH_COMMAND`,
    `CODEX_LAUNCH_COMMAND`, `GROK_LAUNCH_COMMAND` and `PI_LAUNCH_COMMAND`
    (plain `pi`).
@@ -151,8 +150,7 @@ by that check, by `worker-sessions.ts` and by `run-store.ts`.
 5. **Cora's tools.** Pi loads `resources/pi-cora/index.ts`. The extension adds
    Cora's system prompt (`prompt.ts`) and loads
    `resources/codara-studio-mcp/server.js` in-process as a library. Every tool
-   of the `execute` roster (`SPARK_MCP_MODE=execute`, or `automation` for
-   automation chats) becomes a Pi tool that calls the agent socket.
+   of the `execute` roster (`SPARK_MCP_MODE=execute`) becomes a Pi tool that calls the agent socket.
 6. **Spawning workers.** `codara_spawn_workers` reaches
    `handleOrchestratorSpawnWorkers` in `agent-socket.ts`. It checks the batch
    (`spawn-batch-guard.ts`), then creates a step and worker tasks in the run
@@ -196,12 +194,7 @@ by that check, by `worker-sessions.ts` and by `run-store.ts`.
    message (`completion-summary.ts`).
 10. **Back to the UI.** Every change is an event appended by `event-log.ts`
     and broadcast as `orchestration:event` (or `orchestration:events-batch`).
-    `components/chat/ChatConversation.tsx` builds the chat timeline from
-    them (`lib/useRunExecutionRecord.ts`). The Runs view is
-    `components/RunsView.tsx` and `components/runs/`. Its worker inspector
-    can stop one worker, retry a failed or stopped one as a new attempt, and
-    read a worker's log from disk after its terminal is gone
-    (`stopWorkerAttempt`, `retryWorkerTask`, `readWorkerAttemptLog`).
+    `components/chat/timeline.ts` builds the chat timeline from them.
 
 Cora can also open real terminals. `codara_spawn_terminals` opens
 interactive Claude Code, Codex, Grok or Pi sessions for you to drive
@@ -213,11 +206,13 @@ With `workspace` it opens in another workspace after the user's one-time
 approval (`cross-workspace-terminals.ts` resolves and gates the target,
 `cross-workspace-ipc.ts` shows the prompt and keeps the "Always" grants).
 
-`codara_session_start` builds on that: it opens a terminal with an agent CLI
-and its brief already submitted, and keeps a small record of it
-(`agent-sessions.ts`, `src/shared/agent-sessions.ts`). The answer comes from
-the pane's notifier (`terminal-agent-notify.ts`), so sessions add no second
-worker system: a session is a terminal with an owner and a record.
+`codara_session_start` runs an agent with its brief submitted and keeps a
+small record of it (`agent-sessions.ts`, `src/shared/agent-sessions.ts`). It
+runs on the Chat engine without a tab (`agent-session-chats.ts`), and the
+answer is the last message of the turn. When the engine cannot run it, it is a
+terminal, and the answer comes from the pane's notifier
+(`terminal-agent-notify.ts`). Either way sessions add no second worker system:
+a session is a chat or a terminal with an owner and a record.
 
 **Which Pi runs Cora.** `resolveCodaraPiRuntime` in `pi-runtime-electron.ts`
 picks the user's own Pi install (`npm install -g
@@ -250,23 +245,6 @@ backup and rolls them back, and `claude-plugin-skills.ts` lists the skills of
 enabled Claude Code plugins. `skill-updates-ipc.ts` registers the `skills:*`
 channels; the UI is `capabilities/SkillOrigin.tsx`,
 `capabilities/PluginSkillsList.tsx` and `capabilities/useSkillOrigins.ts`.
-
-**Automations and looms** start runs without a chat message: `scheduler.ts`
-arms triggers (cron, interval, folder, git and others),
-`automation-loop.ts` starts one iteration after another, and
-`loom-graph.ts`, `loom-resolve.ts` and `loom-steps.ts` walk a loom's graph.
-`automation-precheck.ts` runs a pass's optional shell check, and
-`automation-catchup.ts` works out which scheduled times were missed while the
-app was closed or the computer slept. The UI is `components/automations/`
-(the trigger panel's precheck and missed-run fields are
-`flow/TriggerGateFields.tsx`).
-
-**Workflows** run a script that fans work out to agents.
-`workflow-driver.ts` owns workflow runs and launches each agent as a worker;
-`workflow-sandbox.ts` and `workflow-runtime.ts` run the script in a separate
-process and journal its calls for resume. The socket's `workflow.*` handlers
-serve Cora's `codara_workflow_*` tools and `cora workflow`, and the UI is
-`components/workflows/`, shown in the Automations hub's Workflows tab.
 
 ### 3.3 Accounts: switching and keeping logins in sync
 
@@ -355,20 +333,6 @@ startup pass) and `startStudioClaudeLoginKeeper` are called from `index.ts`.
   named by path. The renderer calls it through `window.spark.agentDelivery`.
   Agents without MCP use the same tools with `cora tool`
   (`cli/commands/tool.cjs`), which Codara's panes have on PATH.
-- **Review notes.** The review tab (`components/review/`, opened from the
-  Source Control header or the `review.open` command) shows every change of
-  the workspace in one virtualized diff, uncommitted or against the base
-  branch, read by `src/main/review/review-diff.ts`. Each complete change
-  carries a fingerprint. The renderer's `review-progress.ts` keeps reviewed
-  paths and fingerprints in local storage by checkout, branch and comparison.
-  Needs review includes new and changed files. Changed since review shows
-  only files with a different fingerprint from the one last reviewed.
-  Notes on lines, ranges,
-  files and selected text of a rendered Markdown file are kept per workspace
-  under `<codaraHome>/workspace-data/<workspace>/review/` and go to an agent
-  as one batch (`src/shared/review-notes.ts` formats it) through
-  `agent-delivery.ts`, a new Cora chat, or a hand-off file a new agent CLI
-  is started on.
 - **Safety.** `index.ts` hardens every `<webview>` (`will-attach-webview`).
   `browser/guest-chords.ts` forwards chord keys from a page to the app's
   shortcuts.
@@ -618,11 +582,11 @@ owns each file:
 | `agent-socket.json` (socket URL and token, mode 0600) | `agent-socket.ts` |
 | `hooks/`, `hooks/processed/` | `codara-hook.py`, `hook-watcher.ts` |
 | `agent-session-starts.json` | `agent-session-registry.ts` |
+| `notes/`, `notes-copied.json` (Markdown copies of what the removed Notebook held, made once; the originals stay in the renderer's IndexedDB) | `saved-notes.ts` |
 | `catch-up.json` (the Catch-up panel) | `catch-up.ts`, `catch-up-ipc.ts` |
 | `pi-agent/` (Cora's logins, Pi sessions) | `pi-account-auth-store.ts`, `pi-runtime-electron.ts` (`codaraPiPaths`) |
 | `memory/` (Cora's memory) | `cora-memory.ts`, `cora-profiles.ts` |
 | `memory/learned/items.json`, `memory/profiles/<id>/learned/items.json` (what Cora learned by itself), `memory/learning.json` (its switches) | `memory-items.ts`, `memory-learning.ts` |
-| `scheduler.json` (armed automation triggers) | `scheduler.ts` |
 | `workspace-status.json` (the status you set on each workspace, note and checkpoints; agents' own notes stay in memory, `workspace-status/agent-notes.ts`) | `workspace-status/` |
 | `cos/<workspaceId>/tasks.jsonl`, `TASKS.md`, `verify/<task>/<run>/*.log` (the workspace's task list, its rendered view and the verify gate's logs) | `cos/task-store.ts`, `cos/verify-gate.ts` |
 | `session-index/sessions.sqlite` (the agent session search index) | `session-search/` |
@@ -712,22 +676,22 @@ Debugging:
 | Accounts | `unified-accounts.ts` and the adapter in `account-adapters/` | `claude-cli-live-login.ts`, `claude-login-keeper.ts`, `cli-account-homes.ts`, `credential-mirror.ts`, `outside-write-guard.ts`; `components/AccountCards.tsx` |
 | Terminal rendering or input | `components/Terminal/useTerminalSession.ts` | `pty-manager.ts` on the main side |
 | Tabs, splits, docking | `src/renderer/src/tabs/useTabs.ts` | `paneTree.ts`, `dock.ts`, `TerminalStack.tsx` |
+| Local tmux sessions in a pane | `src/main/tmux.ts` | `src/renderer/src/tabs/TmuxMenuItems.tsx`; `withTmuxPanes` in `terminal-agent-notify.ts` (agents under the tmux server), `paneShowingTmux` in `hook-watcher.ts` (their hooks), `leaf.tmux` in `tabs/types.ts` (attached again after a restart); `test-tmux`, `tests/e2e/tmux-sessions.spec.ts` |
 | Detecting an agent's state in a pane | `src/shared/agent-patterns.ts` | `src/main/terminal-agent-notify.ts`, `src/main/agent-background-work.ts` (work still running after a turn); `test-agent-patterns`, `test-terminal-agent-notify`, `test-agent-background-work` |
 | Notifications | `src/main/notify/policy.ts` (whether to deliver) | `deliver.ts`; `src/renderer/src/notifications/` |
 | Agent session search (the session picker) | `src/main/session-search/session-index.ts` (the index, no Electron) | `transcript-parsers.ts`, `session-index-worker.ts` (its thread), `service.ts` (pacing, IPC, the agent tool); `components/session-search/`; `test-session-search`, `test-session-search-kept`, `tests/e2e/session-search.spec.ts`; [agent-session-search.md](./agent-session-search.md) |
-| Past sessions of an SSH workspace (Start a session) | `src/main/remote/guest-sessions.ts` (routing, checks, single-use resume and delete tickets) | `guest-session-probe.ts` (guest-side search and transcript removal), `components/session-search/GuestSessionHistory.tsx`. Nothing is indexed or saved on this computer. See `test-guest-sessions`, `test-guest-session-history-ui`, `tests/e2e/remote-agent.spec.ts` |
-| A session one agent starts for another (`codara_session_*`) | `src/shared/agent-sessions.ts` (its status) | `src/main/agent-sessions.ts` (records, the brief file, the launch command), `handleSessionStart` in `agent-socket.ts`; `test-agent-sessions`, `tests/e2e/agent-sessions.spec.ts` |
+| The home page (no tab open, or the Home tab) | `components/home/HomePage.tsx`; a widget is one entry of `WIDGETS` in `home/widgets.tsx` plus its kind in `src/shared/home-layout.ts` (the saved layouts, one per project folder, which worktrees share), `home/WidgetLibrary.tsx` (the list to pick from), `home/useCardDrag.ts` (moving a card). Widgets agents make: `src/main/home/widget-library.ts` (the files), `custom-widgets.ts` (`codara_home_widget` and its guide), `home/CustomWidget.tsx` (the sandboxed frame, shared with HTML visuals) | `src/main/home/` (service status and the week of limits: fixed hosts, timeouts, caches), `home/lights.tsx` (the light panels), `chat-engine/agentMemory.ts` (what the composer knows before a chat runs); DESIGN.md "Home"; `test-home-data`, `test-home-page`, `tests/e2e/home-page.spec.ts`, `home-custom-widgets.spec.ts` |
+| Past sessions of an SSH workspace (Home, New session) | `src/main/remote/guest-sessions.ts` (routing, checks, single-use resume and delete tickets) | `guest-session-probe.ts` (guest-side search and transcript removal), `components/session-search/GuestSessionHistory.tsx`. Nothing is indexed or saved on this computer. See `test-guest-sessions`, `test-guest-session-history-ui`, `tests/e2e/remote-agent.spec.ts` |
+| A session one agent starts for another (`codara_session_*`) | `src/shared/agent-sessions.ts` (its status) | `src/main/agent-sessions.ts` (records, the brief file, the launch command), `handleSessionStart` in `agent-socket.ts`; without a tab, `agent-session-chats.ts`, `agent-session-actions.ts` and `tabs/SubagentPanel.tsx`, which also shows an agent's own subagents (`chat-engine/AgentSteps.tsx`, read from the open chat through `openChats.ts`); the list of them is `components/Terminal/SubagentMenu.tsx`, for Terminal and Chat; `test-agent-sessions`, `test-agent-session-chats`, `tests/e2e/agent-sessions.spec.ts` |
 | The rail's Agents view | `src/shared/agent-board.ts` (which group a card lands in) | `components/agent-board/`; `src/main/agent-board.ts` and `terminalAgentActivitySnapshot` in `terminal-agent-notify.ts`; `test-agent-board`, `tests/e2e/agent-board.spec.ts` |
 | A workspace's status line and its agent lines in the rail | `src/shared/agent-status.ts` (each agent's state, the summary line) | `components/workspace-status/WorkspaceAgentsLine.tsx`, `agentLinesStore.ts`; `src/main/workspace-status/agent-notes.ts` and `preview-tools/workspace-status.ts` (the note an agent writes); `test-agent-status`, `test-workspace-status` |
 | Worktrees nested under their project in the rail, each agent on its row, the merged fold | `src/shared/rail-tree.ts` (which worktree nests where, which row each agent shows on, the order) | `WorkspaceFamily` and the nested `WorkspaceRow` in `components/WorkspaceRail.tsx`, `components/rail/WorkspaceChildren.tsx`, `rail/railFolds.ts`; DESIGN.md "Worktrees in the rail"; `test-rail-tree`, e2e `rail-worktrees` |
 | The preview browser | `components/Preview/previewRpc.ts` (DOM actions) or `src/main/preview-input.ts` (trusted input) | The socket handlers in `src/main/preview-tools/` (one table per area, merged in `index.ts`); `test-preview-tools-routing` |
-| The chat UI | `components/chat/` | `lib/useRunExecutionRecord.ts`, `chat/timeline.ts` |
-| Automations and looms | `scheduler.ts`, `automation-loop.ts`, `loom-*.ts` | `components/automations/` |
-| Workflows | `workflow-driver.ts` (runs), `workflow-runtime.ts` (script API, journal) | `components/workflows/`; `test-workflow-*`, `tests/e2e/workflow-run.spec.ts` |
+| The chat UI | `components/chat/` | `chat/timeline.ts` |
 | Git or GitHub features | `src/main/git-*.ts`, `src/main/github-*.ts` | `components/git/` |
 | Restore discarded changes from a local Git guard | `src/main/git-discard-checkpoints.ts` (optional user-owned `~/.local/bin/discard-checkpoint` on macOS and Linux) | `components/git/DiscardRecovery.tsx`, `test-git-discard-checkpoints`, `tests/e2e/git-discard-checkpoints.spec.ts`. Studio lists checkpoints on request and rechecks them before restore. Its own Discard actions do not create checkpoints. |
 | Source Control's agent lanes | `src/shared/source-lanes.ts` (order and next step), `src/main/git-lanes.ts` (what each checkout changed) | `components/git/lanes/` |
-| Start an agent or review with one from Source Control | `src/main/review/agent-review.ts` (a review's life), `src/shared/agent-review.ts` (findings as data, the prompt) | `review.findings` and `startAgentSessionForUser` in `agent-socket.ts`; `git/lanes/NewAgentDialog.tsx`, `LaneReviewButton.tsx`, `reviewer-targets.ts`; `review/agentReviewStore.ts`, `review/review-send.ts`; `test-agent-review`, `tests/e2e/source-agents.spec.ts` |
+| Start an agent or review with one from Source Control | `src/main/review/agent-review.ts` (a review's life), `src/shared/agent-review.ts` (findings as data, the prompt) | `review.findings` and `startAgentSessionForUser` in `agent-socket.ts`; `git/lanes/NewAgentDialog.tsx`, `LaneReviewButton.tsx`, `reviewer-targets.ts`, `agentReviewStore.ts`, `LaneFindings.tsx`, `lane-file-open.ts` (a finding's diff or file); `test-agent-review`, `tests/e2e/source-agents.spec.ts` |
 | Warning that two lanes would clash | `src/main/git-lane-collisions.ts` (`git merge-tree` between lanes' commits), `src/shared/lane-collisions.ts` | `git/lanes/LaneCollisions.tsx`; `test-lane-collisions`, `tests/e2e/source-collisions.spec.ts` |
 | Worktrees agents create and remove | `src/main/agent-worktrees.ts` (the policy, no Electron) | The `worktree.*` handlers in `agent-socket.ts`; `workspace-state-edits.ts`; `test-agent-worktrees`, `tests/e2e/agent-worktree.spec.ts` |
 | Pull requests on the rail, and the agent told when CI fails | `src/main/github-ci-watch.ts` (the watcher: reads, backoff, rows, alerts) | `github-conditional.ts` (ETag reads through `gh api`), `ci-agent-nudge.ts` (which agent, when it is free), `pull-request-watch-ipc.ts`; `src/shared/pull-request-watch.ts`; `git/pullRequestWatchStore.ts`, `git/PullRequestMark.tsx`; `test-github-ci-watch`, `test-ci-agent-nudge`, `tests/e2e/pr-watch-agent.spec.ts` |

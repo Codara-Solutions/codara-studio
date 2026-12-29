@@ -68,27 +68,28 @@ async function main() {
       find: () => calls.push("find"),
       hardReload: () => calls.push("hard-reload"),
       devTools: () => calls.push("devtools"),
+      record: () => calls.push("record"),
+      tabs: () => calls.push("tabs"),
     },
     ...over,
   });
   const layout = (spec) =>
-    M.menuSections(spec).map((s) => (s.id === "zoom" ? "zoom" : `${s.id}: ${s.rows.map((r) => r.id).join(" ")}`));
+    M.menuSections(spec).map((s) => `${s.id}: ${s.rows.map((r) => r.id).join(" ")}`);
   const rowOf = (spec, id) => [...(spec.view ?? []), ...(spec.share ?? []), ...(spec.tools ?? [])].find((r) => r.id === id);
 
   test("every old action is a row, in the order every View menu follows", () => {
     const zoom = { level: 1.25, apply: (a) => calls.push(`zoom:${a}`), focus: () => calls.push("focus") };
     assert.deepEqual(layout(M.browserViewMenu(input({ zoom }))), [
-      "zoom",
       "view: responsive fullscreen",
       "share: copy-tab-id copy-tab-reference open-external",
-      "tools: find hard-reload devtools",
+      "tools: record find hard-reload devtools tabs",
     ]);
   });
 
   test("each row runs its action", () => {
     const spec = M.browserViewMenu(input({ responsive: true }));
     calls.length = 0;
-    for (const id of ["responsive", "fullscreen", "copy-tab-id", "copy-tab-reference", "open-external", "find", "hard-reload", "devtools"]) {
+    for (const id of ["responsive", "fullscreen", "copy-tab-id", "copy-tab-reference", "open-external", "record", "find", "hard-reload", "devtools", "tabs"]) {
       rowOf(spec, id).onSelect();
     }
     rowOf(spec, "scheme").options.find((o) => o.id === "dark").onSelect();
@@ -98,36 +99,26 @@ async function main() {
       "copy:id",
       "copy:full",
       "external",
+      "record",
       "find",
       "hard-reload",
       "devtools",
+      "tabs",
       "scheme:dark",
     ]);
   });
 
-  test("the zoom row steps and resets the page's own zoom, and gives the page focus back", () => {
-    calls.length = 0;
-    const zoom = { level: 1.1, apply: (a) => calls.push(`zoom:${a}`), focus: () => calls.push("focus") };
-    const row = M.browserViewMenu(input({ zoom })).zoom;
-    assert.equal(row.text, "110%");
-    row.onZoomIn();
-    row.onZoomOut();
-    row.onReset();
-    row.focus();
-    assert.deepEqual(calls, ["zoom:in", "zoom:out", "zoom:reset", "focus"]);
-    // No file to go back to: the level's tooltip says where a click goes,
-    // the browser's default level (100% unless changed in Settings).
-    assert.equal(row.resetHint, "Click to reset to 100%");
-    assert.equal(M.browserResetHint(), "Click to reset to 100%");
-    assert.equal(M.browserViewMenu(input({ zoom: { ...zoom, resetTo: 1.1 } })).zoom.resetHint, "Click to reset to 110%");
+  test("the page's zoom goes to the bar as it is, none without a page", () => {
+    const zoom = { level: 1.1, apply: () => {}, focus: () => {}, resetTo: 1.1 };
+    assert.equal(M.browserViewMenu(input({ zoom })).zoom, zoom);
     assert.equal(M.browserViewMenu(input({ zoom: null })).zoom, null);
   });
 
   test("an empty tab offers only what works without a page", () => {
     const spec = M.browserViewMenu(input({ hasPage: false, responsive: true }));
-    const disabled = ["responsive", "open-external", "find", "hard-reload", "devtools"];
+    const disabled = ["responsive", "open-external", "record", "find", "hard-reload", "devtools"];
     for (const id of disabled) assert.equal(rowOf(spec, id).disabled, true, id);
-    assert.ok(!rowOf(spec, "fullscreen").disabled);
+    for (const id of ["fullscreen", "tabs"]) assert.ok(!rowOf(spec, id).disabled, id);
     assert.equal(rowOf(spec, "scheme"), undefined);
   });
 

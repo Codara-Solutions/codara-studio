@@ -99,12 +99,12 @@ export interface AgentBackgroundSummary {
   other: number;
 }
 
-/** "2 agents and 1 shell"; null when nothing runs. */
+/** "2 agents and 1 command"; null when nothing runs. */
 export function describeAgentBackground(summary: AgentBackgroundSummary | null | undefined): string | null {
   if (!summary) return null;
   const parts: string[] = [];
   if (summary.agents > 0) parts.push(`${summary.agents} agent${summary.agents === 1 ? "" : "s"}`);
-  if (summary.shells > 0) parts.push(`${summary.shells} shell${summary.shells === 1 ? "" : "s"}`);
+  if (summary.shells > 0) parts.push(`${summary.shells} command${summary.shells === 1 ? "" : "s"}`);
   if (summary.other > 0) parts.push(`${summary.other} task${summary.other === 1 ? "" : "s"}`);
   if (parts.length === 0) return null;
   return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
@@ -299,7 +299,7 @@ const RUNTIME_LABEL: Record<AgentBoardRuntime, string> = {
   pi: "Pi",
   omp: "Oh My Pi",
   antigravity: "Antigravity",
-  cora: "Automation",
+  cora: "Cora",
 };
 
 export function agentBoardRuntimeLabel(runtime: AgentBoardRuntime): string {
@@ -426,10 +426,10 @@ export function terminalAgentPlacement(state: RuntimeState | undefined): Placeme
   }
 }
 
-// Loom passes, workflow runs and board-card runs have their own surfaces;
+// Board-card runs have their own surface;
 // they only reach the board while they work or wait on the user.
 function hubOwned(run: RunState): boolean {
-  return Boolean(run.automationId || run.workflow || run.boardCardId);
+  return Boolean(run.boardCardId);
 }
 
 function time(value: string | undefined): number {
@@ -438,14 +438,9 @@ function time(value: string | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-/**
- * Where a Cora run's card opens: a Loom pass in the Automations hub, as its
- * notifications do; everything else as a chat.
- */
+/** Where a Cora run's card opens. */
 export function coraRunTarget(run: RunState): NavigationTarget {
-  return run.automationId && !run.boardCardId
-    ? { type: "automation", jobId: run.automationId, runId: run.id, workspaceId: run.workspaceId }
-    : { type: "run", runId: run.id, workspaceId: run.workspaceId };
+  return { type: "run", runId: run.id, workspaceId: run.workspaceId };
 }
 
 /** Where a Cora run belongs, or null when it should not be on the board. */
@@ -528,8 +523,6 @@ function coraCard(
   const question = placement.bucket === "needs-you" ? resolveOpenRunQuestion(run) : null;
   const workers = runningWorkers(run);
   const detailParts: string[] = [];
-  if (run.automationId) detailParts.push("Automation");
-  else if (run.workflow) detailParts.push("Workflow");
   if (placement.bucket === "working" && workers > 0) {
     detailParts.push(`${workers} worker${workers === 1 ? "" : "s"} running`);
   }
@@ -563,7 +556,7 @@ function coraCard(
     runtime: "cora",
     agentLabel: agentBoardRuntimeLabel("cora"),
     account: (run.chatAccountProfileId && input.accountLabels?.[run.chatAccountProfileId]) || null,
-    title: agentBoardLine(run.title, 120) ?? "Automation run",
+    title: agentBoardLine(run.title, 120) ?? "Cora chat",
     tabTitle: null,
     message: question
       ? agentBoardLine(question.message)

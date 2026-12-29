@@ -29,7 +29,7 @@ import { resolveBinary } from "../binary-resolver";
 import type { CliProvider, ResumeOpts, SpawnOpts } from "./types";
 
 // GPT-5.6 offers three concrete Codex variants. The shared catalog is also
-// consumed by the chat composer and automation editor so every Cora surface
+// consumed by the chat composer so every Cora surface
 // exposes the same model/effort choices. `codex doctor` on CLI 0.144.1 accepts
 // the full low → max effort range used by these models.
 const CODEX_MODELS: AgentRuntimeModel[] = CODEX_MODEL_CATALOG.map((model) => ({

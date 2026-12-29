@@ -122,6 +122,18 @@ async function main() {
   check("malformed blob is discarded", migratePersisted({ v: 6 }) === null);
   check("null blob is discarded", migratePersisted(null) === null);
 
+  // --- the removed review tab ---------------------------------------------
+  const reviewTab = { id: "review-1", kind: "diff", title: "Review changes", path: "", staged: false, review: true };
+  const fileDiff = { id: "diff-1", kind: "diff", title: "a.ts", path: "a.ts", staged: false };
+  const withReview = migratePersisted({
+    v: 7,
+    activeId: "review-1",
+    tabs: [terminalTab("t1", split(leaf("p1"), dockCell("d1", "review-1", "diff"))), reviewTab, fileDiff],
+  });
+  check("a saved review tab is dropped, a file's diff stays", withReview.tabs.map((tab) => tab.id).join() === "t1,diff-1");
+  check("a split that showed the review keeps its terminal", validateDockLeaves(withReview.tabs)[0].root.paneId === "p1");
+  check("a layout holding only a review restores empty", migratePersisted({ v: 7, activeId: "review-1", tabs: [reviewTab] }).tabs.length === 0);
+
   // --- dangling dock references -------------------------------------------
   const resolvable = validateDockLeaves([
     terminalTab("t1", split(leaf("p1"), dockCell("d1", "prev1"))),
@@ -259,7 +271,7 @@ async function main() {
   // The complement of this set is deliberate: terminal tabs ARE the grid, and
   // run-owned kinds live in the chat panel's inner strip (canDockTab screens
   // those out separately).
-  for (const kind of ["preview", "editor", "chat", "diff", "whiteboard", "usage", "automations"]) {
+  for (const kind of ["preview", "editor", "chat", "diff", "usage"]) {
     check(`${kind} tabs are dockable`, DOCKABLE_KINDS.has(kind));
   }
   check("terminal tabs stay undockable", !DOCKABLE_KINDS.has("terminal"));

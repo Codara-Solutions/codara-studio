@@ -165,11 +165,6 @@ for (const [id, runtime, command] of [
 }
 assert.match(
   app,
-  /const launchWorkerInNewTerminalTab = useCallback\([\s\S]*?tabs\.newTerminalTab\(cwd, launchCommand/,
-  "a worker in a new tab always creates a terminal tab",
-);
-assert.match(
-  app,
   /const startSession = useCallback\([\s\S]*?tabsRef\.current\.newTerminalTab\(activeWorkspace\.cwd, command,/,
   "New session starts a new terminal tab in the selected workspace",
 );

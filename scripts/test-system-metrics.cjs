@@ -112,15 +112,15 @@ assert.deepEqual(
 
 const macPs = metrics.parseMacPs(
   [
-    "    1     0   0.0  12000 /sbin/launchd",
-    "  812     1  12.5 204800 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "    1     0     0   0.0  12000 /sbin/launchd",
+    "  812     1   502  12.5 204800 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   ].join("\n"),
 );
 assert.deepEqual(
-  macPs.map((entry) => [entry.pid, entry.ppid, entry.name, entry.cpuCorePercent, entry.memoryBytes]),
+  macPs.map((entry) => [entry.pid, entry.ppid, entry.uid, entry.name, entry.cpuCorePercent, entry.memoryBytes]),
   [
-    [1, 0, "launchd", 0, 12000 * 1024],
-    [812, 1, "Google Chrome", 12.5, 204800 * 1024],
+    [1, 0, 0, "launchd", 0, 12000 * 1024],
+    [812, 1, 502, "Google Chrome", 12.5, 204800 * 1024],
   ],
 );
 assert.deepEqual(

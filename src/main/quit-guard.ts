@@ -9,7 +9,6 @@ import type { TerminalAgentMidTurn } from "./terminal-agent-notify";
 
 export interface CoraLiveWork {
   chats: number;
-  automations: number;
   workers: number;
 }
 
@@ -21,7 +20,6 @@ export interface LiveWork extends CoraLiveWork {
 
 export const NO_LIVE_WORK: LiveWork = Object.freeze({
   chats: 0,
-  automations: 0,
   workers: 0,
   terminalAgents: [],
 }) as LiveWork;
@@ -33,17 +31,16 @@ export function collectLiveWork(
 ): LiveWork {
   return {
     chats: cora?.chats ?? 0,
-    automations: cora?.automations ?? 0,
     workers: cora?.workers ?? 0,
     terminalAgents: [...(terminalAgents ?? [])],
     ...(toolUpdates.length > 0 ? { toolUpdates: [...toolUpdates] } : {}),
   };
 }
 
-// Workers always belong to a counted chat or automation run, so they never
-// decide on their own.
+// Workers always belong to a counted chat, so they never decide on
+// their own.
 export function hasLiveWork(live: LiveWork): boolean {
-  return live.chats + live.automations > 0 || live.terminalAgents.length > 0 || (live.toolUpdates?.length ?? 0) > 0;
+  return live.chats > 0 || live.terminalAgents.length > 0 || (live.toolUpdates?.length ?? 0) > 0;
 }
 
 const RUNTIME_LABELS: Record<TerminalAgentMidTurn["runtime"], string> = {
@@ -67,7 +64,7 @@ function plural(n: number, one: string, many = `${one}s`): string {
  * One short phrase per thing still working, for the quit prompt and the
  * update chip: "Claude Code in api", "2 Codex agents in web",
  * "Pi in docs (waiting for you)", "Claude Code in web (working in background)",
- * "Cora in 1 chat", "1 automation".
+ * "Cora in 1 chat".
  */
 export function liveWorkItems(live: LiveWork): string[] {
   const groups = new Map<string, { runtime: string; where: string; state: TerminalAgentMidTurn["state"]; count: number }>();
@@ -95,7 +92,6 @@ export function liveWorkItems(live: LiveWork): string[] {
   if (collapsed > 0) terminalItems.push(`${plural(collapsed, "more terminal agent")}`);
   const items = terminalItems;
   if (live.chats > 0) items.push(`Cora in ${plural(live.chats, "chat")}`);
-  if (live.automations > 0) items.push(plural(live.automations, "automation"));
   for (const tool of live.toolUpdates ?? []) items.push(`the ${tool} update`);
   return items;
 }
@@ -108,8 +104,6 @@ function joinItems(items: readonly string[]): string {
 
 export interface QuitPromptOptions {
   restartingForUpdate: boolean;
-  // restoreAgentSessions: terminal agents come back on their own.
-  resumesTerminalAgents: boolean;
   // restoreTerminalOutput: each pane's output is replayed after the restart.
   keepsTerminalOutput: boolean;
 }
@@ -124,27 +118,20 @@ export interface QuitPromptText {
 export function quitPromptText(live: LiveWork, options: QuitPromptOptions): QuitPromptText {
   const items = liveWorkItems(live);
   const updates = live.toolUpdates?.length ?? 0;
-  const total = live.terminalAgents.length + live.chats + live.automations + updates;
+  const total = live.terminalAgents.length + live.chats + updates;
   const action = options.restartingForUpdate ? "Restarting to update" : "Quitting";
   const parts = [`${action} stops ${total === 1 ? "it" : "them"} now.`];
   if (live.terminalAgents.length > 0) {
-    if (options.resumesTerminalAgents) {
-      parts.push(
-        options.keepsTerminalOutput
-          ? "Terminal agents resume their sessions when Codara reopens, below the output they had."
-          : "Terminal agents resume their sessions when Codara reopens.",
-      );
-    } else {
-      parts.push(
-        (options.keepsTerminalOutput ? "Their terminal output is kept. " : "") +
-          "To have terminal agents resume by themselves, turn on \"Resume running agent sessions when Codara reopens\" in Settings, Sessions.",
-      );
-    }
+    parts.push(
+      options.keepsTerminalOutput
+        ? "Terminal agents resume their sessions when Codara reopens, below the output they had."
+        : "Terminal agents resume their sessions when Codara reopens.",
+    );
   }
   if (updates > 0) {
     parts.push("An update cut short is checked when Codara reopens: if the new version does not work, Codara puts the previous one back where it can, or tells you how.");
   }
-  if (live.chats + live.automations > 0) {
+  if (live.chats > 0) {
     parts.push(
       "Cora's work pauses and can be resumed after the app reopens, but anything a worker was in the middle of is left half done.",
     );

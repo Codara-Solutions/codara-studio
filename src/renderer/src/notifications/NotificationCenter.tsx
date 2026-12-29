@@ -66,7 +66,7 @@ import {
 // run or workspace is gone, or a notice a day old, moves on its own to the
 // History folded at the bottom; it is never deleted there. A row whose
 // target is gone says so, and opening it lands on the workspace when that
-// still exists. Only blocked automations can be answered in place.
+// still exists. Only blocked runs can be answered in place.
 
 type AppRegionStyle = React.CSSProperties & {
   WebkitAppRegion?: "drag" | "no-drag";
@@ -1335,7 +1335,7 @@ const CenterRow = memo(function CenterRow({
         {answered && (
           <div className="nc-answer">
             <div className="nc-answer-note" role="status">
-              <CheckIcon /> Answer sent to the automation.
+              <CheckIcon /> Answer sent.
             </div>
           </div>
         )}
@@ -1370,7 +1370,7 @@ const CenterRow = memo(function CenterRow({
                 type="text"
                 value={draft}
                 placeholder={question.options.length > 0 ? "Or reply in your own words..." : "Reply..."}
-                aria-label="Reply to automation"
+                aria-label="Reply to run"
                 disabled={sending}
                 onChange={(e) => {
                   drafts.set(entry.id, e.target.value);
@@ -1574,13 +1574,13 @@ function EmptyState({
   const title = filter === "failed" ? "No failures" : filter === "unread" ? "All read" : "Nothing needs you";
   const body = hasAny
     ? filter === "failed"
-      ? "Failed checks, agents, runs and automations will appear here."
+      ? "Failed checks, agents and runs will appear here."
       : filter === "needs-you"
-      ? "Questions from agents and automations wait here."
+      ? "Questions from agents wait here."
       : "What you have seen is in History, under All."
     : dnd
       ? "Do Not Disturb is on. New alerts will still collect here quietly."
-      : "Finished turns, questions from agents and automations, failures and teammate pushes will collect here.";
+      : "Finished turns, questions from agents, failures and teammate pushes will collect here.";
   return (
     <div className="nc-empty">
       <span className="nc-empty-art" aria-hidden>
@@ -1595,9 +1595,8 @@ function EmptyState({
 function sourceAction(target: NavigationTarget): string {
   switch (target.type) {
     case "terminal": return "Open terminal";
-    case "automation": return "Open automation";
     case "workspace": return target.panel === "git" ? "Open Git" : "Open workspace";
-    case "run": return "Open run";
+    case "run": return "Open workspace";
   }
 }
 

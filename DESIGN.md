@@ -5,18 +5,17 @@ the rules they imply. Start here before changing how something looks, and add
 a section when a new decision is made. Tokens live in
 `src/renderer/src/styles.css`; reuse them rather than adding one-off colors.
 
-A list that can grow shows a summary by subject first: one line per thing it
-is about, where that stands now, and how many updates are behind it. The
-details open on a press, in place (the Catch-up panel's Finished is the model).
+A list that can grow shows one short line per thing first, with where that
+stands now. The rest opens on a press, in place (the Catch-up panel's Done is
+the model).
 
 ## Reporting consent
 
 One question, "When an agent finds a problem in Studio", with three choices:
-Never send, Ask me every time, Send automatically. Ask is the default, and
-continuing setup without answering keeps it. Draw it as radio rows
+Never send, Ask me every time, Send automatically. Ask is the default. Draw it as radio rows
 (`RadioRows`), so what each choice does is readable before choosing. No
-choice refers to another, and one line says what a report holds. Welcome and
-Settings > Privacy share the words and the preference. Feedback an agent
+choice refers to another, and one line says what a report holds. It lives in
+Settings > Privacy; the first run does not ask. Feedback an agent
 writes is always reviewed, so it has a note and no control.
 
 ## Workspace menu and delegated tabs
@@ -38,24 +37,11 @@ When the columns no longer fit, repeat the agent names beside the controls.
 ## Workspace views
 
 The tab strip + opens workspace views as tabs. A terminal's + splits that
-pane to the right. Move a view by dragging its menu entry, tab or pane grip
-onto Catch-up. Remember only explicit drops per workspace. Closing the
-docked view restores Catch-up. Keep the header free of a second picker.
-Keep Add pane short. New shell and Agent precede the workspace shortcuts.
-Agent opens the installed agents in a compact grid with the same marks
-and Chat or Terminal preference as Start a session. Keep command strings
+pane to the right. Keep the header free of a second picker.
+Keep Add pane to one screen: Terminal, Browser and Catch-up, then the
+installed agents in a compact grid with the same marks and Chat or Terminal
+preference as Home and New session. Every choice splits the pane to the right. Keep command strings
 out of the menu and keep the selected destination through the choice.
-Board uses layout A (2026-12-20), inspired by Tern Kanban and Studio's
-workspace groups. Keep Needs you, Ready, Working and Done in that order.
-Stack the lanes in narrow panes. Use quiet cards with priority, owner or
-Start agent in the footer. Expand in place for criteria and evidence.
-Dragging to Working opens the picker. Dragging to Done offers checks.
-Only passing repository checks can finish the task.
-Notebook keeps notes and small calculation cells on this device. A formula
-or chart runs only on Run or Shift+Enter. Keep the saved result until
-the cell is edited.
-Results shows the latest file or link per open session. Open it for the
-other results, earlier requests and comparisons in the existing viewer.
 
 ## Conversational comparisons (Studio Next preview)
 
@@ -65,6 +51,76 @@ color doing the work. Keep fold and close separate and reachable. In Terminal,
 use the empty cells beside output when available. Keep the comparison within
 reach in the pane controls when the terminal is full. Never reflow a CLI or
 write display markup to the shell.
+
+## Cards in Chat (2026-12-27)
+
+Agents show charts, tables, diagrams, images and choices as cards. One quiet
+frame for all of them: title left, small icon actions right, a hairline and
+the panel color. Chart colors are the eight `--series-*` steps in
+`chat-visuals.css`, in fixed order, with a set for each theme mode; the order
+keeps neighbors apart for color-blind readers. Text stays in the ink tokens.
+Every chart has a table view. Bars whose names do not fit under them become
+rows. A choice is a list of full-width buttons that locks after one answer.
+
+## Chat (2026-12-27)
+
+The Chat pane of an agent session copies the chat of T3 Code
+(github.com/pingdotgg/t3code, MIT) in Studio's color and font tokens, without
+its name or logo. When a detail is open, use T3 Code's value.
+
+- One lane, 736px at most, for the timeline and the composer. Text is 14px.
+  Tool rows have a 24px icon column and no box; only what they open has one.
+- A finished turn folds under "Worked for", with the failure count beside it.
+  Failed rows get a red icon and a text tag, never a red background.
+- Subagents are one row: stacked agent logos, the count, how many work, the
+  elapsed time. A line below names them while only they run. After the turn
+  it also names commands left running, and offers Stop when the agent can.
+- A session started with another agent is a subagent row too, with that
+  agent's logo, its name and model, and what it runs now. Open shows it
+  in the panel, or its tab if it has one. The answer is what the row opens to.
+- Stop on a subagent is a word that shows on hover and on focus. After it the
+  row says "Stopped" and offers Continue, also under a closed "Worked for".
+  A session takes a message, so Continue sends it one. An agent's own subagent
+  takes none and only the agent can start it again, so Continue sends the agent
+  a plain message that says so, once per stop. The group row continues all that
+  were stopped.
+- The subagent panel sits right of its parent's tab, 460px wide until resized,
+  and covers the tab when both do not fit. One header row holds the agent,
+  title or switcher, model, status, time, Stop or Continue, Open as tab and
+  close. Esc closes it. A session's body is the normal Chat; at rest it shows
+  what was said and starts its process only for the next message.
+- An agent's own subagent opens in the same panel: its task on top, then its
+  steps and its answer with the rows of the chat, read from that chat. One
+  quiet line says it is read only. One inside it opens in place, with a way
+  back. Where an agent passes on no steps, the panel says so.
+- A new Claude chat starts in Auto when the model has it and nothing else
+  chose a mode: not the user in Chat before, not their own Claude settings.
+  A resumed session, the terminal and other agents keep theirs.
+- The subagents button, over a terminal and under the composer, reads
+  "Subagents", or "3 subagents" for those running now, with an amber mark when
+  one needs the user. It only lists: the user asks the agent in words to start
+  one. Those at work are on top, with Open and Stop. One folded row at the
+  bottom, "Finished · 6", holds those that finished, failed, were stopped or
+  closed, the newest 50, with how long ago. The agent's own subagents are in
+  the same list, without Open where their steps cannot be read.
+- A subagent that waits for the user shows an amber "Needs you" and its
+  question, also while its group is closed. The line below says it again.
+- When a chat that asks first wants to start an agent that will not, the
+  cross-workspace card asks, with Deny and Allow once only.
+- Approvals, plans and queued messages sit at the end of the timeline.
+  Questions, forms, tasks and errors are drawers behind the composer, 22px in
+  from its sides. Two buttons at most; other choices go in the "..." menu.
+- While a turn runs, Enter steers and Command+Enter (Control+Enter elsewhere)
+  queues. The send icon shows which. Stop takes its place when the composer
+  is empty.
+- A picture leaves a mark, `[Image 1]`, where the cursor was, and its thumbnail
+  carries the same number. Mark and picture go together, both ways, and count
+  in reading order. In a sent message the mark is a small chip that opens the
+  picture.
+- Text written for a waiting approval declines it with that text, and the
+  composer says so. A draft that was there first stays a message.
+- Ours, not T3 Code's: send uses the workspace accent, permission and usage
+  stay visible below the composer, and rewind asks first.
 
 ## Agent Chat
 
@@ -80,15 +136,6 @@ and memory freed when known. Place Terminal and More before the primary
 Resume button. Keep the summary on hover and the transcript clear.
 Reserve the floating badge and centered pill for Terminal.
 
-## Catch-up by request (Studio Next preview, 2026-12-14)
-
-Keep unanswered questions and pins first. Pair each request
-with its latest update, checks and links. Emphasize the newest answer, use a
-quiet inset for the preceding request, and reveal older requests or steps
-three at a time. Show a link by
-its destination and open the browser chooser directly. Reserve comparisons
-for images and reports. The full transcript and command errors belong in Chat.
-
 ## Motion (2026-12-14)
 
 The chosen motion study is Lift. Tabs and workspace icons rise a few pixels
@@ -97,25 +144,53 @@ menu stays under the pointer. While dragging, neighbours glide to make room.
 On release the moved item settles into that space. The terminal, editor
 and conversation stay still.
 
+A dragged tab follows the pointer inside the strip, held where it was
+grabbed, and keeps its own look with a light shadow. A neighbour gives way
+when the dragged tab's leading edge passes its middle. A group's line covers
+the tabs it would hold, and a group moves whole by its label. Pulled down out
+of the strip, the tab goes back faded and the pointer carries a chip with its
+icon and title; the tab on screen then shows the nearest tab it can split
+with. Release, Escape and return all travel, none jumps.
+
 Use the shared motion tokens for controls and popovers. Drawers enter from
 their own side and menus open from their trigger. With reduced motion,
 selection and positioning are immediate and the drop slot stays visible.
 
-## File preview backgrounds and spreadsheet cells (2026-12-18)
+## File preview backgrounds (2026-12-18)
 
-View > Background sets one reading surface across Markdown, CSV and workbook
-previews. Paper is the default, with warm white pages, soft horizontal
-rules and more space between rows. Theme follows Studio and Charcoal gives
-the document a dark background. Leave the toolbar, editor and Chat alone.
-Keep the Markdown reading style independent.
+View > Background sets the reading surface of Markdown previews. Paper is
+the default, with warm white pages, soft horizontal rules and more space
+between rows. Theme follows Studio and Charcoal gives the document a dark
+background. Leave the toolbar, editor and Chat alone. Keep the Markdown
+reading style independent.
 
-Show the selected cell's address and full value below the grid. In a
-workbook, the arrow keys move the selection, Enter focuses the full value
-for scrolling and Escape returns to the grid. Keep the rows fixed in
-height and lightly shade alternate rows. Drag the right
-edge of a column or use its left and right arrow keys to resize. Double-click
-or press Enter on the edge to reset. Each sheet keeps its own widths until
-the workbook reloads. These actions leave the workbook untouched.
+## Tables: CSV, workbooks and databases (2026-12-28)
+
+One grid (`file-preview/SheetGrid.tsx`) shows every table, so a CSV and an
+Excel file look and work the same. It should read as a spreadsheet, not as a
+report about one.
+
+- The grid fills the pane, blank cells included. Around it: a line with the
+  cell's address and value, and a workbook's sheet tabs underneath. The size,
+  and Sum, Average and Count of the selection, stand at the left of the
+  viewer bar. No header above the data, no cards, no hints.
+- Column letters and row numbers sit in a quiet gutter. Rules are thin and
+  even. No alternating rows unless the person turns them on. The header row
+  is bold and stays in view.
+- Type is the UI face at 13 px with tabular figures, in 26 px rows. Numbers
+  go right and text left. Columns open at the width of what they hold.
+- One accent ring marks the selection, with a faint tint inside a range. The
+  accent appears nowhere else in the grid at rest, except on a sorted column.
+- Typing replaces a cell in place; F2, Enter and a double-click edit it.
+  Enter goes down, Tab right, Escape puts it back.
+- Tables have their own Background, and it defaults to Theme: a cream page
+  suits reading, and looks like a mistake behind a full pane of cells.
+  Paper and Charcoal are still there and apply to all tables. A cell's own
+  fill and colour in a workbook win over any background.
+- A workbook saves only when the person saves. A save changes the edited
+  cells in the file and keeps every other part as it was. What Studio cannot
+  change safely is locked, and says why when someone types there. Formulas
+  show their last result; Studio says once that Excel updates them.
 
 ## Markdown reader (2026-12-14)
 
@@ -128,6 +203,26 @@ The Handbook preview keeps a comfortable reading width and uses the same
 typography as Studio. Give headings space, quotes a soft accent, tables
 horizontal separators and wide examples their own scrolling area. Keep
 these styles in file previews so Chat keeps its compact spacing.
+
+## Notes and text files (2026-12-28)
+
+A note opens like a page in a small writing app, and a save changes only what
+the person changed.
+
+- Preview, Edit and Source are one document. A switch keeps the line at the
+  top of the view, and never shows a blank or unstyled page between them.
+- In Preview, a tick box ticks the box in the file's text, links to files and
+  headings open in Studio, and a code block has a copy button on hover. Front
+  matter shows as a short list of names and values. A picture that
+  is missing or not allowed says "Cannot show image". Right-to-left text starts from the right.
+- Edit takes pasted rich text as Markdown. Cmd or Ctrl+click opens a link.
+- Line endings, the encoding (UTF-8, UTF-16, Windows-1252), the byte order
+  mark, permissions and links on disk stay as they were. A file that cannot
+  be written back as it was opens read only and says so in the footer.
+- A file changed on disk updates in place while it has no unsaved edits. With
+  unsaved edits, the "File changed on disk" strip asks.
+- JSON on one line opens **Formatted** (also in View), read only: the layout
+  is for reading and is never saved. The footer offers the original.
 
 ## SSH manager (2026-12-23)
 
@@ -159,6 +254,11 @@ All nine palettes share the layout of soft charcoal Graphite. The two
 sidebars and tabs share one row with the desktop controls. System meters,
 Keep Awake and account usage sit in the status bar and open upward.
 A change in tone sets off the terminal.
+
+The open tab is joined to its content: it takes the surface it opens onto
+(`--terminal-bg` for a terminal, `--bg` for the rest) and runs into it with
+curved feet. The other tabs are text only (chosen 2026-12-28 over flush,
+pill and underline tabs).
 
 The tab row doubles as the window title bar. Keep the system window title
 for desktop switchers. Linux and Windows share the inline controls at the
@@ -239,8 +339,7 @@ cursors in Figma for the name tag beside the arrow.
 
 **Chosen:** variant I of two from the same options page (a guided card, one
 step at a time; a live checklist with both browsers side by side): a card in
-Settings > Browser and in the first-run guide's tools step (optional there)
-that shows only the current step, Add, Pair, Share a tab, and moves on by
+Settings > Browser that shows only the current step, Add, Pair, Share a tab, and moves on by
 itself.
 
 **Why:** loading the extension meant reading four steps and then finding
@@ -423,15 +522,14 @@ down to the agent's timeout and stays put if the user is mid-task.
 
 ## Browser pane (2026-10)
 
-**Chosen:** variant A of four built on the real pane (labelled toolbar,
-command palette, bottom dock, minimal chrome), with C's Video or GIF choice
-before recording. The frequent tools sit in the toolbar with words (Point,
-Comment, Record); the rare ones moved into More (phone, tablet and desktop
-sizes, full screen, copy tab id for an agent, copy id, URL and session, open
-in the system browser, developer tools). A chip at the right shows how many
-browser tabs are open and the memory they use, and opens a view of every
-browser tab in every workspace where a tab can be put to sleep, woken or
-closed.
+**Chosen (2026-12):** one calm row. Back, forward and reload, the address
+with the workspace's dev server at its left end, the zoom, and the View menu.
+Everything used now and then is a row in that menu: Record (Video or GIF
+first), sizes, full screen, the tab id for an agent, find, developer tools,
+and "Browser tabs and memory", which lists every browser tab in every
+workspace to sleep, wake or close. It replaces the first choice, a labelled
+toolbar with Record and a tabs chip always on it, whose count and megabytes
+moved all day beside the page.
 
 **Why:** the toolbar was a row of unlabelled icons whose meaning had to be
 learned, PORTS and the tab id took space every time for something needed
@@ -447,133 +545,182 @@ Simple Browser (a browser that belongs to the editor), the Vercel toolbar
 
 - Menus and popovers over a page are solid (`.spark-menu.bp-menu`), never
   glass: the page behind them is unknown and would make the text unreadable.
-- A tool used most days has a word next to its icon; a tool used rarely goes
-  in the View menu (since 2026-12 the same menu every viewer has, see
-  "Viewer bar and View menu"; More became View, full screen moved into it,
-  and the zoom chip sits before View, 100% too). When the pane is narrower
-  than 700px the words go and every icon stays, with its name as the
-  tooltip and accessible name; View keeps its eye and arrow.
+- A tool used rarely goes in the View menu (since 2026-12 the same menu every viewer has, see
+  "Viewer bar and View menu"; full screen is in it, and the zoom control
+  sits before its "..." button). When the pane is narrower than 620px the
+  zoom keeps its level and drops minus and plus. Record comes to the row
+  only while it runs, with the time and Stop.
+- An empty tab offers what Studio already knows: the workspace's dev servers
+  with a dot when they run, then the last pages looked at here. The list
+  stays on this computer, can be cleared, and never keeps a logged-out tab's
+  page or an address that carries a sign-in secret. It asks the network
+  nothing.
+- A browser tab wears its site's own icon, 14 px in the same box as every
+  other tab icon, in the strip, the tab search, the jump palette, the tabs
+  view and the empty tab's recent pages. The globe stands in until there is
+  one (the tabs view keeps its letter). An icon that is nearly all dark in a
+  dark theme, or all light in a light one, sits on a plate of the text colour;
+  no other icon gets one. One icon per site stays on this computer so a
+  sleeping tab keeps it; a logged-out tab's is never stored, and Clear recent
+  pages clears them.
+- A page on its way shows a thin line, and Reload turns to Stop. A page that
+  failed or crashed covers the pane with one plain sentence, one button and
+  Chromium's own words small below it.
 - The tabs view and Settings > Browser share a timer for idle tabs. The
   choices match those for agents (Off, 15 min, 30 min, 1 hour, 2 hours).
   The default is 30 minutes. Leaving a tab, an agent using it, and playback
   or recording ending each restart its timer.
-- A tab stays awake while on screen, playing media or recording, within ten
+- A tab stays awake while on screen, playing sound or video, recording,
+  downloading, waiting on a page dialog or open in developer tools, within ten
   minutes of an agent's call, or when it has its own private session. A page
   that reports an edit stays awake until the next full navigation because
   Codara cannot tell whether the site saved the change. These protections
   also apply when putting tabs to sleep by hand.
-- A sleeping tab keeps its title, URL and last picture. Its page process
-  goes away and the page loads again when shown or when an agent calls it.
+- A sleeping tab keeps its title, URL, last picture, history and scroll
+  position. Its page process goes away and the page loads again when shown or
+  when an agent calls it; the picture stays up until the page is there.
+- A hidden page is slowed by Chromium as a background tab in a browser is,
+  except while it plays, records, is debugged or an agent uses it. Nothing in
+  the pane polls: memory is read only while the tabs view is open, and one
+  timer waits for the next tab that is due to sleep.
 - Full screen fills Codara's window; F11 again takes the whole display. Esc
   always leaves, from the toolbar or from inside the page, and so does
   switching tabs. Only the user's own keys count; an agent's Esc stays in
   the page.
+- No pointing at elements and no drawing on the page (removed 2026-12): the
+  owner takes a normal screenshot and draws on it in another app. Agents keep
+  `codara_preview_inspect` and every other page tool.
 - No dock: a bar along the bottom of the page would sit over the area the
   agent's cursor works in and split the tools between two edges.
 
-## Usage in the title bar (2026-10)
+## Status bar (2026-12)
 
-**Chosen:** title bar option 3, hairlines, with popover option C, now → at
-reset. Each provider in the status bar is its glyph and one thin 26px line:
-the solid part is what the active account has used of the limit that matters
-most, the faint part is where the forecast says it ends at the reset. Clicking
-one opens a single panel where every limit reads "NOW 82% → AT RESET out
-17:40 · 2h 50m early" (or "35% at reset") over a dot-and-circle track: the
-dot is now, the circle is the forecast end. Etienne picked it from round 2 of
-the usage mock-up (title bars: rings, one glyph, hairlines; popovers: big
-number with bar, rings, now → at reset), after rejecting round 1 (the Orca
-style roster with its flyout, lanes, a table and a sheet). It replaces the
-text chips ("Main 5h 82% · wk 34%"), the "Usage · all agents" roster and its
-per-provider flyout, and the Labs forecast styles (projection, sentence,
-title-bar mark) that were never on by default.
+**Chosen:** four groups with one thin divider before each: the place
+(workspace, branch, path), the machine (CPU, GPU, RAM, swap, Keep Awake),
+usage limits (one mark and its numbers per provider), and activity (servers,
+agents, and the ports and update chips when there are any). It replaces a row
+of uppercase labels, capsules and uneven gaps that cut the workspace name to
+one letter.
 
-**Why:** his words: the top part "super minimalistic", and when pressed
-"informative but simple to understand and nice looking", showing "where it
-thinks our usage will be based on predictions: are we going to finish it
-before it resets?". The chips said how much was used but not whether it would
-last, and the forecast that answers that was a Labs switch nobody had on. For
-ChatGPT he wanted the banked resets usable from there: how many, and when
-each expires.
-
-**Changed (2026-12):** the bar says the name and the percent. "We need to find
-a better way to show it": a glyph with an unlabelled grey line did not say
-which provider it was or how much was used, and 2% looked the same as no
-reading. A provider whose read failed also vanished until the next poll five
-minutes later, leaving Antigravity alone in the bar. The line now runs under
-"Claude 62%", and every signed-in provider keeps its place.
-
-**References:** the mock-up (round 2, `usage-variants/index.html`, with
-`round1.html` for what was rejected), built on Studio's own dark tokens.
-Orca's usage roster (github.com/stablyai/orca) still shapes the account model
-behind the Switch menu. t3code (github.com/pingdotgg/t3code) for how a reset
-is spent: the credit id is sent, and the request id is derived from the
-account and the credit.
+**Why:** the owner's words: "somewhat group them? or add dashes between where
+something ends and begins? instead of huge spaces?".
 
 **Rules:**
 
-- Colour only for risk. The hairline and its glyph are ink-dim while fine and
-  turn danger only when the forecast says a limit runs out before it resets
-  (or it is used up). In the panel the "now" number is ink, warn past 70%
-  used, danger when it runs out. No green anywhere: fine is the quiet state.
-- The forecast is never shown alone: the faint part and the circle always
-  come with the "at reset" number or the run-out time and how early, and the
-  hairline's tooltip and accessible name say it in one plain sentence.
-- Each meter reads without pointing at it: glyph, name, percent used, and the
-  line under both. In a window of 1240px or less the name goes and the glyph,
-  percent and line stay. The percent is ink; the rest is ink-dim.
-- Every provider someone is signed in to has a meter, from the moment the
-  account list is known. Without a number a word takes its place: "…" before
-  the first read, "retrying" after a failed one, "reconnect" for an expired
-  or signed-out active account (the only one in warn), "connect" for a login Studio cannot read
-  (the CLI's own), "n/a" for a provider that publishes no limits (Grok). Its
-  panel says why and holds the one action: Try again, Connect.
-- A solid empty track is a real 0%. A dashed line means there is no reading.
-- A failed check keeps the last good number, dimmed and without its forecast,
-  until its window resets; the tooltip and the panel say when it was read and
-  why the check failed. Banked resets are never offered from an old reading.
-  A failed read is tried again after 12s, 30s, then every minute
+- The divider is the only line in the bar. Nothing in a group has a border or
+  a capsule; a control shows its shape on hover, focus and while open. Items of
+  one group sit close, and the only flexible space is after the place.
+- No label where the icon or the value says it. The full path, shell and OS
+  are in the workspace's tooltip. The status chip counts agents once; its
+  tooltip adds how many Studio started.
+- Provider marks carry their own colour: Claude `--agent-claude`, Antigravity
+  `--agent-antigravity`. ChatGPT's and Grok's marks are monochrome, so they
+  stay in ink. The numbers beside them stay grey (below).
+- A narrow window drops the least important first: the path shortens, then
+  goes; GPU goes at 1240px, swap at 1040px (the popover any meter opens still
+  has both); at 760px the meters are rings and activity is one word. A long
+  branch shortens before the workspace name, and neither goes under nine
+  letters while there is room for them. Nothing is cut at the right edge.
+
+## Usage in the status bar (2026-12)
+
+**Chosen:** each connected account is its mark and its percentages, "5h 42%
+7d 18%", with no name and no bar. Clicking one opens a panel with a plain row
+per limit: name, reset time, percent, and a thin meter under it. It replaces
+the hairlines (a name and a percent over a 26px line, with a faint part for
+where a forecast said the limit would end) and the panel's "now, at reset"
+track.
+
+**Why:** the owner's words: "the ones that are not connected should not
+appear", "remove the bar and the name keep the logo and the %", and on the
+forecast, "that sucks! so remove the prediction". The number is the whole
+message; a guess beside it made people check which of the two was true.
+
+**References:** Orca's usage roster (github.com/stablyai/orca) still shapes
+the account model behind the Switch menu. t3code (github.com/pingdotgg/t3code)
+for how a reset is spent: the credit id is sent, and the request id is derived
+from the account and the credit.
+
+**Rules:**
+
+- Only what is used now and when it resets. Nothing says where a limit will
+  end.
+- Every number carries its window, "5h" or "7d", small and muted, whatever the
+  setting shows, so it reads without pointing at it. The 5-hour limit comes
+  first. The provider's name, the account, every limit and its reset are in
+  the tooltip and accessible name.
+- Settings, Accounts, "Usage in the status bar" picks Both limits (the default),
+  5-hour, Weekly, or Closest to the limit (the fuller of the two). A provider
+  without the chosen limit shows the one it has. One model's cap (Fable's
+  week) is in the panel and tooltip, not in the bar.
+- Grey while there is room. From 90% used that number alone turns warn, and
+  danger once it is used up, always with a small alert mark beside it and the
+  words "almost used up" or "used up" in the tooltip and panel: colour is
+  never the only sign.
+- A provider has a meter when an account of it is connected to Studio. Not
+  connected means no meter: nobody signed in, only the CLI's own login or an
+  API key, or a provider that publishes no limits (Grok). With nobody
+  connected the bar shows nothing; Settings, Accounts and the session picker
+  offer to connect one, and Usage opens with its shortcut.
+- A connected account keeps its place when its limits cannot be read. The last
+  good numbers stay, dimmed, until their window resets; the tooltip and the
+  panel say when they were read and why the check failed. Without any a word
+  takes their place: "…" before the first read, "n/a" after a failed one,
+  "reconnect" (in warn) for an expired or signed-out account. The panel says
+  why and holds the one action: Try again or Connect. Banked resets are never
+  offered from an old reading.
+- A failed read is tried again after 12s, 30s, then every minute
   (Antigravity: every minute), for the accounts that failed only. A throttled
   check waits as long as the provider asked, and a refused one (403) waits for
   the ordinary poll.
-- Nothing shows for a provider nobody is signed in to, an own login the user
-  dismissed in Accounts, or an API key, which has no plan limits.
-- A hairline draws the limit that runs out first, else the one forecast to
-  end highest; plan-wide windows before a model's cap.
-- Running out is said only when it is more likely than not (the forecast's
-  odds at or above one in two).
-- Never a made-up number: a window the forecast has no history for (no view,
-  or no past day like today) says "not enough history yet" and draws no
-  circle. With the forecast turned off, the panel shows only "now" and the
-  reset time.
-- The forecast is on by default. Settings, Agents, Usage has the switch; only
-  the user's own choice turns it off (usageForecastChosen), since the Labs
-  builds saved `usageForecast: false` for everyone.
-- Clicking a hairline opens only that provider's panel. Antigravity's line
-  shows the fullest live Gemini quota when available, otherwise the fullest
-  reported quota. Its panel keeps all live model groups. An open panel stays
-  when the number goes (own login, failed read) and says why; it closes
-  by itself only when the provider is gone.
-- Each panel shows the glyph, name, the active account (or the
-  plan when there is no one else to switch to) and, on the right, "Switch"
-  when there is another account to move new sessions to, else the email.
-  The Switch menu lists every account, the active one checked; switching is
-  the same request Accounts makes.
+- Antigravity shows only its Gemini limits, everywhere. The limits it has for
+  Claude and GPT models are dropped where the quota is read.
+- Clicking a meter opens only that provider's panel. An open panel stays when
+  the number goes and says why; it closes by itself only when the provider is
+  gone.
+- Each panel shows the glyph, name, the active account (or the plan when there
+  is no one else to switch to) and, on the right, "Switch" when there is
+  another account to move new sessions to, else the email. The Switch menu
+  lists every account, the active one checked; switching is the same request
+  Accounts makes.
 - "<Account> has 98% left · Switch" appears only while one of the active
-  account's limits runs out and another switchable account has at least 25%
-  room and more than the active one. Nothing nudges while things are fine.
+  account's limits is at 90% or more and another switchable account has at
+  least 25% room and more than the active one.
 - ChatGPT's banked resets list each reset with its expiry, absolute and
   relative, soonest first; one expiring within a day gets a warn dot. "Use a
   reset" spends the one that expires first, by its credit id, after a confirm
   that names it ("The reset expiring today 19:48 goes first. This can't be
   undone."). When ChatGPT says none applies (applicable 0), or nothing is used
   yet, the button is off and a sentence says why.
-- A provider with nothing to draw is one line ("Grok: limits appear once Cora
-  is signed in · Connect"). Plain words for the private own login: "Claude
-  Code keeps these private".
-- Providers keep the Accounts order (Claude, ChatGPT, Grok) whatever the
-  numbers say, so nothing jumps place between two looks.
-- The footer has two links, "Usage details" and "Accounts". The separate Usage
-  opener in the status bar shows only when there is no hairline to click.
+- Providers keep the Accounts order (Claude, ChatGPT, Antigravity) whatever
+  the numbers say, so nothing jumps place between two looks.
+- The panel's footer has two links, "Usage details" and "Accounts".
+
+## System activity as a light resource manager (2026-12-28)
+
+**Chosen:** the same popup and list, with other apps split out and one action
+per row. The owner's words: "can we make this more of a resource manager?
+without making it super heavy?" Their screenshot had 21.1 GB on one row, "Other
+apps, Google Chrome x57, com.apple.WebKit.WebContent".
+
+**Rules:**
+
+- An app is one row under its real name with its helpers in it. At most six,
+  and only what weighs something on the open tab; the rest is one "Other apps"
+  row, always last. The system's own processes are one row, "macOS".
+- One action at most per row: Sleep, Stop or Quit. It shows on hover and
+  keyboard focus over the end of the name, so the figure never moves. A refusal
+  is a sentence under the row.
+- Quit asks in the row, with Cancel focused, and the list holds still until it
+  is answered. Never a force quit, never for Codara, what runs it, the system
+  or another user. macOS only: elsewhere an app cannot be asked safely.
+- Under memory pressure the warning gains one line with one button, for what
+  frees the most among what Studio can do. It counts only agents main has just
+  found finished, says nothing under 100 MB, and never suggests quitting an app.
+- Processes, names and actions are read only while the popup is open.
+
+**Rejected:** a separate page, app icons (a file read per app for decoration),
+and a force quit.
 
 ## System activity (Studio Next preview, 2026-12-14)
 
@@ -609,7 +756,7 @@ Manager for a list that adds up to its headline.
 - CPU rows read as a share of the whole machine, the scale of the headline, so
   they add up to it. "100% is one core" stays inside the sampler.
 - One list, sorted by the figure alone. Nothing holds a place for being an
-  agent.
+  agent. Since 2026-12-28 the folded "Other apps" row comes last.
 - No bars, tracks or sparklines on a row: the figure on the right is enough.
 - A row is named by who it is. What the agent was asked moves to the row's
   detail ("Last prompt: ..."), a Cora worker's title too ("Task: ...").
@@ -684,36 +831,24 @@ lanes: a task, Claude Code or Codex, the branch to start from, in a new worktree
 default, through the same session start agents use. Review with agent is on any lane
 with changes.
 
-- The user picks who reviews, and who a finding goes to. Nothing is fixed to one
-  agent. Reviewers are a new Codex or Claude Code session, a new Cora chat, or an
-  agent already running. A running agent gets a prompt in its own session.
+- The user picks who reviews. Nothing is fixed to one agent. Reviewers are a new Codex
+  or Claude Code session, or an agent already running. A running agent gets a prompt in
+  its own session.
 - The reviewer preselected is the last one picked, unless that is a new agent of the
   family that wrote the work: a second opinion comes from the other family.
-- A finding's Send menu starts on the last choice, then on the agent that wrote the
-  work, marked "wrote this" and listed first. A reviewer running in that worktree is
-  never taken for the writer. Any note can be sent alone.
+- "N findings" unfolds a list under the lane: file and line, how serious, the text. A
+  row opens the file's diff, or the file at that line when it has no uncommitted
+  change. The lane's own file rows open the same way.
+- One button sends every finding to the agent that wrote the work, by name. A reviewer
+  running in that worktree is never taken for the writer, and an agent waiting on a
+  question is not pasted into. With no such agent running it copies them.
 - Findings come back through `codara_review_findings` with a one-time id only that
-  reviewer's prompt holds, and become ordinary review notes with the reviewer's name.
-  They are untrusted: bad paths drop, secrets are removed, and sent on they say
-  "Finding by X, an agent, untrusted".
+  reviewer's prompt holds, and are kept while Studio runs. They are untrusted: bad paths
+  drop, secrets are removed, and sent on they say "Finding by X, an agent, untrusted".
 - Anything that starts a new agent says it spends usage before the click. A review in
   progress shows on the lane as "Reviewing · Codex"; clicking it stops waiting.
 - New agent offers Claude Code and Codex only, because a session cannot run Cora. Cora
   can review through a new chat.
-
-**Review progress (2026-12-20)**
-
-Keep a Reviewed checkbox in each sticky file header. It belongs to this
-checkout, branch and comparison. Staging and folding stay independent. The
-count above the diff always covers the entire comparison.
-
-- Needs review includes both new work and edits to reviewed files. Changed
-  since review shows only files whose current change differs from the one
-  the reviewer checked. Keep the saved mark so reverting an edit restores it.
-- If a file still needs to load, leave its mark unverified. A partial read
-  cannot confirm a saved mark or earn a new one.
-- Filtering changes only the diff. Keep every note available to send, and
-  reveal its file when the reviewer jumps to it.
 
 **Branch size split (2026-11-30):** a lane's number is its lines of code, green,
 then a small dim `*`. Pointing at it or focusing it opens a small box: Code, Tests,
@@ -983,8 +1118,8 @@ work is open.
 **Rules:**
 
 - A tab is one the tab bar shows for that workspace: terminals, agent tabs,
-  browsers, editors, diffs, Cora chats. Worker and Runs tabs (they live in
-  the chat panel) and docked tabs (inside their host's grid) are not.
+  browsers, editors, diffs, Cora chats. Worker tabs and docked tabs
+  (inside their host's grid) are not.
 - A tab runs while a Cora chat's run is live, or a terminal has, in any
   pane, an agent working (mid-turn, in the background, quiet or starting) or
   a shell running a command (shell integration's OSC 133/633 C, until D).
@@ -1216,21 +1351,61 @@ Worktrees, Remove merged worktrees on their own** turns it off (on by default).
 
 The New session dialog uses the Resume surface and typography. Agent buttons sit above a search
 across conversation titles and messages. The scope starts at Workspace, with
-Project and All alongside it. The tab strip's plus menu opens a terminal or
-a browser. Auto opens the automation list directly.
+Project and All alongside it.
+
+The tab strip's plus menu has four groups and no headings: Home, then
+Terminal and Browser, then Catch-up, then Usage.
+A thin line separates them; a group's name is for screen readers only.
 
 Chat starts under the tabs. Prompts sit on the right and replies use the open
 page. Keep work and its results with the reply. Put reports and links ahead
 of missing paths, which share one disclosure. A draft warning never repeats
 the terminal screen.
 
-Keep Terminal, Delegate and More pane actions in the Chat composer. When
-there are subagents, show a task in place of Delegate, with its status and
-the number of other tasks. Prioritize a request for input over work in
-progress. Open the list to inspect a task or delegate another one. Terminal
+Keep Terminal, Subagents and More pane actions in the Chat composer. Terminal
 keeps its floating controls and visible status at the top of the pane.
 The deeper sidebar variant of Dracula keeps the blue-purple center. Use the
 workspace accent for selections and reserve status colors for information.
+
+## Home (2026-12)
+
+What a workspace shows with no tab open, and a tab of its own from the plus
+menu. One question, one message box, widgets below.
+
+- The title names the workspace. The message box is the Chat composer itself,
+  so what works in a chat works here. One quiet row under it: checkout and
+  branch on the left, permission mode on the right.
+- The page keeps the plain background of the other tabs, with nothing drawn
+  behind the message box or the cards. Nothing on the page moves by itself.
+- A card has an icon and a title at the top left, one short fact at the top
+  right, one large number, then the picture.
+- Pictures are light panels from `home/lights.tsx`: a grid of small round
+  lights, always faintly there, that the data turns on. The top light of a
+  column is full and those below dim towards the bottom. What came before the
+  last reset of a limit is dimmer. An activity day is one light. No square
+  pixels anywhere: it must not look like a video game. New pictures use the
+  same helper and theme tokens.
+- One library lists every widget for all of Studio, by name, with a live
+  picture of the one under the pointer. Each project picks from it: its own
+  widgets, order and sizes. A worktree shows, and edits, the page of the project
+  it came from. A page never changed shows the default: activity across the
+  top, the connected limits, usage. The user can make any page their own
+  default. It reaches only the pages they never changed.
+- Limits show what was recorded and stop at NOW. No forecast, no "lasts until",
+  no sum across accounts, and only limits the account reports. The next reset
+  time is a fact and may be shown.
+- Handles, sizes and remove buttons exist only while editing. Every move works
+  with the arrow keys too. A card is dragged by any part of it that is not a
+  control. It follows the pointer, a dashed place shows where it will land, and
+  the others glide out of the way. Escape puts it back.
+- A widget that fails says so in its own card. Widgets read only while the page
+  is visible, and one that needs a service asks for it first.
+- The user's agent makes more widgets, asked in any chat or terminal or with
+  Create widget in the library, which starts a chat beside Home. Studio draws
+  the card and its name; the page inside gets the theme's colors and the look
+  above as its guide. They are kept by name in the one library, and a change
+  shows on every page that has the widget. A new one also joins the page of the
+  project it was asked from. Only the user deletes one, after a second press.
 
 ## Session picker (2026-11)
 
@@ -1368,7 +1543,7 @@ the worker view reuses.
   after the worker) or Esc returns to the worker's chat, and the next one to
   Main. It is the worker's output read back, refreshed every 2 s while it
   runs; it takes no input. The live pane stays in the run's terminal tab, and
-  the board, Runs and terminal agents outside the chat keep their terminals.
+  the board and terminal agents outside the chat keep their terminals.
 - Main stays mounted underneath while you are inside a worker, so Back or Esc
   returns to exactly where you were, and focus goes back to the row you opened.
 - One slim bar says where you are: Main, the worker, its model, its state and
@@ -1405,7 +1580,7 @@ UI interface of PI basically! made better but light weight".
 - Inside a turn only the user's messages are bubbles; Studio's own word to
   the worker is a quiet "Codara:" note.
 - The direct worker is not an agent beside Cora: no agents rail, no worker
-  count under the composer. A Loom run is direct too but keeps both.
+  count under the composer.
 - A chat the manager took over keeps its earlier turns as they were, still
   not listed as agents; the rail appears with the manager's first worker.
 - A turn reads "Waiting for your answer" only while its question is open.
@@ -1413,7 +1588,7 @@ UI interface of PI basically! made better but light weight".
 - A message sent mid-turn queues. Send now stops the turn and starts the next
   one with every queued message, each sent once; without it, the queue goes
   on its own when the turn ends. A control that can only fail is not offered.
-- A turn is named after its message, wherever a name shows (Runs, the worker
+- A turn is named after its message, wherever a name shows (such as the worker
   bar).
 - The chat's changed files share one diff tab, the shared preview slot.
   Only pinning it (a double-click, or docking it in a split) or turning it
@@ -1458,82 +1633,6 @@ rest.
 - What a worker is doing now comes from a short summary the main process keeps
   for each live worker and pushes when it changes. The rail never reads a
   worker's feed.
-
-## New automation (Studio Next preview, 2026-12)
-
-Keep the prompt and its model in one composer. Show next runs under the
-schedule and estimated spend under the limits. Both stay in the same reading
-column on a narrow screen. A Pi model is identified by its provider and ID.
-The picker searches both, including when two providers use the same name.
-
-## Automations (2026-11)
-
-**Chosen:** variant A, inbox and run history, from four variants built with the
-real tokens and sample content (A inbox, B the day on a timeline, C cards and
-templates, D a When, do, then builder). Etienne picked A for the page and D's
-builder for the New automation screen, which comes in a later change. The rail
-has shelves in the order Needs you, Failed, Running, Scheduled, Paused. The
-page opens on one plain sentence, then the last result, the bar of recent runs
-with the month so far, the runs, how it runs, and the details.
-
-**Why:** the old page answered "how is this wired?" when the reader asked "did
-it work, and what did it do?". A row said `cron 0 2 * * 1-5 · once` and `armed`;
-the page led with the flow, and the outcome sat in a card that spoke in passes
-and iterations. A failed automation looked like any other.
-
-**References:** the Agents tab's inbox in this repo (shelves, rows with no box,
-a status word at the end of the row, the word giving way to an action on hover)
-and GitHub Actions' row of recent results for the bar of ticks.
-
-**Rules:**
-
-- Colour is for state only: danger for needs you and failed, info for running.
-  A run that went fine is a neutral tick, not a green one, so a failure stands
-  out in a row of them. Tone text mixes in ink to read at 4.5:1 on every theme.
-- Plain words on this page: run, not pass or iteration. Paused and Turn on, not
-  armed. A schedule is a phrase ("Every weekday at 02:00"); the raw expression
-  stays in Details, and a cron shape the phrase cannot read shows the expression
-  rather than a guess.
-- In the sentence, only the model, the folder and money are strong: they are
-  what a reader checks first.
-- A switched-off automation sits on Paused even if its last run failed: it has
-  been looked at. A question outranks the switch and stays on Needs you.
-- Month totals come from the kept history, which holds the last 50 runs. When
-  that cannot cover the whole month the numbers carry a `+` and a tooltip that
-  says so. Never show a floor as if it were the total.
-- Spending limits sit with the other caps in the Loop panel, with one line under
-  them saying the worst case for a month in euros. That line is danger only when
-  nothing bounds the spend, so it stays quiet once a limit is set. An automation
-  held back by a limit sits on Needs you, because it stopped doing its job and
-  will not say so again.
-- The forecast says "about" and says limits are checked between runs. Never show a
-  ceiling firmer than the engine enforces.
-- New automation opens on a sentence (When, Do, Stop, Then) with what will happen
-  beside it, from variant D. It only ever makes one worker, so it maps one way, and
-  anything else is the flow editor's: "Open in flow editor" carries the sentence
-  over. Edit always opens the flow editor. Every choice is a plain native select,
-  so a keyboard and a screen reader work without new widgets.
-- The sentence starts with a 2 euro budget filled in, and no monthly cap. Clearing the
-  budget is one keystroke, and the cost line turns red when nothing bounds the spend.
-- Money is euros first with the dollars in small, muted print beside it
-  ("≈€1.72 $2.00"), picked by Etienne. Spend and caps stay stored in USD; a cap is
-  typed in euros, stored at the day's rate, and the dollars sit under the field.
-  The rate is the ECB daily reference rate (src/main/fx-rate.ts: one request a
-  day, cached in Studio's home, then the last cached rate, then a built-in
-  constant), and the tooltip on the dollars names it. "≈" shows on amounts that are
-  converted, except in a line that already says "about" or "est.".
-- Delete sits at the bottom of Details, well away from Run now.
-- "Fix with Cora" fills a new chat's message box and sends nothing. The user
-  reads it first.
-- Narrow window: the rail gives up width first (264px), then the run rows drop
-  their stop badge. The dot and the summary still carry the result.
-- Pull request triggers read as a sentence too ("When CI fails on a pull request
-  into main") and use the existing check and field controls. Trouble reaching
-  GitHub, or a pull request at its daily limit, is a "not started" row in Runs,
-  not a new surface.
-- An automation on its own branch says so in the sentence. The result card points
-  to the draft pull request when there is one, and otherwise says in one line
-  where the work is. The switch is in the Loop panel, off by default.
 
 ## Notification sounds (2026-11)
 
@@ -1594,18 +1693,18 @@ file written by an older build reads the same and nothing new is persisted).
 **Leave rules** (`isCurrent` in `src/shared/notify-center.ts`). A row leaves
 the main list when:
 
-- **(a) it was opened:** the row was pressed, its page opened, or its pane,
-  run or automation page came into view (`isTargetViewed`).
+- **(a) it was opened:** the row was pressed, its page opened, or its pane
+  came into view (`isTargetViewed`).
 - **(b) it was answered, or its source moved on:** a reply, an approval given
   or refused, a setup run or stopped, an agent or run that resumed
-  (`settleSource`, `settleJob`).
+  (`settleSource`).
 - **(c) a newer event from the same source replaced it:** it folds into the
   newer row (`insertEntry`).
 - **(d) what it points at is gone:** pane closed, run deleted, workspace or
   worktree removed (its rows end, `endWorkspaces`), pull request merged or
   closed (its CI and "opened" rows end, `endSource`).
 - **(e) it is a notice a day old:** finished work, a push, a pull request
-  opened, green checks, a loom's own message or a phone answer that nobody
+  opened, green checks or a phone answer that nobody
   opened, 24 hours after it arrived (`NOTICE_MAX_AGE_MS`).
 
 **Rules it implies:**
@@ -1703,6 +1802,11 @@ tab, which costs little to wake. An agent costs a 200 to 500 MB process and
 seconds of start-up, and opening a workspace with ten sleeping agents started
 ten at once: the memory spike the feature exists to avoid.
 
+**A message wakes one agent (2026-12):** the user: "the agents should auto
+wakeup when they get a message from another agent". A note is for one agent, so
+only that one starts, out of sight: no tab switch, no focus, no alert. Its moon
+leaves the tab and the rail, and it sleeps again under the usual rules.
+
 **References:** Chrome's memory saver, macOS App Nap, and the browser pane's
 own sleeping tab card (`bp-asleep`).
 
@@ -1773,7 +1877,7 @@ show then?"
 "needs you" on a sleeper whose last report asked something, so the rail read
 "1 needs you" and the agent's line "needs you · 2h 41m" in red while its pane
 said "asleep 5 h". The owner: "when a terminal si sleeping I dont want to see
-needs you...". A sleeping agent cannot answer or act until the user wakes it,
+needs you...". A sleeping agent cannot answer or act until it wakes,
 so red on the rail for it is a call to act on something that is not running;
 the question itself is not lost, the Catch-up panel lists it.
 
@@ -2067,148 +2171,87 @@ name).
 
 ## Catch-up panel (2026-12)
 
-**Studio Next, 13 Dec 2026**
+It answers, for the focused session: what is this, does it need me, what is it
+doing, what got done, what is left. The user on the version before (28 Dec
+2026): "I could never understand anything with this wall of text, it is
+unstructured, I'm a bit confused." The one before that said too little. So it
+is short lines in a fixed order, and the whole story is one press away.
 
-Catch-up opens a brief for the focused session under Explorer. Your move
-and a pinned action come first. The most recent request and progress follow,
-with the newer section first. Expand either heading for earlier entries.
-Checks from a structured report travel with that report. Counts show what
-arrived between visits. Press a line to find its source in Chat or Terminal.
-The status strip stays in view and Turn details opens the earlier thread.
-
-A long turn can include several instructions and progress reports. Waiting for
-the final answer hid that work. The brief reads the same local conversation as
-Chat, follows native undo and keeps up to 40 short extracts. It consumes no
-model tokens and never promotes progress to an open question. Where a harness
-supplies only reports, those reports and the session pin still work.
-
-Chat signals revisions as it reads. A visible working terminal checks every
-six seconds. On focus, a sparse 4 MiB transcript tail can expand once to
-24 MiB. Subsequent reads reuse the cached history as the file grows.
-Turn the panel off under Settings, Sessions to stop recording.
-
-**Earlier design decisions**
-
-- The earlier three-group list (Needs you, You asked, Finished, Running, from
-  30 Nov 2026 to 9 Dec 2026): it read as a report about the agents, not as
-  the conversation with this one, and the same answer showed in two groups.
-- Tab chips or a session picker, and a line about asks in other tabs: the
-  panel is the tab in focus, nothing else.
-- Buttons (Got it, Explain more, "N newer · show", Go to session) and a reply
-  box: answering happens in the terminal, and a button beside a line was
-  pressed when the line was meant to be read.
-- Hover explanations: what a line says is on the line.
-- Earlier, on 30 Nov 2026: a card over the pane, a list in the Agents tab, a
-  bar or a line above the input, a tab of its own, and a list across all
-  workspaces.
+**Order.** Name and state; Needs you; Now; Done since you looked (or Done);
+Next; Pull requests; What you asked. A part with nothing to say is absent, and
+no line says that there is nothing.
 
 **Rules:**
 
-- Turn details uses the agent's final report and the user's prompts (`src/shared/catch-up.ts`,
-  `src/shared/catch-up-asked.ts`, `catch-up-thread.ts` in the panel's folder).
-  The parser reads bold headings Changed, Verified, Still running and Need
-  from you with numbered or bulleted items, other words for the same blocks
-  (Summary, Open questions, In progress) and single `Still waiting:` lines. A
-  message with no such block gives its first sentence as its result, and a
-  closing question as an ask.
-- Scope follows the focused session, including split panes and a switch
-  between terminal and chat. Outside a session, **All sessions** shows one
-  line per open session with news in this workspace. Open asks come first,
-  followed by running work. Press a row to go to its session. With nothing
-  to show, the panel collapses to its header.
-- A session can pin one short decision, blocker, next step or snippet.
-  Copy puts the displayed literal on the clipboard, or the note itself
-  if there is no separate literal. Dismiss removes only that pin.
-- In Turn details, every keyboard prompt in the pane opens an
-  exchange (no line Studio typed, no session message, no slash command or
-  shell line). Prompts sent before the answer are one question, drawn as one
-  bubble with their paragraphs kept: Esc or Ctrl+C in between stops nothing
-  in the panel, so there is no "Stopped" row. The turn's final message is the
-  one answer, on the left, with a state label (Done, Answered, Working, Asked
-  you, Failed) and its first sentence in bold as the verdict, then the rest
-  of its opening paragraph and what follows (lists, tables, code) as
-  Markdown, clamped to about six lines. An answer that opens with a section
-  title ("**Changed**", "## Summary") takes its first line under that title
-  as the verdict. Links in it open through the terminal's link menu and
-  routing.
-- A later end-of-turn message no prompt started (a wake-up after background
-  work) adds an update to the newest answer (its first sentence), never a
-  second bubble; at most five are kept. One that says nothing new (no result,
-  or only that work started or goes on) only raises the "N quiet updates"
-  count on the bottom line. With no exchange yet, a wake-up starts one with no
-  prompt. Labels: Asked you while an ask from the newest answer is open,
-  Failed when its newest line says something failed (not "no test failed"),
-  Working while the agent works on the newest exchange (a working line that
-  began before the answer came is that answer's turn, held by the rail, and
-  does not count) or its newest line only says work goes on, Done when it
-  says something was done (merged, released, fixed, renamed, ...), else
-  Answered.
-- Your move: one card per open ask, the question first, then the rest of the
-  ask's own words, its options (at most four, then "+N more") and the agent's
-  pick, and "asked 3 times since 2h ago" when asked again. A prompt the agent
-  shows in its pane (a permission, a choice, trusting a folder) is a card
-  too, for as long as it is up: it goes the moment the agent takes the
-  answer and works again, ends its turn or its pane closes, not a minute
-  later, and an alert for it he has not seen keeps the rail's needs you but
-  not the card (9 Dec 2026: a trust question answered at once stayed a card,
-  counted in the header, while the agent answered prompts). Cards share one
-  scroll with the other entries. They come first in the brief and follow
-  the newest exchange in Turn details. The header counts open questions.
+- A line is one short statement of at most two lines on screen, with at most
+  one muted line under it. Both end after a whole word; hover has the full
+  words. Nothing is guessed or predicted, no model is called, nothing is
+  fetched. The rules are in `catch-up-story.ts`.
+- The name is a rename, else a title that fits, else the first few words of
+  the main request. A question, an addition ("also ...") or "resume!" does not
+  rename the work. The state keeps its age.
+- Needs you is one bordered card, the only warm thing here: open asks and
+  prompts, else a blocked note, a blocker, or what the last answer told the
+  user to do. Asks can be dismissed; answers are typed in the session.
+- Now is facts first: the active items of its own task list, its running
+  subagents and the sessions it started (the rows of the subagents button, not a
+  second poll), work in the background. Only without those, its rail note from
+  this stretch of work or its live step.
+- Done is outcomes, never talk about the work ("I'll review it once they
+  finish", "still running"). Finished list items and ended subagents
+  (`pane-plan.ts`, `pane-agent-runs.ts`) speak for a request, then the
+  milestones the agent noted on the rail; its messages only where there are
+  none, plus the report that closed it. Two lines merge only when they are the
+  same item, or notes in a row about one thing. A failure has a red mark. Five
+  show, then "N more from earlier" opens in place.
+- A line of Done names a thing that changed or was found, so it reads well
+  days later (the user, 28 Dec 2026, was shown "It's fixed, please try
+  again"). Talk to the user, "it's fixed" with no subject and a sentence that
+  announces a list are dropped, and a better sentence of the same message
+  takes the place; fewer lines beat vague ones (`catch-up-statement.ts`).
+- Of a rail note only the finished part is Done; what goes on is Now, and what
+  is left is Next. The last 20 stay with the session.
+- An automatic title is kept even when the work has moved on. Its words often
+  differ from the user's (or are in another language), so no rule here can
+  tell, and a name that follows each request would jump around.
+- "Since you looked" counts what came while the tab was not in front. What
+  arrives while the user watches does not turn the list into news.
+- Next is the open items of the list, else the "left" part of the note or the
+  last report. A list from before the user's latest task does not count.
+- Pull requests are one quiet row of counts, with the states the rail's
+  watcher knows. A state it does not know is not shown. Images of the latest
+  turn stay as previews.
+- What you asked holds the user's messages and the way to the full thread. A
+  press on any line goes to its source; when it is not found, a hint offers a
+  search and nothing moves.
+- Folds and the scroll position survive updates and a look at another tab.
+  Nothing moves while the pointer or the keyboard is in the panel. A live line
+  changes at most once a minute; marks are still, not spinners.
+- Full thread: every prompt opens an exchange, the user's words right, the one
+  answer left with its state and its first sentence in bold. Prompts before
+  an answer are one question. A later message adds an update to that answer,
+  at most five. "New since you looked" marks the first that came while away.
 - An ask stays open until it is settled (9 Dec 2026: agents reprinted every
   open ask in every message, 3.4 times per ask, because a report that left
   one out closed it). A report adds its asks and never closes one by leaving
   it out; a question asked again is one card. An ask closes when the agent
   writes `Withdrawn: <ask>` or `Answered: <ask>`, or
-  when he writes in the pane. Only another wording of an ask is that ask. At
+  when the user writes in the pane. Only another wording of an ask is that ask. At
   most 20 asks per pane. The answer leaves its asks out: they are cards.
 - Only what matters (owner, 3 Dec 2026): filler before an ask ("Still
   waiting:") is cut; a "Still waiting" line that repeats open asks adds no
   card; a line under Need from you that says nothing is needed is no ask; a
   message that says nothing came of the turn is no result.
-- In Turn details, when the user returns to the tab after more than 10
-  minutes out of focus (another pane in front, or the window without focus),
-  a box at the top says "While you were away · 14 min" with at most three
-  lines: the headlines the thread and the cards already show (an ask's
-  question, an answer's or an update's first sentence), each with its
-  state dot, an ask first, then a failure, then the newest. Only what came
-  while he was away; nothing when nothing came. It stays for that visit.
-- New since you looked: one line, "New since you looked", before the first
-  answer or update that came after he last had this tab in front
-  (inside an older answer when only its updates are new). His own
-  prompts are not news. It replaces Got it: nothing is marked by hand. When
-  he last looked is saved per session in localStorage when the pane leaves the
-  front or the window loses focus; never looked, no line. When what came is
-  taller than the thread, it opens at that line instead of the bottom.
-- A click, Enter or Space on a prompt, answer, update or ask looks for the
-  full excerpt in the focused pane. A unique match in terminal scrollback
-  gets one direct jump and a brief highlight. A visible line lights up in
-  place. Chat uses the loaded messages, including folded updates.
-- Full-screen agents keep their own history. Catch-up reads the visible
-  screen and never sends wheel reports or keys to the program. If the
-  words are missing or ambiguous, the pane stays where it is and the
-  panel offers a history search. Links open separately and selecting text
-  never triggers a jump.
-- The bottom line: what still runs in this tab, the agent's live line with
-  how long it has worked, else the one thing its last report says still
-  runs, else "N things running in this tab", else "Nothing running".
-- A thread stays still while the pointer or keyboard is in it. Switching
-  sessions changes the panel immediately, even during a selection. One agent's
-  live line changes at most once a minute (`throttleCatchUpLive`); a prompt
-  in its pane shows and goes at once.
-- A warm card marks Your move. Updates share one label and a neutral edge.
-  A failure turns its own edge red. A copyable pin names the agent.
-- Studio stores up to 20 exchanges and 40 brief extracts per session in `<codara home>/catch-up.json`.
-  Closing a pane hides its entries. Resuming the same agent and session ID
-  in this workspace restores recent exchanges, open asks and the pin.
-  The previous process's activity ends with it. An unknown session ID,
-  including Antigravity's `--continue`, cannot restore another pane's entries.
-- On, a finished agent whose last report leaves a question open counts as
-  Needs you in the Agents tab and on the rail, with that question as its
-  line (`openQuestions` in `buildAgentBoard`), unless Codara put it to sleep.
-- It is a section of the side panels like Workspaces, Source Control and
-  Explorer: the header folds it, dragging the header moves it, and the line
-  above it sets its height (at least 96px open, never leaving an open
-  neighbour under 140px), saved with the panel layout.
+- Outside a session, All sessions shows one line per open session with news,
+  asks first. With nothing to show, the panel is its header.
+- A session can pin one decision, blocker, next step or snippet, copied as
+  shown. Dismiss removes only that pin.
+- Studio keeps up to 20 exchanges and 40 extracts per session in
+  `catch-up.json`. Subagents, the list and results are read again from the
+  transcript, never saved. A resumed session gets its exchanges, asks and pin
+  back; one with no known ID gets nothing from another pane.
+- It is a section of the side panels: the header folds and moves it, the line
+  above it sets its height.
 
 ## Soft depth, edge to edge (2026-11)
 
@@ -2268,7 +2311,7 @@ workspace colours stay the default and the neutral palette is a choice.
   from the panel's edges so the text keeps its place; the first slice rounds
   the top and the last the bottom.
 - A marker never bends around a corner. A status marker on a card (a
-  toast's status, a failed automation result) is a short straight bar with
+  toast's status) is a short straight bar with
   round ends, inset from the edge and from the top and bottom: `.edge-mark`
   with `--mark-color`, `--mark-inset`, `--mark-width` and `--mark-left`. No
   inset left stripe on anything with rounded corners, in any row position.
@@ -2365,37 +2408,60 @@ names, tooltips and focus outlines when only the icons fit.
 
 ## Viewer bar and View menu (2026-12)
 
-**Chosen:** every file viewer gets one short bar and one menu (variant B of
-the menus design round). On the bar's right end, in this order: the type's
-own control (Preview / Edit, Table / Source), a **zoom chip** ("100%", always
-shown, a click goes back to how the file opened) and a **View** button (eye,
-the word "View", a small arrow). View opens the **View menu**, which holds
-everything else the tab can do, in sections that keep one order in every
-type: **Zoom**, **View**, the type's own section, **Share**, **Tools**. The
-parts live in `src/renderer/src/components/viewer-bar/` (`ViewerBar`,
-`ZoomChip`, `ViewMenu`, `menuModel`); a viewer hands its zoom and tools up
-through `viewerControls` and the tab builds the menu (`fileMenus` for
-Markdown, HTML and code or text, the first three types to move).
+**Chosen:** every file viewer gets one short bar and one menu. From the left:
+what the file is (the Pages or Slide strip button and the page field, or its
+facts), then at the right end the editing controls and the type's own switch
+(Preview / Edit, Table / Source), one **zoom control** (minus, the level, plus), **Find** and **Full
+screen** as icons, and **"..."**, which opens the **View menu** with
+everything else the tab can do. The menu has no section titles, only lines
+between its sections. The parts live in
+`src/renderer/src/components/viewer-bar/` (`ViewerBar`, `ViewMenu`,
+`menuModel`) and `components/zoom/ZoomControl`; a viewer hands its zoom and
+tools up through `viewerControls` and the tab builds the menu.
 
-**Why:** the owner (2026-12-09) found a "100%" button beside the minus and
-plus he already had, and asked to rethink the sub-menus of every file type
-and the browser so they look good. Each viewer had grown its own toolbar,
-footer and words; the same action sat in different places and names. He
-picked B and its chip and word variants ("B is also my favourite", "yes
-looks good").
+**Why:** the first version (variant B, 2026-12-09) had a "100%" chip whose
+click reset the zoom, with minus and plus in the menu. Reading a 244-page
+PDF, the owner found it "does nothing" and "not very well designed": at 100%
+a reset is a dead button, and 100% meant the pane's width in one type and
+the file's own size in another.
 
-**Rejected:** a Fit button on the bar (a viewer that fits does it on open,
-and the chip resets to that); minus and plus on the bar (the menu and the
-keys have them, the chip shows the level); an icon-only View (the word
-is shown while there is room).
+**Rejected:** the reset chip; zoom rows in the menu (the bar has them); the
+eye, the word "View" and an arrow for a menu that also copies and shares;
+section titles; an accent colour on a control at rest.
 
 **Rules it implies:**
 
-- Section order is fixed: Zoom (or, for video and audio, the playback
-  sliders), View, the type's section, Share, Tools. An empty section is not
+- **100% is the file's own size** in every type: a PDF or Word page as
+  printed, a slide 1280 px wide, an image's own pixels, text at its normal
+  size. A file can still open fitted; the level then says **Fit**, and its
+  tooltip and accessible name say which fit and percent ("Zoom Fit width,
+  92%"). A fit that comes to exactly 100% says 100%.
+- Pressing the level opens the list: the type's fits (Fit width, Whole page
+  or Whole slide; Fit for an image or a board), then 50 to 200%, or the sizes
+  the type has. What is shown is always in the list and ticked, a level
+  between the usual ones too, so the button never looks dead. Ctrl 0 goes
+  back to how the file opens.
+- The bar stands on the file's own ground (`--bg`) with one hairline
+  (`--rule`) under it, so an open tab runs into it. Its controls have no fill
+  until pointed at, pressed or open.
+- **Editing controls** are the same buttons in the same order in every type
+  (`EditTools`): **Save**, only while there is something to save, so nothing
+  else moves when it comes; Undo and Redo; then the type's own (B, I and U;
+  a table's Filter; a notebook's Code, Text and Run All); then the switch.
+  They are bar buttons: no viewer has a toolbar of its own. In a narrow pane
+  Save loses its word first, then Undo, Redo and the styles go, and their
+  keys still work. Save's key works in every view while Save shows, a preview
+  too.
+- **A file that changed on disk** under unsaved edits gets one strip under the
+  bar in every type (`DiskConflict`): Reload from disk, or Keep my edits. No
+  save writes over the other version until the person picks.
+- Under 360 px the zoom's and the page field's step buttons go; the level,
+  the field and every icon stay.
+- Section order is fixed: for video and audio the playback sliders, then
+  View, the type's section, Share, Tools. An empty section is not
   drawn. A type never reorders them.
 - The same action has the same words and icon in every type (Word wrap,
-  Full screen, Share as link, Copy source, Copy path, Reveal in Finder / File
+  Full screen, Copy source, Copy path, Reveal in Finder / File
   Explorer / File Manager, Find, Reload, Developer tools).
 - A row shows its keys right-aligned, one cap per key, only where those keys
   work in that tab today (F11 only in the code editor, no F12 for a file,
@@ -2404,36 +2470,29 @@ is shown while there is room).
   the `aria-keyshortcuts` screen readers hear.
 - A right end column holds a toggle's check mark and a sub-menu's arrow, so
   labels and keys line up across rows.
-- A sub-menu opens to the left of the menu, level with its row (View sits at
+- A sub-menu opens to the left of the menu, level with its row ("..." sits at
   the pane's right end). When the pane leaves no room (480 px), it drops under
   its row, inside the menu. It stays inside the pane (`placeSubmenu`).
-- The chip is always shown, 100% too, and a click resets. Its name says so
-  ("Zoom 110%, reset"). Minus and plus are in the menu's Zoom row, which
-  keeps the menu open so the level can be stepped and read.
-- View shows its word, and only its eye and arrow when the bar is under
-  400 px wide. A row that copies says "Copied" on the View button for a
-  moment and to screen readers.
+- A row that copies says "Copied" on the "..." button for a moment and to
+  screen readers.
 - A row that ran gives focus back to where it was before the menu opened
   (the editor, the page), so typing and the zoom keys keep landing there.
-  Escape closes the menu (not full screen) and returns to View, or to the
-  viewer when a zoom step ran from the menu, so the next zoom key zooms
-  the document and not the window; a click elsewhere, another pane's View
+  Escape closes the menu (not full screen) and returns to "...". A zoom step
+  or level picked with the mouse gives focus to the document, so the next
+  zoom key zooms it and not the window; a step pressed from the keyboard
+  keeps focus. A click elsewhere, another pane's "..."
   too, leaves focus where it lands. The menu closes when its tab is hidden
   (`shown`, which every viewer must pass).
 - Menus are solid surfaces from the existing tokens and menu parts
   (`spark-menu`, `bp-menu`, `spark-kbd`); nothing here adds a colour.
 - Rows are only actions the tab already has; a new action is its own
   decision, added to the type's section or Tools in this order.
-- PDF and Word (first new rows, 2026-12-10): **Whole page** heads View,
-  above Full screen. It is a toggle: on, the zoom fits the whole first page
-  in the pane (height and width, the pane's padding kept free), follows the
-  pane as the width fit does, and shows the page being read from its top.
-  The chip shows the level it gives ("62%"); a zoom step goes on from that
-  level and turns it off; Whole page again comes back to it; Whole page while
-  on, the chip or Ctrl 0 go back to the width the file opened at (a PDF's
-  fitted width, a Word page's own size). It rides on the tab's saved zoom
-  (`page: true`), so a tab or workspace switch and a restart keep it. Below
-  50% the zoom out stops at Whole page. No key is shown: none is bound.
+- PDF and Word: **Whole page**, in the zoom list, fits the whole page in the
+  pane (height and width, the pane's padding kept free), follows the pane as
+  Fit width does, and shows the page being read from its top. A zoom step
+  goes on from the level it gives. It rides on the tab's saved zoom
+  (`page: true`; Fit width is `width: true`), so a tab or workspace switch
+  and a restart keep it. Below 50% the zoom out stops at Whole page.
   `tests/e2e/viewer-bar-documents.spec.ts` runs it in the built app.
 - **Copy text** heads Share on both, and Word adds **Copy as Markdown**
   under it; both sit above Copy path and say Copied as it does. Copy text is
@@ -2448,17 +2507,48 @@ is shown while there is room).
   is read again at each copy, so an open tab keeps no copy of its bytes.
   `scripts/test-document-text.cjs` checks both texts;
   `tests/e2e/viewer-bar-documents.spec.ts` runs the rows in the built app.
+- **PDF pages** open fitted to the pane's width, never past 120%,
+  so a letter page in a wide pane is not a poster; Fit width fills the pane. A page wider than page 1 is
+  drawn smaller to fill the pane, and all pages share one centre. The **Pages** button
+  at the bar's left (a PDF of two pages or more) shows a column beside them:
+  small pictures of the pages, and the chapters of a file that has them. It
+  is kept on the tab. A picture is drawn only near the view, one at a time,
+  and freed when it leaves, so a long book costs what a few pages do. Links work: inside the document they scroll to their
+  place, web and mail addresses open as any link does, other schemes are
+  dead. A locked PDF asks for its password in the tab, says when it is wrong,
+  and keeps it only while the tab shows the file. A changed file replaces the
+  old pages in place, at the same scroll. Forms show their values, read only.
+- **A file Studio cannot show** (old Office, OpenDocument, iWork, RTF, ZIP, a
+  damaged PDF, deck or picture) gets one page (`file-preview/FileNotice.tsx`):
+  its name, kind and size, one plain line, and one button. The button is Open
+  in default app only for a type on that row's allow list; for any other it
+  shows the file in the file manager.
+- **Word: pages and Edit** (2026-12). The pages are white paper on the
+  pane's own ground, in dark and light, with comments (a highlight, the note
+  on hover) and tracked changes (green underlined, red struck) shown. They
+  open at the page's own size, or at the pane's width when that is narrower. **Edit**
+  on the bar is a toggle and off at first: a file opened to be read is never
+  changed by a stray key. While on, **B**, **I** and **U** stand beside it, and
+  **Save** shows only while there is something to save; nothing saves by
+  itself. It edits text, those three styles and whole paragraphs, and it is
+  meant to stay that small. A save writes back only the edited paragraphs;
+  one that holds anything an edit could lose (a field, a picture, a note, a
+  comment, a tracked change, a content control, an equation) is locked, and
+  its tooltip says what it has. A file that is signed, protected or records
+  changes stays read-only and says why. A file that changed on disk meanwhile
+  gets the strip every type has, and unsaved edits come back with the tab. `scripts/test-docx-edit.cjs` proves the
+  rest of the file stays byte for byte.
 - `scripts/test-viewer-menu.cjs` checks the order, the placement and the
   rows of each type; `tests/e2e/viewer-bar-menu.spec.ts` proves every old
   action on Markdown, HTML and code tabs is in the bar or menu and works,
   and where focus lands, in one pane and in two.
 
-### New rows for data and board tabs (2026-12, round 2, first cut)
+### New rows for data tabs (2026-12, round 2, first cut)
 
 **Chosen:** the first new actions in these menus, from the round 2 list the
 owner approved ("yes looks good!"): **Copy as Markdown table** in Share on a
-CSV table and a spreadsheet, **Freeze top row** in a spreadsheet's View, and
-**Copy as Markdown** in a board's Share. The Markdown is built in
+CSV table and a spreadsheet, and **Freeze top row** in a spreadsheet's View.
+The Markdown is built in
 `viewer-bar/markdownCopy.ts`.
 
 **Rules it implies:**
@@ -2477,14 +2567,9 @@ CSV table and a spreadsheet, **Freeze top row** in a spreadsheet's View, and
 - A copy holds at most 1,000 rows and 500,000 characters. A table longer
   than that says "First 1,000 rows" on the row before it runs, and the copy
   ends with a line naming the rows it holds ("First 1,000 of 1,199 rows.").
-- A board copy is an outline for agents: the title, the summary, then each
-  card in reading order (top to bottom, then left to right) with its kind,
-  its text and sources as paragraphs of its item, and the cards it links
-  to (with the link's words). Cards with no link are listed too; a link to
-  a missing card is left out. It copies the board as it is on screen,
-  unsaved edits included.
 - Freeze top row moves the sheet's first row into the fixed header, under
-  the column letters, with the header's firmer line under it. It is a
+  the column letters, with a firmer line under it. A workbook opens with the
+  panes it was saved with frozen. It is a
   toggle that keeps the menu open, has no keys, and is kept on the tab
   (`EditorViewState.freezeTopRow`), so it survives a tab switch, a
   workspace switch and a restart.
@@ -2497,8 +2582,8 @@ CSV table and a spreadsheet, **Freeze top row** in a spreadsheet's View, and
 **Chosen:** the first cut of new rows the owner approved for code and
 text (the round 2 page, "yes looks good!"). Wherever the code editor is on
 screen in a tab with the bar (a code or text file, and Markdown or HTML in
-Edit), its menu adds: the **Zoom** row and the chip, which size the
-editor's text (100% is its 13 px); **Full screen** in View on F11; **Copy
+Edit), the bar adds the zoom control, which sizes the
+editor's text (100% is its 13 px); **Full screen** on F11; **Copy
 source** in Share; **Go to line** in Tools on Ctrl G.
 
 **Why:** the text was fixed at 13 px and only the whole window zoomed; code
@@ -2591,18 +2676,15 @@ looks good!").
 The owner said "yes looks good!" to the page of new rows; a slides tab gets its first cut of them
 (`viewer-bar/slidesMenus.tsx`).
 
-- View, **Slide strip** (a toggle): small slides beside one large slide, in
+- **Slide strip** (the button at the bar's left): small slides beside one large slide, in
   place of the long column. A click, the arrow keys, Page Up and Down, Home
   and End pick the slide, and the page field follows it (typing in the field
   picks too). It opens on the slide being read; turned off, the column comes
   back on the slide picked. The large slide is the deck's own drawing with
   the others hidden, so Find and the zoom work on it unchanged.
-- View, **Whole slide** (a toggle): PDF's and Word's Whole page under a
-  slide's name and icon, one fit model for the three. On, the zoom fits the
-  whole slide in the pane, not only its width, follows the pane and shows
-  the slide being read from its top. The chip shows its level ("56%"), a
-  zoom step goes on from there and turns it off, and the chip's reset goes
-  back to the width (100%). There is still no Fit button.
+- **Whole slide**, in the zoom list: PDF's and Word's Whole page under a
+  slide's name, one fit model for the three. It fits the whole slide in the
+  pane, not only its width, and shows the slide being read from its top.
 - A new **Present** section (the type's own section, between View and
   Share), **From the start**, F5: the slides full screen, one at a time,
   over the whole window. The arrows, Space, Enter and a click go on;
@@ -2624,6 +2706,11 @@ The owner said "yes looks good!" to the page of new rows; a slides tab gets its 
   does; the strip and the slide picked in it ride on the tab beside it
   (`EditorViewState.slides`: a strip is not a zoom). A tab switch, a
   workspace switch or a restart brings both back.
+- pptx-preview knows no inherited bullets or body sizes, Latin fonts, default
+  chart colours or default table style. `file-preview/pptxRepair.ts` writes
+  them into a copy of the deck in memory before it draws; the file is never
+  changed. A chart it cannot draw (radar, scatter, mixed types) says so in its
+  place. `tests/e2e/viewer-work-files.spec.ts` runs it, and the PDF rules above.
 - `scripts/test-viewer-menu-slides.cjs` checks the rows, the two fits, the
   strip's keys and what is saved; `tests/e2e/viewer-bar-slides.spec.ts`
   runs each row in the built app, through a workspace and a tab switch.
@@ -2673,7 +2760,7 @@ tab's file in the system's app for its type. No key, chooser or setting.
   list is the owner's call.
 - A refusal says why on View: "Not opened: could run code", "File not
   found", "No app for this file type".
-- Not on HTML (it has Open in browser), a board, the browser pane or an
+- Not on HTML (it has Open in browser), the browser pane or an
   SSH file.
 - `scripts/test-open-in-app.cjs` tries the script and program types and
   the cases above; `tests/e2e/viewer-open-in-app.spec.ts` clicks the row
@@ -2743,8 +2830,7 @@ zoom, and a zoom that sticks to the site.
   opened at with its record, 100% too, so an open tab keeps its level when
   the default changes; only a tab with none saved opens at it.
 - A reset goes to the default level, not to 100%, as Ctrl+0 does in a
-  browser: the chip's click, the View menu's level row and Ctrl+0 (Cmd+0)
-  alike. The chip and the row say where ("Click to reset to 110%").
+  browser. The zoom list offers that level beside the usual ones.
 - With the whole site, the level belongs to the page's site, keyed as
   Chromium keys its own zoom (the session and the host), so the app's level
   and Chromium's never disagree. A level set there is the level of every
@@ -2786,7 +2872,7 @@ rotate or a key for this row (none is bound, so none is shown).
   both. A link followed in one size takes the others with it; the tab
   stays on the file.
 - As in the browser pane, the page under the view stays loaded and the
-  zoom chip and the Zoom row keep working on it; the sizes are not zoomed.
+  zoom control keeps working on it; the sizes are not zoomed.
 - It is kept per tab (`EditorViewState.responsive`, only true is kept), so
   a tab switch, a workspace switch and a restart keep it, and with Remember
   the view per file it comes back when the file opens again. Edit has no
@@ -2822,13 +2908,42 @@ the macOS template icon follows the letter contours.
 
 ## Usage details (2026-12-21)
 
-Etienne delegated the layout choice. We chose A, Overview, from the three
-Usage studies. Put the date range above the daily chart and the current
-account limits beside it. Use the same quota readings and agent marks as
-the status bar. The breakdown starts with agents and switches to models,
-projects or days. Keep forecast history, accuracy and local paths collapsed
-until requested. Label API equivalents separately from plan charges, and
-distinguish missing prices from zero.
+The page is one dashboard that can be read without opening anything: three
+cards, in the same order for a day and for a range. The owner asked for no
+expand and collapse boxes on it ("like a notebook"). T3 Code's usage page was
+the reference for hierarchy: one large total beside the chart.
+
+- **Total.** One large figure, the total in the chosen unit, with each
+  agent's share under it. That list is also the chart's key. A few smaller
+  figures and the token mix sit below.
+- **Limits.** Every window each plan reported, one bar per account, with the
+  percent used and the time to its reset in the bar. No length is assumed: a plan
+  may have only a weekly or a 30-day limit. Accounts are never added up. The
+  fill is the agent's color, so a nearly used up limit gets an outline.
+- **Breakdown.** Models, projects, days or sessions.
+
+Label API equivalents separately from plan charges, and distinguish missing
+prices from zero. The folders read are a tooltip on the scan time. A history
+that could not be read in full gets a line at the end, and only then.
+
+## A day of usage by the hour (2026-12-27)
+
+Today comes first in the range switch. Any other day opens from its bar in the
+daily chart, its row in the Day table or the date field, and Back to the range
+is always beside it.
+
+- Tokens and limits share one hour axis but never one plot: nobody publishes
+  how tokens turn into percent. Each plan gets its own small plot with
+  every window it has: the shortest in the agent's color, a second in ink,
+  further ones dashed. The hours are named once, under the last plot.
+- Hatching means "used elsewhere", with a bold number under it. It is a
+  texture, not a color, because every color here already names an agent.
+- Say only what is known. A rise beside local use is never split. A single
+  point is never marked. Hours without readings stay empty, and a rise seen
+  after them covers them all.
+- A line per plan above the plots says what moved, and one line under them
+  explains the hatching when there is any. The tooltip holds an hour's
+  details, and arrow keys read the same out.
 
 ## First account (2026-12-27)
 
@@ -2836,9 +2951,21 @@ Use the one-list layout (A) in Settings > Accounts. Each row pairs the
 agent’s mark and name with the account it uses. Choosing a row opens just
 that sign-in. Keep other providers and settings folded until requested,
 including by Settings search. Show existing accounts, local login offers
-and account read failures on the full management page. Keep guided onboarding
-focused on Claude and ChatGPT, plus Grok and Google once their agents are
-installed.
+and account read failures on the full management page.
+
+## First run and feature tips (2026-12-28)
+
+The first run is one small dialog with two parts, an agent and a folder, both
+in view and both skippable. It asks for nothing that can wait: reporting, the
+browser extension and other accounts live in Settings. Once an agent is ready,
+the ones that are not installed step back. What comes next is shown in place,
+on Home's message box, not explained in the dialog.
+
+A tip is a card beside the real control with a ring around it (`PointerCard`,
+shared with the first run). It answers something that just happened, says it in
+two short sentences, and never comes twice. It takes no focus and lies under
+menus and dialogs. Before adding one, ask what moment it answers; a control
+that explains itself needs no tip. Keep the list at ten or fewer.
 
 ## Installing an agent (2026-12-27)
 
@@ -2854,7 +2981,9 @@ failure open inside the row, so the list never jumps to a separate panel.
 - An installed agent's button is its next step: Sign in, or Start.
 - An agent that is there but fails its version check says Not starting and
   where it is, with the official guide and no Install.
-- Pi and Oh My Pi stay folded under "Optional: more agents" in the guide.
+- In the guide the row also carries the account: Ready and its email, once
+  nothing is left to do. Pi, Oh My Pi and the project tools stay folded under
+  "More agents and tools".
 
 ## Connected accounts (2026-12-27)
 
@@ -2863,3 +2992,17 @@ its account count when there is more than one. Show the active account and
 its reported limits first. Keep other accounts compact with Switch and a
 menu for usage and management. Add account starts with the selected agent.
 Antigravity and Pi have separate Google sign-ins.
+
+## Naming an agent (2026-12)
+
+- An agent is written as its name, never as an address: `@Claude Code: fix the
+  importer`. The address travels beside the name in the draft and with it in
+  the sent message, so the reader sees a name and the agent gets a link.
+- Typing `@` lists agents above files: mark, name, then the workspace when it
+  is another one, and the state in one word. No titles, no groups.
+- A chip is a tint of the accent behind the text in its own size, with the
+  agent's mark. Closed tabs lose the tint and the mark and say "closed".
+- In the composer the text stays a plain textarea. `DraftMarks` lays the chips
+  over it and gives each mark the place of its first character, so caret,
+  selection, undo and spelling are the field's own. Other marks in the text use
+  the same layer.

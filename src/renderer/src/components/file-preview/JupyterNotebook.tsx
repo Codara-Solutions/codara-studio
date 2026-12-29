@@ -11,6 +11,7 @@ import { getLowlight } from "../../lib/rehype-highlight-shared";
 import { useDomFind } from "../find/useDomFind";
 import FindBar from "../find/FindBar";
 import { useViewerZoom } from "../zoom/useViewerZoom";
+import { EditTools } from "../viewer-bar/EditTools";
 import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 import { changeCells, editSource, setOutputs, lines, object, parseBook, type CellAction } from "./jupyter";
 import "./reader.css";
@@ -70,11 +71,13 @@ interface Props {
   text: string;
   background: ReaderBackground;
   onChange: (text: string) => void;
-  onSave: () => Promise<void>;
+  /** Unsaved changes the tab does not save by itself. */
+  dirty: boolean;
+  onSave: () => Promise<unknown>;
   onSource: () => void;
 }
 
-export default function JupyterNotebook({ path, text, background, onChange, onSave, onSource }: Props) {
+export default function JupyterNotebook({ path, text, background, dirty, onChange, onSave, onSource }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -172,6 +175,22 @@ export default function JupyterNotebook({ path, text, background, onChange, onSa
     }
   }
 
+  const at = book ? Math.min(selected + 1, book.cells.length) : 0;
+  usePublishViewerControl("facts", book && <span className="jp-lang" data-connected={kernel.started || running}
+    title={kernel.reason || "Local Python 3. Variables last until you reset Python or leave the notebook."}>
+    {running ? "Running cell " + (kernel.busy! + 1) : kernel.reason ? book.language || "View only" : "Python 3"}
+  </span>);
+  usePublishViewerControl("control", book && <EditTools save={dirty ? () => void save() : undefined}
+    undo={!running && undo?.after === text ? restore : null}>
+    <button type="button" className="bp-tool viewer-tools__folds" title="Add a code cell" disabled={running} onClick={() => change("code", at)}><PlusIcon />Code</button>
+    <button type="button" className="bp-tool viewer-tools__folds" title="Add a text cell" disabled={running} onClick={() => change("markdown", at)}><PlusIcon />Text</button>
+    {running
+      ? <button type="button" className="bp-tool" onClick={() => void kernel.stop()} title="Stop Python and clear variables">Stop</button>
+      : <button type="button" className="bp-tool" disabled={!!kernel.reason || !book.cells.some(c => c.cell_type === "code")}
+          title={kernel.reason || "Run all code cells in order"} onClick={() => void run()}><Play />Run All</button>}
+    {!running && kernel.started && <button type="button" className="bp-tool viewer-tools__folds" title="Stop Python and clear variables" onClick={() => void kernel.stop()}>Reset Python</button>}
+  </EditTools>);
+
   return <div ref={hostRef} className="codara-find-host jp-host" data-reader-background={background}
     onKeyDown={event => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
@@ -180,20 +199,6 @@ export default function JupyterNotebook({ path, text, background, onChange, onSa
         void save();
       } else find.onKeyDown(event);
     }}>
-    {book && <div className="jp-toolbar" data-connected={kernel.started || running} role="group" aria-label="Notebook actions">
-      {insert(Math.min(selected + 1, book.cells.length))}
-      {running
-        ? <button className="jp-stop" onClick={() => void kernel.stop()} title="Stop Python and clear variables">Stop</button>
-        : <>
-          <button className="jp-run-all" disabled={!!kernel.reason || !book.cells.some(c => c.cell_type === "code")}
-            title={kernel.reason || "Run all code cells in order"} onClick={() => run()}><Play /> Run All</button>
-          {kernel.started && <button title="Stop Python and clear variables" onClick={() => void kernel.stop()}>Reset Python</button>}
-        </>}
-      {!running && undo?.after === text && <button onClick={restore}>Undo</button>}
-      <span className="jp-lang" title={kernel.reason || "Local Python 3. Variables last until you reset Python or leave the notebook."}>
-        {running ? "Running cell " + (kernel.busy! + 1) : kernel.reason ? book.language || "View only" : "Python 3"}
-      </span>
-    </div>}
     <div ref={scrollerRef} className="codara-find-scroller jp-scroll" tabIndex={-1}>
       <div ref={contentRef} className="jp-page" style={{ zoom }}>
         {!book ? <div className="jp-empty">
@@ -204,7 +209,7 @@ export default function JupyterNotebook({ path, text, background, onChange, onSa
           {book.cells.length === 0 && <div className="jp-cell" data-selected="true">
             <div className="jp-gutter">[ ]</div>
             <div className="jp-body"><button className="jp-start" onClick={() => change("code", 0)}>
-              Type code or choose Markdown above
+              Type code, or choose Text above
             </button></div>
           </div>}
           {book.cells.map((cell, index) => {

@@ -11,8 +11,7 @@ export async function locateProbe(opts: { selector: string }, createDOM: typeof 
   try {
     const dom = createDOM();
     const el = await dom.ready(opts.selector, 0);
-    const rect = el.getBoundingClientRect();
-    return { ...dom.point(el), box: { x: rect.left, y: rect.top, width: rect.width, height: rect.height } };
+    return { ...dom.point(el), box: dom.box(el) };
   } catch {
     return null;
   }
@@ -88,7 +87,8 @@ export async function clickProbe(
     host.__codaraChanges?.stop();
     let changes = 0;
     const observer = new MutationObserver((records) => { changes += records.length; });
-    observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    // A component's or a frame's changes are not the document's.
+    for (const root of new Set([document, el.ownerDocument, el.getRootNode()])) observer.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
     const timer = setTimeout(() => observer.disconnect(), 5_000);
     host.__codaraChanges = {
       stop() {
@@ -99,64 +99,107 @@ export async function clickProbe(
       },
     };
   }
-  const opts2 = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0 } as MouseEventInit;
   if (opts.touch && finger) {
     // The tab emulates a touch device: a click is a tap.
     finger({ type: "start", x, y }, el);
     const tap = finger({ type: "end", x, y, click: true });
     return { ok: true, tag: el.tagName.toLowerCase(), x, y, touch: true, ...(tap.clicked ? {} : { clicked: false }) };
   }
-  el.dispatchEvent(new PointerEvent("pointerdown", opts2 as PointerEventInit));
-  el.dispatchEvent(new MouseEvent("mousedown", opts2));
-  el.dispatchEvent(new PointerEvent("pointerup", opts2 as PointerEventInit));
-  el.dispatchEvent(new MouseEvent("mouseup", opts2));
+  // As a mouse makes them: over and move first (menus that open on hover),
+  // out of components (composed), in the element's own window.
+  const view = (el.ownerDocument.defaultView ?? window) as Window & typeof globalThis;
+  const start = dom.offset(el);
+  const base = { bubbles: true, cancelable: true, composed: true, view, clientX: x - start.x, clientY: y - start.y, button: 0 };
+  const pointer = (type: string, buttons: number) => el.dispatchEvent(new view.PointerEvent(type, { ...base, buttons, pointerId: 1, pointerType: "mouse", isPrimary: true }));
+  const mouse = (type: string, buttons: number) => el.dispatchEvent(new view.MouseEvent(type, { ...base, buttons, detail: buttons || type === "mouseup" ? 1 : 0 }));
+  pointer("pointerover", 0);
+  mouse("mouseover", 0);
+  pointer("pointermove", 0);
+  mouse("mousemove", 0);
+  pointer("pointerdown", 1);
+  // A press focuses what it lands on, unless the page keeps the focus where it is.
+  if (mouse("mousedown", 1)) el.closest<HTMLElement>('a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]')?.focus({ preventScroll: true });
+  pointer("pointerup", 0);
+  mouse("mouseup", 0);
   if (typeof el.click === "function") el.click();
-  else el.dispatchEvent(new MouseEvent("click", opts2));
+  else (el as Element).dispatchEvent(new view.MouseEvent("click", { ...base, detail: 1 }));
   return { ok: true, tag: el.tagName.toLowerCase(), x, y };
 }
 
-export async function typeProbe(opts: { selector: string; text: string; clearFirst: boolean }, createDOM: typeof createPreviewDOM) {
+/**
+ * Give an element the text, or with `keys` only the focus and the caret, for
+ * the browser's own text input to follow (answered as { insert: true }): a
+ * rich editor keeps its own model and takes only what arrives as input.
+ */
+export async function typeProbe(opts: { selector: string; text: string; clearFirst: boolean; keys?: boolean }, createDOM: typeof createPreviewDOM) {
   const dom = createDOM();
   const el = await dom.ready(opts.selector);
   const point = dom.point(el);
-  if (el instanceof HTMLSelectElement) {
+  const view = (el.ownerDocument.defaultView ?? window) as Window & typeof globalThis;
+  if (dom.is(el, "HTMLSelectElement")) {
     if (el.disabled) return { ok: false, error: "select is disabled" };
     if (el.multiple) return { ok: false, error: "multiple selection is not supported by type" };
-    const option = Array.from(el.options).find((option) => option.value === opts.text);
-    if (!option) return { ok: false, error: `select has no option with value: ${opts.text}` };
-    if (option.disabled || (option.parentElement instanceof HTMLOptGroupElement && option.parentElement.disabled)) {
+    const options = Array.from(el.options);
+    const wanted = opts.text.trim().toLowerCase();
+    const option = options.find((option) => option.value === opts.text) ?? options.find((option) => option.label.trim().toLowerCase() === wanted);
+    if (!option) {
+      const near = options.filter((option) => option.label.toLowerCase().includes(wanted));
+      const some = (near.length ? near : options).slice(0, 10).map((option) => JSON.stringify(option.label.trim())).join(", ");
+      return { ok: false, error: `select has no option with value or label: ${opts.text}. ${near.length ? "Close" : "It has"}: ${some}` };
+    }
+    if (option.disabled || (dom.is(option.parentElement, "HTMLOptGroupElement") && option.parentElement.disabled)) {
       return { ok: false, error: "select option is disabled" };
     }
     el.focus();
     el.value = option.value;
-    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
     return { ok: true, value: el.value, ...point };
   }
-  if (el instanceof HTMLInputElement && /^(file|checkbox|radio|button|submit|reset|image|range|color)$/.test(el.type)) {
+  if (dom.is(el, "HTMLInputElement") && /^(file|checkbox|radio|button|submit|reset|image)$/.test(el.type)) {
     return { ok: false, error: "Use click for buttons and toggles, or upload for file inputs." };
   }
   const input = el as HTMLInputElement | HTMLTextAreaElement;
   if (input.readOnly) return { ok: false, error: "element is readonly" };
   el.focus();
-  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+  if (dom.is(el, "HTMLInputElement") || dom.is(el, "HTMLTextAreaElement")) {
     // React tracks the instance setter; use the native setter before notifying it.
-    const prototype = el instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+    const prototype = (dom.is(el, "HTMLInputElement") ? view.HTMLInputElement : view.HTMLTextAreaElement).prototype;
     const setter = Object.getOwnPropertyDescriptor(prototype, "value")!.set!;
-    setter.call(input, (opts.clearFirst ? "" : input.value) + opts.text);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const FORMATS: Record<string, string> = { date: "YYYY-MM-DD", time: "HH:MM", "datetime-local": "YYYY-MM-DDTHH:MM", month: "YYYY-MM", week: "YYYY-Www", color: "#rrggbb", range: "a number", number: "a number" };
+    const format = dom.is(el, "HTMLInputElement") ? FORMATS[input.type] : undefined;
+    const old = input.value;
+    // These hold one value: more of it cannot be added to the end, except to a number.
+    setter.call(input, (opts.clearFirst || (format && input.type !== "number") ? "" : old) + opts.text);
+    if (format && opts.text && (input.type === "color" ? input.value !== opts.text.toLowerCase() : !input.value || (input.type === "range" && Number.isNaN(Number(opts.text))))) {
+      setter.call(input, old);
+      return { ok: false, error: `This ${input.type} field takes ${format}, not ${JSON.stringify(opts.text.slice(0, 40))}; it still holds ${JSON.stringify(old)}.` };
+    }
+    input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
     const value = input.type === "password" ? "•".repeat(input.value.length) : input.value.slice(0, 200);
     return { ok: true, value, ...point };
   } else if ((el as HTMLElement).isContentEditable) {
-    if (opts.clearFirst) {
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      const selection = getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(range);
+    const range = el.ownerDocument.createRange();
+    range.selectNodeContents(el);
+    if (!opts.clearFirst) range.collapse(false);
+    const root = el.getRootNode() as unknown as { getSelection?: () => Selection | null };
+    const selection = root.getSelection?.() ?? view.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    // An editor hears of the new caret in a task of its own; a timer would wait a second in a background tab.
+    await new Promise<void>((resolve) => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => (port1.close(), resolve());
+      port2.postMessage(null);
+    });
+    if (opts.keys && opts.text) return { ok: true, insert: true, ...point };
+    if (opts.text) {
+      // Announced as typing is: an editor that handles it itself cancels it.
+      const typed = el.dispatchEvent(new view.InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType: "insertText", data: opts.text }));
+      if (typed) el.ownerDocument.execCommand("insertText", false, opts.text);
     }
-    document.execCommand("insertText", false, opts.text);
+    else if (opts.clearFirst) el.ownerDocument.execCommand("delete");
     return { ok: true, value: (el.textContent ?? "").slice(0, 200), ...point };
   } else {
     return { ok: false, error: "element is not an input, textarea, or contentEditable" };

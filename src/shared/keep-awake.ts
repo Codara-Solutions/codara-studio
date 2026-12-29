@@ -23,20 +23,20 @@ export function normalizeKeepAwakeMode(value: unknown): KeepAwakeMode {
 
 /** What is working right now, by kind. Any of it holds the machine awake in "agents" mode. */
 export interface KeepAwakeActivity {
-  /** Claude Code, Codex, Grok or Pi panes mid-turn. */
-  terminalAgents: number;
+  /** Agents at work, in a terminal or in Chat, their subagents and background commands included. */
+  agents: number;
+  /** Idle agents that wake by themselves within the hour. */
+  waking: number;
   /** Cora chats with a manager turn or a worker running. */
   chats: number;
-  /** Automations and workflows with live work. */
-  automations: number;
-  /** Cora and automation workers running. */
+  /** Cora workers running. */
   workers: number;
 }
 
 export const NO_KEEP_AWAKE_ACTIVITY: KeepAwakeActivity = Object.freeze({
-  terminalAgents: 0,
+  agents: 0,
+  waking: 0,
   chats: 0,
-  automations: 0,
   workers: 0,
 });
 
@@ -52,8 +52,8 @@ export interface KeepAwakeScreenStatus {
 export interface KeepAwakeLidStatus {
   /**
    * This computer can stay awake with its lid closed without admin rights or
-   * a change to its power settings. Only Linux laptops with systemd-logind
-   * qualify; elsewhere the option is hidden.
+   * a change to its power settings: Mac laptops, and Linux laptops with
+   * systemd-logind. Elsewhere the option is hidden.
    */
   supported: boolean;
   /** The user's choice (keepAwakeLidClosed). */
@@ -113,7 +113,7 @@ export interface KeepAwakeStatus {
 }
 
 export function workingCount(activity: KeepAwakeActivity): number {
-  return activity.terminalAgents + activity.chats + activity.automations + activity.workers;
+  return activity.agents + activity.waking + activity.chats + activity.workers;
 }
 
 export function shouldHoldAwake(mode: KeepAwakeMode, activity: KeepAwakeActivity): boolean {
@@ -131,7 +131,7 @@ export const KEEP_AWAKE_MODE_OPTIONS: ReadonlyArray<{
   {
     value: "agents",
     label: "While agents work",
-    hint: "Stay awake while an agent, plan, automation or worker is running.",
+    hint: "Stay awake while an agent, plan or worker is running.",
   },
   { value: "always", label: "Always", hint: "Stay awake whenever Codara is open." },
 ];
@@ -152,13 +152,8 @@ function joinWords(parts: string[]): string {
 /** "2 terminal agents, 1 plan and 3 workers", or "" when nothing works. */
 export function describeKeepAwakeActivity(activity: KeepAwakeActivity): string {
   const parts: string[] = [];
-  if (activity.terminalAgents > 0) {
-    parts.push(plural(activity.terminalAgents, "terminal agent", "terminal agents"));
-  }
+  if (activity.agents > 0) parts.push(plural(activity.agents, "agent", "agents"));
   if (activity.chats > 0) parts.push(plural(activity.chats, "plan", "plans"));
-  if (activity.automations > 0) {
-    parts.push(plural(activity.automations, "automation", "automations"));
-  }
   if (activity.workers > 0) parts.push(plural(activity.workers, "worker", "workers"));
   return joinWords(parts);
 }
@@ -171,8 +166,12 @@ export function keepAwakeSummary(status: KeepAwakeStatus): string {
   if (status.mode === "off") return "Off. This computer sleeps as usual.";
   if (status.mode === "always") return "Keeping this computer awake while Codara is open.";
   const working = describeKeepAwakeActivity(status.activity);
+  if (status.holding && !working && status.activity.waking > 0) {
+    const one = status.activity.waking === 1;
+    return `Keeping this computer awake: ${plural(status.activity.waking, "agent", "agents")} ${one ? "wakes" : "wake"} up by ${one ? "itself" : "themselves"} soon.`;
+  }
   if (!status.holding || !working) return "Nothing is working, so this computer can sleep.";
-  const verb = workingCount(status.activity) === 1 ? "is" : "are";
+  const verb = workingCount({ ...status.activity, waking: 0 }) === 1 ? "is" : "are";
   return `Keeping this computer awake: ${working} ${verb} working.`;
 }
 

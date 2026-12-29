@@ -1,5 +1,4 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { OnboardingProgress, StudioTourFeature } from "@shared/onboarding";
 import type {
   AppSettings,
   AppState,
@@ -32,7 +31,7 @@ import {
 import type { WorktreeRailCleanupRequest, WorktreeRailCleanupResult, WorktreeRailExternal } from "@shared/worktree-cleanup";
 import { autoCleanSummary } from "@shared/worktree-cleanup";
 import { gitHubQueueSource, type GitHubWorkQueueItem } from "@shared/github";
-import { useAgentDraft, type OpenAgentDraft } from "./routing/useAgentDraft";
+import { useAgentDraft } from "./routing/useAgentDraft";
 import { makeId } from "@shared/ids";
 import { clearSeenAttention, railTerminalAttention } from "@shared/agent-status";
 import {
@@ -42,10 +41,11 @@ import {
   pickWorkspaceColor,
 } from "@shared/workspace-colors";
 import WindowChrome, { StartupChrome } from "./components/WindowChrome";
-import { requestAutomationFocus, requestWorkflowRunFocus } from "./components/automations/focus-request";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import type { GuestSessionAgent } from "@shared/guest-sessions";
-import { launchView } from "./components/session-search/launch-view";
+import { launchView, type LaunchView } from "./components/session-search/launch-view";
+import { rememberSessionViews } from "./components/session-search/last-view";
+import type { HomeSessionStart } from "./components/home/HomePage";
 import WorkspaceRail from "./components/WorkspaceRail";
 import { publishAgentBoardSources } from "./components/agent-board/agentBoardSources";
 import { isAgentPinHeld, openPinnedAgent } from "./components/agent-board/agentPins";
@@ -72,7 +72,7 @@ import {
 } from "./components/rail/railFamilyMoves";
 import { playNotificationSound } from "./components/notification-sounds";
 import TabBar, { TAB_GROUP_MENU_EVENT, type PickerHints, type TabGroupActions } from "./tabs/TabBar";
-import { readWorkspaceView, saveWorkspaceView, type WorkspaceView } from "./components/catch-up/workspace-views";
+import type { WorkspaceView } from "./components/catch-up/workspace-views";
 import { WorkspaceMenuContext, type PaneSource } from "./tabs/WorkspaceMenuItems";
 import DockedSurface from "./tabs/DockedSurface";
 import { LazyPartBoundary, lazyPart, preloadWhenIdle, useLatch } from "./lazyParts";
@@ -101,13 +101,17 @@ import {
   type ShareableStudioTerminal,
 } from "./components/Terminal/terminalRegistry";
 import { setPaneOverlayHostLocator } from "./components/Terminal/paneOverlays";
-import { setTabFilesProbe, setWorkspaceHeldProbe, setWorkspaceActionHandler } from "./components/Terminal/terminalRpc";
+import { setAgentWaker, setTabFilesProbe, setWorkspaceHeldProbe, setWorkspaceActionHandler } from "./components/Terminal/terminalRpc";
 import { normalizedWorkspaceRailOrder } from "./components/rail/workspaceAction";
 import { useWorkspaceReview } from "./components/rail/WorkspaceReview";
 import { flushSync } from "react-dom";
 import { pathIsInside, tabFilePaths } from "./tabs/tabsShowingPath";
 import { deliverablePanes } from "./routing/agent-destinations";
-import { forgetTerminalSessionMemory } from "./components/Terminal/useTerminalSession";
+import { forgetTerminalSessionMemory, wakePaneInBackground } from "./components/Terminal/useTerminalSession";
+import { closeEngineChat, engineChatPanes } from "./lib/engineChatPanes";
+import { useEngineChatPanes } from "./lib/useEngineChatPanes";
+import { engineChatLaunch, mayOpenInChat, restingAgent, showsEngineChat } from "./tabs/engineChatLeaf";
+import type { AgentSessionRuntime } from "@shared/agent-sessions";
 import {
   alternateScreenPanesRevision,
   isTerminalPaneInAlternateScreen,
@@ -123,6 +127,7 @@ import RemoteAuthPrompt from "./components/remote/RemoteAuthPrompt";
 import ChromePairingPrompt from "./components/chrome/ChromePairingPrompt";
 import FirefoxReloadNotice from "./components/chrome/FirefoxReload";
 import HostKeyPrompt from "./components/remote/HostKeyPrompt";
+import { sameTmuxTarget, type TmuxSession } from "@shared/tmux";
 import { isRemotePath, makeRemotePath, type RemoteHostConfig } from "@shared/remote";
 import {
   useTabs,
@@ -146,7 +151,6 @@ import { fillSleepMark } from "@shared/agent-hibernation";
 import {
   createNavigateTo,
   useNotifyFocusRouting,
-  type AutomationTarget,
   type NotifyTargetStatus,
 } from "./notifications/routing";
 import { openNotificationCenter } from "./notifications/RelayApproval";
@@ -174,7 +178,6 @@ import { resolveTabLink, type SplitDirection, type TabLinkMember, type Workspace
 import { collectLeaves } from "./tabs/paneTree";
 import { parseTabLink, type TabLinkRef } from "@shared/tab-links";
 import type { ActiveNotificationView } from "./notifications/viewed";
-import { useViewedAutomation } from "./notifications/viewed-automation";
 import type { TerminalPaneDragPayload } from "./tabs/terminalDrag";
 import type {
   PaneNode,
@@ -198,7 +201,6 @@ import {
 import { createTerminalNotifySync } from "./tabs/terminalNotifySync";
 import {
   resolveEffectiveActiveId,
-  resolveTopStripActiveId,
   runOwnedTabRunId,
   tabShortcutTarget,
   workspaceStripTabs,
@@ -221,7 +223,6 @@ import {
   GROK_LAUNCH_COMMAND,
   OMP_LAUNCH_COMMAND,
   PI_LAUNCH_COMMAND,
-  SESSION_LAUNCHERS,
   type AgentSessionResumeRequest,
   workerSessionsRuntime,
 } from "./workers/launch-commands";
@@ -245,33 +246,24 @@ import ResizeHandle from "./panels/ResizeHandle";
 import { SelectionRoutingProvider } from "./routing/SelectionRoutingContext";
 import { useSelectionRoutingApi } from "./routing/useSelectionRoutingApi";
 import { setFixAgentHost } from "./components/git/fix/agent-launcher";
-import { useQuickCommandsApi } from "./quick-commands/useQuickCommandsApi";
 import type { TeamProject } from "@shared/project-catalog";
-import { QuickCommandsProvider } from "./quick-commands/QuickCommandsContext";
-import QuickCommandsHost from "./quick-commands/QuickCommandsHost";
-import { requestQuickCommands } from "./quick-commands/events";
+import TerminalContextMenuHost from "./components/Terminal/TerminalContextMenu";
 import { isWorkspaceRun, sameRunsList, useGlobalRuns } from "./lib/useGlobalRuns";
 import { onSettingsChanged, publishSettings } from "./lib/useOpenAiFastMode";
 import { isRunningStatus } from "./lib/run-status";
 import { leavesRunListUnchanged } from "@shared/live-events";
 import { isAppTearingDown, markAppTearingDown } from "./lib/app-lifecycle";
 import { requestEditorReveal } from "./components/editor-cm/reveal";
+import { OPEN_LANE_FILE_EVENT, type LaneFileOpen } from "./components/git/lanes/lane-file-open";
 import { workspaceRailSequence, worktreeSourceWorkspace } from "./components/jump/rail-order";
 import { useWorkspaceJump } from "./components/jump/useWorkspaceJump";
 import { nextTerminalStop, type TerminalSwitchScope } from "./components/jump/terminal-switch";
 import type { JumpSources } from "./components/jump/jump-model";
-import { requestShareOffer, setShareWorkspaceRoots } from "./components/share/offer-store";
+import { setMarkdownImageRoots } from "./components/markdown-preview/image-roots";
 import { routeZoom } from "./components/zoom/zoom-router";
 import {
-  buildAwayDigest,
-  captureAwayDigestBaseline,
-  describeRunStatus,
   findOpenQuestion,
-  pruneAwayDigest,
-  statusToneColor,
   workspaceRailTone,
-  type AwayDigest,
-  type AwayDigestBaseline,
   type ChatStatusTone,
 } from "./components/chat/timeline";
 
@@ -296,13 +288,13 @@ const OnboardingDialog = lazy(() => import("./components/onboarding/OnboardingDi
 const FeatureTipsHost = lazy(() => import("./components/feature-tips/FeatureTipsHost"));
 const FeedbackHost = lazy(() => import("./components/feedback/FeedbackHost"));
 const SessionSearchIntroHost = lazy(() => import("./components/session-search/SessionSearchIntroHost"));
-const SessionInspector = lazy(() => import("./components/SessionInspector"));
 const AgentCapabilitiesDialog = lazy(loadAgentCapabilitiesDialog);
 const SessionLauncher = lazy(() => import("./components/session-search/SessionLauncher"));
 // Both prompt queues replay pending requests when their listeners subscribe.
 const CrossWorkspacePrompt = lazy(() => import("./components/cross-workspace/CrossWorkspacePrompt"));
 const TabActionPrompt = lazy(() => import("./components/tab-actions/TabActionPrompt"));
 const JumpPalette = lazy(() => import("./components/jump/JumpPalette"));
+const HomePage = lazy(() => import("./components/home/HomePage"));
 const SessionPicker = lazy(() => import("./components/session-search/SessionPicker"));
 const CreateCopyDialog = lazy(() => import("./components/CreateCopyDialog"));
 const WorktreeSetupTray = lazy(() => import("./components/worktree-setup/WorktreeSetupTray"));
@@ -322,11 +314,8 @@ const SshManagerDialog = lazyPart("SSH hosts", () => import("./components/remote
 const DiffStack = lazyPart("Diff", () => import("./tabs/DiffStack")).Component;
 const PreviewStack = lazyPart("Preview", () => import("./tabs/PreviewStack")).Component;
 const EditorStack = lazy(() => import("./tabs/EditorStack"));
-const RunsStack = lazy(() => import("./tabs/RunsStack"));
-const AutomationsStack = lazy(() => import("./tabs/AutomationsStack"));
 const UsageStack = lazy(() => import("./tabs/UsageStack"));
 const WorkspaceTool = lazy(() => import("./components/catch-up/CatchUpPanel").then(m => ({ default: m.WorkspaceTool })));
-const WhiteboardStack = lazy(() => import("./tabs/WhiteboardStack"));
 
 // React StrictMode intentionally remounts effects in development. The ready
 // handshake is document-scoped, so send it once per evaluated renderer module
@@ -403,15 +392,10 @@ function isBoardCardRun(run: RunState): boolean {
   return Boolean(run.boardCardId);
 }
 
-// Loom passes and workflow runs live in the Automations hub, which shows their
-// workers and progress; neither is a chat, so neither gets a chat tab, a
-// cockpit row or a done-unseen dot unless it is blocked on the user.
-function isHubOwnedRun(run: RunState): boolean {
-  return Boolean(run.automationId || run.workflow || run.loomPass);
-}
-
-function runHasWorkbench(run: RunState): boolean {
-  return Boolean(run.id);
+// Cora answers a direct run herself in the terminal or the phone app, so it
+// gets no worker tab, and no done-unseen dot unless it is blocked on the user.
+function isDirectRun(run: RunState): boolean {
+  return Boolean(run.loomPass);
 }
 
 function collectTerminalPaneIds(node: PaneNode, ids: Set<string>): void {
@@ -433,7 +417,9 @@ function countTerminalPanes(node: PaneNode): number {
 function disposeTerminalPanesInTabs(tabs: Tab[]): void {
   const paneIds = new Set<string>();
   for (const tab of tabs) {
-    if (tab.kind === "terminal") collectTerminalPaneIds(tab.root, paneIds);
+    if (tab.kind !== "terminal") continue;
+    collectTerminalPaneIds(tab.root, paneIds);
+    for (const leaf of collectLeaves(tab.root)) if (leaf.engineChat) closeEngineChat(leaf.paneId);
   }
   for (const paneId of paneIds) {
     void window.spark.pty.dispose(paneId).catch(() => undefined);
@@ -475,21 +461,6 @@ function isCleanShellExit(leaf: TerminalLeaf, info?: PtyExitInfo): boolean {
     leaf.worker?.source !== "spark" &&
     !leaf.agentSession?.active
   );
-}
-
-function findWorkerLeafByTaskId(node: PaneNode, workerTaskId: string): TerminalLeaf | null {
-  // Prefer the pane hosting the task's LATEST attempt so open-from-graph lands
-  // on the live retry, not a finished predecessor. attemptOrdinal is
-  // best-effort metadata; `>=` keeps the later-in-tree pane on ties/absence
-  // (retries historically appended to the right of the grid).
-  let best: TerminalLeaf | null = null;
-  forEachTerminalLeaf(node, (leaf) => {
-    if (leaf.worker?.workerTaskId !== workerTaskId) return;
-    if (!best || (leaf.worker.attemptOrdinal ?? 0) >= (best.worker?.attemptOrdinal ?? 0)) {
-      best = leaf;
-    }
-  });
-  return best;
 }
 
 // WorkerAttempt.command is stamped at launch: the Pi worker harness records a
@@ -596,25 +567,10 @@ export default function App() {
     () => window.matchMedia("(max-width: 1050px)").matches,
   );
   const [compactPanel, setCompactPanel] = useState<"left" | "right" | null>(null);
-  // Runs for the currently active workspace, plus the user's selection. Lifted
-  // here so the workbench RunsView and Codara chat tab both read from the same
-  // source of truth: picking a chat updates the graph, deleting a chat removes
-  // it everywhere.
+  // Runs for the currently active workspace.
   const [runs, setRuns] = useState<RunState[]>([]);
-  // Identifies which workspace the async `runs` payload belongs to. During a
-  // workspace switch the previous payload remains in state until listRuns
-  // resolves; consumers use this owner id to retain the destination chat's
-  // last snapshot instead of briefly painting an empty/new conversation.
-  const [runsWorkspaceId, setRunsWorkspaceId] = useState<string | null>(null);
-  const [activeRunId, setActiveRunId] = useState<string | null>(null);
-  // Each workspace has its own Codara chat selection. The visible state stays
-  // as a single activeRunId, but this map lets workspace switches restore the
-  // previous chat instead of inheriting another workspace's draft/new-chat UI.
   const activeIdRef = useRef(activeId);
   activeIdRef.current = activeId;
-  const activeRunIdRef = useRef(activeRunId);
-  activeRunIdRef.current = activeRunId;
-  const activeRunIdsByWorkspaceRef = useRef<Record<string, string | null>>({});
   const [shells, setShells] = useState<ShellInfo[]>([]);
   const [defaultShell, setDefaultShell] = useState<ShellInfo | null>(null);
   const [detectedDefaultShell, setDetectedDefaultShell] = useState<ShellInfo | null>(null);
@@ -627,7 +583,9 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsLink, setSettingsLink] = useState<{ section: string; anchor?: string }>();
   const [onboardingOpen, setOnboardingOpen] = useState(false);
-  const [onboardingProgress, setOnboardingProgress] = useState<OnboardingProgress>({ version: 1, step: "welcome", dismissed: false });
+  // After the first run, until the first message is written: the hint on Home.
+  const [firstTask, setFirstTask] = useState(false);
+  const endFirstTask = useCallback(() => setFirstTask(false), []);
   const [remoteConnectOpen, setRemoteConnectOpen] = useState(false);
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [capabilitiesInitialTab, setCapabilitiesInitialTab] = useState<"mcp" | "skills">("mcp");
@@ -636,13 +594,9 @@ export default function App() {
   const [fileSearchOpen, setFileSearchOpen] = useState(false);
   const searchPanelMounted = useLatch(searchOpen);
   const fileSearchPanelMounted = useLatch(fileSearchOpen);
-  // Pure renderer overlay — reads the active run, displays cost / events /
-  // context-window / failure tabs. Toggled via the `session.openInspector`
-  // shortcut (Mod+Shift+I).
-  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [launcherWorkspace, setLauncherWorkspace] = useState<string | null>(null);
   const openLauncher = useCallback(() => {
-    const first = document.querySelector<HTMLElement>(".session-home .session-choice");
+    const first = document.querySelector<HTMLElement>(".session-home :is([data-pane-chat-composer], .session-choice)");
     if (first) first.focus();
     else setLauncherWorkspace(activeIdRef.current);
   }, []);
@@ -654,18 +608,6 @@ export default function App() {
     (Partial<SessionSearchRequest> & { offer?: WorkerSessionsOffer }) | null
   >(null);
   useEffect(() => onSessionSearchRequest(setSessionPicker), []);
-  // Single "While you were away" digest surfaced on window focus-after-away.
-  // Holds the snapshot computed at focus time; null when nothing landed or the
-  // user dismissed it.
-  const [awayDigest, setAwayDigest] = useState<AwayDigest | null>(null);
-  const awayBaselineRef = useRef<AwayDigestBaseline>({});
-  useEffect(() => {
-    if (!awayDigest) return;
-    const timer = window.setTimeout(() => {
-      setAwayDigest(null);
-    }, 3_000);
-    return () => window.clearTimeout(timer);
-  }, [awayDigest]);
   const [platform, setPlatform] = useState<string>("");
   const [home, setHome] = useState<string>("");
   // Side-panel layout: outer widths, internal split ratios, per-section
@@ -699,6 +641,7 @@ export default function App() {
   // short bounded tombstone so level-triggered reconciliation cannot recreate
   // that dead pane during the gap.
   const finishedWorkerAttemptsRef = useRef<Set<string>>(new Set());
+  const shownWorkerAttemptsRef = useRef<Set<string>>(new Set());
   // Spawn-terminal specs that arrived for a workspace that wasn't active at the
   // time. We can't drop them into tabsRef (that's the ACTIVE workspace's tab
   // store), so we queue them per workspace and replay when that workspace is
@@ -843,7 +786,7 @@ export default function App() {
     activeId,
     activeWorkspace?.cwd,
     settings.terminalScrollbackLineLimit,
-    preferences.restoreAgentSessions === true,
+    preferences.restoreTerminalOutput !== false,
     preferences.rememberFileViews !== false,
     workspaces,
   );
@@ -869,6 +812,22 @@ export default function App() {
     markPaneAsleep,
     setPaneAgentSession: tabs.setPaneAgentSession,
   });
+
+  useEngineChatPanes({
+    workspaceId: tabs.tabsWorkspaceId,
+    tabs: tabs.tabs,
+    inactive: tabs.inactiveWorkspaceLayouts,
+    updateTerminalLeaf: tabs.updateTerminalLeaf,
+  });
+  const openForkedChat = useCallback((leaf: TerminalLeaf, nativeSessionId: string) => {
+    const chat = leaf.engineChat;
+    if (!chat) return;
+    tabsRef.current.newTerminalTab(chat.cwd, undefined, {
+      engineChat: { ...chat, nativeSessionId },
+      color: workerTabBrandColor(chat.runtime),
+      title: AGENT_CLI_LABELS[chat.runtime],
+    });
+  }, []);
 
   // One shared git status/log poll per active workspace — feeds the Source
   // Control panel, the explorer's changed-file decorations, and the diff
@@ -996,10 +955,7 @@ export default function App() {
     }
   }, [tabs.tabs, tabs.inactiveWorkspaceLayouts]);
 
-  const visibleWorkbenchTabs = useMemo(
-    () => tabs.tabs.filter((tab) => isTabVisibleForRun(tab, activeRunId)),
-    [tabs.tabs, activeRunId],
-  );
+  const visibleWorkbenchTabs = tabs.tabs;
   const activeVisibleTabId = useMemo(() => {
     if (tabs.activeId && visibleWorkbenchTabs.some((tab) => tab.id === tabs.activeId)) {
       return tabs.activeId;
@@ -1021,8 +977,6 @@ export default function App() {
   const activeViewRunId = visibleRunIdForTab(activeViewTab);
   const activeViewTerminalTabId = activeViewTab?.kind === "terminal" ? activeViewTab.id : null;
   const activeViewPaneId = activeViewTab?.kind === "terminal" ? activeViewTab.activePaneId : null;
-  // Reported by the Automations hub while an automation's page is on screen.
-  const viewedAutomation = useViewedAutomation();
   const activeNotificationView = useMemo<ActiveNotificationView>(() => {
     const workspaceId = tabs.tabsWorkspaceId;
     return {
@@ -1032,9 +986,8 @@ export default function App() {
         activeViewTerminalTabId && activeViewPaneId && workspaceId
           ? { workspaceId, tabId: activeViewTerminalTabId, paneId: activeViewPaneId }
           : null,
-      automation: viewedAutomation?.workspaceId === workspaceId ? viewedAutomation : null,
     };
-  }, [tabs.tabsWorkspaceId, activeViewRunId, activeViewTerminalTabId, activeViewPaneId, viewedAutomation]);
+  }, [tabs.tabsWorkspaceId, activeViewRunId, activeViewTerminalTabId, activeViewPaneId]);
 
   // The useTabs API's methods are stable for the hook instance's lifetime
   // (only its data fields re-key the memo). Destructure the ones the hoisted
@@ -1047,8 +1000,6 @@ export default function App() {
     newAgentTerminalTabInWorkspace,
     newPreviewTab,
     closePreviewTab,
-    newWhiteboardTab,
-    hideRunsTabs,
     closeChatTabForRun,
     renameChatTab,
     setPreviewUrl,
@@ -1061,231 +1012,18 @@ export default function App() {
     detachTerminalPaneToNewTab,
   } = tabs;
 
-  // Mirror the runs list through a ref so run-selection callbacks can read
-  // the latest chat titles without taking `runs` as a dependency.
+  // Mirror the runs list through a ref so timers can read the latest runs
+  // without taking `runs` as a dependency.
   const runsRef = useRef(runs);
   runsRef.current = runs;
-  const runsWorkspaceIdRef = useRef(runsWorkspaceId);
-  runsWorkspaceIdRef.current = runsWorkspaceId;
-  // Run selection can happen while a debounced orchestration-event refresh is
-  // still carrying an older snapshot (for example, run.created immediately
-  // followed by human.note). The history picker refreshes through this ref so
-  // the selected conversation always converges on its durable run.json state.
-  const refreshRunsForRef = useRef<(workspaceId: string | null) => Promise<void>>(
-    async () => undefined,
-  );
   // Several sources can request the same list concurrently (workspace
-  // activation, orchestration events, and an explicit history selection).
-  // Only the newest request may publish its result; otherwise a slower read
-  // that started before a message was persisted can overwrite the fresher
-  // conversation with its older snapshot.
+  // activation and orchestration events). Only the newest request may publish
+  // its result; otherwise a slower read can overwrite a fresher one.
   const runsRefreshGenerationRef = useRef(0);
-  // Distinguish a genuine later user selection from the runs[] reconciliation
-  // effect temporarily clearing a just-selected id while React is applying a
-  // previously queued list snapshot.
-  const runSelectionGenerationRef = useRef(0);
-  const pendingCrossWorkspaceRunSelectionRef = useRef<{
-    runId: string;
-    workspaceId: string;
-    generation: number;
-    route: "run" | "automation";
-  } | null>(null);
-
-  // Cross-workspace runs feed for the walk-away cockpit surfaces (run
-  // switcher, rail tone dots, focus digest). Independent of the lifted `runs`
-  // state above, which is scoped to the active workspace only.
+  // Cross-workspace runs feed for the rail and the notification center.
+  // Independent of the `runs` state above, which is scoped to the active
+  // workspace only.
   const globalRuns = useGlobalRuns(booted);
-
-  const handleRunSnapshot = useCallback(
-    (
-      run: RunState,
-      options?: { select?: boolean; focusRuns?: boolean },
-    ) => {
-      // Loom-owned and board-card runs never enter the lifted chat state
-      // (defensive — the listRuns filter is the primary gate). Board runs the
-      // user explicitly opened from their card are exempt.
-      if (!isWorkspaceRun(run) || isHubOwnedRun(run) || isBoardCardRun(run)) return;
-      if (run.workspaceId === activeIdRef.current) {
-        const sameWorkspace = runsWorkspaceIdRef.current === run.workspaceId;
-        runsWorkspaceIdRef.current = run.workspaceId;
-        setRunsWorkspaceId(run.workspaceId);
-        setRuns((current) => {
-          const withoutRun = (sameWorkspace ? current : []).filter(
-            (item) => item.id !== run.id,
-          );
-          const next = [run, ...withoutRun];
-          next.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-          // A redelivered snapshot (same run version, same order) must not
-          // republish the list — snapshots arrive on every daemon event.
-          return sameRunsList(current, next) ? current : next;
-        });
-      }
-
-      if (!options?.select) return;
-      const workspaceId = run.workspaceId;
-      activeRunIdsByWorkspaceRef.current[workspaceId] = run.id;
-      // A retained background panel can deliver this snapshot after the user
-      // switched workspaces (its startAutopilot/forcePauseRun IPC was still in
-      // flight). Remember the run for its own workspace above, but never
-      // repoint the live selection of the workspace on screen now.
-      if (workspaceId !== activeIdRef.current) return;
-      activeRunIdRef.current = run.id;
-      setActiveRunId(run.id);
-      tabsRef.current.openRunsTab(run.id, "Runs", true);
-    },
-    [],
-  );
-
-  const handleSelectRun = useCallback(
-    (
-      runId: string | null,
-      workspaceId?: string | null,
-      options?: { focus?: "chat" | "runs" | "none" },
-    ) => {
-      pendingCrossWorkspaceRunSelectionRef.current = null;
-      const targetWorkspaceId = workspaceId ?? activeIdRef.current;
-      // The Settings run manager lists runs of deleted workspaces by design.
-      // There is no workspace to restore such a selection into, so it must be
-      // a no-op — recording it or touching the live selection would blank the
-      // workspace currently on screen.
-      if (
-        targetWorkspaceId &&
-        !workspacesRef.current.some((w) => w.id === targetWorkspaceId)
-      ) {
-        return;
-      }
-      const selectionGeneration = ++runSelectionGenerationRef.current;
-      if (targetWorkspaceId) {
-        activeRunIdsByWorkspaceRef.current[targetWorkspaceId] = runId;
-        // A history row may have arrived from the run.created event just
-        // before the first human.note event. Refresh the collection, then
-        // read the chosen run directly so selecting it always converges on
-        // the latest durable run.json rather than displaying that stale row.
-        void (async () => {
-          await refreshRunsForRef.current(targetWorkspaceId);
-          if (!runId) return;
-          const fresh = await window.spark.orchestration.getRun(runId).catch(() => null);
-          if (
-            !fresh ||
-            !isWorkspaceRun(fresh) || fresh.workspaceId !== targetWorkspaceId ||
-            activeIdRef.current !== targetWorkspaceId ||
-            runSelectionGenerationRef.current !== selectionGeneration
-          ) {
-            return;
-          }
-          // A runs[] reconciliation scheduled before this click may have
-          // temporarily cleared the id because that older list did not yet
-          // contain the run. Reassert the still-current user intent alongside
-          // the exact durable snapshot. A later user selection increments the
-          // generation and prevents this from stealing focus back.
-          activeRunIdsByWorkspaceRef.current[targetWorkspaceId] = runId;
-          activeRunIdRef.current = runId;
-          setActiveRunId(runId);
-          handleRunSnapshot(fresh, { select: options?.focus !== "none" });
-        })();
-      }
-      // A selection targeting a background workspace (mid-await workspace
-      // switch, handleSelectRunAnywhere) only records intent in the restore
-      // map above — the workspace-switch effect re-applies it on activation.
-      if (targetWorkspaceId !== activeIdRef.current) return;
-      activeRunIdRef.current = runId;
-      setActiveRunId(runId);
-      const focus = options?.focus ?? "chat";
-      if (runId === null) {
-        tabsRef.current.hideRunsTabs();
-        if (focus === "chat") openLauncher();
-        return;
-      }
-      const target = runsRef.current.find((r) => r.id === runId) ?? null;
-      if (target) tabsRef.current.openRunsTab(runId, "Runs", focus !== "none");
-    },
-    [handleRunSnapshot, openLauncher],
-  );
-
-  useEffect(() => {
-    const handler = (event: Event) => {
-      const runId = (event as CustomEvent<{ runId?: unknown }>).detail?.runId;
-      if (typeof runId === "string") handleSelectRun(runId, undefined, { focus: "runs" });
-    };
-    window.addEventListener("spark:show-run-in-runs", handler);
-    return () => window.removeEventListener("spark:show-run-in-runs", handler);
-  }, [handleSelectRun]);
-
-  // Cross-workspace run selection used by the focus-after-away
-  // digest. Queue the requested surface before switching so
-  // the old workspace's tab store remains untouched. The replay effect below
-  // applies it after useTabs has loaded the destination layout.
-  const handleSelectRunAnywhere = useCallback(
-    (runId: string, workspaceId?: string) => {
-      const target = globalRuns.runsRef.current.find((r) => r.id === runId);
-      const route = target && isHubOwnedRun(target) ? "automation" : "run";
-      const generation = ++runSelectionGenerationRef.current;
-      pendingCrossWorkspaceRunSelectionRef.current = null;
-
-      if (workspaceId && workspaceId !== activeIdRef.current) {
-        const currentWorkspaceId = activeIdRef.current;
-        if (currentWorkspaceId) {
-          activeRunIdsByWorkspaceRef.current[currentWorkspaceId] = activeRunIdRef.current;
-        }
-        if (route === "run") {
-          activeRunIdsByWorkspaceRef.current[workspaceId] = runId;
-        }
-        pendingCrossWorkspaceRunSelectionRef.current = {
-          runId,
-          workspaceId,
-          generation,
-          route,
-        };
-        setActiveId(workspaceId);
-        return;
-      }
-
-      // Loom-owned runs have no chat surface anywhere because the lifted list
-      // filters them. Their home is the Automations Hub.
-      if (route === "automation") {
-        setAwayDigest((current) =>
-          current ? pruneAwayDigest(current, runId) : current,
-        );
-        if (target?.workflow) requestWorkflowRunFocus(runId);
-        else if (target?.automationId) requestAutomationFocus(target.automationId, runId);
-        tabsRef.current.openAutomationsTab();
-        return;
-      }
-      handleSelectRun(runId, workspaceId);
-    },
-    [handleSelectRun, globalRuns.runsRef],
-  );
-
-  useEffect(() => {
-    const pending = pendingCrossWorkspaceRunSelectionRef.current;
-    if (!pending || pending.workspaceId === activeId) return;
-    pendingCrossWorkspaceRunSelectionRef.current = null;
-    runSelectionGenerationRef.current += 1;
-  }, [activeId]);
-
-  useEffect(() => {
-    if (!booted) return;
-    const pending = pendingCrossWorkspaceRunSelectionRef.current;
-    if (!pending || pending.workspaceId !== tabs.tabsWorkspaceId) return;
-    pendingCrossWorkspaceRunSelectionRef.current = null;
-    if (
-      pending.generation !== runSelectionGenerationRef.current ||
-      activeIdRef.current !== pending.workspaceId
-    ) {
-      return;
-    }
-    if (pending.route === "automation") {
-      setAwayDigest((current) =>
-        current ? pruneAwayDigest(current, pending.runId) : current,
-      );
-      const target = globalRuns.runsRef.current.find((run) => run.id === pending.runId);
-      if (target?.workflow) requestWorkflowRunFocus(pending.runId);
-      else if (target?.automationId) requestAutomationFocus(target.automationId, pending.runId);
-      tabsRef.current.openAutomationsTab();
-      return;
-    }
-    handleSelectRun(pending.runId, pending.workspaceId);
-  }, [booted, tabs.tabsWorkspaceId, handleSelectRun, globalRuns.runsRef]);
 
   // Unseen terminal-agent alerts, keyed workspace → pane. Set when main
   // fires a terminal alert (event arrives even with all notification
@@ -1299,7 +1037,7 @@ export default function App() {
   // Manual terminal panes whose agent is actively working, keyed
   // workspaceId → paneId → true, tracked across ALL workspaces (the
   // main-process notifier keeps watching panes in non-active workspaces).
-  // Feeds the workspace rail's activity spin alongside live/loom runs.
+  // Feeds the workspace rail's activity spin alongside live runs.
   const [terminalWorking, setTerminalWorking] = useState<
     Record<string, Record<string, true>>
   >({});
@@ -1380,11 +1118,10 @@ export default function App() {
     };
     const m: Record<string, ChatStatusTone | null> = {};
     for (const w of workspaces) {
-      // Loom passes count only while blocked ("needs you" must light the dot);
-      // their completions are per-iteration noise — and since no chat tab ever
-      // views a loom run, an unfiltered feed would pin "done-unseen" forever.
+      // Direct runs count only while blocked: nothing on screen marks one as
+      // seen, so an unfiltered feed would pin "done-unseen" forever.
       const wr = globalRuns.runs.filter(
-        (r) => r.workspaceId === w.id && (!isHubOwnedRun(r) || r.status === "blocked"),
+        (r) => r.workspaceId === w.id && (!isDirectRun(r) || r.status === "blocked"),
       );
       // workspaceRailTone drops settled runs (acknowledged-done, failed,
       // cancelled, idle) BEFORE ranking, so a project whose only history is a
@@ -1406,8 +1143,8 @@ export default function App() {
   }, [workspaces, globalRuns.runs, terminalAttention, tabs.tabs, tabs.tabsWorkspaceId, tabs.inactiveWorkspaceLayouts]);
 
   // Per-workspace "something inside is working" flag for the rail's activity
-  // spin. Unlike toneByWorkspaceId this does NOT filter out automation (loom)
-  // runs — a running loom pass still counts as work in progress. The active
+  // spin. Unlike toneByWorkspaceId this does NOT filter out direct runs: a
+  // running one still counts as work in progress. The active
   // workspace also derives directly from the same leaf.runtimeState that
   // paints each visible worker chip. That direct path is the final invariant:
   // if a pane says "CLAUDE working" / "CODEX working", its workspace ring
@@ -1471,6 +1208,13 @@ export default function App() {
     setWorkspaceAgentCounts(agentsByWorkspaceId);
     return () => setWorkspaceAgentCounts(null);
   }, [agentsByWorkspaceId]);
+
+  const updateTerminalLeaf = tabs.updateTerminalLeaf;
+  useEffect(() => window.spark.tmux?.onPane(({ paneId, tmux }) => updateTerminalLeaf(paneId, (leaf) => {
+    if (sameTmuxTarget(leaf.tmux, tmux)) return leaf;
+    const { tmux: _left, ...rest } = leaf;
+    return tmux ? { ...rest, tmux } : rest;
+  })), [updateTerminalLeaf]);
 
   // Panes whose shell runs a command, across every workspace. Main pushes each
   // change; the first read covers a renderer that loaded after them.
@@ -1543,41 +1287,6 @@ export default function App() {
     setTerminalAgents(prune);
   }, [workspaces]);
 
-  // Keep every active chat's stable Runs surface in existence without stealing
-  // focus. Whiteboard lives beside it in the inner strip, so no
-  // destination appears late when planning or delegation starts.
-  useEffect(() => {
-    if (!activeRunId) {
-      tabsRef.current.hideRunsTabs();
-      return;
-    }
-    // During a workspace switch `runs` still holds the previous workspace's
-    // payload until listRuns resolves; resolving the restored selection
-    // against that stale list would tear down the just-restored Runs tab.
-    // refreshRunsFor publishes runsWorkspaceId and runs together, so the
-    // effect re-fires against the owned payload once it lands.
-    if (runsWorkspaceIdRef.current !== activeIdRef.current) return;
-    const target = runsRef.current.find((r) => r.id === activeRunId) ?? null;
-    if (target && runHasWorkbench(target)) {
-      tabsRef.current.openRunsTab(activeRunId, "Runs", false);
-    } else {
-      tabsRef.current.hideRunsTabs();
-    }
-  }, [activeRunId, runs]);
-
-  // Mirror the workbench selection back into the active chat: clicking a
-  // chat's node-graph tab makes the Codara chat tab follow along.
-  useEffect(() => {
-    const tab = tabs.activeTab;
-    if (tab && tab.kind === "runs" && tab.runId) {
-      const runId = tab.runId;
-      const workspaceId = activeIdRef.current;
-      if (workspaceId) activeRunIdsByWorkspaceRef.current[workspaceId] = runId;
-      activeRunIdRef.current = runId;
-      setActiveRunId((current) => (current === runId ? current : runId));
-    }
-  }, [tabs.activeTab]);
-
   // Initial load
   useEffect(() => {
     let cancelled = false;
@@ -1609,8 +1318,9 @@ export default function App() {
         setBooted(true);
         void window.spark.onboarding?.load().then((progress) => {
           if (cancelled) return;
-          setOnboardingProgress(progress);
-          if (!progress.dismissed && (state.workspaces.length === 0 || progress.step !== "welcome")) setOnboardingOpen(true);
+          if (progress.dismissed || (state.workspaces.length > 0 && progress.step !== "setup")) return;
+          setOnboardingOpen(true);
+          return window.spark.onboarding.save({ version: 1, step: "setup", dismissed: false });
         }).catch((error) => console.warn("[onboarding] Could not load progress", error));
       } catch (err) {
         setBootError((err as Error).message);
@@ -1766,8 +1476,7 @@ export default function App() {
   useEffect(() => {
     if (!booted) return;
     const cwds = workspaceCwdsKey ? workspaceCwdsKey.split("\0").filter((c) => c.length > 0) : [];
-    // The same folders bound what a shared page may embed (components/share/).
-    setShareWorkspaceRoots(cwds);
+    setMarkdownImageRoots(cwds);
     void window.spark.ui?.setAllowedRoots(cwds).catch(() => {
       /* sandbox push is best-effort; failures only restrict reachable reads */
     });
@@ -1779,8 +1488,6 @@ export default function App() {
   const refreshRunsFor = useCallback(async (workspaceId: string | null) => {
     const generation = ++runsRefreshGenerationRef.current;
     if (!workspaceId) {
-      runsWorkspaceIdRef.current = null;
-      setRunsWorkspaceId(null);
       setRuns([]);
       return;
     }
@@ -1792,72 +1499,20 @@ export default function App() {
       ) {
         return;
       }
-      // Loom-owned runs live inside the Automations tab (Workers sub-tab +
-      // per-loom history) — keeping them out of the lifted list is what keeps
-      // chat tabs / RunsStack rows from materializing for them.
-      runsWorkspaceIdRef.current = workspaceId;
-      setRunsWorkspaceId(workspaceId);
       setRuns((current) => {
-        const filtered = next.filter((run) => !isHubOwnedRun(run) && !isBoardCardRun(run) && isWorkspaceRun(run));
+        const filtered = next.filter((run) => !isDirectRun(run) && !isBoardCardRun(run) && isWorkspaceRun(run));
         return sameRunsList(current, filtered) ? current : filtered;
       });
     } catch {
       /* Surface details elsewhere; this is opportunistic. */
     }
   }, []);
-  refreshRunsForRef.current = refreshRunsFor;
 
-  // Initial load + reload on workspace change. Run selection is scoped per
-  // workspace, so coming back to a project restores the chat the user was
-  // reading there instead of inheriting another workspace's draft/new-chat
-  // state.
+  // Initial load + reload on workspace change.
   useEffect(() => {
     if (!booted) return;
-    const remembered =
-      activeId && Object.prototype.hasOwnProperty.call(activeRunIdsByWorkspaceRef.current, activeId)
-        ? activeRunIdsByWorkspaceRef.current[activeId]
-        : null;
-    activeRunIdRef.current = remembered;
-    setActiveRunId((current) => (current === remembered ? current : remembered));
     void refreshRunsFor(activeId);
   }, [activeId, booted, refreshRunsFor]);
-
-  // When the runs list changes, reconcile the active selection. A null
-  // selection is intentional now (the draft/new-chat state), so don't jump
-  // into the latest run unless the user actually had a selected chat that
-  // disappeared.
-  useEffect(() => {
-    setActiveRunId((current) => {
-      const workspaceId = activeIdRef.current;
-      if (!workspaceId) {
-        activeRunIdRef.current = null;
-        return null;
-      }
-      if (!current) {
-        activeRunIdsByWorkspaceRef.current[workspaceId] = null;
-        activeRunIdRef.current = null;
-        return null;
-      }
-      if (current && runs.some((run) => run.id === current)) {
-        activeRunIdsByWorkspaceRef.current[workspaceId] = current;
-        activeRunIdRef.current = current;
-        return current;
-      }
-      // Automation-architect chats never become the fallback selection — they
-      // live in the Automations tab's assist view, and silently landing one in
-      // the Cora chat panel would surface a conversation the chat tab
-      // deliberately hides. (An EXPLICIT selection of one — the deep-link case
-      // — is the `current` branch above, which doesn't filter.)
-      const selectable = runs.filter((run) => run.chatMode !== "automation");
-      const live = selectable.find((run) =>
-        ["planning", "running", "reviewing", "blocked", "paused"].includes(run.status),
-      );
-      const fallback = live?.id ?? selectable[0]?.id ?? null;
-      activeRunIdsByWorkspaceRef.current[workspaceId] = fallback;
-      activeRunIdRef.current = fallback;
-      return fallback;
-    });
-  }, [runs]);
 
   useEffect(() => {
     if (!booted) return undefined;
@@ -1931,28 +1586,18 @@ export default function App() {
       // re-lists it once things have quiesced.
       if (event.type === "run.deleted") {
         if (event.runId) {
-          tabsRef.current.closeRunsTabFor(event.runId);
           tabsRef.current.closeWorkerTerminalTabFor(event.runId);
           clearPreviewControl(event.runId);
           tabsRef.current.pruneDeletedRunTabsFromInactiveWorkspaces(event.runId);
           // Drop the chat tab too, so the active selection can't keep pointing
           // at a deleted run until the debounced refresh catches up. Unlike the
-          // two calls above (which only mutate the active workspace's setTabs and
+          // call above (which only mutates the active workspace's setTabs and
           // no-op for foreign runs), closeChatTabForRun writes the active
           // workspace's persisted closedChatRunIds set as a side-effect — so gate
           // it to the owning workspace, else a background workspace's deletion
           // leaks a dead id into the active workspace's dismissed-set.
           if (event.workspaceId === activeIdRef.current) {
             tabsRef.current.closeChatTabForRun(event.runId);
-          }
-          // The runs[] reconciliation only maintains the ACTIVE workspace's
-          // remembered selection; scrub the dead id from every workspace's
-          // restore map so switching into a background workspace can't
-          // resurrect the deleted chat as its selection.
-          for (const wsId of Object.keys(activeRunIdsByWorkspaceRef.current)) {
-            if (activeRunIdsByWorkspaceRef.current[wsId] === event.runId) {
-              activeRunIdsByWorkspaceRef.current[wsId] = null;
-            }
           }
         }
         const deletedWorkspaceId = event.workspaceId;
@@ -2094,104 +1739,16 @@ export default function App() {
     };
   }, []);
 
-  // Sibling components that receive a fresh RunState from an IPC mutation can
-  // dispatch `spark:run-snapshot` to push it through immediately, instead of
-  // waiting for the debounced refresh that the orchestration event channel
-  // drives. Used by the chat-message undo flow so the undo pill disappears
-  // the instant the IPC call resolves rather than after a 250ms listRuns
-  // roundtrip.
-  useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ run?: RunState }>).detail;
-      if (detail?.run) handleRunSnapshot(detail.run);
-    };
-    window.addEventListener("spark:run-snapshot", handler);
-    return () => window.removeEventListener("spark:run-snapshot", handler);
-  }, [handleRunSnapshot]);
-
-  // ── Focus-after-away digest + markRunSeen finalization ─────────────────────
-  //
-  // The walk-away thesis: the user delegates, leaves, and comes back. On
-  // window 'blur' we stamp when they left; on 'focus' we compute one
-  // "While you were away" digest from the global feed and surface it instead
-  // of letting unseen-complete runs silently flip seen. Showing the digest is
-  // also where markRunSeen finishes its wiring: every done-unseen run in the
-  // digest is acknowledged (seen=true) so the teal "done while you were
-  // elsewhere" cues clear deliberately, not behind the user's back.
-  const awayAtRef = useRef<number | null>(null);
-  useEffect(() => {
-    if (!booted) return undefined;
-
-    // Ignore sub-threshold focus flickers (e.g. a transient OS focus steal or
-    // an alt-tab-and-back within the same glance) — "away" means the user
-    // actually left for a beat, not every momentary blur.
-    const AWAY_THRESHOLD_MS = 60_000;
-
-    const managedRuns = () =>
-      globalRuns.runsRef.current.filter(
-        (run) => (!isHubOwnedRun(run) && !isBoardCardRun(run)) || run.status === "blocked",
-      );
-    const onBlur = () => {
-      awayAtRef.current = Date.now();
-      awayBaselineRef.current = captureAwayDigestBaseline(managedRuns());
-    };
-    const onFocus = () => {
-      const awayAt = awayAtRef.current;
-      awayAtRef.current = null;
-      if (awayAt === null || Date.now() - awayAt < AWAY_THRESHOLD_MS) return;
-      // Same cockpit rule as the rail dots: loom runs surface only while
-      // blocked (clicks route to the Automations Hub); their per-pass
-      // completions never enter done-unseen.
-      const digest = buildAwayDigest(
-        managedRuns(),
-        awayBaselineRef.current,
-        visibleRunIdForTab(tabsRef.current.activeTab),
-      );
-      if (digest.total === 0) return;
-      setAwayDigest(digest);
-      // Finish markRunSeen wiring: acknowledge every done-unseen run so the
-      // OS/unseen cues clear once surfaced. Best-effort; refresh the global
-      // feed afterward so the rail dots/switcher drop the teal immediately.
-      for (const run of digest.doneUnseen) {
-        window.spark.orchestration
-          .markRunSeen({ runId: run.id })
-          .then(() => globalRuns.refresh())
-          .catch(() => {
-            /* best-effort: a stale seen flag self-heals on the next focus */
-          });
-      }
-    };
-
-    window.addEventListener("blur", onBlur);
-    window.addEventListener("focus", onFocus);
-    return () => {
-      window.removeEventListener("blur", onBlur);
-      window.removeEventListener("focus", onFocus);
-    };
-    // globalRuns.runsRef / refresh are stable refs; gate solely on booted.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [booted]);
-
-  const visibleAttentionRunId = visibleRunIdForTab(tabs.activeTab);
-  useEffect(() => {
-    if (!visibleAttentionRunId) return;
-    setAwayDigest((current) =>
-      current ? pruneAwayDigest(current, visibleAttentionRunId) : current,
-    );
-  }, [visibleAttentionRunId]);
-
   // Visiting a workspace answers its rail dot. The teal done-unseen cue exists
   // to pull the user TO the workspace; once they have dwelt there a beat, its
-  // finished-unseen chats are acknowledged even if each one was never opened —
-  // otherwise a chat that completed in the background keeps the dot lit
-  // forever for a user who never blurs the window long enough for the away
-  // digest to sweep it.
+  // finished-unseen runs are acknowledged; otherwise a run that completed in
+  // the background keeps the dot lit forever.
   const activeDoneUnseenCount = useMemo(
     () =>
       globalRuns.runs.filter(
         (r) =>
           r.workspaceId === activeId &&
-          !isHubOwnedRun(r) &&
+          !isDirectRun(r) &&
           r.status === "complete" &&
           r.seen !== true,
       ).length,
@@ -2201,12 +1758,12 @@ export default function App() {
     if (!booted || !activeId || activeDoneUnseenCount === 0) return undefined;
     const workspaceId = activeId;
     const timer = window.setTimeout(() => {
-      // An unfocused window is not "looking" — leave the cue for the digest.
+      // An unfocused window is not "looking".
       if (!document.hasFocus()) return;
       const pending = globalRuns.runsRef.current.filter(
         (r) =>
           r.workspaceId === workspaceId &&
-          !isHubOwnedRun(r) &&
+          !isDirectRun(r) &&
           r.status === "complete" &&
           r.seen !== true,
       );
@@ -2232,24 +1789,6 @@ export default function App() {
       playNotificationSound(kind);
     });
     return () => off();
-  }, []);
-
-  // Open the Automations Hub when main asks for it — fired by the tray menu's
-  // "Open Automations" item and the global CommandOrControl+Shift+A
-  // accelerator. tabsRef keeps the subscription stable across tab-state churn.
-  useEffect(() => {
-    const off = window.spark.windowControls.onOpenAutomations(() => {
-      tabsRef.current.openAutomationsTab();
-    });
-    // Renderer-side twin of the same intent: surfaces without tab-store access
-    // (the new-chat welcome's Automations row) broadcast this instead of prop
-    // drilling through the chat stack.
-    const onOpenTab = () => tabsRef.current.openAutomationsTab();
-    window.addEventListener("spark:open-automations-tab", onOpenTab);
-    return () => {
-      off();
-      window.removeEventListener("spark:open-automations-tab", onOpenTab);
-    };
   }, []);
 
   // Main signals a quit is starting BEFORE it kills the PTYs (before-quit /
@@ -2395,13 +1934,6 @@ export default function App() {
       if (event.type !== "worker_attempt.launch_requested") return;
       if (!event.runId || !event.workerTaskId || !event.attemptId) return;
       if (!event.workspaceId) return;
-      // Loom workers: main owns their pty (direct-worker.ts) and the
-      // Automations Hub renders them — never open a workers terminal tab.
-      // Payload check is synchronous; a missing stamp falls through (fail-open
-      // to the visible tab rather than an invisible worker).
-      const payload = event.payload as Record<string, unknown> | undefined;
-      if (payload?.automationId || payload?.workflow) return;
-
       // A useTabs instance only owns the workspace currently loaded into its
       // live store. A worker event for a background workspace must not create
       // its pane in whichever project happens to be on screen; the durable
@@ -2631,10 +2163,14 @@ export default function App() {
         );
         await Promise.all(
           liveAttempts.map(async ({ run, attempt }) => {
-            // Loom/direct automation workers have their own durable Workers
-            // surface and must never materialize as chat-owned terminal tabs.
-            if (isHubOwnedRun(run) || run.workspaceId !== workspaceId) return;
+            if (isDirectRun(run) || run.workspaceId !== workspaceId) return;
             if (finishedWorkerAttemptsRef.current.has(attempt.id)) return;
+            // The user closed this worker's pane; the worker keeps running in
+            // main, and the next tick must not bring the pane back.
+            if (
+              shownWorkerAttemptsRef.current.has(attempt.id) &&
+              !tabsRef.current.tabs.some((tab) => tab.kind === "terminal" && findLeafByPaneId(tab.root, attempt.id))
+            ) return;
             // A Pi-harness worker runs in-process over RPC; MAIN owns its
             // display pty (ensurePiWorkerDisplayPty in run-store) and the pane
             // only ever ATTACHES to that session (TerminalStack hands pi
@@ -2698,6 +2234,7 @@ export default function App() {
               // pane creation is also what drives pty:spawn.)
               { focus: false, activate: false },
             );
+            shownWorkerAttemptsRef.current.add(attempt.id);
             if (cwd) tabsRef.current.setLeafCwd(tabId, attempt.id, cwd);
           }),
         );
@@ -2773,6 +2310,7 @@ export default function App() {
         confirmedAgentExitAtRef.current.set(payload.paneId, Date.now());
       }
     }
+    const leafInAnyWorkspace = activeLeaf ?? t.findTerminalPaneInInactiveWorkspaces(payload.paneId)?.leaf;
     const sessionRuntime = activeLeaf?.agentSession?.active
       ? activeLeaf.agentSession.runtime
       : null;
@@ -2786,6 +2324,17 @@ export default function App() {
       payload.tabId,
       payload.paneId,
       (existing) => {
+        if (leafInAnyWorkspace?.engineChat && showsEngineChat(leafInAnyWorkspace)) {
+          // EngineChatPanes follows a chat it opened. One that kept running
+          // through a window reload is known to main only, until it is shown.
+          // Anything else is a late report about the terminal the session left.
+          const fromEngine = "engineChat" in payload && payload.engineChat === true;
+          if (!fromEngine || engineChatPanes()?.view(payload.paneId).chatId) return existing;
+          return {
+            ...createManualAgentLaunchWorker(leafInAnyWorkspace.engineChat.runtime, payload.paneId),
+            runtimeState: payload.state === "done" ? "idle" : payload.state,
+          };
+        }
         if (!existing) {
           if (!canRehydrateManualWorker || !sessionRuntime) return existing;
           return {
@@ -2843,6 +2392,7 @@ export default function App() {
         tabTitle: string;
         excluded: boolean;
         remote: boolean;
+        engineChat?: { runtime: AgentSessionRuntime; sessionId: string | null };
         catchUpSession?: Pick<TerminalAgentSession, "runtime" | "sessionId"> | null;
         runtimeHint?: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity" | null;
       }> = [];
@@ -2888,6 +2438,9 @@ export default function App() {
             // path and the bogus-alert fix is worth it; if it ever needs alerts,
             // clear leaf.worker on detach so the pane reads as a plain terminal.
             excluded: workersTab || leaf.worker?.source === "spark",
+            // Main reads such a pane from the engine: it has no terminal to watch.
+            ...(showsEngineChat(leaf) && leaf.engineChat
+              ? { engineChat: { runtime: leaf.engineChat.runtime, sessionId: leaf.engineChat.nativeSessionId } } : {}),
             runtimeHint:
               leaf.agentSession?.active === true
                 ? leaf.agentSession.runtime
@@ -3116,12 +2669,6 @@ export default function App() {
   }, [booted, tabs.tabsWorkspaceId, applyTerminalFocus]);
 
   const handleActivateWorkspace = useCallback((id: string) => {
-    pendingCrossWorkspaceRunSelectionRef.current = null;
-    runSelectionGenerationRef.current += 1;
-    const currentWorkspaceId = activeIdRef.current;
-    if (currentWorkspaceId) {
-      activeRunIdsByWorkspaceRef.current[currentWorkspaceId] = activeRunIdRef.current;
-    }
     activeIdRef.current = id;
     setActiveId(id);
   }, []);
@@ -3149,51 +2696,32 @@ export default function App() {
     [handleActivateWorkspace],
   );
 
-  // Automation notification click: the automation's own workspace, its
-  // Automations hub, and in it the workflow run the alert names or else the
-  // automation itself. The hub tab belongs to the workspace's layout, so a
-  // switch queues the landing until that layout is loaded.
-  const pendingAutomationTargetRef = useRef<AutomationTarget | null>(null);
-  const applyAutomationTarget = useCallback(
-    (target: AutomationTarget) => {
-      const runId = target.runId;
-      if (runId) {
-        setAwayDigest((current) => (current ? pruneAwayDigest(current, runId) : current));
-      }
-      const run = runId ? globalRuns.runsRef.current.find((r) => r.id === runId) : undefined;
-      const automationId = target.jobId || run?.automationId;
-      if (run?.workflow) requestWorkflowRunFocus(run.id);
-      else if (automationId) requestAutomationFocus(automationId);
-      tabsRef.current.openAutomationsTab();
-    },
-    [globalRuns.runsRef],
-  );
-  const openAutomationTarget = useCallback(
-    (target: AutomationTarget) => {
-      const workspaceId = target.workspaceId ?? activeIdRef.current;
-      if (!workspaceId || !workspacesRef.current.some((w) => w.id === workspaceId)) return;
-      if (activeIdRef.current !== workspaceId || tabsRef.current.tabsWorkspaceId !== workspaceId) {
-        pendingAutomationTargetRef.current = { ...target, workspaceId };
-        if (activeIdRef.current !== workspaceId) handleActivateWorkspace(workspaceId);
+  // A run's surface is its worker tab. Without one (the workers ended, or Cora
+  // works alone) a run opens its workspace.
+  const pendingRunFocusRef = useRef<{ runId: string; workspaceId: string } | null>(null);
+  const focusRunWorkers = useCallback((runId: string) => {
+    const workers = tabsRef.current.tabs.find((tab) => runOwnedTabRunId(tab) === runId);
+    if (workers) tabsRef.current.setActiveTab(workers.id);
+  }, []);
+  const openRun = useCallback(
+    (runId: string, workspaceId: string) => {
+      if (!workspacesRef.current.some((workspace) => workspace.id === workspaceId)) return;
+      if (tabsRef.current.tabsWorkspaceId === workspaceId && activeIdRef.current === workspaceId) {
+        focusRunWorkers(runId);
         return;
       }
-      pendingAutomationTargetRef.current = null;
-      applyAutomationTarget(target);
+      pendingRunFocusRef.current = { runId, workspaceId };
+      if (activeIdRef.current !== workspaceId) handleActivateWorkspace(workspaceId);
     },
-    [applyAutomationTarget, handleActivateWorkspace],
+    [focusRunWorkers, handleActivateWorkspace],
   );
   useEffect(() => {
-    if (!booted) return;
-    const pending = pendingAutomationTargetRef.current;
-    if (!pending) return;
-    if (pending.workspaceId !== activeId) {
-      pendingAutomationTargetRef.current = null;
-      return;
-    }
-    if (pending.workspaceId !== tabs.tabsWorkspaceId) return;
-    pendingAutomationTargetRef.current = null;
-    applyAutomationTarget(pending);
-  }, [booted, activeId, tabs.tabsWorkspaceId, applyAutomationTarget]);
+    const pending = pendingRunFocusRef.current;
+    if (!booted || !pending) return;
+    if (pending.workspaceId === activeId && pending.workspaceId !== tabs.tabsWorkspaceId) return;
+    pendingRunFocusRef.current = null;
+    if (pending.workspaceId === activeId) focusRunWorkers(pending.runId);
+  }, [booted, activeId, tabs.tabsWorkspaceId, focusRunWorkers]);
 
   // Whether a notification's target still exists, so the center can show a
   // closed pane or deleted run as gone and a click can land on its workspace
@@ -3251,7 +2779,6 @@ export default function App() {
           ? { state: "live" }
           : { state: "gone", reason: "pane" };
       }
-      // An automation alert opens the automation, which outlives its runs.
       const runId = target.type === "run" ? target.runId : undefined;
       if (runId && notifyRunIds && !notifyRunIds.has(runId)) return { state: "gone", reason: "run" };
       return { state: "live" };
@@ -3265,24 +2792,21 @@ export default function App() {
       createNavigateTo({
         // A run alert without a workspace (one fired from the cora CLI) still
         // belongs to the run's own workspace, not the one on screen.
-        selectRun: (runId, workspaceId) =>
-          handleSelectRunAnywhere(
-            runId,
-            workspaceId ?? globalRuns.runsRef.current.find((run) => run.id === runId)?.workspaceId,
-          ),
+        selectRun: (runId, workspaceId) => {
+          const target = workspaceId ?? globalRuns.runsRef.current.find((run) => run.id === runId)?.workspaceId;
+          if (target) openRun(runId, target);
+        },
         focusTerminal: focusTerminalTarget,
         resumePane: (paneId) => patchSleepingPane(paneId, { resumeRequested: true, wakeError: null }),
-        openAutomation: openAutomationTarget,
         openWorkspace: openWorkspacePanel,
         describeTarget: describeNotifyTarget,
         explain: (title, body) => emitLocalToast(title, body, "warning"),
       }),
     [
-      handleSelectRunAnywhere,
+      openRun,
       globalRuns.runsRef,
       focusTerminalTarget,
       patchSleepingPane,
-      openAutomationTarget,
       openWorkspacePanel,
       describeNotifyTarget,
     ],
@@ -3311,11 +2835,21 @@ export default function App() {
       navigate: navigateToNotifyTarget,
       branches: branchByWorkspaceId,
       closePane: closeAgentBoardPane,
+      markPaneAsleep,
+      adoptPaneSession: tabs.setPaneAgentSession,
       openMachineTab: (cwd, command, machineAttachment) => {
         tabsRef.current.newTerminalTab(cwd, command, {
           machineAttachment,
           title: machineAttachment?.hostId,
           manualAgentRuntime: workerSessionsRuntime(command) ?? undefined,
+        });
+      },
+      openChatTab: ({ runtime, cwd, nativeSessionId, settings, accountProfileId }, title, paneId) => {
+        tabsRef.current.newTerminalTab(cwd, undefined, {
+          paneId,
+          engineChat: { runtime, cwd, nativeSessionId: nativeSessionId ?? null, settings, accountProfileId },
+          color: workerTabBrandColor(runtime),
+          title,
         });
       },
       worktreeStates: worktreeByWorkspaceId,
@@ -3331,13 +2865,15 @@ export default function App() {
     navigateToNotifyTarget,
     branchByWorkspaceId,
     closeAgentBoardPane,
+    markPaneAsleep,
+    tabs.setPaneAgentSession,
     worktreeByWorkspaceId,
   ]);
   useEffect(() => () => publishAgentBoardSources(null), []);
 
   // Shared by the toast cards and the notification center: resolve the exact
   // linked open question for inline answers. Main owns blocker clearing and the
-  // resume strategy, including direct Loom behavior. The map is derived from
+  // resume strategy. The map is derived from
   // the run list, not read from a ref, so a question that arrives after its
   // notification (the run list refreshes later than the center) re-renders
   // the surfaces showing it. It keeps its identity while the open questions
@@ -3444,9 +2980,12 @@ export default function App() {
   }, []);
 
   // Read through tabsRef so the title bar's opener stays referentially stable
-  // across App renders, like the tray's Automations handler above.
+  // across App renders.
   const handleOpenUsage = useCallback(() => {
     tabsRef.current.openUsageTab();
+  }, []);
+  const handleOpenHome = useCallback(() => {
+    tabsRef.current.openHomeTab();
   }, []);
 
   const handleOpenCapabilities = useCallback((event?: Event) => {
@@ -3473,11 +3012,8 @@ export default function App() {
   const closeFileSearch = useCallback(() => {
     setFileSearchOpen(false);
   }, []);
-  const closeInspector = useCallback(() => {
-    setInspectorOpen(false);
-  }, []);
 
-  // Dialog onSave / onOpenRun / onOpenFile handlers hoisted so the dialogs
+  // Dialog onSave / onOpenFile handlers hoisted so the dialogs
   // and search panel keep stable prop identities across App renders.
   const handleSaveSettings = useCallback(
     async (nextSettings: AppSettings) => {
@@ -3499,17 +3035,6 @@ export default function App() {
   // mode in main, which pushes the saved record here. Feeding it to
   // publishSettings lands it on App and the composer bolt at once.
   useEffect(() => window.spark.settings.onChanged?.(publishSettings), []);
-  const handleSettingsOpenRun = useCallback(
-    (runId: string, workspaceId: string) => {
-      if (workspaces.some((w) => w.id === workspaceId)) {
-        setActiveId(workspaceId);
-      }
-      handleSelectRun(runId, workspaceId);
-      setSettingsOpen(false);
-    },
-    [workspaces, handleSelectRun],
-  );
-
   useEffect(() => {
     window.addEventListener("spark:open-capabilities", handleOpenCapabilities);
     return () => window.removeEventListener("spark:open-capabilities", handleOpenCapabilities);
@@ -3611,7 +3136,6 @@ export default function App() {
   // run while activeIdRef still names the old active workspace, because
   // that decides whether its panes live in the mounted tabs or on disk.
   const disposeWorkspaceResources = useCallback((id: string) => {
-    delete activeRunIdsByWorkspaceRef.current[id];
     pendingSpawnTerminalsRef.current.delete(id);
     runRefreshPendingRef.current.delete(id);
     if (activeIdRef.current === id) {
@@ -3711,7 +3235,6 @@ export default function App() {
         ? applyWorkspaceGroupShades([...list, ws], workspaceGroupsRef.current, [targetGroupId])
         : [...list, ws],
     );
-    activeRunIdsByWorkspaceRef.current[ws.id] = null;
     setActiveId(ws.id);
     if (options?.rename !== false) setEditingId(ws.id);
   }, [workspaces]);
@@ -3789,7 +3312,6 @@ export default function App() {
       setWorkspaces((list) =>
         list.some((workspace) => same(workspace.cwd, ws.cwd)) ? list : [...list, ws],
       );
-      activeRunIdsByWorkspaceRef.current[ws.id] = null;
       setActiveId(ws.id);
       refreshWorktreeStates();
     },
@@ -3863,7 +3385,6 @@ export default function App() {
           ? applyWorkspaceGroupShades([...list, ws], workspaceGroupsRef.current, [targetGroupId])
           : [...list, ws],
       );
-      activeRunIdsByWorkspaceRef.current[ws.id] = null;
       setActiveId(ws.id);
       setRemoteConnectOpen(false);
     },
@@ -4098,12 +3619,8 @@ export default function App() {
         // Publication is phase two. The issue path publishes the durable
         // workspace in the rail but deliberately keeps the source active until
         // startAutopilot succeeds, so any failure remains visible in its row.
-        if (activate && previousActiveId) {
-          activeRunIdsByWorkspaceRef.current[previousActiveId] = activeRunIdRef.current;
-        }
         workspacesRef.current = coloredNextWorkspaces;
         workspaceRailOrderRef.current = nextRailOrder;
-        activeRunIdsByWorkspaceRef.current[ws.id] = null;
         setWorkspaces(coloredNextWorkspaces);
         setWorkspaceRailOrder(nextRailOrder);
         if (activate) {
@@ -4144,17 +3661,41 @@ export default function App() {
     [newAgentTerminalTabInWorkspace],
   );
 
+  // What is started from a Home tab takes that tab's place.
+  const homeTabToReplace = useCallback(() => {
+    const tab = tabsRef.current.activeTab;
+    return tab?.kind === "home" ? tab.id : undefined;
+  }, []);
+
   const startSession = useCallback((command: string, chatDraft?: string) => {
     const runtime = command === ANTIGRAVITY_LAUNCH_COMMAND ? "antigravity" : workerSessionsRuntime(command);
     if (!runtime || !activeWorkspace) return;
     tabsRef.current.newTerminalTab(activeWorkspace.cwd, command, {
       manualAgentRuntime: runtime,
-      agentView: chatDraft ? "chat" : launchView(activeWorkspace.cwd),
+      view: chatDraft ? "chat" : launchView(activeWorkspace.cwd),
       chatDraft,
       color: workerTabBrandColor(runtime),
       title: runtime === "antigravity" ? "Antigravity" : AGENT_CLI_LABELS[runtime],
+      replaceTab: homeTabToReplace(),
     });
-  }, [activeWorkspace]);
+  }, [activeWorkspace, homeTabToReplace]);
+
+  const startHomeSession = useCallback(({ command, view, settings, message, keepHome }: HomeSessionStart) => {
+    const runtime = command === ANTIGRAVITY_LAUNCH_COMMAND ? "antigravity" : workerSessionsRuntime(command);
+    if (!runtime || !activeWorkspace) return;
+    tabsRef.current.newTerminalTab(activeWorkspace.cwd, command, {
+      manualAgentRuntime: runtime,
+      view,
+      ...(message ? { chatStart: { settings, message } } : {}),
+      color: workerTabBrandColor(runtime),
+      title: runtime === "antigravity" ? "Antigravity" : AGENT_CLI_LABELS[runtime],
+      replaceTab: keepHome ? undefined : homeTabToReplace(),
+    });
+  }, [activeWorkspace, homeTabToReplace]);
+
+  const openHomeShell = useCallback(() => {
+    if (activeWorkspace) tabsRef.current.newTerminalTab(activeWorkspace.cwd, undefined, { replaceTab: homeTabToReplace() });
+  }, [activeWorkspace, homeTabToReplace]);
 
   const resumeGuestSession = useCallback((agent: GuestSessionAgent, ticket: string, workspaceId: string) => {
     if (activeWorkspace?.id !== workspaceId) return;
@@ -4163,8 +3704,9 @@ export default function App() {
       manualAgentRuntime: agent,
       color: workerTabBrandColor(agent),
       title: AGENT_CLI_LABELS[agent],
+      replaceTab: homeTabToReplace(),
     });
-  }, [activeWorkspace]);
+  }, [activeWorkspace, homeTabToReplace]);
 
   const { choice: draftChoice, openDraft } = useAgentDraft(activeWorkspace, tabs.tabsWorkspaceId, startSession);
 
@@ -4183,8 +3725,7 @@ export default function App() {
             "This linked run changed. Refresh the GitHub work queue.",
           );
         }
-        handleActivateWorkspace(link.workspaceId);
-        handleRunSnapshot(run, { select: true, focusRuns: true });
+        openRun(run.id, link.workspaceId);
         return true;
       }
       if (
@@ -4229,7 +3770,7 @@ export default function App() {
     [
       activeWorkspace,
       handleActivateWorkspace,
-      handleRunSnapshot,
+      openRun,
       openDraft,
     ],
   );
@@ -4296,6 +3837,17 @@ export default function App() {
     return [...loaded, ...saved];
   };
   publishAntigravityLayouts(everyLayout);
+  useEffect(() => {
+    setAgentWaker(async (paneId) => {
+      const { tabs: open, inactiveWorkspaceLayouts } = tabsRef.current;
+      const leaf = [{ tabs: open }, ...inactiveWorkspaceLayouts].flatMap(({ tabs }) => tabs)
+        .map((tab) => tab.kind === "terminal" ? findLeafByPaneId(tab.root, paneId) : null).find(Boolean);
+      if (!leaf || !restingAgent(leaf)) return "It ended in its tab.";
+      if (!leaf.engineChat) return wakePaneInBackground(paneId, Boolean(leaf.hibernation));
+      return engineChatPanes()?.wake(paneId) ?? "Its chat is not ready.";
+    });
+    return () => setAgentWaker(null);
+  }, []);
   railWorkspaceHeldRef.current = (workspaceId, folders = []) => {
     if (!booted || workspaceId === activeId) return true;
     const layout =
@@ -4515,7 +4067,6 @@ export default function App() {
   // always the working-tree (unstaged) diff — matching VS Code's entry point.
   const activeCwdRef = useRef<string | null>(gitCwd);
   activeCwdRef.current = gitCwd;
-  const pendingReviewWorkspaceRef = useRef<string | null>(null);
   // Chat file links ('spark:open-diff') share one diff tab (useTabs keeps it).
   const handleOpenDiffForPath = useCallback((absolutePath: string, fromChat = false) => {
     const cwd = activeCwdRef.current;
@@ -4534,6 +4085,19 @@ export default function App() {
     }
     tabsRef.current.openDiffTab(rel.replace(/\\/g, "/"), false, fromChat ? { fromChat: true } : undefined);
   }, []);
+
+  const pendingLaneFileRef = useRef<LaneFileOpen | null>(null);
+  const showLaneFile = useCallback((request: LaneFileOpen) => {
+    const trim = (path: string | null) => (path ?? "").replace(/[\\/]+$/, "");
+    // Diff tabs read the repository Source Control shows. With another one
+    // picked there, the file itself opens.
+    if (request.diff && trim(activeCwdRef.current) === trim(request.cwd)) {
+      tabsRef.current.openDiffTab(request.diff.path, request.diff.staged);
+      return;
+    }
+    openFileByPath(request.file);
+    if (request.line > 0) requestEditorReveal(request.file, { line: request.line });
+  }, [openFileByPath]);
 
   // Result cards use window events so the deeply nested chat renderer stays
   // reusable and does not need the entire tabs API threaded through it.
@@ -4554,48 +4118,38 @@ export default function App() {
       const path = (event as CustomEvent<{ path?: string }>).detail?.path;
       if (path) handleOpenDiffForPath(path, true);
     };
-    // The Source Control header and the Markdown preview's notes bar open the review tab.
-    const openReview = (event: Event) => {
-      const workspaceId = (event as CustomEvent<{ workspaceId?: string } | undefined>).detail?.workspaceId;
-      if (workspaceId && workspaceId !== tabsRef.current.tabsWorkspaceId) {
-        pendingReviewWorkspaceRef.current = workspaceId;
-        if (workspaceId !== activeIdRef.current) handleActivateWorkspace(workspaceId);
+    const openLane = (event: Event) => {
+      const request = (event as CustomEvent<LaneFileOpen>).detail;
+      if (request.workspaceId === tabsRef.current.tabsWorkspaceId) {
+        showLaneFile(request);
         return;
       }
-      tabsRef.current.openReviewTab();
+      pendingLaneFileRef.current = request;
+      if (request.workspaceId !== activeIdRef.current) handleActivateWorkspace(request.workspaceId);
     };
     window.addEventListener("spark:open-file", openFile);
     window.addEventListener("spark:open-diff", openDiff);
-    window.addEventListener("spark:open-review", openReview);
+    window.addEventListener(OPEN_LANE_FILE_EVENT, openLane);
     return () => {
       window.removeEventListener("spark:open-file", openFile);
       window.removeEventListener("spark:open-diff", openDiff);
-      window.removeEventListener("spark:open-review", openReview);
+      window.removeEventListener(OPEN_LANE_FILE_EVENT, openLane);
     };
-  }, [handleActivateWorkspace, handleOpenDiffForPath, openFileByPath]);
+  }, [handleActivateWorkspace, handleOpenDiffForPath, openFileByPath, showLaneFile]);
 
-  // A review asked for from another workspace's lane waits until that
-  // workspace's tabs are the ones on screen.
+  // A file opened from another workspace's lane waits until that workspace's
+  // tabs are the ones on screen.
   useEffect(() => {
-    const pending = pendingReviewWorkspaceRef.current;
+    const pending = pendingLaneFileRef.current;
     if (!pending) return;
-    if (pending !== activeId) {
-      pendingReviewWorkspaceRef.current = null;
+    if (pending.workspaceId !== activeId) {
+      pendingLaneFileRef.current = null;
       return;
     }
-    if (pending !== tabs.tabsWorkspaceId) return;
-    pendingReviewWorkspaceRef.current = null;
-    tabsRef.current.openReviewTab();
-  }, [activeId, tabs.tabsWorkspaceId]);
-
-  // An agent offered to share a page it wrote (codara_share_offer): open the
-  // file and its Share prompt. Nothing is uploaded until the user clicks Share.
-  useEffect(() => {
-    return window.spark.share?.onOffer(({ path }) => {
-      requestShareOffer(path);
-      openFileByPath(path);
-    });
-  }, [openFileByPath]);
+    if (pending.workspaceId !== tabs.tabsWorkspaceId) return;
+    pendingLaneFileRef.current = null;
+    showLaneFile(pending);
+  }, [activeId, showLaneFile, tabs.tabsWorkspaceId]);
 
   // Which diff tab is focused — highlights its ChangeRow in the git panel.
   // Commit-scoped diff tabs have no working-tree row to highlight.
@@ -4744,8 +4298,13 @@ export default function App() {
       open(view: WorkspaceView, source?: PaneSource) {
         const current = tabsRef.current;
         if (id !== current.tabsWorkspaceId) return;
-        if (view !== "catchUp" && readWorkspaceView(id) === view) saveWorkspaceView(id, "catchUp");
         current.openWorkspaceTab(view, source);
+      },
+      browse({ tabId, paneId }: PaneSource) {
+        const current = tabsRef.current;
+        if (id !== current.tabsWorkspaceId) return;
+        current.dockTabInTerminal(current.newPreviewTab("", { focus: false }), tabId,
+          { paneId, direction: "horizontal", position: "after", mode: "split" });
       },
       resolve(tabId: string, paneId?: string) {
         const current = tabsRef.current;
@@ -4763,7 +4322,6 @@ export default function App() {
         if (id !== current.tabsWorkspaceId) return;
         const tab = current.tabs.find(t => t.kind === "workspace" && t.tool === view);
         if (tab) current.closeTab(tab.id);
-        saveWorkspaceView(id, view);
         panelsRef.current.revealSection("catchUp");
       },
     };
@@ -4772,6 +4330,11 @@ export default function App() {
   const handleNewTerminalTab = useCallback(() => {
     tabs.newTerminalTab(activeWorkspace?.cwd ?? undefined);
   }, [tabs, activeWorkspace?.cwd]);
+
+  const activeCwd = activeWorkspace?.cwd;
+  const handleOpenTmux = useCallback((session: TmuxSession) => {
+    tabs.newTerminalTab(activeCwd ?? undefined, session.command, { title: session.name });
+  }, [tabs, activeCwd]);
 
   const handleNewBalancedTerminalPane = useCallback(() => {
     const active = tabs.tabs.find((t) => t.id === tabs.activeId);
@@ -4851,7 +4414,7 @@ export default function App() {
         const seedCwd = options?.cwd ?? activeWorkspace?.cwd ?? undefined;
         tabs.newTerminalTab(seedCwd, launchCommand, {
           agentSession: makeSession(seedCwd),
-          agentView: launchView(seedCwd),
+          view: launchView(seedCwd),
           manualAgentRuntime: launchRuntime ?? undefined,
           color: workerTabBrandColor(launchRuntime, launchCommand),
         });
@@ -4874,6 +4437,7 @@ export default function App() {
       const isUnusedPane =
         activeLeaf !== null &&
         !activeLeaf.worker &&
+        !activeLeaf.engineChat &&
         !activeLeaf.autorun &&
         !paneRuntime?.userInputAt &&
         !paneRuntime?.altScreenActive &&
@@ -4886,6 +4450,17 @@ export default function App() {
         // the pointer after the CLI starts.
         const injectCwd = options?.cwd ?? currentCwd;
         const injectSession = makeSession(injectCwd);
+        const inChat = launchRuntime && launchView(injectCwd) === "chat" ? engineChatLaunch({
+          ...activeLeaf,
+          cwd: injectCwd,
+          autorun: launchCommand,
+          agentSession: injectSession,
+          worker: createManualAgentLaunchWorker(launchRuntime, target.activePaneId),
+        }).engineChat : null;
+        if (inChat) {
+          void engineChatPanes()?.startInPane(target.activePaneId, inChat);
+          return;
+        }
         if (launchRuntime) {
           tabs.setLeafWorker(
             target.id,
@@ -4893,7 +4468,6 @@ export default function App() {
             createManualAgentLaunchWorker(launchRuntime, target.activePaneId),
           );
         }
-        if (launchRuntime) tabs.setPaneAgentView(target.activePaneId, launchView(injectCwd));
         if (injectSession) {
           tabs.setLeafAgentSession(target.id, target.activePaneId, injectSession);
         }
@@ -4912,7 +4486,7 @@ export default function App() {
         cwd,
         autorun: launchCommand,
         agentSession: makeSession(cwd),
-        agentView: launchView(cwd),
+        view: launchView(cwd),
         worker: launchRuntime
           ? createManualAgentLaunchWorker(launchRuntime, paneId)
           : undefined,
@@ -4925,38 +4499,12 @@ export default function App() {
 
       tabs.newTerminalTab(cwd, launchCommand, {
         agentSession: makeSession(cwd),
-        agentView: launchView(cwd),
+        view: launchView(cwd),
         manualAgentRuntime: launchRuntime ?? undefined,
         color: workerTabBrandColor(launchRuntime, launchCommand),
       });
     },
     [tabs, activeWorkspace?.cwd, prepareWorkerLaunch],
-  );
-
-  // The top tab-strip "+" has a different scope from the "+" inside a
-  // terminal. Its worker rows always mint a separate terminal tab, even when
-  // the active terminal has an unused pane. The terminal-local menu splits
-  // its own tab instead (TerminalStack's AddPaneMenu).
-  const launchWorkerInNewTerminalTab = useCallback(
-    (
-      autorun: string,
-      options?: { cwd?: string; session?: TerminalAgentSession | null },
-    ) => {
-      const { command: launchCommand, makeSession } = prepareWorkerLaunch(
-        autorun,
-        options?.session,
-      );
-      const launchRuntime =
-        options?.session?.runtime ?? workerSessionsRuntime(launchCommand);
-      const cwd = options?.cwd ?? activeWorkspace?.cwd ?? undefined;
-      return tabs.newTerminalTab(cwd, launchCommand, {
-        agentSession: makeSession(cwd),
-        agentView: launchView(cwd),
-        manualAgentRuntime: launchRuntime ?? undefined,
-        color: workerTabBrandColor(launchRuntime, launchCommand),
-      });
-    },
-    [activeWorkspace?.cwd, prepareWorkerLaunch, tabs],
   );
 
   // "Fix with agent" in Source Control starts a new agent CLI in its own
@@ -5028,7 +4576,8 @@ export default function App() {
   const visitOpenSession = useCallback((runtime: string, id: string) => {
     const pane = findOpenSessionPane(jumpSourcesRef.current().layouts, runtime, id);
     if (!pane) return false;
-    tabsRef.current.setPaneAgentView(pane.paneId, launchView());
+    // Moving a session to the other view closes it on this side: only the
+    // pane's own button does that.
     workspaceJumpRef.current.jumpTo(pane);
     return true;
   }, []);
@@ -5045,12 +4594,13 @@ export default function App() {
     const title = request.title ?? (request.runtime === "antigravity" ? "Antigravity" : AGENT_CLI_LABELS[request.runtime]);
     tabsRef.current.newTerminalTab(request.cwd, launch.command, {
       agentSession: launch.pointer,
-      agentView: launchView(),
+      view: isRemotePath(request.cwd) ? "terminal" : request.view ?? launchView(request.cwd),
+      replaceTab: homeTabToReplace(),
       manualAgentRuntime: request.runtime,
       color: workerTabBrandColor(request.runtime),
       ...(title ? { title } : {}),
     });
-  }, []);
+  }, [homeTabToReplace]);
 
   const resumeAgentSession = useCallback(
     async (request: AgentSessionResumeRequest) => {
@@ -5078,7 +4628,6 @@ export default function App() {
           .catch(() => undefined);
         const created = workspace;
         setWorkspaces((items) => (hasWorkspaceFolder(items, cwd, platform) ? items : [...items, created]));
-        activeRunIdsByWorkspaceRef.current[workspace.id] = null;
       }
 
       if (tabsRef.current.tabsWorkspaceId === workspace.id) {
@@ -5126,7 +4675,7 @@ export default function App() {
     return !refusal;
   }, []);
   const openSearchedSession = useCallback(
-    async (hit: SessionSearchHit) => {
+    async (hit: SessionSearchHit, view?: LaunchView) => {
       // A kept copy has no transcript left to resume; the picker opens it to read.
       if (hit.kept) return;
       if (!hit.cwd) return;
@@ -5137,6 +4686,7 @@ export default function App() {
         cwd: hit.cwd,
         sessionId: hit.sessionId,
         title: hit.title,
+        view,
       });
     },
     [resumeAgentSession, visitOpenSession, canResumeAntigravity],
@@ -5173,6 +4723,7 @@ export default function App() {
     },
     [canSplitSearchedSession, visitOpenSession, canResumeAntigravity],
   );
+  useEffect(() => rememberSessionViews(tabs.tabs), [tabs.tabs]);
   const isSearchedSessionOpen = useCallback(
     (hit: SessionSearchHit) => !!findOpenSessionPane(jumpSourcesRef.current().layouts, hit.agent, hit.sessionId),
     [],
@@ -5196,28 +4747,20 @@ export default function App() {
       offerWorkerSessions: offerSessionsForWorker,
       workspaceCwd: sessionSearchCwd,
       openSession: openSearchedSession,
-      startTransfer: activeWorkspace && sessionSearchCwd && !isRemotePath(sessionSearchCwd) &&
-        activeWorkspace.copyBranch?.origin?.kind !== "github-pull-request" && tabs.tabsWorkspaceId === activeWorkspace.id
-        ? (agent, text) => {
-          if (activeWorkspace.id !== activeIdRef.current || activeWorkspace.id !== tabsRef.current.tabsWorkspaceId) return;
-          const launcher = SESSION_LAUNCHERS.find(([runtime]) => runtime === agent);
-          if (launcher) startSession(launcher[1], text);
-        } : null,
       forkSession: forkSearchedSession,
       splitSession: splitSearchedSession,
       canSplitSession: canSplitSearchedSession,
       isSessionOpen: isSearchedSessionOpen,
+      workspaceName: (cwd) => workspaceForSessionFolder(workspacesRef.current, cwd, platform)?.name,
     });
   }, [
     sessionSearchCwd,
-    activeWorkspace,
-    tabs.tabsWorkspaceId,
-    startSession,
     openSearchedSession,
     forkSearchedSession,
     splitSearchedSession,
     canSplitSearchedSession,
     isSearchedSessionOpen,
+    platform,
     offerSessionsForWorker,
   ]);
   useEffect(() => () => publishSessionSearchHost(null), []);
@@ -5237,10 +4780,6 @@ export default function App() {
     newPreviewTab("");
   }, [newPreviewTab]);
 
-  const handleNewWhiteboard = useCallback(() => {
-    newWhiteboardTab();
-  }, [newWhiteboardTab]);
-
   // Chat-tab "×" — close-only, and it STICKS (no auto-respawn). Drafts dissolve
   // locally; run-backed chats only have their top-strip tab removed and a
   // closedChatRunIds marker recorded so the runs-sync effect won't resurrect
@@ -5249,23 +4788,9 @@ export default function App() {
   // reserved for the history popover's per-row delete button.
   const handleCloseChatTab = useCallback(
     (id: TabId) => {
-      // If the closed chat is the active run, also clear the run selection and
-      // collapse its inner-strip artifacts (Runs canvas, worker/preview pills).
-      // Their PTYs keep running — isTabVisibleForRun just hides worker tabs once
-      // they no longer match activeRunId — so this is still close-only: nothing
-      // is disposed, and reopening the run from history brings the artifacts
-      // back. Without this, closing the chat would strand a Runs/worker inner
-      // strip under no chat panel.
-      if (!isDraftChatTabId(id) && activeRunIdRef.current === id) {
-        const workspaceId = activeIdRef.current;
-        if (workspaceId) activeRunIdsByWorkspaceRef.current[workspaceId] = null;
-        activeRunIdRef.current = null;
-        setActiveRunId(null);
-        hideRunsTabs();
-      }
       closeChatTabForRun(id);
     },
-    [hideRunsTabs, closeChatTabForRun],
+    [closeChatTabForRun],
   );
 
   // Chat-tab "✎" — rename via IPC; update the tab title locally as well so
@@ -5336,22 +4861,6 @@ export default function App() {
     // tabs.tabs is data (existing-preview dedupe); the methods are stable.
     [newPreviewTab, setPreviewUrl, setActiveTabStable, tabs.tabs, tabs.tabsWorkspaceId],
   );
-
-  const exploreOnboardingFeature = useCallback((feature: StudioTourFeature) => {
-    const current = tabsRef.current;
-    if (feature === "chat") openLauncher();
-    else if (feature === "terminal") current.newTerminalTab();
-    else if (feature === "browser") current.newPreviewTab("https://studio.codarasolutions.com/");
-    else if (feature === "automations") current.openAutomationsTab();
-    else if (feature === "whiteboard") current.newWhiteboardTab();
-    else {
-      const side: PanelSide = panelsRef.current.sections.left.includes("explorer") ? "left" : "right";
-      if (compactWorkbenchRef.current) setCompactPanel(side);
-      else if (side === "left") setShowLeft(true);
-      else setShowRight(true);
-      panelsRef.current.revealSection("explorer");
-    }
-  }, [openLauncher]);
 
   useEffect(() => {
     const handler = (event: Event) => {
@@ -5739,6 +5248,7 @@ export default function App() {
           if (tab.kind !== "terminal") continue;
           forEachTerminalLeaf(tab.root, (leaf) => {
             if (!isListedStudioTerminal(leaf)) return;
+            const resting = restingAgent(leaf);
             shared.push({
               paneId: leaf.paneId,
               tabId: tab.id,
@@ -5747,6 +5257,8 @@ export default function App() {
               ...(leaf.cwd ? { cwd: leaf.cwd } : {}),
               ...(tab.group ? { group: tab.group.name, groupId: tab.group.id } : {}),
               ...(leaf.agentOwner ? { agentOwner: leaf.agentOwner } : {}),
+              ...(leaf.agentPermission ? { agentPermission: leaf.agentPermission } : {}),
+              ...(resting ? { resting } : {}),
               ...(leaf.worker ? { agentPane: true as const } : {}),
               // An active agent session wins over a stale worker chip.
               profile:
@@ -5827,6 +5339,7 @@ export default function App() {
         openedBy: input.openedBy,
         delegated: input.delegated,
         agentOwner: input.agentOwner,
+        agentPermission: input.agentPermission,
         ...(resume
           ? {
               agentSession: {
@@ -5929,6 +5442,10 @@ export default function App() {
       cancelPreload();
     };
   }, []);
+
+  useEffect(() => preloadWhenIdle([
+    async () => (await import("./lib/saved-notes")).copySavedNotesOnce(),
+  ]), []);
 
   // A user may close or move a bridge-created pane before main later sends its
   // destroy notification. Keep the process-lifetime placement registry aligned
@@ -6034,8 +5551,8 @@ export default function App() {
   // the keystroke. Cross-module side-effects (focus the chat composer, ask
   // other panels to toggle) are broadcast as `spark:*` CustomEvents so
   // listeners can wire up without prop drilling.
-  // The browser tab on screen (or docked in the focused cell) starts pointing
-  // or commenting; BrowserPane listens for its own tab id.
+  // The browser tab on screen, or docked in the focused cell; BrowserPane
+  // listens for its own tab id.
   const targetBrowserTabId = useCallback((): string | null => {
     let active = visibleWorkbenchTabs.find((t) => t.id === activeVisibleTabId);
     if (active?.kind === "terminal") {
@@ -6045,14 +5562,6 @@ export default function App() {
     }
     return active?.kind === "preview" ? active.id : null;
   }, [activeVisibleTabId, visibleWorkbenchTabs]);
-  const dispatchBrowserPoint = useCallback(
-    (mode: "pick" | "comment") => {
-      const tabId = targetBrowserTabId();
-      if (!tabId) return;
-      window.dispatchEvent(new CustomEvent("spark:browser-point", { detail: { tabId, mode } }));
-    },
-    [targetBrowserTabId],
-  );
   // F11 acts on the tab already full screen, so it steps on to the display.
   const dispatchBrowserAction = useCallback(
     (action: "fullScreen" | "devTools") => {
@@ -6084,7 +5593,7 @@ export default function App() {
         setSessionPicker((open) => (open ? null : {}));
       },
       "jump.open": () => {
-        // Not over another dialog (Settings, Fix with agent, quick commands):
+        // Not over another dialog (Settings, Fix with agent):
         // the palette would open under it while the dialog keeps the keyboard.
         // The palette itself is a modal, so the chord still closes it.
         const modal = visibleModalDialog();
@@ -6115,17 +5624,16 @@ export default function App() {
       },
       "capabilities.open": () => window.dispatchEvent(new CustomEvent("spark:open-capabilities")),
       "feedback.open": () => window.dispatchEvent(new CustomEvent("spark:open-feedback")),
-      "session.openInspector": () => setInspectorOpen((open) => !open),
-      "automations.open": () => tabs.openAutomationsTab(),
       "usage.open": () => tabs.openUsageTab(),
-      "review.open": () => tabs.openReviewTab(),
+      "home.open": () => tabs.openHomeTab(),
       "worktrees.cleanup": () => openWorktreeCleanup(activeIdRef.current),
       "composer.focus": () => {
         const tab = tabs.activeTab;
         const leaf = tab?.kind === "terminal" ? findLeafByPaneId(tab.root, tab.activePaneId) : null;
-        if (leaf && !isRemotePath(leaf.cwd) && !leaf.hibernation && visibleWorkerChip(leaf.worker)?.source === "manual") {
-          tabs.setPaneAgentView(leaf.paneId, "chat");
+        if (leaf?.engineChat) {
           document.querySelector<HTMLElement>(`[data-terminal-pane-id="${CSS.escape(leaf.paneId)}"] [data-pane-chat-composer]`)?.focus();
+        } else if (leaf && mayOpenInChat(leaf) && visibleWorkerChip(leaf.worker)?.source === "manual") {
+          void engineChatPanes()?.toChat(leaf.paneId);
         } else openLauncher();
       },
       "sidebar.toggleLeft": () => {
@@ -6180,7 +5688,6 @@ export default function App() {
       "terminal.newBalancedPane": handleNewBalancedTerminalPane,
       "tab.newEditor": handleNewEditorTab,
       "tab.newPreview": handleNewPreviewTab,
-      "tab.newWhiteboard": handleNewWhiteboard,
       "worker.newClaude": () => handleNewWorkerPane(CLAUDE_LAUNCH_COMMAND),
       "worker.newCodex": () => handleNewWorkerPane(CODEX_LAUNCH_COMMAND),
       "worker.newGrok": () => handleNewWorkerPane(GROK_LAUNCH_COMMAND),
@@ -6195,10 +5702,7 @@ export default function App() {
         if (!activeVisibleTabId) return;
         const active = visibleWorkbenchTabs.find((t) => t.id === activeVisibleTabId);
         // Chat tabs close-and-stick through handleCloseChatTab — the SAME path
-        // as the tab's × button — so the dismissed-run marker is recorded AND
-        // the active run / inner-strip artifacts are cleared. Routing straight
-        // to closeChatTabForRun here would skip that activeRunId cleanup and
-        // strand the run's Runs/worker inner strip under no chat panel.
+        // as the tab's × button, so the dismissed-run marker is recorded.
         // closeTab no-ops on chat tabs by design. Everything else closes
         // through the generic path.
         if (active?.kind === "terminal" && countTerminalPanes(active.root) > 1) {
@@ -6271,13 +5775,10 @@ export default function App() {
         }
         void copyTerminalContext(active.activePaneId);
       },
-      "quickCommands.open": () => requestQuickCommands({ action: "palette" }),
-      // CLI menus render inside the terminal. Keep the Chat draft mounted.
       "agent.cycleModel": () => {
         if (requestChatPicker(visibleWorkbenchTabs, activeVisibleTabId, "model")) return;
         const target = resolveAgentChordTarget(visibleWorkbenchTabs, activeVisibleTabId);
         if (target.kind === "terminal" && target.runtime !== "antigravity") {
-          tabs.setPaneAgentView(target.paneId, "terminal");
           // Bracketed paste + submit, the same path autorun uses, so the CLI
           // receives it exactly as if the user had typed it. For Claude Code
           // the draft is stashed first (its own Ctrl+S) so a half-written
@@ -6299,7 +5800,6 @@ export default function App() {
         if (requestChatPicker(visibleWorkbenchTabs, activeVisibleTabId, "effort")) return;
         const target = resolveAgentChordTarget(visibleWorkbenchTabs, activeVisibleTabId);
         if (target.kind === "terminal" && target.runtime !== "antigravity") {
-          tabs.setPaneAgentView(target.paneId, "terminal");
           // Claude Code has a real mid-session command for this: `/effort`
           // ("Set effort level for model usage"), which with no argument opens
           // its own picker. `--effort` is ALSO a spawn-time flag — that is what
@@ -6343,7 +5843,7 @@ export default function App() {
         const pane = tabs.activeTab;
         if (pane?.kind !== "terminal") return;
         document.querySelector<HTMLButtonElement>(
-          `[data-terminal-pane-id="${CSS.escape(pane.activePaneId)}"] [aria-label="Stop generation"]`,
+          `[data-terminal-pane-id="${CSS.escape(pane.activePaneId)}"] .ce-round.is-stop`,
         )?.click();
       },
       "markdown.togglePreview": () => {
@@ -6362,8 +5862,6 @@ export default function App() {
       "editor.toggleWordWrap": () => {
         window.dispatchEvent(new CustomEvent("spark:editor.toggleWordWrap"));
       },
-      "browser.pickElement": () => dispatchBrowserPoint("pick"),
-      "browser.comment": () => dispatchBrowserPoint("comment"),
       "browser.fullScreen": () => dispatchBrowserAction("fullScreen"),
       "browser.devTools": () => dispatchBrowserAction("devTools"),
     }),
@@ -6373,14 +5871,12 @@ export default function App() {
       handleNewEditorTab,
       handleNewPreviewTab,
       handleNewTerminalTab,
-      handleNewWhiteboard,
       handleNewWorkerPane,
       offerWorkerPane,
       handleCloseChatTab,
       handleToggleLeft,
       handleToggleRight,
       activeVisibleTabId,
-      dispatchBrowserPoint,
       dispatchBrowserAction,
       handleSelectWorkspaceByIndex,
       switchTab,
@@ -6402,6 +5898,8 @@ export default function App() {
     // instead of triggering their currently bound command.
     isDisabled: (id, event) => {
       if (isRecording()) return true;
+      // Bold, italic and underline while a Word document is being edited.
+      if (/^[biu]$/i.test(event.key) && (event.metaKey || event.ctrlKey) && event.target instanceof Element && event.target.closest(".docx-host.is-editing")) return true;
       // Bare F11 and F12 belong to terminals and editors unless a browser tab
       // is the one they would act on.
       if ((id === "browser.fullScreen" || id === "browser.devTools") && !browserFullScreen().tabId && !targetBrowserTabId()) return true;
@@ -6457,7 +5955,7 @@ export default function App() {
       if (terminalKeepsChord(id, event.target)) return true;
       // The terminal split chords only act on terminal tabs; swallowing them
       // at capture phase elsewhere would kill surface-local bindings that
-      // share the chord (the whiteboard's Ctrl+D duplicate).
+      // share the chord.
       if (
         (id === "terminal.splitRight" || id === "terminal.splitDown") &&
         visibleWorkbenchTabs.find((t) => t.id === activeVisibleTabId)?.kind !== "terminal"
@@ -6508,6 +6006,8 @@ export default function App() {
     () => ({
       terminal: hintForCommand(bindingTable, "tab.newTerminal"),
       preview: hintForCommand(bindingTable, "tab.newPreview"),
+      usage: hintForCommand(bindingTable, "usage.open"),
+      home: hintForCommand(bindingTable, "home.open"),
     }),
     [bindingTable],
   );
@@ -6926,21 +6426,6 @@ export default function App() {
     openDraft,
   });
 
-  // Saved shell commands and agent prompts (quick-commands/). A new agent
-  // starts the way the tab strip's worker rows start one.
-  const quickCommandsApi = useQuickCommandsApi({
-    activeWorkspace,
-    workspaces,
-    tabsRef,
-    activeTab: activeViewTab,
-    activePaneId: activeViewPaneId,
-    detectedAgents: terminalAgents[tabs.tabsWorkspaceId ?? ""] ?? NO_DETECTED_AGENTS,
-    shell: defaultShell,
-    paneRuntime: paneRuntimeRef,
-    routing: routingApi,
-    launchAgent: (command, cwd) => launchWorkerInNewTerminalTab(command, cwd ? { cwd } : undefined),
-  });
-
   if (bootError) {
     return (
       <div
@@ -7002,7 +6487,6 @@ export default function App() {
 
   return (
     <SelectionRoutingProvider value={routingApi}>
-    <QuickCommandsProvider value={quickCommandsApi}>
     <BindingTableProvider value={bindingTable}>
     {workspaceReview}
     <div
@@ -7154,11 +6638,6 @@ export default function App() {
                 liveTerminalWorkspaceIds={liveTerminalWorkspaceIds}
                 shell={terminalShell}
                 terminalScrollbackLineLimit={settings.terminalScrollbackLineLimit}
-                runs={runs}
-                runsWorkspaceId={runsWorkspaceId}
-                activeRunId={activeRunId}
-                onSelectRun={handleSelectRun}
-                openDraft={openDraft}
                 onDetectedUrl={handleDetectedUrl}
                 onSparkOpenFile={openFileByPath}
                 gitStatus={sharedGit.status}
@@ -7174,12 +6653,18 @@ export default function App() {
                 onPaneActivity={handlePaneActivity}
                 onPaneUserInput={handlePaneUserInput}
                 onPaneScrollback={handlePaneScrollback}
+                onChatForked={openForkedChat}
                 onTerminalPaneAgentState={onTerminalPaneAgentState}
                 onTerminalPaneRuntimeState={onTerminalPaneRuntimeState}
                 onNewTerminalTab={handleNewTerminalTab}
+                onOpenTmux={isRemotePath(activeCwd) ? undefined : handleOpenTmux}
                 onNewPreviewTab={handleNewPreviewTab}
+                onOpenUsage={handleOpenUsage}
+                onOpenHome={handleOpenHome}
                 onNewChat={openLauncher}
-                onStartSession={startSession}
+                onStartSession={startHomeSession}
+                onHomeShell={openHomeShell}
+                onFirstTaskDone={firstTask && !onboardingOpen ? endFirstTask : undefined}
                 onGuestResume={resumeGuestSession}
                 onRenameChat={handleRenameChatTab}
                 onCloseChat={handleCloseChatTab}
@@ -7329,12 +6814,18 @@ export default function App() {
         {onboardingOpen && (
           <Suspense fallback={null}>
             <OnboardingDialog
-              progress={onboardingProgress}
               workspaceName={activeWorkspace?.name}
-              onProgress={setOnboardingProgress}
-              onClose={() => setOnboardingOpen(false)}
-              onCreateWorkspace={createWs}
-              onExplore={exploreOnboardingFeature}
+              onChooseFolder={async () => {
+                const path = await window.spark.dialog.openDirectory(home);
+                if (path) await openFolderAsWorkspace(path);
+                return !!path;
+              }}
+              onClose={(skipped) => {
+                setOnboardingOpen(false);
+                setFirstTask(!skipped);
+                void window.spark.onboarding?.save({ version: 1, step: "setup", dismissed: true })
+                  .catch((error) => console.warn("[onboarding] Could not save", error));
+              }}
             />
           </Suspense>
         )}
@@ -7349,17 +6840,7 @@ export default function App() {
               workspaceCwd={activeWorkspace?.copyBranch?.repoCwd ?? activeWorkspace?.cwd ?? null}
               onClose={closeSettings}
               onSave={handleSaveSettings}
-              onOpenRun={handleSettingsOpenRun}
               onOpenWorkerSession={handleSettingsOpenWorkerSession}
-            />
-          </Suspense>
-        )}
-
-        {inspectorOpen && (
-          <Suspense fallback={null}>
-            <SessionInspector
-              run={runs.find((r) => r.id === activeRunId) ?? null}
-              onClose={closeInspector}
             />
           </Suspense>
         )}
@@ -7396,6 +6877,10 @@ export default function App() {
                 setJumpPaletteOpen(false);
                 setSessionPicker({ query, scope: "all" });
               }}
+              onOpenHome={() => {
+                setJumpPaletteOpen(false);
+                handleOpenHome();
+              }}
             />
           </Suspense>
         ) : null}
@@ -7421,6 +6906,7 @@ export default function App() {
               initialQuery={sessionPicker.query}
               initialScope={sessionPicker.scope}
               offer={sessionPicker.offer}
+              quick={sessionPicker.quick}
               onClose={() => setSessionPicker(null)}
             />
           </Suspense>
@@ -7472,16 +6958,6 @@ export default function App() {
         <Suspense fallback={null}>
           <WorktreeSetupTray />
         </Suspense>
-        {awayDigest && (
-          <AwayDigestCard
-            digest={awayDigest}
-            workspaces={workspaces}
-            onSelectRun={(runId, workspaceId) => {
-              handleSelectRunAnywhere(runId, workspaceId);
-            }}
-            onDismiss={() => setAwayDigest(null)}
-          />
-        )}
         <WorktreeCleanupHost />
         {createCopyDialogWs && (
           <Suspense fallback={null}>
@@ -7542,210 +7018,15 @@ export default function App() {
         gitStatus={sharedGit.status}
         defaultShell={defaultShell}
         platform={platform}
+        home={home}
         workerCount={workerCount}
         onOpenUsage={handleOpenUsage}
       />
-      <QuickCommandsHost api={quickCommandsApi} />
+      <TerminalContextMenuHost />
       <TooltipHost />
     </div>
     </BindingTableProvider>
-    </QuickCommandsProvider>
     </SelectionRoutingProvider>
-  );
-}
-
-// ── While-you-were-away digest ───────────────────────────────────────────────
-//
-// One dismissible card surfaced on focus-after-away (see the focus/blur effect
-// in App). Lists every run that needs a reply (click → jump to it, switching
-// workspace if needed) and rolls finished-unseen / still-working runs into a
-// summary line. The done-unseen runs were already acknowledged via markRunSeen
-// when this card was built, so the card is purely informational for them.
-function AwayDigestCard({
-  digest,
-  workspaces,
-  onSelectRun,
-  onDismiss,
-}: {
-  digest: AwayDigest;
-  workspaces: Workspace[];
-  onSelectRun: (runId: string, workspaceId?: string) => void;
-  onDismiss: () => void;
-}) {
-  const workspaceName = (workspaceId: string): string =>
-    workspaces.find((w) => w.id === workspaceId)?.name ?? "workspace";
-
-  const summaryBits: string[] = [];
-  if (digest.doneUnseen.length > 0) {
-    summaryBits.push(
-      `${digest.doneUnseen.length} finished`,
-    );
-  }
-  if (digest.working.length > 0) {
-    summaryBits.push(`${digest.working.length} still working`);
-  }
-
-  return (
-    <div
-      className="spark-fade-in"
-      style={{
-        position: "fixed",
-        top: 48,
-        // Sit to the left of the toast column (which pins to right:16) so a
-        // needs-you toast and this digest don't overlap when both are up.
-        right: 16,
-        zIndex: 1001,
-        width: "min(360px, calc(100vw - 32px))",
-      }}
-    >
-      <div
-        className="spark-toast edge-mark"
-        role="status"
-        style={{
-          position: "relative",
-          display: "flex",
-          flexDirection: "column",
-          gap: 10,
-          padding: "12px 14px",
-          borderRadius: "var(--radius-surface, 7px)",
-          fontFamily: "var(--font-sans)",
-        }}
-      >
-      <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div
-            style={{
-              fontSize: 12,
-              fontWeight: 700,
-              color: "var(--ink)",
-              letterSpacing: "0.02em",
-            }}
-          >
-            While you were away
-          </div>
-          {summaryBits.length > 0 && (
-            <div
-              style={{
-                fontSize: 12,
-                color: "var(--ink-dim, var(--muted))",
-                lineHeight: 1.4,
-                marginTop: 2,
-              }}
-            >
-              {summaryBits.join(" · ")}
-            </div>
-          )}
-        </div>
-        <button
-          type="button"
-          aria-label="Dismiss digest"
-          onClick={onDismiss}
-          style={{
-            appearance: "none",
-            background: "transparent",
-            border: "none",
-            color: "var(--muted)",
-            cursor: "default",
-            fontSize: 16,
-            lineHeight: 1,
-            padding: 4,
-            marginTop: -2,
-            marginRight: -4,
-            borderRadius: 5,
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.background = "var(--hover)";
-            e.currentTarget.style.color = "var(--ink)";
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.background = "transparent";
-            e.currentTarget.style.color = "var(--muted)";
-          }}
-        >
-          ×
-        </button>
-      </div>
-
-      {digest.needsYou.length > 0 && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <div
-            style={{
-              fontSize: 10,
-              fontWeight: 700,
-              textTransform: "uppercase",
-              letterSpacing: "0.06em",
-              color: "var(--muted)",
-            }}
-          >
-            Needs you
-          </div>
-          {digest.needsYou.map((run) => (
-            <button
-              key={run.id}
-              type="button"
-              onClick={() => onSelectRun(run.id, run.workspaceId)}
-              style={{
-                appearance: "none",
-                textAlign: "left",
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                padding: "6px 8px",
-                borderRadius: 6,
-                border: "1px solid transparent",
-                background: "transparent",
-                cursor: "pointer",
-                color: "var(--ink)",
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.background = "var(--hover)";
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.background = "transparent";
-              }}
-            >
-              <span
-                aria-hidden
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: 999,
-                  flex: "0 0 8px",
-                  background: statusToneColor(describeRunStatus(run).tone),
-                }}
-              />
-              <span style={{ flex: 1, minWidth: 0 }}>
-                <span
-                  style={{
-                    display: "block",
-                    fontSize: 12,
-                    fontWeight: 600,
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {run.title || "Untitled run"}
-                </span>
-                <span
-                  style={{
-                    display: "block",
-                    fontSize: 11,
-                    color: "var(--muted)",
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {workspaceName(run.workspaceId)}
-                </span>
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-      </div>
-    </div>
   );
 }
 
@@ -7755,14 +7036,6 @@ function visibleRunIdForTab(tab: Tab | null | undefined): string | null {
   if (!tab) return null;
   if (tab.kind === "chat") return isDraftChatTabId(tab.id) ? null : tab.id;
   return runOwnedTabRunId(tab);
-}
-
-function isTabVisibleForRun(tab: Tab, activeRunId: string | null): boolean {
-  return !(
-    tab.kind === "terminal" &&
-    tab.scope?.kind === "workers" &&
-    tab.scope.runId !== activeRunId
-  );
 }
 
 interface WorkspaceProps {
@@ -7776,11 +7049,6 @@ interface WorkspaceProps {
   liveTerminalWorkspaceIds: ReadonlySet<string>;
   shell: ShellInfo | null;
   terminalScrollbackLineLimit: number;
-  runs: RunState[];
-  runsWorkspaceId: string | null;
-  activeRunId: string | null;
-  onSelectRun: (id: string | null) => void;
-  openDraft: OpenAgentDraft;
   onDetectedUrl: (
     tabId: string,
     paneId: string,
@@ -7814,6 +7082,7 @@ interface WorkspaceProps {
   onPaneActivity: (tabId: string, paneId: string) => void;
   onPaneUserInput: (tabId: string, paneId: string) => void;
   onPaneScrollback: (tabId: string, paneId: string, scrollback: string) => void;
+  onChatForked: (leaf: TerminalLeaf, nativeSessionId: string) => void;
   onTerminalPaneAgentState: (
     tabId: string,
     paneId: string,
@@ -7821,9 +7090,15 @@ interface WorkspaceProps {
   ) => void;
   onTerminalPaneRuntimeState: (tabId: string, paneId: string, state: RuntimeState) => void;
   onNewTerminalTab: () => void;
+  onOpenTmux?: (session: TmuxSession) => void;
   onNewPreviewTab: () => void;
+  onOpenUsage: () => void;
   onNewChat: () => void;
-  onStartSession: (command: string) => void;
+  onOpenHome: () => void;
+  onStartSession: (start: HomeSessionStart) => void;
+  onHomeShell: () => void;
+  /** Set while Home should show where to start, after the first run. */
+  onFirstTaskDone?: () => void;
   onGuestResume: (agent: GuestSessionAgent, ticket: string, workspaceId: string) => void;
   onRenameChat: (id: TabId, title: string) => void;
   onCloseChat: (id: TabId) => void;
@@ -7844,7 +7119,7 @@ interface WorkspaceProps {
 
 // Memoized: every prop is either referentially stable (the `tabs` object,
 // all the hoisted useCallback handlers) or a value that genuinely changes
-// (runs, the active run id). So the memo skips re-renders driven
+// (the terminal scrollback limit). So the memo skips re-renders driven
 // by unrelated App state — e.g. a live workspace-color drag.
 const Workspace = React.memo(function Workspace({
   tabs,
@@ -7853,11 +7128,6 @@ const Workspace = React.memo(function Workspace({
   liveTerminalWorkspaceIds,
   shell,
   terminalScrollbackLineLimit,
-  runs,
-  runsWorkspaceId,
-  activeRunId,
-  onSelectRun,
-  openDraft,
   onDetectedUrl,
   onSparkOpenFile,
   gitStatus,
@@ -7873,12 +7143,18 @@ const Workspace = React.memo(function Workspace({
   onPaneActivity,
   onPaneUserInput,
   onPaneScrollback,
+  onChatForked,
   onTerminalPaneAgentState,
   onTerminalPaneRuntimeState,
   onNewTerminalTab,
+  onOpenTmux,
   onNewPreviewTab,
+  onOpenUsage,
+  onOpenHome,
   onNewChat,
   onStartSession,
+  onHomeShell,
+  onFirstTaskDone,
   onGuestResume,
   onRenameChat,
   onCloseChat,
@@ -7907,8 +7183,8 @@ const Workspace = React.memo(function Workspace({
     dockTabInTerminal,
     undockTab,
     toggleTerminalPaneZoom,
-    registerDispose,
     setLeafAgentSession,
+    setPaneAgentSession,
     setLeafBootResumeConsumed,
     setPaneHibernation,
     patchPaneHibernation,
@@ -7916,6 +7192,7 @@ const Workspace = React.memo(function Workspace({
     setLeafKeepAwake,
     flushWorkspaceScrollbackNow,
     moveTabInStrip,
+    moveGroupInStrip,
     createTabGroup,
     addTabToGroup,
     removeTabFromGroup,
@@ -7926,29 +7203,21 @@ const Workspace = React.memo(function Workspace({
     setEditorView,
     setTabView,
   } = tabs;
-  // During a workspace switch, the tab snapshot and the run selection arrive
-  // in separate commits. Do not "repair" the entering workspace's active tab
-  // against the workspace we just left; that race was what occasionally moved
-  // users to a different tab on return.
-  const runScopeReady =
-    Boolean(workspace?.id) &&
-    tabs.tabsWorkspaceId === workspace?.id &&
-    runsWorkspaceId === workspace?.id;
-  const visibleTabs = useMemo(
-    () => runScopeReady
-      ? tabs.tabs.filter((tab) => isTabVisibleForRun(tab, activeRunId))
-      : tabs.tabs,
-    [tabs.tabs, activeRunId, runScopeReady],
-  );
+  // During a workspace switch, the tab snapshot arrives after the workspace.
+  // Do not "repair" the entering workspace's active tab against the workspace
+  // we just left; that race was what occasionally moved users to a different
+  // tab on return.
+  const layoutReady = Boolean(workspace?.id) && tabs.tabsWorkspaceId === workspace?.id;
+  const visibleTabs = tabs.tabs;
   const effectiveActiveId = useMemo(
     () => resolveEffectiveActiveId(tabs.activeId, visibleTabs),
     [tabs.activeId, visibleTabs],
   );
   useEffect(() => {
-    if (!runScopeReady) return;
+    if (!layoutReady) return;
     if (!effectiveActiveId || tabs.activeId === effectiveActiveId) return;
     setActiveTab(effectiveActiveId);
-  }, [effectiveActiveId, tabs.activeId, runScopeReady, setActiveTab]);
+  }, [effectiveActiveId, tabs.activeId, layoutReady, setActiveTab]);
 
   // Stable no-op for the mounted-but-hidden workspace stacks. Their pane
   // write-backs (exit / cwd / agent-state / scrollback / …) must NOT reach the
@@ -7963,28 +7232,6 @@ const Workspace = React.memo(function Workspace({
   // re-detects a PRESENT agent. Routing exit-while-hidden correctly would mean
   // per-workspace write-backs — deliberately out of scope here.
   const noopTerminalCb = useCallback(() => {}, []);
-
-  // The review tab opens a file's own diff (to stage single hunks there) and
-  // starts a new agent CLI on its notes in a terminal tab of its own.
-  const openDiffTabFromReview = tabs.openDiffTab;
-  const newTerminalTabFromReview = tabs.newTerminalTab;
-  const openReviewFileDiff = useCallback(
-    (path: string, staged: boolean) => {
-      openDiffTabFromReview(path, staged, { pin: true });
-    },
-    [openDiffTabFromReview],
-  );
-  const launchReviewAgent = useCallback(
-    (command: string, cwd: string) => {
-      const runtime = workerSessionsRuntime(command);
-      newTerminalTabFromReview(cwd, command, {
-        agentSession: null,
-        manualAgentRuntime: runtime ?? undefined,
-        color: workerTabBrandColor(runtime, command),
-      });
-    },
-    [newTerminalTabFromReview],
-  );
 
   // Keep the current workspace and one recently-used workspace mounted. Each
   // TerminalStack owns xterm buffers plus a DOM/WebGL renderer, so keeping every
@@ -8049,6 +7296,7 @@ const Workspace = React.memo(function Workspace({
   const tabGroupActions = useMemo<TabGroupActions>(
     () => ({
       moveTab: moveTabInStrip,
+      moveGroup: moveGroupInStrip,
       create: createTabGroup,
       add: addTabToGroup,
       remove: removeTabFromGroup,
@@ -8080,6 +7328,7 @@ const Workspace = React.memo(function Workspace({
     }),
     [
       moveTabInStrip,
+      moveGroupInStrip,
       createTabGroup,
       addTabToGroup,
       removeTabFromGroup,
@@ -8091,34 +7340,6 @@ const Workspace = React.memo(function Workspace({
       onCloseChat,
       closeTab,
     ],
-  );
-
-  const handleBackToRuns = useCallback(() => {
-    const runTab = tabs.tabs.find((tab) => tab.kind === "runs" && tab.runId === activeRunId);
-    if (runTab) setActiveTab(runTab.id);
-  }, [tabs.tabs, activeRunId, setActiveTab]);
-
-  const handleOpenWorkerTerminal = useCallback(
-    (workerTaskId: string): boolean => {
-      if (!activeRunId) return false;
-      const workerTab = tabs.tabs.find(
-        (tab): tab is TerminalTab =>
-          tab.kind === "terminal" &&
-          tab.scope?.kind === "workers" &&
-          tab.scope.runId === activeRunId,
-      );
-      if (!workerTab) return false;
-      const leaf = findWorkerLeafByTaskId(workerTab.root, workerTaskId);
-      if (!leaf) return false;
-      setActiveTerminalPane(workerTab.id, leaf.paneId);
-      setActiveTab(workerTab.id);
-      return true;
-    },
-    [activeRunId, tabs.tabs, setActiveTab, setActiveTerminalPane],
-  );
-  const topStripActiveId = useMemo(
-    () => resolveTopStripActiveId(effectiveActiveId, visibleTabs, topStripTabs),
-    [effectiveActiveId, visibleTabs, topStripTabs],
   );
 
   const handleTabSelect = setActiveTab;
@@ -8272,12 +7493,12 @@ const Workspace = React.memo(function Workspace({
   // A failed Claude restore self-healed: the pane launched a FRESH forced-id
   // session (buildClaudeLaunch) in the same cwd. Persist the replacement
   // pointer so the next reopen resumes the new conversation instead of the
-  // dead one.
+  // dead one. By pane id alone: panes of hidden workspaces restore too.
   const handleLeafResumeFallback = useCallback(
-    (tabId: string, paneId: string, session: TerminalAgentSession) => {
-      setLeafAgentSession(tabId, paneId, session);
+    (_tabId: string, paneId: string, session: TerminalAgentSession) => {
+      setPaneAgentSession(paneId, session);
     },
-    [setLeafAgentSession],
+    [setPaneAgentSession],
   );
   // A restored pane's first mount made its boot-restore attempt (whatever the
   // outcome) — clear the one-shot hydration marker so no later remount of the
@@ -8288,9 +7509,9 @@ const Workspace = React.memo(function Workspace({
     },
     [setLeafBootResumeConsumed],
   );
-  // Agent hibernation. A pane wakes only while on screen and after the user
-  // asked, but the clear is workspace-agnostic so a wake that finishes after
-  // a switch still lands.
+  // Agent hibernation. A pane wakes on screen after the user asked, or out of
+  // sight for a message. The clear is workspace-agnostic so a wake that
+  // finishes after a switch still lands.
   const handlePaneWoke = useCallback(
     (_tabId: string, paneId: string) => setPaneHibernation(paneId, null),
     [setPaneHibernation],
@@ -8324,10 +7545,6 @@ const Workspace = React.memo(function Workspace({
       patchPaneHibernation(paneId, { resumeRequested: false, wakeError: message }),
     [patchPaneHibernation],
   );
-  const handleWhiteboardSavedAs = useCallback(
-    (id: TabId, path: string) => tabs.saveWhiteboardTabAs(id, entryFromPath(path)),
-    [tabs.saveWhiteboardTabAs],
-  );
 
   // Keep Preview registry synced with the active workspace even before any
   // preview tab loads PreviewStack.
@@ -8350,11 +7567,14 @@ const Workspace = React.memo(function Workspace({
     >
       <TabBar
         tabs={topStripTabs}
-        activeId={topStripActiveId}
+        activeId={effectiveActiveId}
         onSelect={handleTabSelect}
         onClose={handleTabClose}
         onNewTerminal={onNewTerminalTab}
+        onOpenTmux={onOpenTmux}
         onNewPreview={onNewPreviewTab}
+        onOpenUsage={onOpenUsage}
+        onOpenHome={onOpenHome}
         onNewChat={onNewChat}
         onRenameChat={onRenameChat}
         onCloseChat={onCloseChat}
@@ -8373,15 +7593,16 @@ const Workspace = React.memo(function Workspace({
         {/* Also when effectiveActiveId is null with tabs present: every
             remaining tab is run-owned with no owning chat open (nothing is
             eligible to activate), and the empty state beats a blank void. */}
-        {(visibleTabs.length === 0 || !effectiveActiveId) && (
+        {(visibleTabs.length === 0 || !effectiveActiveId ||
+          visibleTabs.some((tab) => tab.kind === "home" && tab.id === effectiveActiveId)) && (
           <Suspense fallback={null}>
-            <SessionLauncher
+            <HomePage
               key={workspace?.id}
-              cwd={workspace && !workspace.remote ? workspace.cwd : null}
-              guest={workspace?.remote && { workspaceId: workspace.id, hostId: workspace.remote.hostId }}
+              workspace={workspace}
               onStart={onStartSession}
               onGuestResume={onGuestResume}
-              onShell={onNewTerminalTab}
+              onShell={workspace ? onHomeShell : onNewTerminalTab}
+              onFirstTaskDone={onFirstTaskDone}
               hints={pickerHints}
             />
           </Suspense>
@@ -8414,8 +7635,6 @@ const Workspace = React.memo(function Workspace({
               onOpenFile={onSparkOpenFile}
               onChanged={onGitChanged}
               onCloseTab={handleTabClose}
-              onOpenFileDiff={openReviewFileDiff}
-              onLaunchAgent={launchReviewAgent}
               onViewChange={setTabView}
             />
           </Suspense>
@@ -8472,7 +7691,7 @@ const Workspace = React.memo(function Workspace({
                 onPaneAgentState={isActive ? onTerminalPaneAgentState : noopTerminalCb}
                 onPaneRuntimeState={isActive ? onTerminalPaneRuntimeState : noopTerminalCb}
                 onPaneResumeUnavailable={isActive ? handleLeafResumeUnavailable : noopTerminalCb}
-                onPaneResumeFallback={isActive ? handleLeafResumeFallback : noopTerminalCb}
+                onPaneResumeFallback={handleLeafResumeFallback}
                 onPaneBootResumeConsumed={isActive ? handleLeafBootResumeConsumed : noopTerminalCb}
                 onPaneWoke={handlePaneWoke}
                 onPaneAsleep={handlePaneAsleep}
@@ -8480,8 +7699,7 @@ const Workspace = React.memo(function Workspace({
                 onPaneResumeRequest={handlePaneResumeRequest}
                 onPaneWakeFailed={handlePaneWakeFailed}
                 onPaneSessionAdopt={tabs.setPaneAgentSession}
-                onPaneAgentView={tabs.setPaneAgentView}
-                onBackToRuns={isActive ? handleBackToRuns : noopTerminalCb}
+                onChatForked={onChatForked}
               />
             </div>
           );
@@ -8504,35 +7722,6 @@ const Workspace = React.memo(function Workspace({
             </LazyPartBoundary>
           ))}
         <SplitDropOverlay tabs={visibleTabs} activeId={effectiveActiveId} onDrop={tabs.splitDrop} />
-        {visibleTabs.some((tab) => tab.kind === "runs") && (
-          <Suspense fallback={null}>
-            <RunsStack
-              tabs={visibleTabs}
-              activeId={effectiveActiveId}
-              workspace={workspace}
-              runs={runs}
-              runsWorkspaceId={runsWorkspaceId}
-              activeRunId={activeRunId}
-              onSelectRun={onSelectRun}
-              onOpenWorkerTerminal={handleOpenWorkerTerminal}
-            />
-          </Suspense>
-        )}
-        {visibleTabs.some((tab) => tab.kind === "automations") && (
-          <Suspense fallback={null}>
-            <AutomationsStack
-              tabs={visibleTabs}
-              activeId={effectiveActiveId}
-              dockIndex={dockIndex}
-              workspace={workspace}
-              onDraftFix={workspace && !workspace.remote ? (prompt) => {
-                void openDraft(workspace, prompt)
-                  .catch((cause) => emitLocalToast("Could not open an automation draft", String(cause), "warning"));
-              } : undefined}
-              onViewChange={setTabView}
-            />
-          </Suspense>
-        )}
         {visibleTabs.some((tab) => tab.kind === "usage") && (
           <Suspense fallback={null}>
             <UsageStack
@@ -8550,19 +7739,6 @@ const Workspace = React.memo(function Workspace({
             </Suspense>}
           </DockedSurface>
         ))}
-        {visibleTabs.some((tab) => tab.kind === "whiteboard") && (
-          <Suspense fallback={null}>
-            <WhiteboardStack
-              tabs={visibleTabs}
-              activeId={effectiveActiveId}
-              dockIndex={dockIndex}
-              workspacePath={workspace?.cwd ?? null}
-              registerDispose={registerDispose}
-              onSavedAs={handleWhiteboardSavedAs}
-              onSaved={onFileSaved}
-            />
-          </Suspense>
-        )}
         {/* The legacy hidden orchestration TerminalGrid was removed: worker
             PTYs now spawn inside the user-visible TerminalStack via the
             launch_requested claim flow in App.tsx. This means worker

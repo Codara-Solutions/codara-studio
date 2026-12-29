@@ -41,25 +41,20 @@ export function countWorkingTerminalAgents(
 
 export interface CoraLiveWork {
   chats: number;
-  automations: number;
   workers: number;
 }
 
-/**
- * Combine the counts. A workflow run is a direct run, so one with an agent
- * running already counts once among the run store's automations; one whose
- * script runs between agents counts through activeWorkflows.
- */
+/** Combine the counts. */
 export function combineKeepAwakeActivity(input: {
-  terminalAgents: number;
+  agents: number;
+  waking: number;
   live: CoraLiveWork | null;
-  activeWorkflows: number;
 }): KeepAwakeActivity {
-  const live = input.live ?? { chats: 0, automations: 0, workers: 0 };
+  const live = input.live ?? { chats: 0, workers: 0 };
   return {
-    terminalAgents: Math.max(0, input.terminalAgents),
+    agents: Math.max(0, input.agents),
+    waking: Math.max(0, input.waking),
     chats: Math.max(0, live.chats),
-    automations: Math.max(0, live.automations, input.activeWorkflows),
     workers: Math.max(0, live.workers),
   };
 }

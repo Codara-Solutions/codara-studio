@@ -61,8 +61,43 @@ export interface DragOptions {
    * — before letting go.
    */
   hold?: boolean;
-  /** Keep the pointer still while the preview slides the target out of its way. */
-  stationaryDrop?: boolean;
+}
+
+/**
+ * Drag a tab or a group chip with the mouse. Tabs follow pointer events, which
+ * Playwright delivers to a window in the background, so this is the gesture
+ * itself. The aim is read once, before the press: a real pointer does not
+ * chase the tabs that slide away from under it.
+ */
+export async function dragTab(
+  page: Page,
+  sourceSelector: string,
+  to: DragTo,
+  { hold = false }: { hold?: boolean } = {},
+): Promise<() => Promise<void>> {
+  // A tab still gliding from the last drop would leave the press behind.
+  await waitForStableLayout(page, sourceSelector);
+  const [from, aim] = await page.evaluate(([source, target]) => {
+    const at = (anchor: DragTo) => {
+      if (!("selector" in anchor)) return anchor;
+      const rect = document.querySelector(anchor.selector)!.getBoundingClientRect();
+      return {
+        x: rect.left + rect.width * (anchor.fx ?? 0.5) + (anchor.dx ?? 0),
+        y: rect.top + rect.height * (anchor.fy ?? 0.5) + (anchor.dy ?? 0),
+      };
+    };
+    return [at(source), at(target)];
+  }, [{ selector: sourceSelector }, to] as const);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(aim.x, aim.y, { steps: 8 });
+  await settle(page);
+  const release = async () => {
+    await page.mouse.up();
+    await settle(page);
+  };
+  if (!hold) await release();
+  return release;
 }
 
 /**
@@ -73,18 +108,18 @@ export async function dispatchDrag(
   page: Page,
   sourceSelector: string,
   to: DragTo,
-  { hold = false, stationaryDrop = false }: DragOptions = {},
+  { hold = false }: DragOptions = {},
 ): Promise<() => Promise<void>> {
   const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
   await dispatchOn(page, dataTransfer, "dragstart", sourceSelector);
   // Drag sources dim their element a frame after dragstart, so the drag image
   // the browser snapshots is not caught already faded. Give that frame back.
   await settle(page);
-  const point = await dispatchAt(page, dataTransfer, ["dragenter", "dragover"], to);
+  await dispatchAt(page, dataTransfer, ["dragenter", "dragover"], to);
   await settle(page);
 
   const release = async () => {
-    await dispatchAt(page, dataTransfer, ["drop"], stationaryDrop ? point : to);
+    await dispatchAt(page, dataTransfer, ["drop"], to);
     await dispatchOn(page, dataTransfer, "dragend", sourceSelector);
     await settle(page);
     await dataTransfer.dispose();
@@ -145,7 +180,7 @@ function dispatchAt(
   dataTransfer: JSHandle<DataTransfer>,
   types: string[],
   to: DragTo,
-): Promise<DragPoint> {
+): Promise<void> {
   return page.evaluate(
     ({ transfer, eventTypes, target }) => {
       // An anchor is resolved HERE, one statement before it is used, so no
@@ -187,7 +222,6 @@ function dispatchAt(
           }),
         );
       }
-      return { x: clientX, y: clientY };
     },
     { transfer: dataTransfer, eventTypes: types, target: to },
   );

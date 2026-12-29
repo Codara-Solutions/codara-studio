@@ -5,7 +5,8 @@
 
 export const ZOOM_STEPS = [0.1, 0.25, 0.33, 0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, 6, 8];
 
-export type ZoomAction = "in" | "out" | "reset";
+/** A step, back to how the file opened, or a level picked from the list (1.5). */
+export type ZoomAction = "in" | "out" | "reset" | number;
 
 export function clampZoom(zoom: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, zoom));
@@ -70,4 +71,49 @@ export function wheelStep(
 
 export function zoomPercent(zoom: number): string {
   return `${Math.round(zoom * 100)}%`;
+}
+
+interface ZoomState {
+  level: number;
+  apply: (level: number) => void;
+  fits?: { id: string; label: string; on: boolean; run: () => void }[];
+  levels?: number[];
+  /** The level a reset goes to, offered with the others. */
+  resetTo?: number;
+}
+
+export interface ZoomChoice {
+  id: string;
+  label: string;
+  selected: boolean;
+  /** The first level under the fits, which a line sets apart. */
+  startsLevels?: boolean;
+  run: () => void;
+}
+
+const LISTED_LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+
+/** "Fit" while a fit is on, else the level. A picture shown at 100% because it is small says 100%. */
+export function zoomText(zoom: Pick<ZoomState, "level" | "fits">): string {
+  return zoom.fits?.some((fit) => fit.on) && Math.round(zoom.level * 100) !== 100 ? "Fit" : zoomPercent(zoom.level);
+}
+
+/** The list the level opens. What shows is always in it and ticked: a level between the usual ones is added. */
+export function zoomChoices(zoom: ZoomState): ZoomChoice[] {
+  const fits = zoom.fits ?? [];
+  const fitted = fits.some((fit) => fit.on);
+  const levels = new Map([...(zoom.levels ?? LISTED_LEVELS), ...(zoom.resetTo ? [zoom.resetTo] : [])].map((level) => [zoomPercent(level), level]));
+  const now = zoomPercent(zoom.level);
+  if (!fitted && !levels.has(now)) levels.set(now, zoom.level);
+  const sorted = [...levels].sort((a, b) => a[1] - b[1]);
+  return [
+    ...fits.map((fit) => ({ id: fit.id, label: fit.label, selected: fit.on, run: fit.run })),
+    ...sorted.map(([label, level], index) => ({
+      id: label,
+      label,
+      selected: !fitted && label === now,
+      startsLevels: index === 0 && fits.length > 0,
+      run: () => zoom.apply(level),
+    })),
+  ];
 }

@@ -56,12 +56,6 @@ ${c.bold("TASKS")}  the workspace's one task list and inbox (TASKS.md), shared w
 
 ${c.bold("SURFACES")}
   board <run>                  the run's kanban board
-  whiteboard <run>             the run's whiteboard markdown
-  auto list                    automations in the workspace
-  auto run|pause|resume|on|off <automation-id>
-  workflow list|show|check|run|status|wait|stop|resume|save
-                               workflows: scripts that fan work out to many
-                               agents (\`cora workflow help\`)
 
 ${c.bold("BENCH")}
   bench [--split train|holdout|all] [--task NAME[,NAME]] [--repeat N] [--keep]
@@ -165,15 +159,6 @@ async function main(argv) {
 
     case "board":
       return require("./commands/board.cjs").board(args, flags);
-    case "whiteboard":
-      return require("./commands/board.cjs").whiteboard(args, flags);
-
-    case "auto":
-      return require("./commands/automations.cjs").auto(args, flags);
-
-    case "workflow":
-    case "workflows":
-      return require("./commands/workflow.cjs").workflow(args, flags);
 
     case "bench":
       return require("./commands/bench.cjs").bench(args, flags);
@@ -206,7 +191,7 @@ async function main(argv) {
 
     case "inbox":
       if (rest[0] === "add") return require("./commands/tasks.cjs").inboxAdd(rest.slice(1));
-    // falls through: `cora inbox` alone reads the preview inbox
+    // falls through: `cora inbox` alone reads the agent inbox
     case "inspect": {
       const point = require("./commands/point.cjs");
       const parsed = point.parsePointArgs(rest);

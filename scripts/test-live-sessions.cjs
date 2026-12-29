@@ -80,6 +80,8 @@ function pane(paneId, workspaceId, state, stateSince, extra = {}) {
     ]) assert.equal(inboxPane(link), undefined, link);
     assert.deepEqual(resolve("codara://tab/ws-notes/tab-solo"), { kind: "pane", paneId: "pane-solo" }, "a tab link");
     assert.deepEqual(resolve("  codara://tab/ws-notes/tab-solo/ "), { kind: "pane", paneId: "pane-solo" }, "with a trailing slash and spaces");
+    assert.deepEqual(resolve("[@Claude Code: Notes](codara://tab/ws-notes/tab-solo)"), { kind: "pane", paneId: "pane-solo" }, "a mention passed on whole");
+    assert.deepEqual(resolve("codara://tab/ws-notes/tab-pair/pane-b"), { kind: "pane", paneId: "pane-b" }, "one agent of a split");
     assert.deepEqual(resolve("tab-solo"), { kind: "pane", paneId: "pane-solo" }, "a bare tab id");
     assert.deepEqual(resolve("codara://tab/ws-garden/tab-far"), { kind: "pane", paneId: "pane-far" }, "a tab of another workspace");
     // A pane id, a session id and an id nobody knows go to the tool as they are.
@@ -101,7 +103,7 @@ function pane(paneId, workspaceId, state, stateSince, extra = {}) {
     // The link names its workspace: the same tab id elsewhere does not match.
     refused("codara://tab/ws-garden/tab-solo", /no open tab has that link; it may have closed \(codara_session_list_all/);
     refused("codara://tab/ws-notes/tab-closed", /no open tab has that link/);
-    for (const bad of ["codara://tab/ws-notes", "codara://tab/ws-notes/a/b", "codara://tab/%E0%A4%A/tab-solo", "codara://pane/ws-notes/x", "CODARA:tab-solo"]) {
+    for (const bad of ["codara://tab/ws-notes", "codara://tab/%E0%A4%A/tab-solo", "codara://pane/ws-notes/x", "CODARA:tab-solo"]) {
       refused(bad, /not a codara:\/\/tab link Codara can read.*codara_session_list_all/);
     }
     refused("codara://group/ws-notes/grp-1", /a group link names several tabs/);

@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import { openRecordChoice } from "./browser-view-row";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 const { decodePng, pixel, near } = require("../../scripts/fixtures/capture-lib.cjs") as {
@@ -154,7 +155,8 @@ test("capture tools: screenshot options, before/after diff, sizes and recording,
     await request("preview.wait_for", { tabId: shown.tabId, selector: "#box" });
     await selectTab(page, new URL(fixture.url).host);
     const record = page.getByTestId("preview-record");
-    await expect(record).toBeVisible();
+    const browser = page.locator(`[data-tab-content="${shown.tabId}"]`);
+    await expect(browser.getByTestId("preview-toolbar")).toBeVisible();
     await openSizes(page);
     const responsive = page.getByTestId("responsive-view");
     await expect(responsive).toBeVisible();
@@ -237,20 +239,10 @@ test("capture tools: screenshot options, before/after diff, sizes and recording,
     await page.keyboard.press("Escape");
     await expect(responsive).toHaveCount(0);
 
-    // Pointing works on the page itself, so it closes the side-by-side view.
-    await openSizes(page);
-    await expect(responsive).toBeVisible();
-    await page.getByRole("button", { name: /Point at an element/ }).click();
-    await expect(responsive).toHaveCount(0);
-    const picker = page.getByTestId("point-picker");
-    await expect(picker).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(picker).toHaveCount(0);
-
     // Record asks Video or GIF first; Video is preselected.
-    await record.click();
+    await openRecordChoice(browser);
     await page.getByTestId("preview-record-start").click();
-    await expect(record).toHaveAttribute("aria-pressed", "true");
+    await expect(record).toHaveClass(/is-recording/);
     for (const left of [120, 220, 320]) {
       await request("preview.evaluate", { tabId: shown.tabId, code: `document.getElementById("box").style.left = "${left}px"` });
       await page.waitForTimeout(400);

@@ -222,7 +222,7 @@ export default function BrowserPageZoom({
     (action: ZoomAction) => {
       const current = latest.current.zoom;
       const reset = action === "reset";
-      const next = reset ? resetLevel(settings.current.defaultZoom) : stepZoom(current, action === "in" ? 1 : -1, MIN, MAX);
+      const next = typeof action === "number" ? action : reset ? resetLevel(settings.current.defaultZoom) : stepZoom(current, action === "in" ? 1 : -1, MIN, MAX);
       latest.current.zoom = next;
       setZoom(next);
       // Before the page is ready its address is the last one or a blank page,

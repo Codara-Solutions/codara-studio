@@ -57,7 +57,6 @@ import {
   type RemoteRpcServices,
   type RemoteTerminalCreateRequest,
   type RemoteTerminalHandle,
-  type RemoteWorkerTerminalOpenRequest,
 } from "./rpc";
 import { DeviceRateLimiter } from "./device-rate-limit";
 import { DurableMutationLedger } from "./mutation-ledger";
@@ -71,12 +70,10 @@ import {
   RemoteTerminalLeaseRegistry,
   type RemoteTerminalLeaseStore,
 } from "./terminal-leases";
-import { WorkerTerminalControlRegistry } from "./worker-terminal-controls";
 
 export type {
   RemoteTerminalCreateRequest,
   RemoteTerminalHandle,
-  RemoteWorkerTerminalOpenRequest,
 };
 
 // A pairing candidate gets this long to send its one proof frame before the
@@ -174,6 +171,7 @@ export interface RemoteAccessDeps {
   getCoraGraph?: RemoteRpcServices["getCoraGraph"];
   deleteCoraRun?(input: { workspaceId: string; runId: string }): Promise<void>;
   sendCoraMessage?: RemoteRpcServices["sendCoraMessage"];
+  engineChats?: RemoteRpcServices["engineChats"];
   resumeCoraRun?(input: {
     workspaceId: string;
     runId: string;
@@ -183,19 +181,12 @@ export interface RemoteAccessDeps {
   forcePauseCoraRun?: RemoteRpcServices["forcePauseCoraRun"];
   resumePausedCoraRun?: RemoteRpcServices["resumePausedCoraRun"];
   undoCoraRun?: RemoteRpcServices["undoCoraRun"];
-  getCoraWhiteboard?: RemoteRpcServices["getCoraWhiteboard"];
   getCoraBoard?: RemoteRpcServices["getCoraBoard"];
   updateCoraBoard?: RemoteRpcServices["updateCoraBoard"];
   getOpenAiFastMode?: RemoteRpcServices["getOpenAiFastMode"];
   setOpenAiFastMode?: RemoteRpcServices["setOpenAiFastMode"];
   listWorkerSessions?: RemoteRpcServices["listWorkerSessions"];
   deleteWorkerSession?: RemoteRpcServices["deleteWorkerSession"];
-  listAutomations?: RemoteRpcServices["listAutomations"];
-  getAutomation?: RemoteRpcServices["getAutomation"];
-  runAutomation?: RemoteRpcServices["runAutomation"];
-  pauseAutomation?: RemoteRpcServices["pauseAutomation"];
-  resumeAutomation?: RemoteRpcServices["resumeAutomation"];
-  setAutomationEnabled?: RemoteRpcServices["setAutomationEnabled"];
   // Receives the trusted peer key alongside the phone's registration; the
   // service binds it per connection so a phone can only register itself.
   registerNotifications?: (
@@ -209,7 +200,6 @@ export interface RemoteAccessDeps {
   capturePreviewScreenshot?: RemoteRpcServices["capturePreviewScreenshot"];
   interactPreviewTab?: RemoteRpcServices["interactPreviewTab"];
   searchSessions?: RemoteRpcServices["searchSessions"];
-  attachWorkerTerminal?: RemoteRpcServices["attachWorkerTerminal"];
   createTerminal(
     request: RemoteTerminalCreateRequest,
   ): Promise<RemoteTerminalHandle>;
@@ -279,7 +269,6 @@ export class RemoteAccessService {
   // Process-scoped PTY ownership, keyed by the Noise-authenticated phone key.
   // Socket generations only attach subscribers to these leases.
   private readonly terminalLeases: RemoteTerminalLeaseRegistry;
-  private readonly workerTerminalControls: WorkerTerminalControlRegistry;
   // Each cora.send can start a manager turn on the user's subscription. A
   // person does not send more than a few messages a minute, and an outbox
   // flushed after a reconnect fits in the burst; a looping phone does not.
@@ -310,10 +299,6 @@ export class RemoteAccessService {
     });
     this.terminalLeases = new RemoteTerminalLeaseRegistry({
       createTerminal: deps.createTerminal,
-      now: deps.now,
-      log: deps.log,
-    });
-    this.workerTerminalControls = new WorkerTerminalControlRegistry({
       now: deps.now,
       log: deps.log,
     });
@@ -395,6 +380,14 @@ export class RemoteAccessService {
     for (const sessions of this.sessions.values()) {
       for (const session of sessions) {
         if (session.isProven()) session.pushTerminalsChanged();
+      }
+    }
+  }
+
+  notifyEngineChatsChanged(chatIds: readonly string[]): void {
+    for (const sessions of this.sessions.values()) {
+      for (const session of sessions) {
+        if (session.isProven()) session.pushEngineChatsChanged(chatIds);
       }
     }
   }
@@ -534,7 +527,6 @@ export class RemoteAccessService {
     this.sessions.clear();
     this.terminalLeases.shutdown();
     this.deps.studioTerminalLeases?.shutdown();
-    this.workerTerminalControls.shutdown();
     if (listener) {
       await listener.stop();
       this.relayActive = listener.isRelayActive();
@@ -776,7 +768,6 @@ export class RemoteAccessService {
   // resolves cannot bring the device back.
   async revokeDevice(publicKeyB64: string): Promise<boolean> {
     this.terminalLeases.revokeOwner(publicKeyB64);
-    this.workerTerminalControls.revokeOwner(publicKeyB64);
     this.coraSendLimiter.forget(publicKeyB64);
     this.previewActionLimiter.forget(publicKeyB64);
     this.sessionSearchLimiter.forget(publicKeyB64);
@@ -1044,6 +1035,7 @@ export class RemoteAccessService {
         : undefined,
       sendCoraMessage: this.deps.sendCoraMessage,
       allowCoraSend: () => this.coraSendLimiter.take(keyB64),
+      engineChats: this.deps.engineChats,
       resumeCoraRun: this.deps.resumeCoraRun
         ? (input) =>
             this.executeRecoverableMutation(
@@ -1065,8 +1057,8 @@ export class RemoteAccessService {
                 }),
             )
         : undefined,
-      // Run controls carry no requestId and take no ledger receipt, the same
-      // as automations.pause/resume. Stopping a stopped run really is a no-op;
+      // Run controls carry no requestId and take no ledger receipt.
+      // Stopping a stopped run really is a no-op;
       // resuming a running one is not (see resumePausedCoraRunForRemote), so
       // the phone must re-poll rather than blind-retry a lost reply.
       forcePauseCoraRun: this.deps.forcePauseCoraRun,
@@ -1078,7 +1070,6 @@ export class RemoteAccessService {
       // arrives stale and is refused rather than obeyed. Clients still re-poll
       // cora.get instead of blind-retrying; see undoCoraRunForRemote.
       undoCoraRun: this.deps.undoCoraRun,
-      getCoraWhiteboard: this.deps.getCoraWhiteboard,
       getCoraBoard: this.deps.getCoraBoard,
       updateCoraBoard: this.deps.updateCoraBoard,
       // Writing one global boolean is idempotent, so no ledger receipt: a
@@ -1087,12 +1078,6 @@ export class RemoteAccessService {
       setOpenAiFastMode: this.deps.setOpenAiFastMode,
       listWorkerSessions: this.deps.listWorkerSessions,
       deleteWorkerSession: this.deps.deleteWorkerSession,
-      listAutomations: this.deps.listAutomations,
-      getAutomation: this.deps.getAutomation,
-      runAutomation: this.deps.runAutomation,
-      pauseAutomation: this.deps.pauseAutomation,
-      resumeAutomation: this.deps.resumeAutomation,
-      setAutomationEnabled: this.deps.setAutomationEnabled,
       registerNotifications: this.deps.registerNotifications
         ? (input) =>
             this.deps.registerNotifications!({
@@ -1112,10 +1097,8 @@ export class RemoteAccessService {
       allowPreviewAction: () => this.previewActionLimiter.take(keyB64),
       searchSessions: this.deps.searchSessions,
       allowSessionSearch: () => this.sessionSearchLimiter.take(keyB64),
-      attachWorkerTerminal: this.deps.attachWorkerTerminal,
       terminalLeases: this.terminalLeases,
       studioTerminalLeases: this.deps.studioTerminalLeases,
-      workerTerminalControls: this.workerTerminalControls,
       createTerminal: (request) => this.deps.createTerminal(request),
     };
     session = new RpcSession(

@@ -22,22 +22,10 @@ const MODES = [
   { SPARK_RUN_ID: "run-1" },
   { SPARK_RUN_ID: "run-1", CODARA_PI_DIRECT_TASK: "1" },
   { SPARK_MCP_MODE: "execute", SPARK_RUN_ID: "run-1" },
-  { SPARK_MCP_MODE: "automation", SPARK_RUN_ID: "run-1" },
-  { SPARK_MCP_MODE: "worker", SPARK_RUN_ID: "run-1" },
 ];
 
 function listedTools(env, withProjects = false) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "codara-manifest-"));
-  // A Codara with sharing on, so the rosters are complete: codara_share_offer
-  // is listed only when the handshake says shareAvailable. Not for a user's
-  // own terminal (no run id): with a handshake that roster first asks Codara
-  // about the feedback admin tools, and the closed stdin cancels the answer.
-  if (env.SPARK_RUN_ID) {
-    fs.writeFileSync(
-      path.join(home, "agent-socket.json"),
-      JSON.stringify({ url: "http://127.0.0.1:1", token: "f".repeat(64), shareAvailable: true }),
-    );
-  }
   try {
     if (withProjects) fs.writeFileSync(path.join(home, "projects.json"), JSON.stringify({ version: 1, projects: [] }));
     const input = [

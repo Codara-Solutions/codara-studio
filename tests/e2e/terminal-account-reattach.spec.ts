@@ -114,8 +114,6 @@ async function prepareFixture(root: string): Promise<Fixture> {
   await Promise.all([
     // A fake HOME with no rc files would drop zsh into its new-user wizard.
     writeFile(join(fixture.userHome, ".zshrc"), "PS1='%~ %# '\n", "utf8"),
-    // Without it the layout drops agent pointers when it saves.
-    writeFile(join(fixture.codaraHome, "spark-preferences.json"), JSON.stringify({ restoreAgentSessions: true })),
     writeFile(
       join(fixture.codaraHome, "spark-state.json"),
       JSON.stringify({

@@ -5,7 +5,7 @@ import type { DockRef } from "./dock";
 import type { TabViewPatch } from "./tabView";
 import type { Tab, TabId, UsageTab, UsageTabView } from "./types";
 
-// UsageStack mirrors AutomationsStack: one UsagePage mounted absolutely per
+// One UsagePage mounted absolutely per
 // usage tab (there is only ever one — openUsageTab is a singleton). Same
 // mount-always / visibility-toggle contract as the other stacks, so the page's
 // window, metric and last scan survive a tab switch instead of being rebuilt

@@ -84,7 +84,7 @@ export function createPreviewQuery(locator: ReturnType<typeof createPreviewLocat
   }
 
   function checked(el: Element): boolean | undefined {
-    if (el instanceof HTMLInputElement && /^(checkbox|radio)$/.test(el.type)) return el.checked;
+    if (dom.is(el, "HTMLInputElement") && /^(checkbox|radio)$/.test(el.type)) return el.checked;
     const aria = el.getAttribute("aria-checked") ?? el.getAttribute("aria-pressed") ?? el.getAttribute("aria-selected");
     return aria === null ? undefined : aria === "true";
   }
@@ -98,7 +98,7 @@ export function createPreviewQuery(locator: ReturnType<typeof createPreviewLocat
 
   function labelTexts(el: Element): string[] {
     const texts: string[] = [];
-    const labelledBy = (el.getAttribute("aria-labelledby") || "").split(/\s+/).map((id) => (id ? document.getElementById(id)?.textContent : "")).filter(Boolean).join(" ");
+    const labelledBy = (el.getAttribute("aria-labelledby") || "").split(/\s+/).map((id) => (id ? (el.getRootNode() as Document | ShadowRoot).getElementById(id)?.textContent : "")).filter(Boolean).join(" ");
     if (labelledBy) texts.push(labelledBy);
     if ("labels" in el) {
       for (const label of Array.from((el as HTMLInputElement).labels ?? [])) {
@@ -113,7 +113,7 @@ export function createPreviewQuery(locator: ReturnType<typeof createPreviewLocat
   }
 
   function textOf(el: Element): string {
-    return el instanceof HTMLElement && dom.visible(el) ? el.innerText : el.textContent ?? "";
+    return dom.is(el, "HTMLElement") && dom.visible(el) ? el.innerText : el.textContent ?? "";
   }
 
   /** The innermost elements whose text matches: a button and its label span are one answer, the span. */
@@ -181,7 +181,10 @@ export function createPreviewQuery(locator: ReturnType<typeof createPreviewLocat
           (visible === undefined || dom.visible(el) === visible),
         );
       } else {
-        current = apply(current ?? [document], step);
+        const scopes: ParentNode[] = current ?? [document];
+        const found = apply(scopes, step);
+        // Nothing in the page itself: its same-origin frames, as a person would look there next.
+        current = found.length || current ? found : apply(dom.roots().filter((root) => !("host" in root)), step);
       }
     }
     return current ?? [];
@@ -259,12 +262,12 @@ export function createPreviewQuery(locator: ReturnType<typeof createPreviewLocat
         const el = await strict(chain, request.timeoutMs);
         switch (request.prop) {
           case "textContent": return el.textContent;
-          case "innerText": return el instanceof HTMLElement ? el.innerText : el.textContent;
+          case "innerText": return dom.is(el, "HTMLElement") ? el.innerText : el.textContent;
           case "inputValue": {
-            if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) {
+            if (!(dom.is(el, "HTMLInputElement") || dom.is(el, "HTMLTextAreaElement") || dom.is(el, "HTMLSelectElement"))) {
               throw new Error(`${describeChain(chain)} is not an input, textarea or select.`);
             }
-            return el instanceof HTMLInputElement && el.type === "password" ? "[redacted]" : el.value;
+            return dom.is(el, "HTMLInputElement") && el.type === "password" ? "[redacted]" : el.value;
           }
           case "attribute": return el.getAttribute(request.name ?? "");
           case "enabled": return !el.matches(':disabled, [aria-disabled="true"]');

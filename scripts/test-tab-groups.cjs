@@ -208,7 +208,7 @@ async function main() {
   const mixed = [
     ready, agent("selected", "idle"), agent("fresh", "idle"), agent("unknown", undefined),
     ...["working", "background", "launching", "blocked", "stalled", "error"].map((state) => agent(state, state)),
-    agent("asleep", "idle", { hibernation: {} }), agent("draft", "idle", { chatDraft: { current: "text" } }),
+    agent("asleep", "idle", { hibernation: {} }), agent("draft", "idle", { chatDraft: "text" }),
     agent("shell", "idle", { worker: null }), agent("dock", "idle", { content: { type: "tab" } }),
     { ...agent("other", "idle"), group: undefined }, previewTab("browser", { group: first.group }),
     { ...agent("split", "idle"), root: { kind: "split", a: ready.root, b: agent("busy", "working").root } },
@@ -252,17 +252,17 @@ async function main() {
     { id: "d", start: 340, end: 440, chip: false, groupId: null, collapsed: false },
   ];
   const membersOf = (groupId) => dragTabs.filter((tab) => tab.group?.id === groupId).map((tab) => tab.id);
-  const intoGroup = groups.resolveStripDrop({ slots, draggedId: "d", insertIndex: 3, pointerX: 230, membersOf });
+  const intoGroup = groups.resolveStripDrop({ slots, draggedId: "d", insertIndex: 3, pull: 0, membersOf });
   check("dropping between members joins the group", intoGroup && intoGroup.groupId === "g1");
   const intoApplied = groups.applyStripDrop(dragTabs, "d", intoGroup);
   check("the dropped tab lands inside the group", ids(intoApplied) === "a,b,d,c" && groupOf(intoApplied, "d")?.id === "g1");
-  const outOfGroup = groups.resolveStripDrop({ slots, draggedId: "b", insertIndex: 0, pointerX: 10, membersOf });
+  const outOfGroup = groups.resolveStripDrop({ slots, draggedId: "b", insertIndex: 0, pull: 0, membersOf });
   check("dropping before the chip leaves the group", outOfGroup && outOfGroup.groupId === null);
   const outApplied = groups.applyStripDrop(dragTabs, "b", outOfGroup);
   check("the tab dragged out is ungrouped in front", ids(outApplied) === "b,a,c,d" && !groupOf(outApplied, "b"));
-  const pastEdge = groups.resolveStripDrop({ slots, draggedId: "c", insertIndex: 3, pointerX: 400, membersOf });
+  const pastEdge = groups.resolveStripDrop({ slots, draggedId: "c", insertIndex: 3, pull: 30, membersOf });
   check("pulling the last member past its own edge leaves the group", pastEdge && pastEdge.groupId === null && pastEdge.anchor === null);
-  const stay = groups.resolveStripDrop({ slots, draggedId: "c", insertIndex: 3, pointerX: 300, membersOf });
+  const stay = groups.resolveStripDrop({ slots, draggedId: "c", insertIndex: 3, pull: 20, membersOf });
   check("a drop that changes nothing is null", stay === null);
 
   // A group's only tab: in front of its own chip is still its own place.
@@ -278,19 +278,19 @@ async function main() {
     { id: "c", start: 260, end: 360, chip: false, groupId: null, collapsed: false },
   ];
   const loneMembersOf = (groupId) => loneTabs.filter((tab) => tab.group?.id === groupId).map((tab) => tab.id);
-  const lone = (insertIndex, pointerX) =>
-    groups.resolveStripDrop({ slots: loneSlots, draggedId: "b", insertIndex, pointerX, membersOf: loneMembersOf });
-  check("the only tab dropped on its own chip keeps its group", lone(1, 120) === null);
-  check("the only tab dropped in the gap before its chip keeps its group", lone(1, 104) === null);
-  check("the only tab dropped on itself keeps its group", lone(2, 200) === null);
-  check("the only tab pulled past its own edge keeps its group", lone(2, 255) === null);
-  const loneOutLeft = lone(0, 20);
+  const lone = (insertIndex, pull) =>
+    groups.resolveStripDrop({ slots: loneSlots, draggedId: "b", insertIndex, pull, membersOf: loneMembersOf });
+  check("the only tab dropped on its own chip keeps its group", lone(1, 10) === null);
+  check("the only tab dropped in the gap before its chip keeps its group", lone(1, -10) === null);
+  check("the only tab dropped on itself keeps its group", lone(2, 0) === null);
+  check("the only tab pulled past its own edge keeps its group", lone(2, 40) === null);
+  const loneOutLeft = lone(0, 0);
   const loneOutLeftApplied = loneOutLeft && groups.applyStripDrop(loneTabs, "b", loneOutLeft);
   check(
     "the only tab dragged past the tab before it leaves, and the group goes",
     loneOutLeft?.groupId === null && ids(loneOutLeftApplied) === "b,a,c" && !groupOf(loneOutLeftApplied, "b"),
   );
-  const loneOutRight = lone(3, 340);
+  const loneOutRight = lone(3, 0);
   const loneOutRightApplied = loneOutRight && groups.applyStripDrop(loneTabs, "b", loneOutRight);
   check(
     "the only tab dragged past the tab after it leaves, and the group goes",
@@ -298,7 +298,7 @@ async function main() {
   );
   check("Remove from group still takes the only tab out", !groupOf(groups.moveTabToGroup(loneTabs, "b", null), "b"));
   // Next to another group, the only tab still joins that group's end while
-  // the pointer is over its last tab.
+  // it is held over its last tab.
   const pairTabs = groups.normalizeTabGroups([
     previewTab("x", { group: { id: "h", name: "H", color: "green" } }),
     previewTab("y", { group: { id: "g3", name: "Solo", color: "red" } }),
@@ -310,21 +310,37 @@ async function main() {
     { id: "y", start: 190, end: 290, chip: false, groupId: "g3", collapsed: false },
   ];
   const pairMembersOf = (groupId) => pairTabs.filter((tab) => tab.group?.id === groupId).map((tab) => tab.id);
-  const pair = (insertIndex, pointerX) =>
-    groups.resolveStripDrop({ slots: pairSlots, draggedId: "y", insertIndex, pointerX, membersOf: pairMembersOf });
-  const joinsPrevious = pair(2, 120);
+  const pair = (insertIndex, pull) =>
+    groups.resolveStripDrop({ slots: pairSlots, draggedId: "y", insertIndex, pull, membersOf: pairMembersOf });
+  const joinsPrevious = pair(2, -30);
   check(
     "the only tab dropped over the last tab of the group before joins that group",
     joinsPrevious?.groupId === "h" && groupOf(groups.applyStripDrop(pairTabs, "y", joinsPrevious), "y")?.id === "h",
   );
-  check("the only tab dropped in the gap after that group keeps its own", pair(2, 145) === null);
+  check("the only tab dropped in the gap after that group keeps its own", pair(2, -5) === null);
 
   // With a second member, the same drop in front of the chip still leaves.
-  const firstOut = groups.resolveStripDrop({ slots, draggedId: "b", insertIndex: 1, pointerX: 110, membersOf });
+  const firstOut = groups.resolveStripDrop({ slots, draggedId: "b", insertIndex: 1, pull: 0, membersOf });
   check(
     "a group's first tab dropped on the chip of a two-tab group leaves it",
     firstOut?.groupId === null && !groupOf(groups.applyStripDrop(dragTabs, "b", firstOut), "b"),
   );
+
+  // --- dragging a whole group by its chip -----------------------------------
+  const blocks = groups.mergeGroupSlots(pairSlots.concat({ id: "z", start: 300, end: 400, chip: false, groupId: null, collapsed: false }));
+  check("a dragged group and its neighbours move as whole boxes",
+    blocks.map((slot) => `${slot.id}:${slot.start}-${slot.end}`).join() === "chip:h:0-140,chip:g3:150-290,z:300-400");
+  const blockTabs = [...pairTabs, previewTab("z")];
+  const blockDrop = (draggedId, insertIndex) => groups.resolveGroupDrop({
+    slots: blocks, draggedId, insertIndex,
+    membersOf: (groupId) => blockTabs.filter((tab) => tab.group?.id === groupId).map((tab) => tab.id),
+  });
+  check("a group at its own place changes nothing", blockDrop("chip:h", 0) === null);
+  check("a group lands past another group, never inside it",
+    ids(groups.applyGroupDrop(blockTabs, blockDrop("chip:h", 1))) === "y,x,z");
+  check("a group lands at the end, and at the front",
+    ids(groups.applyGroupDrop(blockTabs, blockDrop("chip:h", 2))) === "y,z,x" &&
+      ids(groups.applyGroupDrop(blockTabs, blockDrop("chip:g3", 0))) === "y,x,z");
 
   // --- persistence round trip -----------------------------------------------
   const blob = JSON.parse(JSON.stringify({ v: 7, activeId: "a", tabs: inserted.tabs }));

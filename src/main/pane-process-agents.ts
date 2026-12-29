@@ -1,5 +1,5 @@
 import { runtimeFromProcessCommand } from "@shared/agent-patterns";
-import type { PaneChatChild } from "@shared/pane-chat";
+import type { PaneAgentChild } from "@shared/pane-agent";
 import type { OwnedProcessIdentity } from "./owned-process-tree";
 import { processStartMs } from "./owned-process-tree";
 
@@ -36,8 +36,8 @@ function worker(command: string) {
   return { runtime, model: [model, /^(minimal|low|medium|high|xhigh|max)$/.test(effort) ? effort : ""].filter(Boolean).join(" · ") };
 }
 
-export function processAgents(descendants: OwnedProcessIdentity[]): PaneChatChild[] {
-  const agents = new Map<number, PaneChatChild>();
+export function processAgents(descendants: OwnedProcessIdentity[]): PaneAgentChild[] {
+  const agents = new Map<number, PaneAgentChild>();
   for (const proc of descendants) {
     const task = worker(proc.command);
     if (!task) continue;
@@ -47,7 +47,7 @@ export function processAgents(descendants: OwnedProcessIdentity[]): PaneChatChil
       title: "Command-line task", summary: "Running inside the parent terminal.",
     });
   }
-  const visible: PaneChatChild[] = [];
+  const visible: PaneAgentChild[] = [];
   for (const proc of descendants) {
     const task = agents.get(proc.pid);
     if (task && agents.get(proc.parentPid)?.runtime !== task.runtime) visible.push(task);

@@ -58,7 +58,8 @@ const notifyHarness = {
         "./owned-process-tree":
           "export function descendantsStartedAfter(){ return []; }\n" +
           "export function aliveProcesses(rows){ return rows; }\n" +
-          "export async function descendantProcessesWithCommands(){ return null; }\n",
+          "export async function descendantProcessesWithCommands(){ return null; }\n" +
+          "export async function processTreesWithCommands(){ return null; }\n",
         electron: "export const BrowserWindow = { getFocusedWindow: () => null };\n",
         "./pty-manager":
           "export function hasSession(id){ return !globalThis.__QG.dead.has(id); }\n" +
@@ -111,15 +112,15 @@ async function main() {
   check("nothing running is no live work", !qg.hasLiveWork(qg.collectLiveWork(null, null)));
   check(
     "workers alone never decide (they belong to a counted run)",
-    !qg.hasLiveWork(qg.collectLiveWork({ chats: 0, automations: 0, workers: 3 }, [])),
+    !qg.hasLiveWork(qg.collectLiveWork({ chats: 0, workers: 3 }, [])),
   );
   check("a terminal agent mid-turn is live work", qg.hasLiveWork(qg.collectLiveWork(null, [agent("codex", "web")])));
-  check("a Cora chat is live work", qg.hasLiveWork(qg.collectLiveWork({ chats: 1, automations: 0, workers: 0 }, [])));
+  check("a Cora chat is live work", qg.hasLiveWork(qg.collectLiveWork({ chats: 1, workers: 0 }, [])));
 
   // ── how it is named ──────────────────────────────────────────────────
   {
     const items = qg.liveWorkItems(
-      qg.collectLiveWork({ chats: 2, automations: 1, workers: 4 }, [
+      qg.collectLiveWork({ chats: 2, workers: 4 }, [
         agent("claude", "api"),
         agent("codex", "web"),
         agent("codex", "web"),
@@ -133,7 +134,6 @@ async function main() {
       "Pi in docs (waiting for you)",
       "Claude Code in web (working in background)",
       "Cora in 2 chats",
-      "1 automation",
     ]);
     check("items group agents per runtime and project, waiting and background apart, Cora last", true);
   }
@@ -157,13 +157,13 @@ async function main() {
     // An agent tool update in flight: a quit would cut its installer off.
     const live = qg.collectLiveWork(null, [], ["Claude Code"]);
     check("an agent tool update is live work", qg.hasLiveWork(live));
-    const quit = qg.quitPromptText(live, { restartingForUpdate: false, resumesTerminalAgents: false, keepsTerminalOutput: true });
+    const quit = qg.quitPromptText(live, { restartingForUpdate: false, keepsTerminalOutput: true });
     check("the quit prompt names the update", quit.message === "Still working: the Claude Code update.", quit.message);
     check("and says what happens to it", /puts the previous one back where it can, or tells you how/.test(quit.detail) && !/previous version is put back/.test(quit.detail), quit.detail);
   }
   {
-    const live = qg.collectLiveWork({ chats: 1, automations: 0, workers: 1 }, [agent("claude", "api")]);
-    const quit = qg.quitPromptText(live, { restartingForUpdate: false, resumesTerminalAgents: true, keepsTerminalOutput: true });
+    const live = qg.collectLiveWork({ chats: 1, workers: 1 }, [agent("claude", "api")]);
+    const quit = qg.quitPromptText(live, { restartingForUpdate: false, keepsTerminalOutput: true });
     check("the quit prompt names what is working", quit.message === "Still working: Claude Code in api and Cora in 1 chat.", quit.message);
     check("quit labels", quit.confirmLabel === "Quit anyway" && quit.cancelLabel === "Keep working");
     check(
@@ -171,15 +171,14 @@ async function main() {
       /^Quitting stops them now\./.test(quit.detail) && /resume their sessions when Codara reopens, below the output they had/.test(quit.detail) && /Cora's work pauses/.test(quit.detail),
       quit.detail,
     );
-    const update = qg.quitPromptText(live, { restartingForUpdate: true, resumesTerminalAgents: false, keepsTerminalOutput: false });
+    const update = qg.quitPromptText(live, { restartingForUpdate: true, keepsTerminalOutput: false });
     check("update restart labels", update.confirmLabel === "Restart anyway" && /^Restarting to update stops them now\./.test(update.detail));
-    check("without resume it points at the setting", /turn on "Resume running agent sessions when Codara reopens" in Settings, Sessions/.test(update.detail) && !/output is kept/.test(update.detail));
+    check("without kept output it still says agents resume", /Terminal agents resume their sessions when Codara reopens\. /.test(update.detail) && !/output/.test(update.detail), update.detail);
     const one = qg.quitPromptText(qg.collectLiveWork(null, [agent("codex", "web")]), {
       restartingForUpdate: false,
-      resumesTerminalAgents: false,
       keepsTerminalOutput: true,
     });
-    check("one thing is 'it', and kept output is said", /^Quitting stops it now\. Their terminal output is kept\./.test(one.detail) && !/Cora/.test(one.detail), one.detail);
+    check("one thing is 'it', and kept output is said", /^Quitting stops it now\. Terminal agents resume their sessions when Codara reopens, below the output they had\.$/.test(one.detail) && !/Cora/.test(one.detail), one.detail);
     for (const text of [quit, update, one].flatMap((p) => Object.values(p))) {
       check(`no long dashes in "${text.slice(0, 40)}"`, !DASHES.test(text));
     }

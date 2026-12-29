@@ -1,4 +1,4 @@
-// What a person set in a diff, review, Automations or Usage tab rides on the
+// What a person set in a diff, review or Usage tab rides on the
 // tab record: how a save merges into it, and what of a diff tab's record
 // survives a saved layout that anyone could have edited.
 //
@@ -44,14 +44,14 @@ async function test(name, fn) {
   const scroll = { top: 400, left: 0, height: 3000, width: 800 };
 
   await test("a save starts a record for its scope and merges into it after", () => {
-    const first = view.mergeTabView(undefined, "/repo", { collapsed: ["a.ts"] });
-    assert.deepEqual(first, { scope: "/repo", collapsed: ["a.ts"] });
+    const first = view.mergeTabView(undefined, "/repo", { search: "a" });
+    assert.deepEqual(first, { scope: "/repo", search: "a" });
     const second = view.mergeTabView(first, "/repo", { scroll: { preview: scroll } });
-    assert.deepEqual(second, { scope: "/repo", collapsed: ["a.ts"], scroll: { preview: scroll } });
+    assert.deepEqual(second, { scope: "/repo", search: "a", scroll: { preview: scroll } });
   });
 
-  await test("a save for another scope starts over, so one repository's folds never reach another", () => {
-    const record = { scope: "/repo-a", collapsed: ["a.ts"], scroll: { preview: scroll } };
+  await test("a save for another scope starts over, so one repository's scroll never reaches another", () => {
+    const record = { scope: "/repo-a", scroll: { preview: scroll } };
     assert.deepEqual(view.mergeTabView(record, "/repo-b", { search: "x" }), { scope: "/repo-b", search: "x" });
   });
 
@@ -68,47 +68,39 @@ async function test(name, fn) {
     assert.notEqual(view.mergeTabView(record, "usage", { windowDays: 30 }), record);
   });
 
-  await test("a diff tab's saved record keeps its scope, scroll and folds", () => {
-    const raw = { scope: "/repo", scroll: { preview: scroll }, collapsed: ["a.ts", "b.ts"] };
+  await test("a diff tab's saved record keeps its scope and scroll", () => {
+    const raw = { scope: "/repo", scroll: { preview: scroll } };
     assert.deepEqual(view.sanitizeDiffTabView(raw), raw);
   });
 
   await test("a diff tab's saved record drops what is not well formed", () => {
     assert.equal(view.sanitizeDiffTabView(undefined), undefined);
     assert.equal(view.sanitizeDiffTabView("x"), undefined);
-    assert.equal(view.sanitizeDiffTabView({ collapsed: ["a.ts"] }), undefined, "no scope, nothing kept");
+    assert.equal(view.sanitizeDiffTabView({ scroll: { preview: scroll } }), undefined, "no scope, nothing kept");
     assert.equal(view.sanitizeDiffTabView({ scope: "" }), undefined);
     assert.deepEqual(
-      view.sanitizeDiffTabView({ scope: "/repo", scroll: { preview: { top: "far" } }, collapsed: ["a.ts", 4, null], extra: 1 }),
-      { scope: "/repo", collapsed: ["a.ts"] },
+      view.sanitizeDiffTabView({ scope: "/repo", scroll: { preview: { top: "far" } }, collapsed: ["a.ts"] }),
+      { scope: "/repo" },
     );
-    assert.deepEqual(view.sanitizeDiffTabView({ scope: "/repo", collapsed: "a.ts" }), { scope: "/repo" });
   });
 
-  await test("a diff tab's saved folds are capped", () => {
-    const many = Array.from({ length: view.MAX_COLLAPSED_FILES + 50 }, (_, i) => `f${i}.ts`);
-    assert.equal(view.sanitizeDiffTabView({ scope: "/repo", collapsed: many }).collapsed.length, view.MAX_COLLAPSED_FILES);
-  });
-
-  await test("a saved layout keeps no Automations or Usage view, so a half-typed automation never reaches disk", () => {
+  await test("a saved layout keeps no Usage view", () => {
     const tabs = [
-      { id: "a", kind: "automations", view: { scope: "ws", search: "nightly", draft: { prompt: "curl -H 'Authorization: x'" } } },
       { id: "u", kind: "usage", view: { scope: "usage", windowDays: 30 } },
-      { id: "d", kind: "diff", view: { scope: "/repo", collapsed: ["a.ts"] } },
+      { id: "d", kind: "diff", view: { scope: "/repo", scroll: { preview: scroll } } },
       { id: "e", kind: "editor", view: { path: "/repo/a.ts" } },
     ];
     const saved = view.withoutRunOnlyTabViews(tabs);
-    assert.ok(!("view" in saved[0]) && !("view" in saved[1]), "no view on automations or usage");
-    assert.equal(saved[2], tabs[2], "a diff tab keeps its view");
-    assert.equal(saved[3], tabs[3], "a file tab keeps its view");
+    assert.ok(!("view" in saved[0]), "no view on usage");
+    assert.equal(saved[1], tabs[1], "a diff tab keeps its view");
+    assert.equal(saved[2], tabs[2], "a file tab keeps its view");
     assert.ok("view" in tabs[0], "the tabs in memory keep theirs for this run");
-    assert.equal(view.savesTabView("automations"), false);
     assert.equal(view.savesTabView("usage"), false);
     assert.equal(view.savesTabView("diff"), true);
   });
 
   await test("a layout with no run-only view is saved as it is", () => {
-    const tabs = [{ id: "a", kind: "automations" }, { id: "d", kind: "diff", view: { scope: "/repo" } }];
+    const tabs = [{ id: "u", kind: "usage" }, { id: "d", kind: "diff", view: { scope: "/repo" } }];
     assert.equal(view.withoutRunOnlyTabViews(tabs), tabs);
   });
 

@@ -6,7 +6,6 @@ import {
   PushIcon,
   SparkleIcon,
   Spinner,
-  SplitCommitsIcon,
   SyncIcon,
 } from "./git-ui";
 import "./source-control.css";
@@ -38,13 +37,6 @@ interface Props {
   onPush: () => void;
   onPull: () => void;
   onFetch: () => void;
-  /**
-   * "Split into commits" — AI groups the working tree into several coherent
-   * commits, user reviews the plan first. Optional so remote/limited hosts
-   * can omit it; the button hides when absent.
-   */
-  onSplit?: () => void;
-  canSplit?: boolean;
 }
 
 type CommitBoxProps = Omit<Props, "upstream" | "ahead" | "behind" | "onPush" | "onPull" | "onFetch">;
@@ -59,7 +51,7 @@ const ELLIPSIS: React.CSSProperties = {
 
 // The commit box at the top of Source Control's Changes tab, VS Code's way:
 // the message, with its generate button inside, and one Commit button whose
-// arrow holds Amend and Split. Commit is the panel's one accent-filled action.
+// arrow holds Amend. Commit is the panel's one accent-filled action.
 export default function CommitComposer({
   message,
   onMessageChange,
@@ -75,8 +67,6 @@ export default function CommitComposer({
   branch,
   repoName,
   detached,
-  onSplit,
-  canSplit,
 }: CommitBoxProps): React.ReactElement {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -341,7 +331,7 @@ export default function CommitComposer({
           ref={moreRef}
           aria-label="More commit options"
           aria-expanded={moreOpen}
-          title="Amend the last commit, or split the changes into several commits"
+          title="Amend the last commit"
           disabled={anyBusy}
           aria-haspopup="menu"
           className="scm-split-part"
@@ -389,22 +379,6 @@ export default function CommitComposer({
           >
             Amend last commit
           </button>
-          {onSplit ? (
-            <button
-              type="button"
-              role="menuitem"
-              className="spark-menu-item"
-              disabled={!canSplit}
-              title="Group related changes into separate commits. You review the plan before anything is committed"
-              onClick={() => {
-                setMoreOpen(false);
-                onSplit();
-              }}
-            >
-              <SplitCommitsIcon />
-              Split into commits
-            </button>
-          ) : null}
         </div>
       )}
     </div>

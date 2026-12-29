@@ -15,6 +15,7 @@ import {
   CROSS_WORKSPACE_APPROVAL_TIMEOUT_MS,
   CROSS_WORKSPACE_GRANTS_FILE,
   createCrossWorkspaceApprover,
+  createUnaskedAgentApprover,
   fileGrantStore,
   type CrossWorkspaceApprover,
   type CrossWorkspaceAsk,
@@ -85,7 +86,7 @@ const askInWindow: CrossWorkspaceAsk = async ({ caller, target, agent, action, r
     callerName: caller.name,
     targetName: target.name,
     agent,
-    ...(action === "worktree" || action === "worktree-remove" ? { action } : {}),
+    ...(action && action !== "terminal" ? { action } : {}),
     expiresAt: Date.now() + CROSS_WORKSPACE_APPROVAL_TIMEOUT_MS,
   };
   return new Promise<CrossWorkspaceAnswer | null>((resolve) => {
@@ -120,12 +121,15 @@ export function crossWorkspaceApprover(): CrossWorkspaceApprover {
   return approver;
 }
 
+export const allowUnaskedAgent = createUnaskedAgentApprover({ ask: askInWindow });
+
 function isAnswer(value: unknown): value is CrossWorkspaceAnswer {
   return value === "once" || value === "always" || value === "all" || value === "deny";
 }
 
 function answerAllPending(): void {
   for (const [otherId, other] of [...pending]) {
+    if (other.request.action === "unasked-agent") continue;
     other.answer("all");
     closeCard({ id: otherId, reason: "answered" });
   }
@@ -139,6 +143,7 @@ export function registerCrossWorkspaceIpc(handle: IpcHandle): void {
     const value = raw as { id?: unknown; answer?: unknown } | null;
     const entry = value && typeof value.id === "string" ? pending.get(value.id) : undefined;
     if (!entry || !isAnswer(value!.answer)) return false;
+    if (entry.request.action === "unasked-agent" && value!.answer !== "once" && value!.answer !== "deny") return false;
     entry.answer(value!.answer);
     // Always covers the whole caller workspace, so the cards other agents of
     // that workspace queued for the same target are answered with it.

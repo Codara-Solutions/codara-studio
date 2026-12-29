@@ -237,10 +237,6 @@ check("prepareWorkerTask persists membership but provisions on the wider gate", 
     RUN_STORE,
     /if \(shouldProvisionWorkerMailbox\(run, step, task\)\) \{\s*\n\s*await ensurePeerCommsArtifacts/,
   );
-  // The renderer reads task.peerComms unchanged; nothing about the split may
-  // leak into the graph contract.
-  const layout = read("src/renderer/src/components/runs/graph-layout.ts");
-  assert.match(layout, /peerComms: row\.task\?\.peerComms === true && row\.task\?\.isolated !== true/);
 });
 
 // ── 3) The registry roster ────────────────────────────────────────────────

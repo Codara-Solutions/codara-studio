@@ -1,14 +1,13 @@
 import { useState, type RefObject } from "react";
-import { zoomPercent } from "../zoom/zoom-math";
-import { ChevronRightIcon } from "./icons";
-import ViewerBar, { ZoomChip, type BarNotice } from "./ViewerBar";
+import { ChevronRightIcon, StripIcon } from "./icons";
+import ViewerBar, { type BarNotice } from "./ViewerBar";
 import { documentViewMenu, type DocumentMenuInput } from "./documentMenus";
 import { parsePage } from "./documentPager";
 import { useViewerControls, type ViewerControlsStore, type ViewerPagerHandle } from "./viewerControls";
 import "./document-bar.css";
 
-// The bar of a PDF, Word or slides tab: the page field on the left, the zoom
-// chip and View on the right. Only it reads what the viewer hands up, so a
+// The bar of a PDF, Word or slides tab: the pages beside the document and the
+// page field on the left, the tools every file has on the right. Only it reads what the viewer hands up, so a
 // page turn or a zoom step re-renders the bar and not the editor pane.
 
 export default function DocumentBar({
@@ -30,21 +29,30 @@ export default function DocumentBar({
   menuZIndex?: number;
   shown: boolean;
 }) {
-  const { zoom, pager, slides, document } = useViewerControls(store);
+  const { zoom, pager, control, slides, document } = useViewerControls(store);
+  const side = slides
+    ? { label: "Slide strip", shown: slides.strip, toggle: slides.toggleStrip }
+    : document?.side && { label: "Pages", ...document.side };
   return (
     <ViewerBar
-      left={pager ? <DocumentPager pager={pager} /> : null}
-      chip={
-        zoom ? (
-          <ZoomChip
-            text={zoomPercent(zoom.level)}
-            onReset={() => {
-              zoom.apply("reset");
-              zoom.focus();
-            }}
-          />
-        ) : null
+      left={
+        <>
+          {side ? (
+            <button
+              type="button"
+              className="bp-tool bp-tool--icon viewer-bar__tool"
+              title={side.label}
+              aria-label={side.label}
+              aria-pressed={side.shown}
+              onClick={side.toggle}
+            >
+              <StripIcon size={14} />
+            </button>
+          ) : null}
+          {pager ? <DocumentPager pager={pager} /> : null}
+        </>
       }
+      control={control}
       menu={documentViewMenu({ ...menu, zoom: zoom ?? null, slides: slides ?? null, document: document ?? null })}
       viewButtonRef={viewButtonRef}
       boundsRef={boundsRef}
@@ -72,7 +80,7 @@ function DocumentPager({ pager }: { pager: ViewerPagerHandle }) {
     <span className="viewer-pager" role="group" aria-label={`${Unit}s`}>
       <button
         type="button"
-        className="spark-btn viewer-pager__step viewer-pager__step--back"
+        className="bp-tool viewer-pager__step viewer-pager__step--back"
         title={`Previous ${unit}`}
         aria-label={`Previous ${unit}`}
         disabled={current <= 1}
@@ -84,13 +92,13 @@ function DocumentPager({ pager }: { pager: ViewerPagerHandle }) {
         <ChevronRightIcon size={12} />
       </button>
       <input
-        className="bp-chip viewer-pager__field"
+        className="viewer-pager__field"
         aria-label={`${Unit}, of ${count}`}
         title={`Go to ${unit}: type its number and press Enter`}
         inputMode="numeric"
         spellCheck={false}
         autoComplete="off"
-        style={{ width: `calc(${digits}ch + 16px)` }}
+        style={{ width: `calc(${digits}ch + 14px)` }}
         value={draft ?? String(current)}
         onFocus={(event) => event.currentTarget.select()}
         onChange={(event) => setDraft(event.currentTarget.value)}
@@ -111,11 +119,11 @@ function DocumentPager({ pager }: { pager: ViewerPagerHandle }) {
         }}
       />
       <span className="viewer-pager__count" aria-hidden>
-        of {count}
+        / {count}
       </span>
       <button
         type="button"
-        className="spark-btn viewer-pager__step"
+        className="bp-tool viewer-pager__step"
         title={`Next ${unit}`}
         aria-label={`Next ${unit}`}
         disabled={current >= count}

@@ -13,6 +13,11 @@ export function formatUsd(value: number): string {
   return CURRENCY.format(Number.isFinite(value) ? value : 0);
 }
 
+/** Without cents from $1,000 on, for axis labels and the large figure. */
+export function formatUsdShort(value: number): string {
+  return Math.abs(value) >= 1000 ? `$${formatCount(value)}` : formatUsd(value);
+}
+
 export function formatCount(value: number): string {
   return INTEGER.format(Math.round(Number.isFinite(value) ? value : 0));
 }

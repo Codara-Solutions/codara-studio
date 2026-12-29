@@ -5,8 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Ctrl+F in a document opens one shared find bar, local to that document:
-// the code editor, the rendered Markdown preview, a PDF and a CSV table (a
-// whiteboard sends it to its own board search).
+// the code editor, the rendered Markdown preview, a PDF and a CSV table.
 // Each opens with the field focused, counts "3 of 41", steps with Enter,
 // Shift+Enter and F3 (wrapping), honours the match case / whole word / regex
 // toggles, and on Escape gives focus back to where it was.
@@ -79,7 +78,7 @@ async function activeDescription(page: Page): Promise<string> {
     if (el.closest(".cm-content")) return "editor";
     if (el.classList.contains("spark-markdown")) return "markdown";
     if (el.closest("[data-pdf-page]") || el.querySelector("[data-pdf-page]")) return "pdf";
-    if (el.closest(".csv-grid")) return "csv";
+    if (el.closest(".grid-view")) return "csv";
     return el.tagName.toLowerCase();
   });
 }
@@ -107,7 +106,7 @@ async function fieldFullySelected(page: Page): Promise<boolean> {
   });
 }
 
-test("Ctrl+F finds in the editor, Markdown preview, PDF, CSV and whiteboard views", async () => {
+test("Ctrl+F finds in the editor, Markdown preview, PDF and CSV views", async () => {
   test.setTimeout(240_000);
   const root = await mkdtemp(join(tmpdir(), "codara-document-find-"));
   const home = join(root, "home");
@@ -299,28 +298,19 @@ test("Ctrl+F finds in the editor, Markdown preview, PDF, CSV and whiteboard view
 
     // CSV: every cell is searched, off-screen rows included.
     await open("people.csv");
-    const firstCell = page.locator('.csv-grid td[data-cell="0:0"]');
+    const firstCell = page.locator('.grid-view [data-cell="0:0"]');
     await expect(firstCell).toBeVisible({ timeout: 15_000 });
     await firstCell.click();
     await page.keyboard.press("Control+f");
     await expect(bar).toHaveAttribute("aria-label", "Find in table");
     await field.fill("needle park");
     await expect(count).toHaveText("1 of 1");
-    await expect(page.locator('.csv-grid td[data-cell="349:1"]')).toBeInViewport();
+    await expect(page.locator('.grid-view [data-cell="349:1"]')).toBeInViewport();
     await field.fill("lisbon");
     await expect(count).toHaveText(/ of 399$/);
     await page.keyboard.press("Escape");
     await expect(bar).toHaveCount(0);
     expect(await activeDescription(page)).toBe("csv");
-
-    // A whiteboard keeps its own search: Ctrl+F lands in "Find on board".
-    await page.keyboard.press("Control+Shift+W");
-    const board = page.getByTestId("cora-whiteboard-file-editor");
-    await expect(board).toBeVisible();
-    await board.locator(".cora-board-editor__empty").click({ position: { x: 4, y: 4 } });
-    await page.keyboard.press("Control+f");
-    await expect(board.getByRole("textbox", { name: "Find on board" })).toBeFocused();
-    await expect(bar).toHaveCount(0);
   } finally {
     await app.close();
   }

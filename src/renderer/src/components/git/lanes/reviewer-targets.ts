@@ -1,6 +1,7 @@
 // A review starts immediately. Drafts cannot promise to submit findings.
 
 import { agentFamilyOf, type AgentFamily } from "@shared/agent-review";
+import type { AgentLine } from "@shared/agent-status";
 import type { RoutingDestination } from "../../../routing/SelectionRoutingContext";
 
 export interface ReviewerTarget {
@@ -56,6 +57,19 @@ export function defaultReviewer(
   if (kept && !(kept.kind === "agent-new" && kept.runtime === family)) return kept.id;
   const other: AgentFamily = family === "codex" ? "claude" : "codex";
   return (usable.find((target) => target.id === `agent-new:${other}`) ?? usable[0])?.id ?? null;
+}
+
+/**
+ * The agent findings go back to: one in a terminal on this lane, awake, and not
+ * the reviewer. `asking`: it waits on a prompt, which a pasted message would answer.
+ */
+export function findingsWriter(
+  agents: readonly AgentLine[],
+  reviewerPaneId: string | null | undefined,
+): { writer: AgentLine | null; asking: boolean } {
+  const writer =
+    agents.find((line) => line.key.startsWith("pane:") && line.key !== `pane:${reviewerPaneId ?? ""}` && !line.asleep) ?? null;
+  return { writer, asking: Boolean(writer && (writer.ownState ?? writer.state) === "needs-you" && !writer.fromOpenQuestion) };
 }
 
 export const REVIEWER_STORAGE_KEY = "codara.sourceControl.lastReviewer";

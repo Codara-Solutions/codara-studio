@@ -296,6 +296,9 @@ async function main() {
   H.approval = "another-pane";
   r = await run(t => { t.deps.sessionWork = ah.sessionWork; });
   check("finished agents, historical shell records and another pane's approval permit sleep", r.result.ok, r.result);
+  check("a chat may close once its children are done", ah.chatAwaits("pane-1", "claude", "parent") === null);
+  H.children.push({ status: "working", title: "Fix the API" });
+  check("a chat does not close while a child works", /still working: Fix the API\./.test(ah.chatAwaits("pane-1", "claude", "parent")));
   H.approval = H.children = H.hints = H.placed = H.starts = undefined;
 
   // ── Close finished agent tabs ──
@@ -485,6 +488,7 @@ async function main() {
     inbox.call({ paneId: "pane-2", workspaceId: "ws" }, { target: inbox.key(listed[0]), text: "Ready." },
       [...listed, pane("pane-2", "peer")]);
     check("the registered inbox holds the agent", (await decide()) === "unread-inbox");
+    check("a chat with an unread note does not close either", /not read/.test(ah.chatAwaits("pane-1", "claude", "first")));
     listed = [];
     check("and still does when the pane cannot be verified", (await decide()) === "unread-inbox");
     listed = [pane("pane-1", "second")];
@@ -1078,6 +1082,22 @@ async function main() {
     check("a keyword alone is no id", scheduledWork.cronId("Created cron job") === null);
 
     const fire = scheduledWork.nextCronFire;
+    {
+      const at = (h, m) => new Date(2026, 5, 10, h, m).getTime();
+      const soon = scheduledWork.cronFiresSoon;
+      const daily = { recurring: true, fireAt: null, expression: "0 9 * * *" };
+      check("a daily job is close only within the hour before it", !soon(daily, at(7, 30)) && soon(daily, at(8, 30)) && !soon(daily, at(9, 5)));
+      check("a job every few minutes is always close", soon({ ...daily, expression: "*/5 * * * *" }, at(3, 2)));
+      const once = { recurring: false, fireAt: at(8, 0) };
+      check("a one-shot is close until just after its time", !soon(once, at(6, 0)) && soon(once, at(7, 30)) && soon(once, at(8, 1)) && !soon(once, at(8, 5)));
+      check("a job without a readable time holds nothing", !soon({ recurring: true, fireAt: null }, at(8, 0)) && !soon({ recurring: false, fireAt: null }, at(8, 0)));
+      const held = new scheduledWork.ScheduledWork();
+      held.toolStarted("CronCreate", { cron: "*/5 * * * *" }, at(3, 0));
+      held.toolFinished("CronCreate", { cron: "*/5 * * * *" }, { id: "j1" }, false, at(3, 0));
+      const again = new scheduledWork.ScheduledWork();
+      again.restore(held.savedCrons(at(3, 1)), at(3, 1));
+      check("a restart keeps when a recurring job runs", held.wakesSoon(at(3, 1)) && again.wakesSoon(at(3, 1)));
+    }
     check("cron: later today", fire("30 14 * * *", T0) === new Date(2026, 10, 23, 14, 30).getTime());
     check("cron: tomorrow", fire("0 9 * * *", T0) === new Date(2026, 10, 24, 9, 0).getTime());
     check("cron: a step", fire("*/15 * * * *", T0) === new Date(2026, 10, 23, 10, 15).getTime());
@@ -1119,10 +1139,10 @@ async function main() {
     cron({ cron: "whenever", recurring: false }, { id: "vague" });
     const saved = s.savedCrons(T0);
     check(
-      "the held crons are saved with their id, creation time, kind and fire time",
+      "the held crons are saved with their id, creation time, kind and next time",
       JSON.stringify(saved) ===
         JSON.stringify([
-          { id: "rec", createdAt: T0, recurring: true, fireAt: null },
+          { id: "rec", createdAt: T0, recurring: true, fireAt: null, expression: "*/5 * * * *" },
           { id: "one", createdAt: T0, recurring: false, fireAt: T0 + 30 * MIN },
           { id: "vague", createdAt: T0, recurring: false, fireAt: null },
         ]),
@@ -1972,16 +1992,16 @@ async function main() {
     keys("p1", "x", "\x7f");
     const piBox = async (input, meter = "1.1%/128k (auto)") => {
       out("p1", "\x1b[2J\x1b[10;1H" + [RULE, input, RULE, "~/project", meter].join("\r\n"));
-      await notify.prepareTerminalAgentComposer("p1", "chat");
-      return later(() => notify.terminalAgentHibernationEvidence("p1", "chat").composerOnScreen);
+      await notify.prepareTerminalAgentComposer("p1", "send");
+      return later(() => notify.terminalAgentHibernationEvidence("p1", "send").composerOnScreen);
     };
-    check("Pi Chat protects typed text", await piBox("pending" + CARET) === "text");
-    check("Pi Chat protects a multiline prompt", await piBox("line one\r\n" + CARET) === null);
-    check("Pi Chat requires the live footer", await piBox(CARET, "history") === null);
-    check("Pi Chat requires the caret", await piBox("") === null);
-    check("Pi Chat recognizes the empty prompt", await piBox(CARET) === "empty");
-    check("Pi Chat recognizes a TPS footer", await piBox(CARET, "137.5 TPS | 7.2k / 300k auto 2%") === "empty");
-    check("Pi Chat cannot relax hibernation", (await seen("p1")).ev.composerOnScreen === null);
+    check("Sending to Pi protects typed text", await piBox("pending" + CARET) === "text");
+    check("Sending to Pi protects a multiline prompt", await piBox("line one\r\n" + CARET) === null);
+    check("Sending to Pi requires the live footer", await piBox(CARET, "history") === null);
+    check("Sending to Pi requires the caret", await piBox("") === null);
+    check("Sending to Pi recognizes the empty prompt", await piBox(CARET) === "empty");
+    check("Sending to Pi recognizes a TPS footer", await piBox(CARET, "137.5 TPS | 7.2k / 300k auto 2%") === "empty");
+    check("Sending to Pi cannot relax hibernation", (await seen("p1")).ev.composerOnScreen === null);
 
     // A decision through main with the notifier's own evidence, the pane
     // quiet for 40 minutes.
@@ -2236,9 +2256,7 @@ async function main() {
       keys("x1", "\x15");
       out("x1", framed(placeholder, "  ? for shortcuts"));
       s = await seen("x1");
-      check("Codex ruled box is empty after the move to Chat", s.ev.composerOnScreen === "empty", s.ev);
-      notify.noteComposerEmptied("x1");
-      check("Chat can immediately edit the transferred draft", !shared.unsentInputBelieved(notify.terminalAgentHibernationEvidence("x1")));
+      check("Codex ruled box reads empty once the restored prompt is cleared", s.ev.composerOnScreen === "empty", s.ev);
     }
 
     // A runtime whose box is not read: today's rule.

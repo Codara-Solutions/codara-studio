@@ -35,7 +35,7 @@ function main() {
   assert.doesNotMatch(app, /window\.spark\.github\.startPullRequest/, "drafting must not provision a workspace");
   assert.match(
     app,
-    /handleActivateWorkspace\(link\.workspaceId\);\s*handleRunSnapshot\(run, \{ select: true, focusRuns: true \}\);/,
+    /openRun\(run\.id, link\.workspaceId\);\s*return true;/,
     "an existing linked run still opens in the right workspace",
   );
   assert.match(

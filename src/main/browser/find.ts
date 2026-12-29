@@ -121,14 +121,25 @@ export function findProbe(
 
   const INTERACTIVE = "a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=switch], [role=textbox], [role=searchbox], [role=combobox], [contenteditable=''], [contenteditable=true], [tabindex]:not([tabindex='-1']), [onclick]";
   const OTHER = "h1, h2, h3, h4, h5, h6, img, label, [role], [aria-label], [title], [data-testid], svg[aria-label], nav, dialog";
-  const elements = Array.from(document.querySelectorAll(`${INTERACTIVE}, ${OTHER}`)).slice(0, 4000);
   const dom = locator.dom;
+  let elements = dom.deep(`${INTERACTIVE}, ${OTHER}`);
+  // On a very large page only elements that mention a word of the query are
+  // looked at closely: reading each one's rendered text is what takes time.
+  if (elements.length > 1000) {
+    const words = contentTokens.flatMap((token) => [token, ...variants(token).others]);
+    elements = elements.filter((el) => {
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return true;
+      const said = `${(el.textContent ?? "").slice(0, 400)} ${Array.from(el.attributes, (attribute) => attribute.value.slice(0, 200)).join(" ")} ${"labels" in el ? Array.from((el as HTMLInputElement).labels ?? [], (label) => label.textContent).join(" ") : ""} ${el.childElementCount && el.childElementCount < 4 ? el.innerHTML.slice(0, 400) : ""}`
+        .toLowerCase().replace(/\b(sign|log)\s+(in|out|up)\b/g, "$1$2");
+      return words.some((word) => said.includes(word));
+    }).slice(0, 4000);
+  }
 
   function nearbyLabel(el: Element): string {
     const parts: string[] = [];
     const wrapping = el.closest("label");
     if (wrapping && wrapping !== el) parts.push(wrapping.textContent ?? "");
-    const described = (el.getAttribute("aria-describedby") || "").split(/\s+/).map((id) => (id ? document.getElementById(id)?.textContent : "")).join(" ");
+    const described = (el.getAttribute("aria-describedby") || "").split(/\s+/).map((id) => (id ? (el.getRootNode() as Document | ShadowRoot).getElementById(id)?.textContent : "")).join(" ");
     parts.push(described);
     const legend = el.closest("fieldset")?.querySelector("legend")?.textContent;
     if (legend) parts.push(legend);
@@ -144,11 +155,11 @@ export function findProbe(
     if (!dom.visible(el)) continue;
     const interactive = el.matches(INTERACTIVE);
     let role = locator.role(el);
-    if (el instanceof HTMLInputElement && el.type === "search") role = "searchbox";
+    if (dom.is(el, "HTMLInputElement") && el.type === "search") role = "searchbox";
     const ownName = locator.accessibleName(el);
     const icon = names.iconHint(el);
     const name = ownName || (interactive ? names.fallbackName(el) : "");
-    const text = names.clean((el as HTMLElement).innerText ?? "").slice(0, 400);
+    const text = dom.text(el).slice(0, 400);
     const target = el.matches("a[href]") ? names.linkTarget(el) ?? "" : "";
     const fields: Array<[string, string, number]> = [
       ["name", name, 4],
@@ -160,7 +171,7 @@ export function findProbe(
       ["label", interactive ? nearbyLabel(el) : "", 2.5],
       ["text", text.length <= 200 ? text : "", 2],
       ["id", `${el.id} ${el.getAttribute("name") ?? ""} ${el.getAttribute("data-testid") ?? ""}`, 2],
-      ["type", el instanceof HTMLInputElement ? el.type : "", 2],
+      ["type", dom.is(el, "HTMLInputElement") ? el.type : "", 2],
       ["class", typeof (el as HTMLElement).className === "string" ? (el as HTMLElement).className : "", 1.5],
       ["href", target, 1.5],
     ];
@@ -194,7 +205,7 @@ export function findProbe(
     if (query.length > 2 && contentTokens.length > 1 && (name.toLowerCase().includes(query) || text.toLowerCase().includes(query))) score += 2;
     if (roleIntent) {
       const family = ROLE_FAMILY[roleIntent] ?? [roleIntent];
-      const roleMatches = family.includes(role) || (roleIntent === "button" && el instanceof HTMLInputElement && /^(submit|button|reset|image)$/.test(el.type));
+      const roleMatches = family.includes(role) || (roleIntent === "button" && dom.is(el, "HTMLInputElement") && /^(submit|button|reset|image)$/.test(el.type));
       if (roleMatches) {
         score += 3;
         why.push(`role ${role}`);
@@ -220,7 +231,7 @@ export function findProbe(
   }
   const candidates = picked.map((entry): FindCandidate => {
     const box = locator.box(entry.el);
-    const text = names.clean((entry.el as HTMLElement).innerText ?? "").slice(0, 80);
+    const text = dom.text(entry.el).slice(0, 80);
     const target = entry.el.matches("a[href]") ? names.linkTarget(entry.el) : null;
     return {
       ref: dom.ref(entry.el),

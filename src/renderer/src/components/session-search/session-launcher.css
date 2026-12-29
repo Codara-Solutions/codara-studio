@@ -1,4 +1,4 @@
-.session-card, .session-dialog {
+.session-dialog {
   position: relative;
   container-type: inline-size;
   width: min(594px, 100%);
@@ -7,8 +7,7 @@
   border-radius: var(--radius-dialog);
   color: var(--ink);
 }
-.session-card { margin: auto; }
-.session-card:has(.is-searching), .session-dialog:has(.is-searching) { width: min(940px, 100%); }
+.session-dialog:has(.is-searching) { width: min(940px, 100%); }
 .session-home {
   position: absolute;
   inset: 0;

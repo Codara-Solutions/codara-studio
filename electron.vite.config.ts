@@ -40,9 +40,9 @@ function developmentVersion(): string {
   return `${packageJson.version}-dev`;
 }
 
-// The workflow sandbox, browser code kernel and usage scan threads start from source text
+// The browser code kernel and usage scan threads start from source text
 // (`eval: true`), so each file must be one self-contained CommonJS bundle (the
-// sandbox's with QuickJS inside): a relative require or a rollup chunk would
+// kernel's with QuickJS inside): a relative require or a rollup chunk would
 // not resolve from an eval'd worker. They are built beside the main bundle
 // with esbuild instead of as rollup inputs. The Windows uninstaller runs the
 // claude-follow cleanup the same way, a self-contained script started by the
@@ -200,20 +200,18 @@ export default defineConfig(({ command }) => ({
         output: {
           manualChunks(id: string) {
             if (!id.includes("node_modules")) return undefined;
-            // react-dom/server is only used by the Share packager, which renders
-            // Markdown to a page off screen. Without its own chunk it would ride
+            // react-dom/server is only used by Copy as rich text, which renders
+            // Markdown to HTML off screen. Without its own chunk it would ride
             // in the eager react-vendor chunk below and load with every window.
             if (/[\\/]node_modules[\\/]react-dom[\\/](server|cjs[\\/]react-dom-server)/.test(id)) return "react-dom-server-vendor";
             // react-vendor must stay a leaf chunk (no imports back into "vendor",
             // which would make the chunk graph circular), so react-dom's runtime
             // helpers ride along with it.
-            // Anchor to node_modules/react(-dom)/ — a bare /react/ segment also
-            // matches @xyflow/react's own source, which would yank the flow
-            // editor into react-vendor and create a flow-vendor <-> react-vendor
-            // cycle.
+            // Anchored to node_modules/react(-dom)/: a bare /react/ segment
+            // would also match a scoped package named react.
             if (
               /[\\/]node_modules[\\/](react|react-dom)[\\/]/.test(id) ||
-              /[\\/]node_modules[\\/](scheduler|loose-envify|js-tokens|use-sync-external-store)[\\/]/.test(
+              /[\\/]node_modules[\\/](scheduler|loose-envify|js-tokens)[\\/]/.test(
                 id,
               )
             )
@@ -230,22 +228,6 @@ export default defineConfig(({ command }) => ({
             )
               return "codemirror-vendor";
             if (id.includes("@xterm")) return "xterm-vendor";
-            // @xyflow/react (the node-graph editor) + its deps. Isolated so it
-            // doesn't bloat the generic vendor chunk; it only imports React
-            // (the leaf react-vendor), so no vendor <-> flow-vendor cycle.
-            // zustand rides here too (@xyflow is its only consumer); leaving it
-            // in the generic "vendor" chunk creates a vendor <-> react-vendor
-            // cycle via its use-sync-external-store dep, which we keep pinned to
-            // the leaf react-vendor (it's a React-runtime helper).
-            if (
-              id.includes("@xyflow") ||
-              id.includes("classcat") ||
-              /[\\/]node_modules[\\/]zustand[\\/]/.test(id) ||
-              /[\\/]node_modules[\\/]d3-(drag|zoom|selection|transition|color|dispatch|ease|interpolate|timer)[\\/]/.test(
-                id,
-              )
-            )
-              return "flow-vendor";
             if (id.includes("react-virtuoso")) return "virtuoso-vendor";
             if (id.includes("@iconify")) return "icons-vendor";
             // pdf.js is only imported by the lazily-loaded PdfPreview chunk;

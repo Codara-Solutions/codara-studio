@@ -20,7 +20,6 @@ import type {
   WorkerHandoffArtifact,
   WorkerTask,
 } from "@shared/types";
-import { effectiveChatMode } from "@shared/chat-policy";
 import { DEFAULT_MANAGER_PROMPT_PROFILE, loadManagerPromptProfile } from "./prompt-profile";
 import { renderAgentSyncPromptLines } from "../agent-sync";
 import { isSparkPreviewMcpAvailable } from "../mcp-installer";
@@ -63,7 +62,6 @@ export function renderWorkerPrompt({
   /** Verifier-class tasks only: what the previous verifier round already settled. */
   priorVerifierRound?: PriorVerifierRound | null;
 }): string {
-  if (task.workflowCall) return renderWorkflowAgentPrompt({ cwd, run, task, paths });
   if (task.taskClass === "verifier") {
     return renderVerifierWorkerPrompt({ cwd, run, step, task, paths, settings, priorHandoffs, priorVerifierRound });
   }
@@ -88,16 +86,11 @@ function renderPriorHandoffSection(priorHandoffs: WorkerHandoffArtifact[] | unde
   return lines;
 }
 
-/**
- * The memory a worker prompt carries, also re-sent after a worker compaction.
- * A workflow agent gets none, before or after a compaction: its prompt is its
- * whole input, and a resumed run trusts a cached answer to the same prompt.
- */
+/** The memory a worker prompt carries, also re-sent after a worker compaction. */
 export function workerMemoryContext(
   run: RunState,
-  task: Pick<WorkerTask, "title" | "description" | "workflowCall">,
+  task: Pick<WorkerTask, "title" | "description">,
 ): string | null {
-  if (run.automationId || task.workflowCall) return null;
   return formatCoraMemoryForWorker(run.workspaceId, run.coraProfileId, `${task.title}\n${task.description}`);
 }
 
@@ -253,7 +246,7 @@ export function shouldUsePeerComms(
 //
 // The manager-reader condition is the same one that has always applied to
 // isolated workers: with nobody reading the manager inbox (fan-out, council,
-// loom, non-execute autopilot) a non-member's mailbox has no counterparty at
+// direct, non-execute autopilot) a non-member's mailbox has no counterparty at
 // all, so provisioning one would only re-offer the peer traffic the caller
 // declined.
 export function shouldProvisionWorkerMailbox(
@@ -267,9 +260,8 @@ export function shouldProvisionWorkerMailbox(
 }
 
 // Pi-harness workers load resources/pi-cora/worker.ts, which registers the
-// codara-studio bridge tools (preview/terminal/whiteboard-read, plus the
-// automation lifecycle pair for loom workers) in-process, no CLI config file
-// involved. Automation runs use the same harness.
+// codara-studio bridge tools (preview/terminal/board-read)
+// in-process, no CLI config file involved.
 function usesPiWorkerHarness(task: WorkerTask): boolean {
   return (
     task.runtimePreference === "claude" ||
@@ -283,24 +275,10 @@ function usesPiWorkerHarness(task: WorkerTask): boolean {
 // them. Promising tools a worker does not have, or hiding tools it does, is
 // what makes verifiers hedge.
 function sparkPreviewToolsAvailable(
-  run: RunState,
   task: WorkerTask,
   cwd: string,
 ): boolean {
   if (usesPiWorkerHarness(task)) return true;
-  // Structured automation workers always get the tools regardless of config
-  // files: claude via the SDK's injected mcpServers entry, codex because
-  // runCodexWorker force-installs the codara-studio entry and launches with
-  // SPARK_MCP_MODE=worker.
-  if (
-    run.executionMode === "direct" &&
-    Boolean(run.automationId) &&
-    (task.runtimePreference === "claude" ||
-      task.runtimePreference === "codex" ||
-      task.runtimePreference === "grok")
-  ) {
-    return true;
-  }
   return isSparkPreviewMcpAvailable({ cwd });
 }
 
@@ -391,7 +369,7 @@ function renderPeerCommsGuidance(
   task: WorkerTask,
   paths: WorkerArtifactPaths,
   // Only CC/Codex execute/auto-manager runs ever READ the manager inbox; in
-  // every other flow (fan-out, loom, Pi autopilot) advertising a
+  // every other flow (fan-out, direct, Pi autopilot) advertising a
   // `manager` recipient would leave workers awaiting replies that never come,
   // so the manager mentions are dropped there. See runHasMcpManager.
   managerReachable: boolean,
@@ -500,8 +478,7 @@ function renderPeerCommsGuidance(
 function managerInboxIsRead(run: RunState): boolean {
   return (
     run.executionMode !== "direct" &&
-    run.chatBackend === "pi" &&
-    effectiveChatMode(run.chatMode) === "auto"
+    run.chatBackend === "pi"
   );
 }
 
@@ -661,7 +638,7 @@ function renderImplementationWorkerPrompt({
   settings: AppSettings;
   priorHandoffs?: WorkerHandoffArtifact[];
 }): string {
-  if (run.executionMode === "direct" && !run.automationId) {
+  if (run.executionMode === "direct") {
     return renderDirectTaskPrompt({ cwd, run, step, task, paths, settings, priorHandoffs });
   }
   const lines: string[] = [];
@@ -701,7 +678,7 @@ function renderImplementationWorkerPrompt({
     "Treat exact public names, shapes, formats, and examples as tests. If the brief is mechanically impossible, make only the smallest safe in-scope repair, report `partial`, and prove why; otherwise report `blocked`.",
   );
 
-  const sparkPreviewMcpAvailable = sparkPreviewToolsAvailable(run, task, cwd);
+  const sparkPreviewMcpAvailable = sparkPreviewToolsAvailable(task, cwd);
   const uiQualityGuidance = renderUiQualityGuidance(step, task, { sparkPreviewMcpAvailable });
   if (uiQualityGuidance.length) {
     lines.push("", "## UI QUALITY BAR", ...uiQualityGuidance);
@@ -780,21 +757,6 @@ function renderImplementationWorkerPrompt({
     );
   }
 
-  // Looms v3: a worker inside an automation graph is a PIPELINE NODE: its
-  // report summary is what the next node receives ({{node:<id>}} / {{incoming}})
-  // and what the history shows. Without this contract a worker asked to "write
-  // a digest" hands back "Wrote a digest paragraph…" (a description) and the
-  // digest itself is lost in the chat transcript.
-  if (run.automationId) {
-    lines.push(
-      "",
-      "## PIPELINE OUTPUT",
-      "This worker is one node in an automation pipeline. Your final report's `summary` IS this node's output: the next node receives it verbatim (as {{node:<id>}} / {{incoming}} in its prompt, command, request body or file), and it is what the user reads in the automation's history.",
-      "So put the deliverable ITSELF in `summary` (the digest, the list, the answer, the message text), complete and ready to use, never a description of the work (\"Wrote a digest…\" is wrong; the digest is right). Keep evidence and explanations in `proof[]`, `commands_run[]` and `tests[]`.",
-      "If the task produced no text deliverable (you edited files or ran commands), `summary` is a short factual statement of what changed.",
-    );
-  }
-
   lines.push(
     "",
     "## WORKSPACE",
@@ -817,57 +779,6 @@ function renderImplementationWorkerPrompt({
  * managed runs. The worker extension supplies submit_result for the durable
  * report, so the model can finish in one tool call after its real checks pass.
  */
-// A workflow agent answers one agent() call inside a script. Prior handoffs
-// and run memory stay out on purpose: the call's prompt is its whole input,
-// which is what lets a resumed run trust a cached answer to the same prompt.
-function renderWorkflowAgentPrompt({
-  cwd,
-  run,
-  task,
-  paths,
-}: {
-  cwd: string;
-  run: RunState;
-  task: WorkerTask;
-  paths: WorkerArtifactPaths;
-}): string {
-  const call = task.workflowCall!;
-  const lines = [
-    `You are one agent inside the workflow "${run.workflow?.name ?? "workflow"}", phase "${call.phase}".`,
-    "Your submit_result call is the return value of a function call inside a script, not a message to a person. Return raw data: no greetings, no preamble, no markdown decoration the script would have to strip.",
-    "Do exactly the task below and nothing else. You cannot ask anyone a question: if you are blocked, submit status blocked with the reason in the summary.",
-    "Do not commit, push, install packages, or delete data unless the task explicitly asks.",
-  ];
-  if (call.isolation === "worktree") {
-    lines.push(
-      `You work in your own git worktree at ${cwd}. Edit freely there; do not commit, Codara commits your changes to its branch when you finish.`,
-    );
-  }
-  if (task.accessHint === "readonly") {
-    lines.push("Your access is read-only: inspect and report, do not edit files or run commands that change anything.");
-  } else if (task.accessHint === "edits") {
-    lines.push("You may edit files but have no shell and no web access.");
-  }
-  if (call.heavy) {
-    lines.push(
-      "Wrap builds, full test suites and end-to-end runs in `codara-heavy <command>`: it serializes heavy work across agents and caps its memory so the machine stays responsive.",
-    );
-  }
-  lines.push("", "## TASK", task.description.trim());
-  const projectPolicy = renderRunProjectPolicy(run);
-  if (projectPolicy) lines.push("", projectPolicy);
-  lines.push(
-    "",
-    "## FINISH",
-    call.schemaPath
-      ? "Call `submit_result` exactly once. Put the answer in `result`, matching the schema in the tool's parameters exactly; `summary` is one or two lines for the progress view."
-      : "Call `submit_result` exactly once. The script receives your `summary` verbatim as the answer, so put the complete answer there.",
-    `Workspace: ${cwd}`,
-    `Report destination (handled by submit_result): ${paths.finalReportJson}`,
-  );
-  return lines.join("\n");
-}
-
 function renderDirectTaskPrompt({
   cwd,
   run,
@@ -917,12 +828,12 @@ function renderDirectTaskPrompt({
     lines.push("", "## VERIFY", ...task.verificationCommands.map((command) => `- ${command}`));
   }
 
-  if (sparkPreviewToolsAvailable(run, task, cwd)) {
+  if (sparkPreviewToolsAvailable(task, cwd)) {
     lines.push("", "## BROWSER", "Use `codara_preview_list` to identify an existing workspace browser by title, URL, or last-viewed marker when the user refers to it; pass its tabId and ask if ambiguous. Otherwise navigate without tabId to use your own browser. Read `codara_preview_snapshot` first for page text and controls. Use its @references as selectors, scoped snapshots for sections, and since with the previous snapshotId for changes. Use screenshots for layout, images, or canvas; they include CSS viewport and image scale. Stop after the requested result is verified. Browser tabs remain open when you finish.");
   }
 
   if (taskLooksLikeVisibleUi(step, task)) {
-    const previewAvailable = sparkPreviewToolsAvailable(run, task, cwd);
+    const previewAvailable = sparkPreviewToolsAvailable(task, cwd);
     lines.push(
       "",
       "## UI CHECK",
@@ -1025,7 +936,7 @@ function renderVerifierWorkerPrompt({
     );
   }
 
-  const sparkPreviewMcpAvailable = sparkPreviewToolsAvailable(run, task, cwd);
+  const sparkPreviewMcpAvailable = sparkPreviewToolsAvailable(task, cwd);
   const uiVerifierGuidance = renderUiVerifierGuidance(step, task, { sparkPreviewMcpAvailable });
   if (uiVerifierGuidance.length) {
     lines.push("", ...uiVerifierGuidance);

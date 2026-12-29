@@ -309,7 +309,7 @@ export interface QuitBackstopInput {
   reason: string | null;
   /** The window never loaded (boot ladder failed or gave up), checked when the quit started and after cleanup. */
   windowCannotLoad: boolean;
-  /** Cora turns, workers, automations or terminal agents live when the quit started. */
+  /** Cora turns, workers or terminal agents live when the quit started. */
   liveWork: boolean;
   /** The live-work prompt was open when the quit started. */
   promptOpen: boolean;

@@ -472,10 +472,6 @@ export async function recordRunMemory(
   readReport: (path: string) => Promise<WorkerReport | null>,
 ): Promise<void> {
   try {
-    // Automation passes repeat one task on a schedule, and a chat that never
-    // ran a worker has no outcome to learn from; both would only crowd the
-    // ledger with records that look similar and teach nothing.
-    if (run.automationId) return;
     // Memory off means off: the user switched it off to stop Cora keeping
     // anything about this workspace, run outcomes included.
     if (!isMemoryEnabled("workspace", run.workspaceId, run.coraProfileId)) return;

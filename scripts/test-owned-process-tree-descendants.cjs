@@ -64,7 +64,44 @@ async function main() {
   check("the async listing carries the command line", /sleep/.test(below[0].command));
   const cachedBelow = await mod.descendantProcessesWithCommands(root.pid, 5_000);
   check("a cached listing within the window answers the same", Array.isArray(cachedBelow) && cachedBelow.length === 1);
-  await new Promise((r) => root.on("exit", r));
+  if (process.platform === "darwin") {
+    // The parent sleeps in the foreground, so the child it started is not reaped.
+    const holder = spawn("perl", ["-e", "if (!fork) { exit 0 } sleep 30"], { stdio: "ignore" });
+    try {
+      await sleep(500);
+      const under = (await mod.listProcessesWithCommands(0)).filter((entry) => entry.parentPid === holder.pid || entry.pid === holder.pid);
+      check("the macOS listing marks an unreaped child as a zombie and nothing else",
+        under.length === 2 && under.every((entry) => (entry.zombie === true) === (entry.pid !== holder.pid)));
+    } finally {
+      holder.kill("SIGKILL");
+    }
+  }
+  // A quiet pane is answered from the last listing past the caller's window;
+  // output, an unknown pane or an exact read (0) lists again. Linux reads
+  // the pane's own subtree each time.
+  if (process.platform !== "linux") {
+    const quiet = spawn("sh", ["-c", "sleep 0.8; sleep 30 & wait"], { stdio: "ignore", detached: true });
+    await sleep(150);
+    const names = async (maxAgeMs) => (await mod.descendantProcessesWithCommands(quiet.pid, maxAgeMs)).map((m) => m.command);
+    try {
+      let activeAt = Date.now() - 60_000;
+      mod.setPaneActivityReader(() => activeAt);
+      const first = await names(0);
+      await sleep(1_200);
+      check("a quiet pane reuses the last listing", assert.deepEqual(await names(1), first) === undefined && first.includes("sleep 0.8"));
+      activeAt = null;
+      check("an unknown pane is listed again", (await names(1)).includes("sleep 30"));
+      activeAt = Date.now();
+      const child = (await mod.descendantProcessesWithCommands(quiet.pid, 0)).find((m) => m.command === "sleep 30");
+      process.kill(child.pid, "SIGKILL");
+      await sleep(200);
+      check("a pane that just printed is listed again", (await mod.descendantProcessesWithCommands(quiet.pid, 1)) === null || !(await names(1)).includes("sleep 30"));
+    } finally {
+      mod.setPaneActivityReader(null);
+      try { process.kill(-quiet.pid, "SIGKILL"); } catch { /* it ended with its child */ }
+    }
+  }
+  await new Promise((r) => (root.exitCode === null ? root.on("exit", r) : r()));
   await sleep(300);
   check("exited processes drop out of the alive set", mod.aliveProcesses(found).length === 0);
 

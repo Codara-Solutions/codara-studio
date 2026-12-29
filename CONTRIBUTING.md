@@ -57,6 +57,17 @@ fresh. To run a dev build on your real `~/.codarastudio`, use
 to make that the default for your checkout. Only one Studio can use a data
 folder at a time.
 
+**Try another version.** `npm run dev -- --switch` lists the other checkouts
+of the repository and starts the one you pick as a second Studio, next to the
+one you have open. `npm run dev -- --switch 714` does the same for a pull
+request, and `-- --switch some-branch` for a branch. It runs that version's
+code, so only pick one you trust. The second Studio keeps its own settings and
+data in `~/.codarastudio-test`; delete that folder to start fresh, then run
+`git worktree prune`. Add `--replace` to work in that version with your real
+workspaces: it closes the open Studio, copies its data to
+`~/.codarastudio-test/backups`, and starts the other version on it. Run that
+one in a terminal outside Studio.
+
 ## 2. Find your way around
 
 Read these first, in this order:
@@ -64,7 +75,7 @@ Read these first, in this order:
 1. [docs/codebase-tour.md](./docs/codebase-tour.md): where things are, the
    main flows traced through real files, and a "where do I start" table.
 2. [docs/architecture.md](./docs/architecture.md): how the parts fit and why.
-3. [docs/glossary.md](./docs/glossary.md): what run, step, worker, loom and
+3. [docs/glossary.md](./docs/glossary.md): what run, step, worker and
    account mean in this code.
 4. [scripts/README.md](./scripts/README.md): how the tests work and which
    suites cover what.
@@ -96,7 +107,7 @@ npm run typecheck           # node, web, e2e and pi-cora projects; CI runs all f
 npm test -- <regex>         # the suites for the area you touched
 ```
 
-For example, `npm test -- loom-steps` covers automation steps and
+For example, `npm test -- direct-worker` covers direct Cora turns and
 `npm test -- terminal-agent-notify` covers the terminal notifier. `npm test`
 with no filter runs everything and takes a while. If your change is visible
 in the app, try it in `npm run dev`. `npm run test:e2e` builds the app and

@@ -29,7 +29,6 @@ import {
   USAGE_AGENTS,
   UsageAggregator,
   initialCodexScanState,
-  priceUsageRecord,
   initialPiScanState,
   mightCarryUsage,
   parseClaudeLine,
@@ -83,6 +82,8 @@ export interface UsageScanRoot {
   dir: string;
   /** Set when the root could not be resolved at all. */
   error: string | null;
+  /** Read for the observer only: its records are in no figure or source. */
+  observeOnly?: boolean;
 }
 
 /**
@@ -109,6 +110,22 @@ export interface UsageScanRequest {
   /** Where the parsed-record memo is persisted between runs. */
   cachePath: string;
   input: UsageSummaryInput;
+  /** How many of the latest sessions to return; RECENT_SESSION_LIMIT if unset. */
+  sessionLimit?: number;
+}
+
+/** Sees every record of every file the window's walk admits, the records
+ * outside the window and the repeats included. */
+export interface UsageScanObserver {
+  /** `counted`: the record is part of the summary's figures. */
+  record(record: UsageRecord, counted: boolean): void;
+  file?(file: TranscriptFile, records: readonly UsageRecord[], provider: UsageProviderKind): void;
+}
+
+/** The walk skips files last written before this, so nothing earlier than it
+ * is known for a window starting on `sinceDay`. */
+export function scanCoverageStartMs(sinceDay: string): number {
+  return Date.parse(`${sinceDay}T00:00:00Z`) - MTIME_SLACK_MS;
 }
 
 const fileCache: ScanCache = new Map();
@@ -605,13 +622,16 @@ let scanQueue: Promise<unknown> = Promise.resolve();
  * through windows on a cold history would otherwise start overlapping scans
  * that each parse the same files before either has memoised them.
  */
-export function scanUsage(request: UsageScanRequest): Promise<UsageSummary> {
-  const run = scanQueue.then(() => scanUsageNow(request));
+export function scanUsage(request: UsageScanRequest, observer?: UsageScanObserver): Promise<UsageSummary> {
+  const run = scanQueue.then(() => scanUsageNow(request, observer));
   scanQueue = run.catch(() => undefined);
   return run;
 }
 
-async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Promise<UsageSummary> {
+async function scanUsageNow(
+  { roots, cachePath, input, sessionLimit }: UsageScanRequest,
+  observer?: UsageScanObserver,
+): Promise<UsageSummary> {
   const sinceDay = String(input?.sinceDay ?? "");
   const untilDay = String(input?.untilDay ?? "");
   const timeZone = String(input?.timeZone ?? "") || "UTC";
@@ -629,12 +649,13 @@ async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Prom
   const startedAtMs = Date.now();
   await ensureScanCacheLoaded(cachePath);
 
-  const windowStartMs = windowStart - MTIME_SLACK_MS;
+  const windowStartMs = scanCoverageStartMs(sinceDay);
   const aggregator = new UsageAggregator({
     timeZone,
     sinceDay,
     untilDay,
     lookup: lookupUsagePrice,
+    sessionLimit,
   });
 
   const sources: UsageSource[] = [];
@@ -648,6 +669,7 @@ async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Prom
 
   for (const root of roots) {
     if (root.error !== null) {
+      if (root.observeOnly) continue;
       sources.push({
         provider: root.provider,
         dir: root.dir,
@@ -667,6 +689,7 @@ async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Prom
       exists = false;
     }
     if (!exists) {
+      if (root.observeOnly) continue;
       sources.push({
         provider: root.provider,
         dir: root.dir,
@@ -704,11 +727,16 @@ async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Prom
         skippedFiles += 1;
       } else {
         scannedFiles += 1;
+        observer?.file?.(file, records, root.provider);
         for (const record of records) {
-          const project = projects?.get(record.sessionId);
-          if (aggregator.add(project ? { ...record, project } : record) && record.sessionId.length > 0) {
-            sessionIds.add(record.sessionId);
+          if (root.observeOnly) {
+            observer?.record(record, false);
+            continue;
           }
+          const project = projects?.get(record.sessionId);
+          const counted = aggregator.add(project ? { ...record, project } : record);
+          if (counted && record.sessionId.length > 0) sessionIds.add(record.sessionId);
+          observer?.record(record, counted);
         }
       }
       filesSinceYield += 1;
@@ -718,6 +746,7 @@ async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Prom
       }
     }
 
+    if (root.observeOnly) continue;
     sources.push({
       provider: root.provider,
       dir: root.dir,
@@ -755,125 +784,6 @@ async function scanUsageNow({ roots, cachePath, input }: UsageScanRequest): Prom
     sources,
     scanDurationMs: Math.max(0, Date.now() - startedAtMs),
     pricedBy: "model-prices",
-  };
-}
-
-/* ── Timeline (usage forecast) ───────────────────────────────────────────── */
-
-/** The subscription a record spent: Claude Code and Claude-on-Pi share the
- * Claude plan, Codex and GPT-on-Pi share ChatGPT's. Grok's own plan is not forecast. */
-export type UsageTimelinePool = "anthropic" | "openai-codex";
-
-export interface UsageTimelineRequest {
-  roots: UsageScanRoot[];
-  cachePath: string;
-  sinceMs: number;
-  bucketMs: number;
-  nowMs: number;
-}
-
-export interface UsageTimeline {
-  startMs: number;
-  bucketMs: number;
-  /** Priced spend per bucket, oldest first, ending with the bucket holding nowMs. */
-  costUsd: Record<UsageTimelinePool, number[]>;
-  /** Sessions that wrote a priced turn in the last ten minutes. */
-  activeSessions: Record<UsageTimelinePool, number>;
-}
-
-const ACTIVE_SESSION_MS = 10 * 60 * 1000;
-
-export function timelinePool(record: UsageRecord): UsageTimelinePool | null {
-  if (record.provider === "claude") return "anthropic";
-  if (record.provider === "codex") return "openai-codex";
-  const model = record.model.toLowerCase();
-  if (model.includes("claude") || model.startsWith("anthropic/")) return "anthropic";
-  if (/(^|\/)(gpt|o\d|codex)/.test(model) || model.startsWith("openai")) return "openai-codex";
-  return null;
-}
-
-/**
- * Spend per time bucket for the usage forecast, from the same memo the Usage
- * tab fills. Read-only on the transcripts; it persists the memo like a scan.
- */
-export function scanUsageTimeline(request: UsageTimelineRequest): Promise<UsageTimeline> {
-  const run = scanQueue.then(() => scanUsageTimelineNow(request));
-  scanQueue = run.catch(() => undefined);
-  return run;
-}
-
-async function scanUsageTimelineNow({
-  roots,
-  cachePath,
-  sinceMs,
-  bucketMs,
-  nowMs,
-}: UsageTimelineRequest): Promise<UsageTimeline> {
-  await ensureScanCacheLoaded(cachePath);
-  const startMs = Math.floor(sinceMs / bucketMs) * bucketMs;
-  const count = Math.max(1, Math.floor((nowMs - startMs) / bucketMs) + 1);
-  const costUsd: Record<UsageTimelinePool, number[]> = {
-    anthropic: new Array<number>(count).fill(0),
-    "openai-codex": new Array<number>(count).fill(0),
-  };
-  const recent: Record<UsageTimelinePool, Set<string>> = {
-    anthropic: new Set(),
-    "openai-codex": new Set(),
-  };
-  // Claude repeats a message across files when a session is resumed or
-  // forked; the per-file dedupe cannot see that, so it is done again here.
-  const seen = new Set<string>();
-  // As in scanUsageNow: a Codex rollout seen under sessions/ and
-  // archived_sessions/ counts once, claimed only once it was read.
-  const codexFileNames = new Set<string>();
-  let filesSinceYield = 0;
-
-  for (const root of roots) {
-    if (root.error !== null || root.dir.length === 0) continue;
-    const files = await listTranscriptFiles(root.dir, startMs - MTIME_SLACK_MS);
-    for (const file of files) {
-      const codexName = root.provider === "codex" ? basename(file.path) : null;
-      if (codexName !== null && codexFileNames.has(codexName)) continue;
-      const read = await readFileRecords(fileCache, file, root.provider);
-      if (codexName !== null && read !== null) codexFileNames.add(codexName);
-      for (const record of read ?? []) {
-        if (record.timestampMs < startMs || record.timestampMs > nowMs) continue;
-        if (record.dedupeKey !== null) {
-          if (seen.has(record.dedupeKey)) continue;
-          seen.add(record.dedupeKey);
-        }
-        const pool = timelinePool(record);
-        if (pool === null) continue;
-        const { costUsd: cost } = priceUsageRecord(
-          lookupUsagePrice,
-          record.provider,
-          record.model,
-          record.totals,
-          record.reportedCostUsd,
-        );
-        if (!(cost > 0)) continue;
-        costUsd[pool][Math.floor((record.timestampMs - startMs) / bucketMs)] += cost;
-        if (nowMs - record.timestampMs <= ACTIVE_SESSION_MS && record.sessionId.length > 0) {
-          recent[pool].add(record.sessionId);
-        }
-      }
-      filesSinceYield += 1;
-      if (filesSinceYield >= FILES_PER_YIELD) {
-        filesSinceYield = 0;
-        await yieldToLoop();
-      }
-    }
-  }
-  await persistScanCache(cachePath);
-
-  return {
-    startMs,
-    bucketMs,
-    costUsd,
-    activeSessions: {
-      anthropic: recent.anthropic.size,
-      "openai-codex": recent["openai-codex"].size,
-    },
   };
 }
 

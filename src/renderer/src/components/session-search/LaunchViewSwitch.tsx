@@ -1,10 +1,8 @@
 import { useSyncExternalStore } from "react";
-import { IS_WINDOWS } from "../../shortcuts/platform";
 import { launchView, setLaunchView, subscribeLaunchView } from "./launch-view";
 
 export default function LaunchViewSwitch({ launcher = false }: { launcher?: boolean }) {
   const view = useSyncExternalStore(subscribeLaunchView, launchView);
-  if (IS_WINDOWS) return null;
   return (
     <div className="spark-segmented" role="group" aria-label="Open session in">
       {(["chat", "terminal"] as const).map((id) => (

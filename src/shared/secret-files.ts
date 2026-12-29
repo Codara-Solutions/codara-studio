@@ -1,7 +1,6 @@
 // Files that hold credentials: .env files, private keys and the login files
-// of common tools. Codara opens them like any text file, but no editor feature
-// may send their text off the computer (inline AI completion sends the text
-// around the cursor to a model).
+// of common tools. Codara opens them like any text file, but no feature may
+// send their text off the computer (a preview, an AI draft, a share link).
 
 const SECRET_NAMES = new Set([
   ".envrc",

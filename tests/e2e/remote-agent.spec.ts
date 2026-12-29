@@ -50,7 +50,7 @@ test.skip(process.platform !== "linux", "The SSH test host is a Linux container"
 test("SSH history is opt-in and restores a guest shell after Studio restarts", async () => {
   test.skip(!(await dockerAvailable()), "Docker is not available");
   test.setTimeout(100_000);
-  const fixture = await prepare({ prefs: { restoreAgentSessions: true } });
+  const fixture = await prepare();
   let app: ElectronApplication | null = null;
   try {
     app = await launch(fixture);
@@ -114,7 +114,7 @@ test("an SSH workspace offers only the agents its own login shell finds", async 
     await expect(launcher).toBeVisible({ timeout: 30_000 });
     await expect(launcher.getByRole("button", { name: "Open shell" })).toBeEnabled();
     const connect = launcher.getByRole("button", { name: "Connect" });
-    const choices = launcher.locator(".session-agents .session-choice");
+    const choices = launcher.getByRole("group", { name: "Start with an agent" }).getByRole("button");
     await expect(connect.or(choices.first())).toBeVisible({ timeout: 30_000 });
     if (await connect.isVisible()) await connect.click();
     await expect(choices).toHaveText(["Pi", "Oh My Pi"], { timeout: 30_000 });
@@ -125,7 +125,6 @@ test("an SSH workspace offers only the agents its own login shell finds", async 
     await expect.poll(() => screen(fixture.host, name.slice("codara-".length)), { timeout: 15_000 }).toContain("FAKE-pi");
 
     await page.getByTitle("Add pane…").first().click();
-    await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
     const grid = page.locator(".pane-agent-grid").getByRole("menuitem");
     await expect(grid).toHaveText(["Pi", "Oh My Pi"], { timeout: 20_000 });
     await captureLauncher(page, "codara-remote-agent-plus.png");
@@ -138,7 +137,7 @@ test("an SSH workspace offers only the agents its own login shell finds", async 
 test("past sessions are searched, previewed and resumed on the guest, and Studio saves none of it", async () => {
   test.skip(!(await dockerAvailable()), "Docker is not available");
   test.setTimeout(150_000);
-  const fixture = await prepare({ prefs: { restoreAgentSessions: true } });
+  const fixture = await prepare();
   let app: ElectronApplication | null = null;
   const piId = "00000000-0000-4000-8000-0000000000a1";
   const ompId = "00000000-0000-4000-8000-0000000000b2";
@@ -372,7 +371,7 @@ test("updating Codara with an SSH agent open neither doubles nor strands it, and
   test.setTimeout(150_000);
   // Before the update: Machines off (as in releases without it), so the
   // agent runs directly in the SSH shell.
-  const fixture = await prepare({ prefs: { ...SWITCHED_OFF, restoreAgentSessions: true } });
+  const fixture = await prepare({ prefs: SWITCHED_OFF });
   let app: ElectronApplication | null = null;
   try {
     app = await launch(fixture);
@@ -389,7 +388,7 @@ test("updating Codara with an SSH agent open neither doubles nor strands it, and
     // After the update: the file still says what the old default wrote.
     await writeFile(
       join(fixture.userDataDir, "spark-preferences.json"),
-      JSON.stringify({ machinesEnabled: false, restoreAgentSessions: true }),
+      JSON.stringify({ machinesEnabled: false }),
     );
     app = await launch(fixture);
     page = await app.firstWindow();
@@ -419,7 +418,6 @@ async function openClaudePane(page: Page): Promise<string> {
   await page.getByRole("tab", { name: /terminals/i }).first().click();
   const before = await paneIds(page);
   await page.getByTitle("Add pane…").first().click();
-  await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
   await page.getByRole("menuitem", { name: "Claude Code", exact: true }).click();
   let added = "";
   await expect
@@ -472,7 +470,7 @@ async function alive(host: SshTestHost, pid: number): Promise<boolean> {
   return (await host.exec(`kill -0 ${pid} 2>/dev/null && echo yes || echo no`)).trim() === "yes";
 }
 
-async function prepare({ prefs }: { prefs: Record<string, unknown> }): Promise<Fixture> {
+async function prepare({ prefs = {} }: { prefs?: Record<string, unknown> } = {}): Promise<Fixture> {
   const root = await mkdtemp(join(tmpdir(), "codara-remote-agent-e2e-"));
   const userDataDir = join(root, "user-data");
   const home = join(root, "home");

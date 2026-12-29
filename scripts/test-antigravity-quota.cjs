@@ -38,12 +38,12 @@ async function main() {
   page.refresh();
   assert.equal(answers.length, 1, "both views share one read");
   answers.shift()({ state: "signed-in", quotas: [
-    { resetAt: now - 1 }, { resetAt: now + 120000 }, { resetAt: now + 2000 },
+    { group: "Gemini Models", resetAt: now - 1 }, { group: "Gemini Models", resetAt: now + 120000 }, { group: "Gemini Models", resetAt: now + 2000 },
   ] });
   await settle();
   assert.deepEqual([...timers.values()], [17000], "one timer for the next reset plus vendor grace");
   [...timers.keys()][0]();
-  answers.shift()({ state: "signed-in", quotas: [{ resetAt: now - 1 }] });
+  answers.shift()({ state: "signed-in", quotas: [{ group: "Gemini Models", resetAt: now - 1 }] });
   await settle();
   assert.deepEqual([...timers.values()], [300000], "a late rollover cannot start a retry loop");
 
@@ -53,8 +53,10 @@ async function main() {
     answers.shift()(value);
     await settle();
   };
-  const quotas = [{ resetAt: now + 600000 }, { resetAt: now + 3600000 }, {}];
+  const quotas = [{ group: "Gemini Models", resetAt: now + 600000 }, { group: "Gemini Models", resetAt: now + 3600000 }, { group: "Gemini Models" }];
   const readAt = now;
+  await answer({ state: "signed-in", email: "a@example.com", quotas: [...quotas, { group: "Claude and GPT models" }] });
+  assert.deepEqual(latest.quotas, quotas, "only the Gemini limits are kept");
   await answer({ state: "signed-in", email: "a@example.com", quotas });
   now += 1000;
   await answer({ state: "signed-in", email: "a@example.com", quotas: [] });

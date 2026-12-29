@@ -1,6 +1,6 @@
 // End-to-end runtime test for the main-process terminal-agent notifier.
 //
-// Mirrors scripts/test-automations.cjs: esbuild-bundles the REAL
+// Esbuild-bundles the REAL
 // src/main/terminal-agent-notify.ts and drives it with synthetic pty chunks,
 // stubbing electron / pty-manager / the notify pipeline so we can observe
 // alert delivery without booting the app. The ./notify stub runs the REAL
@@ -39,7 +39,7 @@ const harnessPlugin = {
       path: path.join(SHARED_DIR, `${args.path.slice("@shared/".length)}.ts`),
     }));
     build.onResolve(
-      { filter: /^(electron|\.\/pty-manager|\.\/notify|\.\/owned-process-tree|\.\/agent-session-registry|\.\/agent-turn-ledger|\.\/orchestration\/usage-activity-refresh)$/ },
+      { filter: /^(electron|\.\/pty-manager|\.\/notify|\.\/owned-process-tree|\.\/tmux|\.\/agent-session-registry|\.\/agent-turn-ledger|\.\/orchestration\/usage-activity-refresh)$/ },
       (args) => ({ path: args.path, namespace: "stub" }),
     );
     build.onLoad({ filter: /.*/, namespace: "stub" }, (args) => {
@@ -76,9 +76,18 @@ const harnessPlugin = {
             `import * as real from ${JSON.stringify(path.join(ROOT, "src/main/owned-process-tree.ts"))};\n` +
             "export function descendantsStartedAfter(pid, since){ return globalThis.__TAN.background?.has(pid) ? globalThis.__TAN.background.get(pid) : real.descendantsStartedAfter(pid, since); }\n" +
             "export function aliveProcesses(rows){ return globalThis.__TAN.backgroundAlive ?? real.aliveProcesses(rows); }\n" +
-            "export async function descendantProcessesWithCommands(pid){ const T = globalThis.__TAN; (T.processReads ??= []).push(pid); return T.processes?.get(pid) ?? null; }\n",
+            "export async function descendantProcessesWithCommands(pid){ const T = globalThis.__TAN; (T.processReads ??= []).push(pid); return T.processes?.get(pid) ?? null; }\n" +
+            "export async function processTreesWithCommands(pids){ return pids.flatMap((pid) => globalThis.__TAN.processes?.get(pid) ?? []); }\n",
           loader: "js",
           resolveDir: ROOT,
+        };
+      }
+      if (args.path === "./tmux") {
+        return {
+          contents: init +
+            "export const tmuxServerArgs = (command) => /^tmux( |$)/.test(command) ? [] : null;\n" +
+            "export async function tmuxClientView(pid){ return globalThis.__TAN.tmuxViews?.get(pid) ?? null; }\n",
+          loader: "js",
         };
       }
       if (args.path === "electron") {
@@ -1407,6 +1416,43 @@ async function main() {
     runtimeOf("p16") === "antigravity" &&
       !T.chips.slice(p16Chips).some((chip) => chip.paneId === "p16" && chip.state === "done") &&
       alertCount() === p16Alerts);
+  // tmux: the agent runs under the tmux server, not under the pane's shell.
+  const tmuxChanges = [];
+  mod.setTmuxPaneSink((change) => { if (change.paneId === "in-tmux") tmuxChanges.push(change.tmux); });
+  T.pids.set("in-tmux", 1050);
+  const tmuxClient = [{ pid: 2050, depth: 1, command: "tmux attach -t work" }];
+  T.processes.set(1050, []);
+  T.processes.set(3050, [{ pid: 3051, depth: 1, command: "claude" }]);
+  T.processes.set(3060, [{ pid: 3060, depth: 0, command: "codex" }]);
+  mod.syncTerminalNotifyPanes({ workspaceId: "tmux", panes: [{ paneId: "in-tmux", tabId: "tmux", excluded: false }] });
+  await sleep(2600);
+  check("a pane without tmux is told so once", tmuxChanges.length === 1 && tmuxChanges[0] === null);
+  T.tmuxViews = new Map([[2050, { target: { session: "work" }, visiblePids: [3050], hiddenPids: [3060] }]]);
+  T.processes.set(1050, tmuxClient);
+  check("an agent inside tmux is found, the one on screen before one in another window",
+    await waitForRuntime("in-tmux", "claude"));
+  check("the pane's tmux session is told to the renderer", tmuxChanges.at(-1)?.session === "work");
+  T.processes.set(3050, []);
+  T.processes.set(3060, []);
+  feed("in-tmux", "$ ");
+  await waitForState("in-tmux", "done");
+  check("an agent that quit inside tmux leaves the pane without waiting for the slow check",
+    !mod.terminalAgentStateSnapshot("tmux").some((entry) => entry.paneId === "in-tmux"));
+  feed("in-tmux", claudeBanner);
+  await sleep(100);
+  check("an old banner tmux paints again is not an agent", runtimeOf("in-tmux") === undefined);
+  T.processes.set(3050, [{ pid: 3052, depth: 1, command: "ssh host" }]);
+  feed("in-tmux", "$ ssh host");
+  await sleep(2600);
+  feed("in-tmux", claudeBanner);
+  await sleep(4600);
+  check("an agent on a machine reached from tmux is read off the screen", runtimeOf("in-tmux") === "claude");
+  T.processes.set(1050, []);
+  await sleep(2600);
+  check("detaching clears the pane's tmux session", tmuxChanges.length === 3 && tmuxChanges.at(-1) === null);
+  mod.syncTerminalNotifyPanes({ workspaceId: "tmux", panes: [] });
+  mod.setTmuxPaneSink(null);
+
   T.processes.set(1010, []);
   await waitForState("p10", "done");
   check("recovered Codex clears when its process exits", !mod.terminalAgentStateSnapshot().some((chip) => chip.paneId === "p10"));
@@ -1948,7 +1994,7 @@ async function main() {
     { paneId: "cl-session", tabId: "tcl-session", tabTitle: "Claude", excluded: false },
   ] });
   const approval = { session_id: "approved", cwd: "/w" };
-  const approvedRecord = { ...sessionRecord, id: "as-approved", runtime: "claude", paneId: "cl-session", promptAt: Date.now(), turnEndedAt: null, externalTurn: false };
+  const approvedRecord = { ...sessionRecord, id: "as-approved", runtime: "claude", nativeSessionId: "approved", paneId: "cl-session", promptAt: Date.now(), turnEndedAt: null, externalTurn: false };
   await store.add(approvedRecord);
   const interruptRefusal = () => {
     const evidence = mod.terminalAgentHibernationEvidence("cl-session");

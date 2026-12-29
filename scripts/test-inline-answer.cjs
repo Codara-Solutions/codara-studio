@@ -8,18 +8,7 @@ const { outputFiles } = buildSync({
 });
 const output = {};
 new Function("module", outputFiles[0].text)(output);
-const { parseInlineAnswer, answerPosition } = output.exports;
-const timeline = [
-  { role: "user", at: 100 }, { role: "assistant", at: 120 },
-  { role: "assistant", at: 150 }, { role: "user", at: 200 }, { role: "assistant", at: 240 },
-];
-assert.equal(answerPosition(timeline, 110, false), 1);
-assert.equal(answerPosition(timeline, 140, false), 1);
-assert.equal(answerPosition(timeline, 155, false), 2);
-assert.equal(answerPosition(timeline, 205, false), 4);
-assert.equal(answerPosition(timeline.slice(3), 140, true), undefined);
-assert.equal(answerPosition([], 140, false), -1);
-
+const { parseInlineAnswer } = output.exports;
 const data = {
   title: "Compare plans", columns: ["Storage", "Seats"], unit: "USD",
   quantities: [0, 1000000], rows: [{ label: "Plan", values: [-1, 0.00006] }],

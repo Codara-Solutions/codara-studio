@@ -152,7 +152,7 @@ one simple live task with their intended model. It does not yet establish
 hard-task reliability, speed improvements, or superiority to another harness.
 Direct chats now retain the selected model during failure recovery as well.
 Transient failures can retry the same runtime; automatic cross-provider
-fallback remains available to managed workers and automations. The benchmark
+fallback remains available to managed workers. The benchmark
 also guards against labeling a different model as the requested one.
 
 
@@ -308,7 +308,7 @@ repeated, harder, and holdout validation before broader reliability claims.
 
 Direct Cora now receives a compact `codara_remember` tool even when the task
 needs no Studio UI tools. Its writes use the calling run's workspace and profile.
-Delegated and automation workers retain their existing restrictions. The direct
+Delegated workers retain their existing restrictions. The direct
 prompt no longer tells Cora to hand memory curation to a manager that is absent.
 Offline checks cover the roster, scoped run identity, existing memory guards,
 and a tool-schema size below 1,500 characters.

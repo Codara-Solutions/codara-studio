@@ -112,12 +112,7 @@ try {
     "repository-wide work stays managed regardless of workspace size",
   );
   for (const prompt of [
-    "Draw the auth flow on the whiteboard.",
     "Move the login card to done on the board.",
-    "Run my tests every night at 2am.",
-    "Schedule a weekly dependency check.",
-    "Create an automation that posts the build status.",
-    "Add a cron job for the backup script.",
   ]) {
     assert.equal(
       await shouldUseDirectExecution({ cwd: root, prompt }),
@@ -130,7 +125,7 @@ try {
     true,
     "board inside another word is not a board request",
   );
-  for (const chatMode of ["plan", "automation", "talk"] as const) {
+  for (const chatMode of ["plan", "talk"] as const) {
     assert.equal(
       await shouldUseDirectExecution({ strategy: "direct", cwd: root, prompt: "Fix one bug.", chatMode }),
       false,
@@ -143,9 +138,8 @@ try {
   );
   // A finished direct chat hands a follow-up to the manager only when the
   // direct worker cannot serve it; greetings and bounded fixes stay direct.
-  assert.equal(followUpNeedsManager("now draw this on the whiteboard"), true);
+  assert.equal(followUpNeedsManager("now add this to the board"), true);
   assert.equal(followUpNeedsManager("refactor the whole codebase in parallel"), true);
-  assert.equal(followUpNeedsManager("run this every night"), true);
   assert.equal(followUpNeedsManager("thanks!"), false);
   assert.equal(followUpNeedsManager("also fix the typo in utils.ts"), false);
 

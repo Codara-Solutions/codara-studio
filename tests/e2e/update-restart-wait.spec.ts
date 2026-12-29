@@ -49,7 +49,7 @@ test("an update restart waits for a working terminal agent", async () => {
     // The rail counts an agent from the moment it starts; the restart gate
     // only sees it once main has read its working footer. Keep awake reports
     // main's view, so waiting for it closes that gap.
-    await expect(page.getByRole("button", { name: /1 terminal agent is working/ })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("button", { name: /1 agent is working/ })).toBeVisible({ timeout: 20_000 });
 
     await offerUpdate(app, page, "9.9.9");
     const chip = page.getByRole("button", { name: /Update v9\.9\.9 is ready/ });

@@ -314,7 +314,6 @@ test("every checkout is a lane with its changes, its PR and its next step", asyn
       const firstFile = page.locator("#source-control-tabpanel-changes").getByText("notes.md");
       expect((await dock.boundingBox())!.y).toBeLessThan((await firstFile.boundingBox())!.y);
       await dock.getByRole("button", { name: "More commit options" }).click();
-      await expect(page.getByRole("menuitem", { name: "Split into commits" })).toBeVisible();
       // A click needs the item on screen: the panel scrolls and must not clip the menu.
       await page.getByRole("menuitemcheckbox", { name: "Amend last commit" }).click();
       await message.fill("x");
@@ -327,12 +326,13 @@ test("every checkout is a lane with its changes, its PR and its next step", asyn
       await expect.poll(() => git(fixture.repo, ["log", "-1", "--format=%s"], fixture.env), { timeout: 15_000 }).toBe("Add my notes");
     });
 
-    await test.step("Review opens that lane's workspace on what it changed since its base", async () => {
+    await test.step("a lane's committed file opens in that lane's workspace", async () => {
       await agents.click();
-      await lane(page, "feat/idle").getByTestId("source-lane-review").click();
+      await lane(page, "feat/idle").getByTestId("source-lane-file").filter({ hasText: "idle.ts" }).click();
       await expect(page.locator('[data-workspace-id="wt-idle"]')).toHaveAttribute("data-active", "true", { timeout: 15_000 });
-      // idle.ts is committed, so only the view since the base lists it.
-      await expect(page.locator('[data-testid="review-file"][data-path="idle.ts"]')).toBeVisible({ timeout: 20_000 });
+      // idle.ts is committed, so there is no working-tree diff to show.
+      await expect(page.getByRole("tab", { name: /^idle\.ts/ })).toBeVisible({ timeout: 20_000 });
+      await expect(page.locator(".cm-content")).toContainText("a", { timeout: 20_000 });
       await expect.poll(() => laneOrder(page)).toContain("main");
       await expect(lane(page, "feat/idle")).toHaveAttribute("data-own", "true");
     });

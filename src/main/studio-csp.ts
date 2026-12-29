@@ -21,6 +21,8 @@ const DIRECTIVES: ReadonlyArray<readonly [string, string]> = [
   // The dev server's HMR socket, and local servers the renderer probes.
   ["connect-src", "'self' ws://localhost:* http://localhost:*"],
   ["worker-src", "'self' blob:"],
+  // Visuals in Chat, each on an address of its own (chat-visuals/html-frame.ts).
+  ["frame-src", "'self' codara-visual:"],
   ["object-src", "'none'"],
   ["base-uri", "'self'"],
 ];

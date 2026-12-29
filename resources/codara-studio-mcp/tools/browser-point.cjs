@@ -1,10 +1,7 @@
 "use strict";
 
-// The agent side of pointing at the page. Elements the user picked and
-// boxes drawn on the page arrive as a paste or through codara_preview_inbox
-// (./browser-inbox.cjs); codara_preview_inspect gives an agent the same
-// description for any element it chooses. Entries follow the contract in
-// ./index.cjs.
+// codara_preview_inspect describes an element for editing it in the source.
+// Entries follow the contract in ./index.cjs.
 
 module.exports = {
   order: 70,

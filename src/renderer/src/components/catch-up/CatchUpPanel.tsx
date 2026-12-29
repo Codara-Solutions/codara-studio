@@ -1,9 +1,8 @@
-import { catchUpClock, catchUpResultText, catchUpSubjectState } from "@shared/catch-up-summary";
-import type { CatchUpHighlight } from "@shared/catch-up";
+import { catchUpClock } from "@shared/catch-up-summary";
+import { catchUpSentences } from "@shared/catch-up-brief";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
-import { isResultLink, type SessionResult, type SessionResultGroup } from "@shared/session-results";
-import { parseRemotePath } from "@shared/remote";
-import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import type { SessionResult } from "@shared/session-results";
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { catchUpListedQuestions, catchUpLiveLines, throttleCatchUpLive, type CatchUpLive, type CatchUpLiveMemo, type CatchUpPane, type CatchUpPin } from "@shared/catch-up";
 import { tabLink } from "@shared/tab-links";
 import { onTabPick } from "../../tabs/tabPick";
@@ -11,46 +10,42 @@ import { CloseIcon } from "../icons";
 import { parseCatchUpInline } from "@shared/catch-up-body";
 import { formatAgentSpan } from "@shared/agent-board";
 import { catchUpRoutes, catchUpScope } from "./catch-up-scope";
-import { catchUpBareText, catchUpThread, type CatchUpMove, type CatchUpThreadItem } from "./catch-up-thread";
+import { catchUpBareText, catchUpNewMark, catchUpThread, type CatchUpMove, type CatchUpNewMark, type CatchUpThreadItem } from "./catch-up-thread";
 import { SectionHeader, type SectionHeaderDragProps } from "../../panels/SectionHeader";
 import { useConversationLinks } from "../Terminal/TerminalLinkMenu";
 import { CatchUpBody, CatchUpInlineText } from "./CatchUpBody";
-import { getAgentBoardSources, useActivePaneOf, useAgentBoardSources, useAgentTabs } from "../agent-board/agentBoardSources";
+import { getAgentBoardSources, useActivePaneOf, useAgentTabs } from "../agent-board/agentBoardSources";
 import ResultsButton from "./ResultsButton";
 import { useWorkspaceDrop } from "./useWorkspaceDrop";
-import { paneResults, readWorkspaceView, resultLinkLabel, saveWorkspaceView, watchWorkspaceView, WORKSPACE_VIEWS, type WorkspaceView } from "./workspace-views";
-import WorkspaceResults from "./WorkspaceResults";
+import { paneResults, pullRequestStateLabel, resultLinkLabel, WORKSPACE_VIEWS, type WorkspaceView } from "./workspace-views";
 import { TERMINAL_REVEAL_EVENT, type TerminalRevealDetail, type TerminalRevealResult } from "../Terminal/terminalReveal";
-import { catchUpAway, catchUpNewMark, type CatchUpNewMark } from "./catch-up-away";
+import { openPaneAgent, usePaneAgents } from "../Terminal/paneAgentsStore";
+import { catchUpStory, type CatchUpStory, type CatchUpStoryLine } from "./catch-up-story";
 import { useCatchUpVisit, type CatchUpVisit } from "./useCatchUpVisit";
 import { requestSessionSearch } from "../session-search/sessionSearchStore";
 import { pressable } from "./catch-up-press";
+import { pullRequestKey, useKnownPullRequests } from "../../git/pullRequestWatchStore";
+import { useAgentInboxPrefs } from "../agent-board/agentInboxStore";
+import { useNowTick } from "../../lib/useNowTick";
+import { useAgentNotes } from "../workspace-status/agentNotesStore";
 import { useWorkspaceAgentLinesWithSteps } from "../workspace-status/agentLinesStore";
 import "./catch-up.css";
 import "./workspace-views.css";
 
-const RemoteChat = lazy(() => import("../Terminal/RemoteChat"));
-const WorkspaceBoard = lazy(() => import("./WorkspaceBoard"));
-const WorkspaceNotebook = lazy(() => import("../notebook/WorkspaceNotebook").then(module => ({ default: module.WorkspaceNotebook })));
+const RemoteBrief = lazy(() => import("./RemoteBrief"));
 
 export function WorkspaceTool({ workspaceId, view, visible }: {
   workspaceId: string; view: WorkspaceView; visible: boolean;
 }) {
-  const tabs = useAgentTabs(workspaceId);
-  const routes = useMemo(() => catchUpRoutes(tabs, workspaceId), [tabs, workspaceId]);
   return <section className="catch-up workspace-tool" data-workspace-tool={view} aria-label={WORKSPACE_VIEWS[view]}>
-    <Suspense fallback={null}>
-      {view === "board" ? <WorkspaceBoard key={workspaceId} workspaceId={workspaceId} routes={routes} />
-        : view === "notebook" ? <WorkspaceNotebook workspaceId={workspaceId} />
-        : visible && <CatchUpPanel workspaceId={workspaceId} workspaceName="" surface={view}
-          collapsed={false} onToggleCollapse={() => {}} headerDrag={{}} onEmptyChange={() => {}} />}
-    </Suspense>
+    {visible && <CatchUpPanel workspaceId={workspaceId} workspaceName="" surface={view}
+      collapsed={false} onToggleCollapse={() => {}} headerDrag={{}} onEmptyChange={() => {}} />}
   </section>;
 }
 
 // The Catch-up panel under the Explorer's file tree (DESIGN.md, "Catch-up
-// panel"). Questions and pinned actions precede the focused session's brief.
-// The full turns remain available for the context and links behind each result.
+// panel"): one session's name and state, what it needs, does now, has done
+// and has next, a short line each. The full thread is one press away.
 
 export default function CatchUpPanel({
   workspaceId,
@@ -58,10 +53,9 @@ export default function CatchUpPanel({
   onToggleCollapse,
   headerDrag,
   onEmptyChange,
-  onLabelChange,
   surface,
 }: {
-  surface?: "catchUp" | "results";
+  surface?: WorkspaceView;
   workspaceId: string;
   workspaceName: string;
   // The fold, the height and the place are the panel layout's, like every
@@ -70,19 +64,15 @@ export default function CatchUpPanel({
   onToggleCollapse: () => void;
   headerDrag: SectionHeaderDragProps;
   onEmptyChange: (empty: boolean) => void;
-  onLabelChange?: (label: string) => void;
 }) {
-  const [view, setView] = useState(() => surface ?? readWorkspaceView(workspaceId));
-  useLayoutEffect(() => surface ? undefined : watchWorkspaceView(workspaceId, setView), [workspaceId, surface]);
-  useEffect(() => onLabelChange?.(WORKSPACE_VIEWS[view]), [view, onLabelChange]);
   const [latest, setLatest] = useState<CatchUpPane[]>([]);
   const [pointerIn, setPointerIn] = useState(false);
   const [focusIn, setFocusIn] = useState(false);
   const links = useConversationLinks();
   // An open link menu sits outside the panel, and holds it like the pointer.
-  const held = view === "catchUp" && (pointerIn || focusIn || links.menuOpen);
+  const held = pointerIn || focusIn || links.menuOpen;
   const rootRef = useRef<HTMLDivElement>(null);
-  const drop = useWorkspaceDrop(rootRef, !surface);
+  const dropOver = useWorkspaceDrop(rootRef, !surface);
   // A focused link that goes with the thread it sat in sends no blur, so
   // after each render the hold lets go if focus is no longer inside.
   useEffect(() => {
@@ -196,7 +186,6 @@ export default function CatchUpPanel({
     if (!held || visit === null || latestVisit?.paneId !== visit.paneId) setVisit(latestVisit);
   }, [held, latestVisit, visit]);
   const since = visit?.paneId === scope.key ? visit.since : null;
-  const away = useMemo(() => catchUpAway(scope.pane, since, visit?.start ?? 0), [scope.pane, since, visit]);
   const mark = useMemo(() => catchUpNewMark(thread, since), [thread, since]);
 
   // Pressing a line: that tab's terminal scrolls to where it was said, or a
@@ -210,7 +199,7 @@ export default function CatchUpPanel({
   useLayoutEffect(() => {
     links.close();
     setHint(null);
-  }, [scope.key, scope.session, workspaceId, view]);
+  }, [scope.key, scope.session, workspaceId]);
   /** Returns the pane it shows, the one his keys go to after the press. */
   const reveal = (key: string, needles: string[]): string | null => {
     const session = scope.session;
@@ -222,15 +211,15 @@ export default function CatchUpPanel({
     return session;
   };
 
-  const empty = view === "catchUp" && scope.session === null && scope.overview.length === 0;
+  const empty = scope.session === null && scope.overview.length === 0;
   useEffect(() => onEmptyChange(empty), [empty, onEmptyChange]);
   const folded = collapsed || empty;
-  const showThread = !folded && view === "catchUp";
+  const showThread = !folded;
   const remote = scope.session && routes?.get(scope.session)?.remote;
 
-  // Chat already reports revisions. Only the visible, working terminal needs
+  // Only the visible, working agent needs
   // a check between native hooks. Never fan it out to the other open tabs.
-  const terminal = !surface && !remote && !folded && (view === "catchUp" || view === "results") && current.session && !routes?.get(current.session)?.chat &&
+  const terminal = !surface && !remote && !folded && current.session &&
     current.pane?.runtime !== "antigravity" ? current.session : null;
   const working = wanted.some((entry) => entry.key === "pane:" + terminal && entry.kind === "running");
   useEffect(() => {
@@ -250,60 +239,89 @@ export default function CatchUpPanel({
     };
   }, [terminal, current.key, working, workspaceId]);
 
-  const brief = useMemo(() => sessionBrief(scope.pane), [scope.pane]);
   const groups = useMemo(() => paneResults(scope.pane), [scope.pane]);
-  const latestGroup = groups.at(-1);
   const files = useMemo(() => groups.map(group => ({ ...group,
     items: group.items.filter(item => item.kind === "report" || item.kind === "image"),
   })).filter(group => group.items.length), [groups]);
-  const currentResult = !!latestGroup?.at && latestGroup.at >= (brief?.at(-1)?.at ?? 0);
-  const cwd = scope.session ? routes?.get(scope.session)?.cwd ?? null : null;
-  const [details, setDetails] = useState(false);
-  useLayoutEffect(() => setDetails(false), [scope.key]);
-  const canExpand = !!brief && thread.items.length > 0;
-  const compact = !!brief && !(details && canExpand);
+  const pullRequests = useMemo(() => [...new Map(groups.flatMap(group => group.items)
+    .filter(item => item.kind === "pull-request").map(item => [pullRequestKey(item.text) ?? item.text, item])).values()].reverse(), [groups]);
+  const route = scope.session ? routes?.get(scope.session) : null;
+  const paneKey = "pane:" + scope.session;
+  const note = useAgentNotes()[paneKey]?.entry ?? null;
+  const renamed = useAgentInboxPrefs().names[paneKey];
+  const children = usePaneAgents(scope.session);
+  const line = lines.find(entry => entry.key === paneKey) ?? null;
+  const asked = thread.moves.length + Number(pin?.kind === "blocker" || pin?.kind === "decision");
+  const newest = groups.at(-1);
+  const blocker = newest?.at && newest.at >= (scope.pane?.highlights?.at(-1)?.at ?? 0)
+    ? newest.items.findLast(item => item.kind === "blocker")?.text ?? null : null;
+  const latestStory = useMemo(() => catchUpStory({ pane: scope.pane, line, live: scope.live, note, asks: asked, blocker,
+    tabTitle: route?.title, renamed, children, since, until: visit?.start ?? 0 }),
+  [scope, line, note, asked, blocker, route?.title, renamed, children, since, visit]);
+  // Held with the thread while he reads it. A visit is known one render after the session is.
+  const shown = useRef({ story: latestStory, visit });
+  if (!holding || shown.current.visit !== visit) shown.current = { story: latestStory, visit };
+  const { story } = shown.current;
 
-  // The newest exchange is at the bottom: the thread opens there, and follows
-  // it as it grows, unless the user is in the panel.
   const sessionKey = scope.key ?? "";
-  const outputs = (related: SessionResultGroup[]) => {
-    const urls = new Map<string, SessionResult>();
-    for (const group of related) for (const item of group.items) {
-      if (isResultLink(item)) urls.set(item.text, item);
-    }
-    const selected = files.findLast(file => related.some(group => group.index === file.index));
-    if (!selected && !urls.size) return null;
-    return <div className="catch-up__results">
-      <BriefLinks key={sessionKey} items={[...urls.values()].reverse()} onLink={links.onLink} />
-      {selected && <ResultsButton key={"files-" + sessionKey} paneId={scope.session ?? undefined}
-        groups={files} group={selected} cwd={cwd} workspaceId={workspaceId} />}
-    </div>;
+  // Which folds are open, by session: neither an update nor a look at another tab closes one.
+  const [folds, setFolds] = useState<Record<string, boolean>>({});
+  const fold = (name: string) => ({ open: !!folds[sessionKey + name],
+    toggle: () => setFolds(before => ({ ...before, [sessionKey + name]: !before[sessionKey + name] })) });
+  const full = fold("thread");
+  const details = full.open && thread.items.length > 0;
+  // The panel lies beside the session's own terminal, so that comes to the front first.
+  const openPanel = (id: string) => {
+    if (!scope.session || !route) return null;
+    getAgentBoardSources().navigate?.({ type: "terminal", workspaceId, tabId: route.tabId, paneId: scope.session });
+    openPaneAgent(scope.session, id);
+    return scope.session;
   };
+  const lineProps = { now: nowRef.current, hint, reveal, openPanel };
+
+  // The thread shows them too, whole: its answers leave the asks out.
+  const needs = (thread.moves.length > 0 || story.needs.length > 0) && <section className="catch-up__needs" aria-label="Needs you" data-testid="catch-up-needs">
+    {thread.moves.map((move) => (
+      <MoveCard key={move.key} move={move} pane={scope.pane} hint={hint?.key === move.key ? hint : null} onPress={() => reveal(move.key, [move.title])} />
+    ))}
+    {!thread.moves.length && story.needs.map((need) => <div key={need.key} className="catch-up__move" data-testid="catch-up-need">
+      <div {...pressable(() => reveal(need.key, need.needles))}>
+        <p className="catch-up__move-title">{need.text}</p>
+        {need.detail && <p className="catch-up__move-line">{need.detail}</p>}
+      </div>
+      {hint?.key === need.key && <Hint of={hint} />}
+    </div>)}
+  </section>;
+
+  // The full thread opens on its newest exchange and follows it, unless the
+  // user is in the panel. The lines stay where they were scrolled to.
   const lastItem = thread.items[thread.items.length - 1];
-  // The cards end the scroll: a new or longer ask moves it too, even with the
-  // count unchanged. Not their age (meta), which changes with nothing new to show.
-  const movesTail = thread.moves.map((move) => [move.key, move.title, ...move.lines, move.pick ?? ""].join("\u0002")).join("\u0001");
-  const tail = `${sessionKey}\u0000${thread.items.length}\u0000${lastItem?.answer?.updates.length ?? 0}\u0000${lastItem?.answer?.state ?? ""}\u0000${movesTail}\u0000${mark?.key ?? ""}\u0000${pin?.key ?? ""}`;
+  const tail = details ? `${thread.items.length}\u0000${lastItem?.answer?.updates.length ?? 0}\u0000${lastItem?.answer?.state ?? ""}\u0000${mark?.key ?? ""}` : "";
+  const placed = useRef("");
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     if (!scroll) return;
-    if (compact) {
-      scroll.scrollTop = 0;
+    const view = `${sessionKey}\u0000${details}`;
+    const opened = placed.current !== view;
+    placed.current = view;
+    if (!details) {
+      if (opened) scroll.scrollTop = 0;
       return;
     }
-    if (holding && !details) return;
+    if (holding && !opened) return;
     // What came since he looked, from its first line when it is taller than the view.
     const since = scroll.querySelector<HTMLElement>('[data-testid="catch-up-since"]');
     const top = since ? since.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop - 6 : null;
     scroll.scrollTop = top !== null && scroll.scrollHeight - top > scroll.clientHeight ? top : scroll.scrollHeight;
-  }, [tail, showThread, compact]);
+  }, [sessionKey, details, tail, showThread]);
 
   return (
     <div
       className={`catch-up${folded ? " is-collapsed" : ""}`}
       ref={rootRef}
       data-testid={surface ? undefined : "catch-up-panel"}
-      {...drop}
+      data-feature-tip={surface ? undefined : "catch-up-panel"}
+      data-workspace-drop={dropOver || undefined}
       onPointerEnter={() => setPointerIn(true)}
       onPointerLeave={() => setPointerIn(false)}
       // Keyboard focus holds the panel; a mouse click's focus does not, or it
@@ -314,18 +332,14 @@ export default function CatchUpPanel({
       }}
     >
       {(!surface || empty) && <SectionHeader
-        label={WORKSPACE_VIEWS[view]}
-        actions={view !== "catchUp" && <button className="spark-icon-btn" title="Return to Catch-up"
-          aria-label="Return to Catch-up" onClick={() => saveWorkspaceView(workspaceId, "catchUp")}>
-          <CloseIcon size={13} />
-        </button>}
+        label={WORKSPACE_VIEWS.catchUp}
         collapsed={folded}
         // With no agent tab to show there is nothing to unfold: one header line.
         collapsible={!empty}
         onToggleCollapse={onToggleCollapse}
         {...headerDrag}
         meta={
-          view !== "catchUp" ? null : empty ? (
+          empty ? (
             <span className="catch-up__quiet">Nothing new</span>
           ) : (
             <>
@@ -343,15 +357,6 @@ export default function CatchUpPanel({
           )
         }
       />}
-      {!folded && view === "board" && <Suspense fallback={<span role="status">Loading tasks…</span>}>
-        <WorkspaceBoard key={workspaceId} workspaceId={workspaceId} routes={routes} />
-      </Suspense>}
-      {!folded && view === "notebook" && <Suspense fallback={<span role="status">Opening notebook…</span>}>
-        <WorkspaceNotebook workspaceId={workspaceId} />
-      </Suspense>}
-      {!folded && view === "results" && (
-        <WorkspaceResults workspaceId={workspaceId} panes={latest} routes={routes} names={names} />
-      )}
       {showThread && !scope.session && (
         <div className="catch-up__scroll catch-up__overview" data-testid="catch-up-overview">
           {scope.overview.map(({ paneId, tabId, name, text, asks, working }) => (
@@ -368,237 +373,185 @@ export default function CatchUpPanel({
         </div>
       )}
       {showThread && scope.session && remote && <Suspense fallback={null}>
-        <RemoteChat key={scope.session + remote} runtime={remote} paneId={scope.session} compact visible open />
+        <RemoteBrief key={scope.session + remote} runtime={remote} paneId={scope.session} />
       </Suspense>}
       {showThread && scope.session && !remote && (
         <div className="catch-up__body">
-          {away && !compact && (
-            <section className="catch-up__away" data-testid="catch-up-away" aria-label="While you were away">
-              <h3 className="catch-up__away-title">While you were away · {away.span}</h3>
-              <ul>
-                {away.lines.map((line, index) => (
-                  <li key={index} className="catch-up__away-line">
-                    <span className={`catch-up__dot is-${line.state}`} aria-hidden />
-                    <span>{line.text}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
           <div className="catch-up__scroll" ref={scrollRef} data-testid="catch-up-thread">
-            {compact && scope.pane && <SessionIdentity pane={scope.pane} cwd={cwd} />}
-            {!compact && thread.items.length === 0 && thread.moves.length === 0 && !pin ? (
-              <div className="catch-up__calm" data-testid="catch-up-calm">
-                <span className="catch-up__calm-mark" aria-hidden>
-                  ✓
-                </span>
-                <strong>You're caught up</strong>
-                <span>Nothing needs you in this tab.</span>
-              </div>
-            ) : (
-              <>
-                {!compact && thread.items.length > 0 && (
-                  <ol className="catch-up__thread" aria-label="Thread">
-                    {thread.items.map((item) => (
-                      <Exchange key={item.key} item={item} onLink={links.onLink} mark={mark?.key === item.key ? mark : null} hint={hint} onReveal={reveal} />
-                    ))}
-                  </ol>
-                )}
-                {thread.moves.length > 0 ? (
-                  <section className="catch-up__moves" aria-label="Your move">
-                    {thread.moves.map((move) => (
-                      <MoveCard key={move.key} move={move} pane={scope.pane} hint={hint?.key === move.key ? hint : null} onPress={() => reveal(move.key, [move.title])} />
-                    ))}
-                  </section>
-                ) : pin || compact ? null : (
-                  <p className="catch-up__none-needed" data-testid="catch-up-calm">
-                    <span aria-hidden>✓</span> Nothing needs you in this tab.
-                  </p>
-                )}
-              </>
-            )}
-            {scope.pane && pin && <Pin key={pin.key} pane={scope.pane} pin={pin} />}
-            {compact && away && <details className="catch-up__missed">
-              <summary>While you were away · {away.span}</summary>
-              {away.lines.map(line => <p key={line.text} className="catch-up__away-line">
-                <span className={`catch-up__dot is-${line.state}`} aria-hidden />
-                <span>{line.text}</span>
-              </p>)}
-            </details>}
-            {compact && currentResult && (["blocker", "decision"] as const).map(kind => {
-              const note = latestGroup.items.findLast(item => item.kind === kind);
-              if (!note || pin?.text === note.text || brief?.at(-1)?.text.includes(note.text)) return null;
-              return <div key={kind} className="catch-up__group"><h3>{PIN_LABELS[kind]}</h3>{note.text}</div>;
-            })}
-            {compact && brief ?
-              <SessionBrief key={sessionKey} lines={brief} since={since} until={visit?.start ?? 0}
-                now={nowRef.current} hint={hint} reveal={reveal} groups={groups} outputs={outputs} /> :
-              outputs(groups)}
+            {details ? <ol className="catch-up__thread" aria-label="Thread">
+              {thread.items.map((item) => (
+                <Exchange key={item.key} item={item} onLink={links.onLink} mark={mark?.key === item.key ? mark : null} hint={hint} onReveal={reveal} />
+              ))}
+              {needs && <li>{needs}</li>}
+            </ol> : <>
+              <Title key={sessionKey} story={story} held={!!holding} />
+              {needs}
+              {scope.pane && pin && <Pin key={pin.key} pane={scope.pane} pin={pin} />}
+              <Lines label="Now" mark="now" lines={story.now} {...lineProps} {...fold("now")} />
+              <Lines label={story.fresh ? "Done since you looked" : "Done"} mark="done" lines={story.done} {...lineProps} {...fold("done")}
+                room={story.fresh ? Math.min(story.fresh, 5) : 5} earlier={story.fresh <= 5} />
+              <Lines label="Next" mark="next" lines={story.next.items} unnamed={story.next.more} {...lineProps} {...fold("next")} />
+              {pullRequests.length > 0 && <PullRequests items={pullRequests} onLink={links.onLink} {...fold("prs")} />}
+              {files.length > 0 && <div className="catch-up__results">
+                <ResultsButton key={"files-" + sessionKey} paneId={scope.session} groups={files} group={files.at(-1)!} cwd={route?.cwd ?? null} workspaceId={workspaceId} />
+              </div>}
+              {story.asked.length > 0 || thread.items.length > 0 ? <Asked lines={story.asked} {...lineProps} {...fold("asked")} onThread={thread.items.length > 0 ? full.toggle : null} />
+                : !story.state && !thread.moves.length && !pin && <p className="catch-up__calm" data-testid="catch-up-calm">Nothing needs you in this tab.</p>}
+            </>}
           </div>
           {links.menuNode}
-          <div className="catch-up__strip" data-testid="catch-up-running">
-            <span className={`catch-up__dot ${thread.running ? "is-working" : "is-idle"}`} aria-hidden />
-            <span className="catch-up__strip-text">
-              {thread.running
-                ? `${thread.running.text}${thread.running.since !== null ? ` · ${formatAgentSpan(nowRef.current - thread.running.since)}` : ""}`
-                : "Nothing running"}
-            </span>
-            {canExpand && (
-              <button type="button" className="catch-up__switch" onClick={() => setDetails(!details)}>
-                {details ? "Back to brief" : "Turn details"}
-              </button>
-            )}
-            {!compact && thread.quiet > 0 && (
-              <span className="catch-up__quiet-count" data-testid="catch-up-quiet">
-                {thread.quiet} quiet update{thread.quiet === 1 ? "" : "s"}
-              </span>
-            )}
-          </div>
+          {details && <div className="catch-up__strip">
+            <button type="button" className="catch-up__switch" onClick={full.toggle}>Back to the summary</button>
+          </div>}
         </div>
       )}
     </div>
   );
 }
 
-function BriefLinks({ items, onLink }: { items: SessionResult[]; onLink: ReturnType<typeof useConversationLinks>["onLink"] }) {
-  const [limit, setLimit] = useState(2);
-  return <>
-    {items.slice(0, limit).map(item => {
-      const label = resultLinkLabel(item);
-      return <button type="button" className="catch-up__switch" key={item.text} title={item.text}
-        onClick={event => onLink(event, item.text)}><span aria-hidden="true">↗</span>{label}</button>;
-    })}
-    {items.length > 2 && <button type="button" className="catch-up__switch"
-      onClick={() => setLimit(limit < items.length ? limit + 3 : 2)}>
-      {limit < items.length ? "+" + (items.length - limit) + " links" : "Fewer links"}
+/** Its name and state: the state's age ticks, so "Working · 4m" is never an old one. */
+function Title({ story, held }: { story: CatchUpStory; held: boolean }) {
+  const { state } = story;
+  useNowTick(30_000, !held && !!state?.since);
+  const span = state?.since ? formatAgentSpan(Date.now() - state.since) : "";
+  return <header className="catch-up__title">
+    <h2 dir="auto" title={story.request ?? story.title}><Fit text={story.title} lines={2} /></h2>
+    {state && <span className={`catch-up__status is-${state.tone}`} data-testid="catch-up-status">
+      <span className={`catch-up__dot is-${state.tone}`} aria-hidden />
+      {state.label}{span && ` · ${span}${state.ended ? " ago" : ""}`}
+    </span>}
+  </header>;
+}
+
+type Reveal = (key: string, needles: string[]) => string | null;
+
+/** What to look for in the conversation: the words shown, else a sentence of them. An image between them, or a line break, parts them there. */
+function needlesOf(texts: string[]): string[] {
+  return texts.flatMap(text => {
+    const whole = text.replace(/\u2026$/, "");
+    const sentences = catchUpSentences(whole);
+    return sentences.length > 1 ? [whole, ...sentences] : [whole];
+  });
+}
+
+/** Words that take at most `lines` lines: past that they end after a whole word, which CSS line-clamp does not do. */
+function Fit({ text, lines, className = "" }: { text: string; lines: number; className?: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const box = ref.current!;
+    let width = -1;
+    const fit = () => {
+      if (box.clientWidth === width) return;
+      width = box.clientWidth;
+      box.textContent = text;
+      if (box.scrollHeight <= box.clientHeight) return;
+      const words = text.split(" ");
+      let low = 1;
+      let high = words.length - 1;
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        box.textContent = cut(words, middle);
+        if (box.scrollHeight <= box.clientHeight) low = middle;
+        else high = middle - 1;
+      }
+      box.textContent = cut(words, low);
+    };
+    const cut = (words: string[], count: number) => words.slice(0, count).join(" ").replace(/[\s.,;:\u2026-]+$/, "") + "\u2026";
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [text]);
+  return <span ref={ref} className={"catch-up__fit " + className} style={{ maxHeight: `${lines}lh` }} />;
+}
+
+interface LineProps { now: number; hint: RevealHint | null; reveal: Reveal; openPanel: (id: string) => string | null }
+
+function Line({ line, mark, now, hint, reveal, openPanel }: LineProps & { line: CatchUpStoryLine; mark: "now" | "done" | "next" | null }) {
+  const { target, panel } = line;
+  const press = panel ? () => openPanel(panel) : target ? () => {
+    getAgentBoardSources().navigate?.(target);
+    return target.type === "terminal" ? target.paneId ?? null : null;
+  } : line.needles.length ? () => reveal(line.key, needlesOf(line.needles)) : null;
+  const goes = !press ? "" : panel ? "Open it beside this session" : target ? "Open its tab" : "Show in conversation";
+  const whole = line.full ?? [line.text, line.detail].filter(Boolean).join("\n");
+  return <li>
+    <div className="catch-up__line" title={goes ? `${whole}\n\n${goes}` : whole} {...(press ? pressable(press) : {})}>
+      {mark && <span className={`catch-up__mark is-${line.failed ? "failed" : mark}`} role={line.failed ? "img" : undefined}
+        aria-label={line.failed ? "Failed" : undefined} aria-hidden={!line.failed}>{line.failed ? "!" : mark === "done" ? "✓" : ""}</span>}
+      <span dir="auto"><Fit text={line.text} lines={2} />{line.detail && <Fit text={line.detail} lines={1} className="catch-up__detail" />}</span>
+      {!!line.at && <time title={new Date(line.at).toLocaleString()}>{catchUpClock(line.at, now)}</time>}
+    </div>
+    {hint?.key === line.key && <Hint of={hint} />}
+  </li>;
+}
+
+function More({ open, toggle, children }: { open: boolean; toggle: () => void; children: ReactNode }) {
+  return <button type="button" className="catch-up__more" aria-expanded={open} onClick={toggle}>
+    <span className="catch-up__chevron" aria-hidden>›</span><span>{children}</span>
+  </button>;
+}
+
+/** One section of lines, the rest of them in place on a press; absent when it has none. */
+function Lines({ label, mark, lines, room = 5, earlier, unnamed = 0, open, toggle, ...rest }: LineProps & {
+  label: string; mark: "now" | "done" | "next"; lines: CatchUpStoryLine[]; room?: number;
+  /** What is folded came before the user last looked. */
+  earlier?: boolean;
+  /** Items the agent's list counts without words Studio could read. */
+  unnamed?: number;
+  open: boolean; toggle: () => void;
+}) {
+  if (!lines.length && !unnamed) return null;
+  const over = lines.length - room;
+  return <section className="catch-up__section" data-testid={"catch-up-" + mark}>
+    <h3>{label}</h3>
+    <ul>
+      {(open ? lines : lines.slice(0, room)).map(line => <Line key={line.key} line={line} mark={mark} {...rest} />)}
+      {unnamed > 0 && <li><div className="catch-up__line"><span className={"catch-up__mark is-" + mark} aria-hidden />
+        <span>{unnamed}{lines.length ? " more" : ""} task{unnamed > 1 ? "s" : ""}</span></div></li>}
+    </ul>
+    {over > 0 && <More open={open} toggle={toggle}>{open ? "Show fewer" : `${over} more${earlier ? " from earlier" : ""}`}</More>}
+  </section>;
+}
+
+function PullRequests({ items, onLink, open, toggle }: { items: SessionResult[]; onLink: OnLink; open: boolean; toggle: () => void }) {
+  const known = useKnownPullRequests();
+  const rows = items.map(item => ({ item, label: resultLinkLabel(item).replace("Pull request ", ""), state: pullRequestStateLabel(known.get(pullRequestKey(item.text) ?? "")) }));
+  const counts = new Map<string, number>();
+  for (const { state } of rows) if (state) counts.set(state.word, (counts.get(state.word) ?? 0) + 1);
+  const unknown = rows.filter(row => !row.state).length;
+  const summary = [...counts].map(([word, count]) => `${count} ${word.toLowerCase()}`);
+  if (unknown) summary.push(summary.length ? `${unknown} more` : `${unknown} linked`);
+  const link = ({ item, label, state }: typeof rows[number]) => <button type="button" className="catch-up__line" key={item.text} title={item.text}
+    onClick={event => onLink(event, item.text)}>
+    <span className={`catch-up__mark is-next${state ? " is-" + state.tone : ""}`} aria-hidden />
+    <span>{label}{state && ` · ${state.word.toLowerCase()}`}</span>
+  </button>;
+  return <section className="catch-up__section" aria-label="Pull requests" data-testid="catch-up-prs">
+    <h3>Pull requests</h3>
+    {rows.length === 1 ? link(rows[0]) : <>
+      <More open={open} toggle={toggle}>{summary.join(" · ")}</More>
+      {open && rows.map(link)}
+    </>}
+  </section>;
+}
+
+/** What the user asked, newest first, and the way to the whole conversation. */
+function Asked({ lines, open, toggle, onThread, ...rest }: LineProps & { lines: CatchUpStoryLine[]; open: boolean; toggle: () => void; onThread: (() => void) | null }) {
+  // A session that only got its brief has a thread and no request.
+  const thread = onThread && <button type="button" className="catch-up__switch" onClick={onThread}>Full thread</button>;
+  return <section className="catch-up__section catch-up__asked" aria-label="What you asked" data-testid="catch-up-asked">
+    {!lines.length ? thread : <button type="button" className="catch-up__more" aria-expanded={open} onClick={toggle}>
+      <span>What you asked · {lines.length}</span><span className="catch-up__chevron" aria-hidden>›</span>
     </button>}
-  </>;
+    {open && lines.length > 0 && <>
+      <ul>{lines.map(line => <Line key={line.key} line={line} mark={null} {...rest} />)}</ul>
+      {thread}
+    </>}
+  </section>;
 }
 
 type OnLink = ComponentProps<typeof CatchUpBody>["onLink"];
-
-function SessionIdentity({ pane, cwd }: { pane: CatchUpPane; cwd: string | null }) {
-  const { workspaces, branches } = useAgentBoardSources();
-  const workspace = workspaces.find(row => row.id === pane.workspaceId);
-  if (!workspace) return null;
-  const path = cwd ?? workspace.cwd;
-  const host = parseRemotePath(path)?.hostId ?? workspace.remote?.hostId ?? "Local";
-  const branch = path === workspace.cwd ? branches[workspace.id] : null;
-  const folder = path === workspace.cwd ? workspace.name : path.split(/[\\/]/).at(-1);
-  const label = [pane.runtime && SESSION_SEARCH_AGENT_LABEL[pane.runtime], host, folder, branch].filter(Boolean).join(" · ");
-  return <div className="catch-up__identity" title={label + "\n" + path}>{label}</div>;
-}
-
-// Hooks also supply a brief when a harness has no readable transcript.
-function sessionBrief(pane: CatchUpPane | null): CatchUpHighlight[] | null {
-  if (!pane) return null;
-  if (pane.highlights?.length) return pane.highlights;
-  if (!pane.runtime) return null;
-  const lines: CatchUpHighlight[] = [];
-  for (const turn of pane.asked ?? []) {
-    if (turn.prompts && turn.headline) lines.push({ kind: "request", text: turn.headline, at: turn.lastAt });
-    if (turn.doneAt && turn.answerLine && !turn.askedBack) {
-      lines.push({ kind: "update", text: catchUpResultText(turn.answerLine), at: turn.doneAt });
-    }
-    for (const update of turn.updates ?? []) {
-      if (!update.asks) lines.push({ kind: "update", text: catchUpResultText(update.line), at: update.at });
-    }
-  }
-  return lines.length ? lines : null;
-}
-
-interface BriefPair {
-  request?: CatchUpHighlight;
-  updates: CatchUpHighlight[];
-  groups: SessionResultGroup[];
-}
-
-// Use transcript order, even when two adjacent messages have the same timestamp.
-// A clipped transcript may begin halfway through a reply.
-function byRequest(lines: CatchUpHighlight[], groups: SessionResultGroup[]) {
-  const pairs: BriefPair[] = [];
-  for (const line of lines) {
-    if (line.kind === "request") pairs.push({ request: line, updates: [], groups: [] });
-    else {
-      if (!pairs.length) pairs.push({ updates: [], groups: [] });
-      pairs.at(-1)!.updates.push(line);
-    }
-  }
-  const unmatched: SessionResultGroup[] = [];
-  for (const group of groups) {
-    const matches = pairs.filter(pair => group.requestAt != null
-      ? pair.request?.at === group.requestAt
-      : pair.updates.some(update => update.at === group.at));
-    if (matches.length === 1) matches[0].groups.push(group);
-    else unmatched.push(group);
-  }
-  return { pairs: pairs.reverse(), unmatched };
-}
-
-function SessionBrief({ lines, now, since, until, hint, reveal, groups, outputs }: {
-  lines: CatchUpHighlight[];
-  now: number;
-  since: number | null;
-  until: number;
-  hint: RevealHint | null;
-  reveal: (key: string, needles: string[]) => string | null;
-  groups: SessionResultGroup[];
-  outputs: (related: SessionResultGroup[]) => React.ReactNode;
-}) {
-  const { pairs, unmatched } = useMemo(() => byRequest(lines, groups), [lines, groups]);
-  const [limit, setLimit] = useState(2);
-  const [steps, setSteps] = useState<Record<string, number>>({});
-  const fresh = since === null ? 0 : pairs.filter(pair => {
-    const at = (pair.updates.at(-1) ?? pair.request)!.at;
-    return at > since && at <= until;
-  }).length;
-  function excerpt(line: CatchUpHighlight, key: string, phase: "request" | "reply" | "step") {
-    const failed = phase !== "request" && catchUpSubjectState(line.text) === "failed";
-    return <Fragment key={key}>
-      <div className={"catch-up__extract is-" + phase} title="Show in conversation"
-        {...pressable(() => reveal(key, [line.text.replace(/…$/, "")]))}>
-        {phase === "step" && <time>{catchUpClock(line.at, now)}</time>}
-        <span className={failed ? "is-failed" : undefined}>{line.text}</span>
-      </div>
-      {line.checks && <div className="catch-up__extract is-check"
-        {...pressable(() => reveal(key, [line.checks!.replace(/…$/, "")]))}>
-        <span className={catchUpSubjectState(line.checks) === "failed" ? "is-failed" : undefined}>{line.checks}</span>
-      </div>}
-      {hint?.key === key && <Hint of={hint} />}
-    </Fragment>;
-  }
-  const more = (count: number, kind: string, onClick: () => void) => count > 0 &&
-    <button className="catch-up__switch" type="button" onClick={onClick}>
-      Show {Math.min(3, count)} earlier {kind}{count > 1 ? "s" : ""}
-    </button>;
-  const other = outputs(unmatched);
-  return (
-    <div className="catch-up__brief" data-testid="catch-up-brief">
-      {pairs.slice(0, limit).map(({ request, updates, groups: related }, index) => {
-        const last = updates.at(-1);
-        const first = request ?? updates[0];
-        const id = first.kind + first.at + "." + (pairs.length - index);
-        const shown = steps[id] ?? 0;
-        return <section key={id} className="catch-up__group catch-up__pair">
-          <div className="catch-up__when">
-            {index === 0 && fresh > 0 && <span className="catch-up__unread" title="Since you looked">{fresh} new</span>}
-            <time>{catchUpClock((last ?? first).at, now)}</time>
-          </div>
-          {request && excerpt(request, id + "q", "request")}
-          {last && excerpt(last, id + "a", "reply")}
-          {outputs(related)}
-          {updates.slice(0, -1).reverse().slice(0, shown).map((line, i) => excerpt(line, id + "s" + i, "step"))}
-          {more(updates.length - 1 - shown, "update", () => setSteps({ ...steps, [id]: shown + 3 }))}
-          {shown > 0 && <button className="catch-up__switch" type="button"
-            onClick={() => setSteps({ ...steps, [id]: 0 })}>Show fewer</button>}
-        </section>;
-      })}
-      {more(pairs.length - limit, "request", () => setLimit(limit + 3))}
-      {limit > 2 && <button className="catch-up__switch" type="button" onClick={() => setLimit(2)}>Show fewer requests</button>}
-      {other && <details className="catch-up__missed"><summary>Other session links and files</summary>{other}</details>}
-    </div>
-  );
-}
 
 const PIN_LABELS = { decision: "Decision", blocker: "Blocker", next: "Next step", snippet: "" };
 
@@ -626,7 +579,7 @@ function Pin({ pane, pin }: { pane: CatchUpPane; pin: CatchUpPin }) {
   );
 }
 
-/** A press that found nothing to show. `offScreen`: an agent that draws its own full screen (Claude Code) keeps what scrolled up inside it. */
+/** A press that found nothing to show. */
 type RevealHint = { key: string; query: string };
 
 function Hint({ of }: { of: RevealHint }) {
@@ -654,15 +607,8 @@ function MoveCard({ move, pane, hint, onPress }: { move: CatchUpMove; pane: Catc
         </button>
       )}
       <div {...pressable(onPress)}>
-        <h3 className="catch-up__move-label">Your move</h3>
         <p className="catch-up__move-title">{move.title}</p>
-        {move.lines.map((line, index) => (
-          <p key={index} className="catch-up__move-line">
-            {line}
-          </p>
-        ))}
-        {move.pick && <p className="catch-up__move-pick">{move.pick}</p>}
-        <p className="catch-up__move-meta">{move.meta}</p>
+        {(move.lines.length > 0 || move.pick) && <p className="catch-up__move-line">{[...move.lines, ...(move.pick ? [move.pick] : [])].join(" · ")}</p>}
       </div>
       {failed && <span role="alert">Couldn’t dismiss. Try again.</span>}
       {hint && <Hint of={hint} />}

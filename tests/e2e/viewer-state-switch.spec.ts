@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
+import { pickZoom } from "./viewer-bar-kit";
 
 // The view a person sets in a file tab stays when they go to another
 // workspace and come back, which unmounts the viewer: Markdown in Preview,
@@ -193,8 +194,8 @@ test("Markdown keeps Preview, its zoom and its scroll across a workspace switch 
     const preview = () => s.page.locator(".spark-markdown:visible");
     await expect(preview()).toBeVisible({ timeout: 15_000 });
     await preview().click({ position: { x: 20, y: 20 } });
-    await s.page.keyboard.press("Control+=");
-    await s.page.keyboard.press("Control+=");
+    await s.page.keyboard.press("ControlOrMeta+=");
+    await s.page.keyboard.press("ControlOrMeta+=");
     await expect(level()).toHaveText("125%");
     await scrollTo(preview(), 900);
     const scrolled = await scrollOf(preview());
@@ -233,7 +234,7 @@ test("a scroll alone is not written into the tab layout until the tab is left", 
     await s.open("people.csv");
     await s.open("guide.md");
     await s.showTab("people.csv");
-    const scroller = () => s.page.locator(".csv-grid:visible [data-virtuoso-scroller]");
+    const scroller = () => s.page.locator(".grid-scroll:visible");
     await expect(scroller()).toBeVisible({ timeout: 15_000 });
     await scrollTo(scroller(), 4000);
     // Each write would re-render the app and save the layout again; while the
@@ -307,7 +308,8 @@ test("a PDF keeps its zoom and the page it was scrolled to across a workspace sw
     const scroller = () => s.page.locator('[data-pdf-page="1"]:visible').locator("..");
     await expect(scroller()).toBeVisible({ timeout: 15_000 });
     await scroller().click({ position: { x: 10, y: 10 } });
-    await s.page.keyboard.press("Control+=");
+    await pickZoom(s.page, "100%");
+    await s.page.keyboard.press("ControlOrMeta+=");
     await expect(s.level()).toHaveText("110%");
     await scrollTo(scroller(), 2500);
     const scrolled = await scrollOf(scroller());
@@ -324,7 +326,7 @@ test("a CSV keeps Table mode and its scroll across a workspace switch, and Sourc
   const s = await studio();
   try {
     await s.open("people.csv");
-    const scroller = () => s.page.locator(".csv-grid:visible [data-virtuoso-scroller]");
+    const scroller = () => s.page.locator(".grid-scroll:visible");
     await expect(scroller()).toBeVisible({ timeout: 15_000 });
     await scrollTo(scroller(), 4000);
     const scrolled = await scrollOf(scroller());

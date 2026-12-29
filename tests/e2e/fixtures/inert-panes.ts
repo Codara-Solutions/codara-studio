@@ -1,8 +1,11 @@
 import type { ElectronApplication } from "@playwright/test";
 
+import { stubChats } from "./inert-chats";
+
 // These tests drive tab and keyboard routing. Stop at the IPC boundary so an
-// agent launch, a restored session or a shortcut never reaches a real CLI.
+// agent launch, a restored session, a shortcut or a Chat never reaches a real CLI.
 export async function stubPanes(app: ElectronApplication): Promise<void> {
+  await stubChats(app);
   await app.evaluate(({ ipcMain }) => {
     const state = globalThis as typeof globalThis & { injections: unknown[] };
     state.injections = [];

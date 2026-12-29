@@ -179,7 +179,7 @@ async function main() {
     assert.match(settings.hooks.Stop[0].hooks[0].command, /claude-hooks\/codara-hook\.py" Stop$/);
     assert.ok(fs.existsSync(path.join(CODARA, "claude-hooks", "codara-hook.py")));
     assert.ok(fs.existsSync(path.join(CODARA, "codex-hooks", "codara-codex-notify.py")));
-    for (const mode of ["studio", "execute", "automation", "worker"]) {
+    for (const mode of ["studio", "execute"]) {
       const config = JSON.parse(fs.readFileSync(path.join(dir, "claude", `mcp-${mode}.json`), "utf8"));
       const server = config.mcpServers["codara-studio"];
       assert.equal(server.type, "stdio");
@@ -310,12 +310,12 @@ async function main() {
     for (const first of ["login", "logout", "mcp", "--version"]) {
       assert.deepEqual(launch.codexLaunchArgs({ userArgs: [first] }), [], `codex ${first}`);
     }
-    const workerArgs = launch.codexLaunchArgs({ userArgs: [], mode: "worker" });
-    assert.equal(parseToml(workerArgs[1]).mcp_servers["codara-studio"].env.SPARK_MCP_MODE, "worker");
+    const managerArgs = launch.codexLaunchArgs({ userArgs: [], mode: "execute" });
+    assert.equal(parseToml(managerArgs[1]).mcp_servers["codara-studio"].env.SPARK_MCP_MODE, "execute");
   });
 
   await check("Claude and Codex start the same server, with the same environment, for every roster", async () => {
-    for (const mode of ["studio", "execute", "automation", "worker"]) {
+    for (const mode of ["studio", "execute"]) {
       const claude = JSON.parse(fs.readFileSync(path.join(dir, "claude", `mcp-${mode}.json`), "utf8")).mcpServers["codara-studio"];
       const codex = JSON.parse(JSON.stringify(parseToml(launch.codexStudioServerOverride(mode)).mcp_servers["codara-studio"]));
       assert.deepEqual(

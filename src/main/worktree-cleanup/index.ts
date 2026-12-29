@@ -24,6 +24,7 @@ import { createWorktreeAuditLog, scanProcessesUnderCwds, type RendererTerminal, 
 import { paneIdleMs } from "../agent-hibernation";
 import { terminalAgentLastTurnAt } from "../terminal-agent-notify";
 import { agentTurnIn } from "./agent-turns";
+import { chatInPane, chatPanesUnder } from "../chat-engine/studio-panes";
 import { codaraHome } from "../codara-home";
 import { E2E_BACKGROUND } from "../e2e-background";
 import { logMain } from "../file-log";
@@ -89,9 +90,9 @@ function deps(invalidateGitCache: (cwd: string) => void): WorktreeCleanupDeps {
     publishState,
     invalidateGitCache,
     listRuns: async () => (await import("../orchestration/run-store")).listRuns(),
-    sessionCwd: (paneId) => pty.sessionCwd(paneId),
-    sessionsUnderCwd: (dir) => pty.sessionsUnderCwd(dir),
-    sessionPid: (paneId) => pty.sessionPid(paneId),
+    sessionCwd: (paneId) => chatInPane(paneId)?.current.cwd ?? pty.sessionCwd(paneId),
+    sessionsUnderCwd: (dir) => [...pty.sessionsUnderCwd(dir), ...chatPanesUnder(dir)],
+    sessionPid: (paneId) => chatInPane(paneId)?.pid ?? pty.sessionPid(paneId),
     listRendererTerminals: async () => {
       try {
         const listed = await requestTerminalOp<RendererTerminal[]>("list", {}, { timeoutMs: 5_000 });

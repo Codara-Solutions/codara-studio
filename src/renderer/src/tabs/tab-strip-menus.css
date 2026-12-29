@@ -60,25 +60,26 @@ body:has(.spark-tabbar-picker, .tab-search, .tab-strip-menu) webview {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
-.tab-strip-heading {
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: .07em;
-  text-transform: uppercase;
-  padding: 9px 10px 4px;
+.tab-strip-menu hr {
+  margin: 4px 0;
+  border: 0;
   border-top: 1px solid var(--rule-soft);
-  margin-top: 4px;
 }
-.pane-agent-picker { padding: 3px; }
-.pane-agent-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 5px;
+.site-icon { display: block; box-sizing: border-box; object-fit: contain; border-radius: 2px; }
+/* A plate in the text colour, only behind an icon the theme would hide. */
+:root:not([data-theme-mode="light"]) .site-icon[data-tone="dark"],
+:root[data-theme-mode="light"] .site-icon[data-tone="light"] {
+  padding: 1px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ink) 82%, transparent);
 }
-.pane-agent-heading .spark-menu-item { width: auto; font-weight: 600; }
-.pane-agent-heading .spark-segmented-item { font-size: 11px; padding: 4px 8px; }
+.tab-home-icon { display: inline-flex; flex: 0 0 14px; justify-content: center; color: var(--accent-text); }
+.pane-add-menu {
+  width: min(280px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+}
+.pane-add-menu .spark-segmented { display: flex; margin: 6px 4px 4px; }
+.pane-add-menu .spark-segmented-item { flex: 1; font-size: 11px; padding: 4px 8px; }
 .pane-agent-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
 .pane-agent-grid .spark-menu-item {
   flex-direction: column;
@@ -90,39 +91,14 @@ body:has(.spark-tabbar-picker, .tab-search, .tab-strip-menu) webview {
 }
 .pane-agent-grid .ss-mark-icon { display: flex; }
 .pane-agent-grid button:not(:hover, :focus-visible) .ss-mark-icon svg { color: var(--ink-dim); }
-.pane-agent-picker [role="status"] { color: var(--ink-dim); padding: 8px; font-size: 12px; }
+.pane-agent-note { color: var(--ink-dim); padding: 8px; font-size: 12px; }
 
 .tab-strip-menu kbd {
   margin-left: auto;
   color: var(--ink-dim);
   font: 10.5px var(--font-mono);
 }
-.tab-strip-automations {
-  display: flex;
-  flex: none;
-  align-items: center;
-  background: color-mix(in oklab, var(--ink) 4%, transparent);
-  border-radius: 7px;
-}
-.tab-strip-automations .spark-tabbar-new {
-  margin: 0;
-  padding: 0 7px;
-  border-radius: 7px;
-  background: transparent;
-}
-.tab-strip-automations .tab-strip-automations__open {
-  width: auto;
-  flex-basis: auto;
-  gap: 5px;
-  font: 600 11px var(--font-sans);
-}
-.tab-strip-automations .spark-tabbar-new:hover {
-  background: var(--hover-strong);
-  color: var(--ink);
-}
-.tab-strip-automations__blocked {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--danger);
-}
+
+/* Many or long-named tmux sessions scroll and shorten inside their part. */
+.tmux-menu-items { max-height: 186px; overflow: auto; }
+.tmux-menu-items span { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

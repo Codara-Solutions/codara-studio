@@ -4,9 +4,9 @@
 
 // The Catch-up panel in a browser, with the real component and its hooks
 // (src/renderer/src/components/catch-up/CatchUpPanel.tsx):
-//   - the focused tab's thread alone: Your move on top, his prompts on the
-//     right, one answer per exchange on the left with its label, its verdict
-//     in bold and a "+ New" line, what still runs and the quiet updates;
+//   - the focused tab alone: its name and state, what it needs, does now, has
+//     done and has next, its pull requests and what the user asked, each a
+//     short line that goes to its source, the full thread one press away;
 //   - an agent can leave one copyable pin. The user replies in the session.
 //   - switching tabs or splits follows the session. A file gets an overview.
 //   - within one session, the thread stays put while the pointer is in it.
@@ -76,8 +76,10 @@ async function bundle(directory) {
       contents: `import React from "react";
         import { createRoot } from "react-dom/client";
         import CatchUpPanel from "./src/renderer/src/components/catch-up/CatchUpPanel";
-        import { saveWorkspaceView } from "./src/renderer/src/components/catch-up/workspace-views";
-        window.__view = view => saveWorkspaceView("ws-1", view);
+        import { publishPaneAgents } from "./src/renderer/src/components/Terminal/paneAgentsStore";
+        import { subagentPanel } from "./src/renderer/src/lib/subagentPanels";
+        window.__agents = (paneId, rows) => publishPaneAgents({ paneId, sessionId: "session-a", runtime: "claude" }, rows);
+        window.__panel = subagentPanel;
         import { tabPicked } from "./src/renderer/src/tabs/tabPick";
         window.__pick = tabPicked;
         import { publishAgentBoardSources } from "./src/renderer/src/components/agent-board/agentBoardSources";
@@ -120,10 +122,14 @@ function fakeSpark() {
     for (const listener of window.__listeners) listener("ws-1");
   };
   window.spark = {
-    cosTasks: {
-      board: async id => { window.__boardRead = id; return { tasks: window.__tasks ?? [], inbox: [] }; },
-      changeBoard: async (id, change) => { window.__saved = [id, change]; },
-      onChanged: fn => { window.__boardChanged = fn; return () => { window.__boardChanged = null; }; },
+    // What the pull request watcher last said about each workspace's branch.
+    pullRequestWatch: {
+      list: async () => window.__watched ?? [],
+      onChanged: fn => { window.__watch = entry => fn({ workspaceId: entry.workspaceId, entry }); },
+    },
+    workspaceStatus: {
+      agentNotes: async () => window.__notes ?? {},
+      onAgentNoteChanged: fn => { window.__note = (key, entry) => fn({ key, note: entry && { key, workspaceId: "ws-1", entry } }); },
     },
     clipboard: { writeText: async (literal) => { window.__copied = literal; } },
     catchUp: {
@@ -203,6 +209,14 @@ async function openPage(browser, directory, panes, seen = null) {
   return page;
 }
 
+/** The whole conversation, from the foot of the summary. */
+async function openThread(page) {
+  await page.getByRole("button", { name: /^What you asked/ }).click();
+  await page.getByRole("button", { name: "Full thread" }).click();
+  await page.getByTestId("catch-up-exchange").first().waitFor({ timeout: 5_000 });
+  await page.mouse.move(800, 700, { steps: 8 });
+}
+
 const TESTS = [];
 function test(name, fn) {
   TESTS.push({ name, fn });
@@ -210,115 +224,18 @@ function test(name, fn) {
 
 const now = Date.now();
 
-test("the header stays simple while workspace shortcuts change views and remember tasks", async (browser, directory) => {
-  const page = await openPage(browser, directory, []);
+test("a panel saved on a view that is gone opens on Catch-up", async (browser, directory) => {
+  const page = await openPage(browser, directory, [pane("a", [exchange("ask@1", "Did the release work?", "It is live.", now)])]);
   page.setDefaultTimeout(5000);
-  await page.getByText("Nothing new").waitFor();
-  assert.equal(await page.getByRole("button", { name: "Workspace view" }).count(), 0);
-  await page.evaluate(() => window.__view("board"));
-  await page.getByText("+ New task").click();
-  assert.equal(await page.evaluate(() => window.__empty), false);
-  await page.getByLabel("Task title").fill("Review files");
-  await page.getByLabel("Done when").fill("Report available");
-  await page.getByText("Add to ready").click();
-  assert.deepEqual(await page.evaluate(() => window.__saved), ["ws-1",
-    { action: "add", title: "Review files", doneWhen: "Report available", fromInbox: undefined }]);
-  await page.evaluate(() => {
-    document.getElementById("root").style.width = "200px";
-    window.__tasks = [{
-      id: "T9", state: "ready", title: "Review files", doneWhen: ["Report available"], kind: "code",
-      assignee: { cli: "codex", branch: "feature" }, source: { ref: "https://example.com/report" },
-      evidence: [{ checkId: "lint", ok: false }], attempts: [],
-    }];
-    window.__boardChanged({ workspaceId: "ws-1" });
-  });
-  await page.getByText("Review files").click();
-  const board = page.getByTestId("workspace-board");
-  assert.match(await board.innerText(), /Failed · lint/);
-  assert.match(await board.innerText(), /Codex/);
-  assert.equal(await board.evaluate(el => el.scrollWidth <= el.clientWidth), true);
-  await page.getByText("Move to inbox").click();
-  assert.deepEqual(await page.evaluate(() => window.__saved), ["ws-1", { action: "move", id: "T9", from: "ready", to: "inbox", updatedAt: undefined }]);
-  await page.evaluate(() => window.__workspace("ws-2"));
-  await page.getByText("Nothing new").waitFor();
-  assert.equal(await page.evaluate(() => window.__boardChanged), null);
-  await page.evaluate(() => window.__workspace("ws-1"));
-  await board.waitFor();
-  await page.reload();
-  await board.waitFor();
+  for (const gone of ["board", "notebook", "results"]) {
+    await page.evaluate((view) => localStorage.setItem("codara.workspaceDock:v1:ws-1", view), gone);
+    await page.reload();
+    await page.getByRole("button", { name: /^What you asked/ }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Return to Catch-up" }).count(), 0);
+  }
   await page.close();
 });
 
-test("Board keeps decisions and evidence distinct and refuses a stale draft", async (browser, directory) => {
-  const page = await openPage(browser, directory, []);
-  page.setDefaultTimeout(5000);
-  await page.evaluate(() => {
-    document.getElementById("root").style.width = "1160px";
-    const task = { workspaceId: "ws-1", kind: "code", doneWhen: ["All tests pass"], source: {}, updatedAt: "1",
-      attempts: [], evidence: [] };
-    window.__tasks = [
-      { ...task, id: "T1", state: "needs_you", title: "Review extension update",
-        needsYouReason: "Publish the new upload permission?", assignee: { cli: "claude" } },
-      { ...task, id: "T2", state: "ready", title: "Polish notebook cells", priority: "low" },
-      { ...task, id: "T3", state: "ready", title: "Improve chat search", priority: "high" },
-      { ...task, id: "T4", state: "dispatched", title: "Test split panes", assignee: { cli: "codex" },
-        progress: "Checking drag and drop", report: "https://example.com/report" },
-      { ...task, id: "T5", state: "done", title: "Keep replies in order", evidence: [{ checkId: "lint", ok: true }] },
-    ];
-    window.__view("board");
-  });
-  const board = page.getByTestId("workspace-board");
-  const ready = board.locator('[data-lane="ready"]');
-  await board.getByText("Checking drag and drop").waitFor();
-  assert.match(await board.innerText(), /Publish the new upload permission/);
-  assert.deepEqual(await ready.locator("summary strong").allTextContents(), ["Improve chat search", "Polish notebook cells"]);
-  await board.getByText("Test split panes").click();
-  assert.match(await board.innerText(), /Agent report\s+https:\/\/example.com\/report/);
-  assert.equal(await board.locator(".is-passed:visible").count(), 0);
-  await board.getByText("Keep replies in order").click();
-  assert.equal(await board.locator(".is-passed:visible").count(), 1);
-  await board.getByText("Improve chat search").click();
-  await ready.getByRole("button", { name: "Edit", exact: true }).click();
-  await ready.getByLabel("Task title").fill("My edit");
-  await page.evaluate(() => {
-    window.__tasks[2] = { ...window.__tasks[2], title: "Updated from another pane", updatedAt: "2" };
-    window.__boardChanged({ workspaceId: "ws-1" });
-  });
-  await ready.getByText("Updated from another pane").waitFor();
-  assert.match(await ready.innerText(), /This task changed/);
-  assert.equal(await ready.getByLabel("Task title").inputValue(), "My edit");
-  assert.equal(await ready.getByRole("button", { name: "Save changes" }).count(), 0);
-  assert.equal(await page.evaluate(() => window.__saved), undefined);
-  await page.close();
-});
-
-test("Results reuses the viewer, scopes to the workspace and follows a rollback", async (browser, directory) => {
-  const initial = [
-    pane("a", [exchange("a", "Check release", "See `release.md`", now)]),
-    pane("b", [exchange("b", "Show chart", "See `chart.png`", now + MIN)]),
-    { ...pane("c", [exchange("c", "Unrelated", "See `other.md`", now)]), workspaceId: "ws-2" },
-  ];
-  const page = await openPage(browser, directory, initial);
-  page.setDefaultTimeout(5000);
-  await page.evaluate(() => {
-    window.spark.catchUp.resultFile = async (id, cwd, name, preview, paneId) => {
-      window.__file = [id, name, paneId];
-      return { path: name, excerpt: "Example text" };
-    };
-  });
-  await page.evaluate(() => window.__view("results"));
-  const results = page.getByTestId("workspace-results");
-  await results.getByText("release.md").waitFor();
-  assert.deepEqual(await results.locator("h3").allTextContents(), ["Agent b", "Agent a"]);
-  await results.getByText("release.md").click();
-  await page.getByRole("dialog").getByText("Example text").waitFor();
-  assert.deepEqual(await page.evaluate(() => window.__file), ["ws-1", "release.md", "pane-a"]);
-  await page.keyboard.press("Escape");
-  await page.evaluate(() => window.__push([]));
-  await results.getByText(/open agent sessions/).waitFor();
-  assert.equal(await results.locator("h3").count(), 0);
-  await page.close();
-});
 const A = [
   exchange("ask@1", "Did the release work?", "Releasing now. The new version is rolling out.", now - 30 * MIN, { updates: [{ at: now - 10 * MIN, line: "It's live and healthy: three checks pass." }], quiet: 2 }),
   exchange("ask@2", "Is the cache per user?", "**No, it is shared.** One cache serves every user of the server.", now - 8 * MIN),
@@ -326,69 +243,53 @@ const A = [
 const B = [exchange("ask@3", "Rename parseRow to readRow.", "Renamed parseRow to readRow in four files.", now - 5 * MIN)];
 const ASK = { key: "q1", text: "Approve the release of 2.5? It restarts the service once.", asked: 1, firstAt: now - 3 * MIN, lastAt: now - 3 * MIN, seenAt: null };
 
-test("the focused tab's thread: Your move, his words right, one answer left with its verdict and + New, what runs", async (browser, directory) => {
+test("the full thread: his words right, one answer left with its verdict and updates, then the open ask", async (browser, directory) => {
   const page = await openPage(browser, directory, [pane("a", A, [ASK]), pane("b", B)]);
-  await page.locator('[data-testid="catch-up-exchange"]').first().waitFor({ timeout: 5_000 });
-  assert.deepEqual(await page.locator('[data-testid="catch-up-move"] .catch-up__move-title').allTextContents(), ["Approve the release of 2.5?"]);
-  assert.deepEqual(await page.locator('[data-testid="catch-up-move"] .catch-up__move-line').allTextContents(), ["It restarts the service once."]);
-  assert.deepEqual(await page.locator('[data-testid="catch-up-prompt"]').allTextContents(), ["Did the release work?", "Is the cache per user?"]);
-  assert.deepEqual(await page.locator('[data-testid="catch-up-answer"]').evaluateAll((nodes) => nodes.map((node) => node.dataset.state)), ["done", "answered"]);
+  page.setDefaultTimeout(5000);
+  const moves = page.getByTestId("catch-up-move");
+  assert.deepEqual(await moves.locator(".catch-up__move-title").allTextContents(), ["Approve the release of 2.5?"]);
+  assert.deepEqual(await moves.locator(".catch-up__move-line").allTextContents(), ["It restarts the service once."]);
+  assert.equal(await page.getByTestId("catch-up-count").textContent(), "1");
+  assert.equal(await page.getByTestId("catch-up-exchange").count(), 0, "it opens on the summary");
+  await openThread(page);
+  assert.deepEqual(await page.getByTestId("catch-up-prompt").allTextContents(), ["Did the release work?", "Is the cache per user?"]);
+  const states = () => page.getByTestId("catch-up-answer").evaluateAll((nodes) => nodes.map((node) => node.dataset.state));
+  assert.deepEqual(await states(), ["done", "answered"]);
   assert.deepEqual(await page.locator(".catch-up__verdict strong").allTextContents(), ["Releasing now.", "No, it is shared."]);
-  assert.deepEqual(await page.locator('[data-testid="catch-up-new"]').allTextContents(), ["UpdateIt's live and healthy: three checks pass."]);
-  assert.equal(await page.locator('[data-testid="catch-up-quiet"]').textContent(), "2 quiet updates");
-  assert.equal(await page.locator('[data-testid="catch-up-running"] .catch-up__strip-text').textContent(), "Nothing running");
-  assert.equal(await page.locator('[data-testid="catch-up-count"]').textContent(), "1");
-  // The prompt is on the right, the answer on the left.
+  assert.deepEqual(await page.getByTestId("catch-up-new").allTextContents(), ["UpdateIt's live and healthy: three checks pass."]);
   const [me, ai] = await Promise.all([page.locator(".catch-up__me").first().boundingBox(), page.locator(".catch-up__ai").first().boundingBox()]);
   assert.ok(me.x + me.width > ai.x + ai.width - 1 && me.x > ai.x, "his words hug the right edge, the answer the left");
+  assert.equal(await moves.count(), 1, "the answer leaves its ask out: the card follows it");
   // A reminder may be dismissed, never answered here.
-  assert.equal(await page.locator(".catch-up__body button:not(.catch-up__dismiss), .catch-up__body textarea, .catch-up__body input").count(), 0);
-  // Another tab's thread and asks are nowhere.
-  assert.equal(await page.getByText("Rename parseRow").count(), 0);
-  // Its agent works: Working on its newest answer, and the strip says what runs.
-  await page.evaluate(
-    ([entry]) => window.__setLines([entry]),
-    [line("a", "working", "Checking the rollout", now - 6 * MIN)],
-  );
-  await page.locator('[data-testid="catch-up-running"]', { hasText: "Checking the rollout · 6m" }).waitFor({ timeout: 5_000 });
-  assert.deepEqual(await page.locator('[data-testid="catch-up-answer"]').evaluateAll((nodes) => nodes.map((node) => node.dataset.state)), ["done", "working"]);
+  assert.equal(await page.locator(".catch-up__scroll button:not(.catch-up__dismiss), .catch-up__body textarea, .catch-up__body input").count(), 0);
+  assert.equal(await page.getByText("Rename parseRow").count(), 0, "another tab's thread is nowhere");
+  await page.evaluate(([entry]) => window.__setLines([entry]), [line("a", "working", "Checking the rollout", now - 6 * MIN)]);
+  await page.locator('[data-testid="catch-up-answer"][data-state="working"]').waitFor();
+  assert.deepEqual(await states(), ["done", "working"]);
+  await page.getByRole("button", { name: "Back to the summary" }).click();
+  await page.getByTestId("catch-up-status").waitFor();
   await page.close();
 });
 
-test("one scroll: the Your move cards end the thread's own scroll, and it opens on them", async (browser, directory) => {
+test("one scroll: the cards are at its top, and the thread opens at its end", async (browser, directory) => {
   const asks = [1, 2, 3, 4].map((n) => ({ ...ASK, key: `q${n}`, text: `Approve step ${n} of the release? ${"It restarts the service once. ".repeat(6)}` }));
   const long = Array.from({ length: 8 }, (_, n) => exchange(`ask@l${n}`, `Question ${n}?`, `Answer ${n}. ${"More words about it. ".repeat(8)}`, now - (20 - n) * MIN));
   const page = await openPage(browser, directory, [pane("a", long, asks)]);
-  await page.locator('[data-testid="catch-up-move"]').first().waitFor({ timeout: 5_000 });
-  const scrollers = await page
-    .locator(".catch-up__body, .catch-up__body *")
+  page.setDefaultTimeout(5000);
+  const card = page.getByTestId("catch-up-needs");
+  await card.waitFor();
+  assert.equal(await card.count(), 1, "one card, however many things are in it");
+  assert.equal(await card.getByTestId("catch-up-move").count(), 4);
+  await page.evaluate(() => { document.getElementById("root").style.height = "300px"; });
+  const scrollers = () => page.locator(".catch-up__body, .catch-up__body *")
     .evaluateAll((nodes) => nodes.filter((node) => /auto|scroll/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight + 1).map((node) => node.dataset.testid ?? node.className));
-  assert.deepEqual(scrollers, ["catch-up-thread"], "the thread is the only part that scrolls");
-  const thread = page.locator('[data-testid="catch-up-thread"]');
-  assert.equal(await thread.locator('[data-testid="catch-up-move"]').count(), 4);
-  const after = await thread.evaluate((scroll) => {
-    const exchanges = scroll.querySelectorAll('[data-testid="catch-up-exchange"]');
-    const card = scroll.querySelector('[data-testid="catch-up-move"]');
-    return Boolean(exchanges[exchanges.length - 1].compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING);
-  });
-  assert.ok(after, "the cards come after the newest exchange");
-  const [view, last] = await Promise.all([thread.boundingBox(), thread.locator('[data-testid="catch-up-move"]').last().boundingBox()]);
-  assert.ok(last.y + last.height <= view.y + view.height + 1, "it opens at its end: the last card is in view");
-  await page.close();
-});
-
-test("one scroll: an ask swapped for a longer one, the count unchanged, still brings the panel to its end", async (browser, directory) => {
-  const long = Array.from({ length: 8 }, (_, n) => exchange(`ask@l${n}`, `Question ${n}?`, `Answer ${n}. ${"More words about it. ".repeat(8)}`, now - (20 - n) * MIN));
-  const page = await openPage(browser, directory, [pane("a", long, [ASK])]);
-  const thread = page.locator('[data-testid="catch-up-thread"]');
-  await thread.locator('[data-testid="catch-up-move"]').waitFor({ timeout: 5_000 });
-  const swapped = { ...ASK, key: "q2", text: `Approve the rollback of 2.4? ${"It drains every worker first and then restarts them. ".repeat(8)}` };
-  await page.evaluate((panes) => window.__push(panes), [pane("a", long, [swapped])]);
-  await thread.locator('[data-testid="catch-up-move"]', { hasText: "rollback" }).waitFor({ timeout: 5_000 });
-  await page.waitForTimeout(100);
-  assert.equal(await thread.locator('[data-testid="catch-up-move"]').count(), 1);
-  const [view, last] = await Promise.all([thread.boundingBox(), thread.locator('[data-testid="catch-up-move"]').last().boundingBox()]);
-  assert.ok(last.y + last.height <= view.y + view.height + 1, "the new card's end is in view");
+  assert.deepEqual(await scrollers(), ["catch-up-thread"]);
+  const thread = page.getByTestId("catch-up-thread");
+  assert.equal(await thread.evaluate((node) => node.scrollTop), 0);
+  await openThread(page);
+  assert.deepEqual(await scrollers(), ["catch-up-thread"]);
+  const [view, last] = await Promise.all([thread.boundingBox(), thread.getByTestId("catch-up-move").last().boundingBox()]);
+  assert.ok(last.y + last.height <= view.y + view.height + 1, "the last card is in view");
   await page.close();
 });
 
@@ -399,6 +300,7 @@ test("a Failed answer: only the failing update has a danger marker", async (brow
   ];
   const page = await openPage(browser, directory, [pane("a", [exchange("ask@9", "Deploy the docs site.", "Deployed the docs site; the pages load.", now - 9 * MIN, { updates })])]);
   await page.addStyleTag({ content: ":root { --rule: rgb(90, 90, 90); --danger: rgb(220, 0, 0); }" });
+  await openThread(page);
   await page.locator('[data-testid="catch-up-new"]').first().waitFor({ timeout: 5_000 });
   assert.equal(await page.locator('[data-testid="catch-up-answer"]').getAttribute("data-state"), "failed");
   const colours = await page.locator('[data-testid="catch-up-new"]').evaluateAll((nodes) =>
@@ -414,75 +316,132 @@ test("a Failed answer: only the failing update has a danger marker", async (brow
 test("switching tabs follows focus, an editor gets the workspace overview, pressing a row returns to its pane", async (browser, directory) => {
   const page = await openPage(browser, directory, [pane("a", A), pane("b", B)]);
   await page.evaluate(([a, b]) => window.__setLines([a, b]), [line("a", "done", "", now), line("b", "done", "", now)]);
-  await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Did the release work?" }).waitFor({ timeout: 5_000 });
+  await page.getByRole("heading", { name: "Agent a" }).waitFor({ timeout: 5_000 });
   assert.equal(await page.locator('[data-testid="catch-up-scope"]').count(), 0, "the focused tab is not named");
   await page.evaluate(() => window.__focus("pane-b"));
-  await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Rename parseRow to readRow." }).waitFor({ timeout: 5_000 });
-  assert.equal(await page.getByText("Did the release work?").count(), 0);
+  await page.getByRole("heading", { name: "Agent b" }).waitFor({ timeout: 5_000 });
+  assert.equal(await page.getByText("Agent a").count(), 0);
   await page.evaluate(() => window.__focus(null));
   await page.locator('[data-testid="catch-up-scope"]', { hasText: "All sessions" }).waitFor({ timeout: 5_000 });
-  assert.equal(await page.locator('[data-testid="catch-up-prompt"]').count(), 0);
+  assert.equal(await page.getByTestId("catch-up-asked").count(), 0);
   assert.equal(await page.locator(".catch-up__session").count(), 2);
   await page.locator(".catch-up__session", { hasText: "Claude Code · a" }).click();
   assert.deepEqual(await page.evaluate(() => window.__target), { type: "terminal", workspaceId: "ws-1", tabId: "tab-a", paneId: "pane-a" });
-  await page.getByText("Did the release work?").waitFor({ timeout: 5_000 });
+  await page.getByRole("heading", { name: "Agent a" }).waitFor({ timeout: 5_000 });
   await page.close();
 });
 
-test("a brief puts the decision first, opens earlier updates on demand and jumps to their source", async (browser, directory) => {
-  const highlights = [
-    { kind: "request", text: "Check the old page.", at: now - 9 * MIN },
-    { kind: "update", text: "It still works.", at: now - 8 * MIN },
-    { kind: "request", text: "Check the layout.", at: now - 7 * MIN },
-    { kind: "update", text: "Found a clipped row.", at: now - 6 * MIN },
-    { kind: "request", text: "Please include the split pane.", at: now - 5 * MIN },
-    { kind: "update", text: "The last row now fits.", checks: "Six sizes passed.", at: now - 4 * MIN },
-  ];
-  const page = await openPage(browser, directory, [
-    { ...pane("a", A, [ASK]), runtime: "codex", highlights },
-    { ...pane("b", B), runtime: "antigravity" },
-  ]);
-  const brief = page.getByTestId("catch-up-brief");
-  await brief.waitFor({ timeout: 5000 });
-  assert.equal(await page.getByTestId("catch-up-exchange").count(), 0);
-  assert.match(await brief.innerText(), /Six sizes passed\./);
-  const pairs = brief.locator(".catch-up__pair");
-  assert.match(await pairs.first().innerText(), /Please include the split pane[\s\S]*The last row now fits/);
-  assert.match(await pairs.nth(1).innerText(), /Check the layout[\s\S]*Found a clipped row/);
-  assert.doesNotMatch(await brief.innerText(), /old page/);
-  assert.ok(await page.getByTestId("catch-up-move").evaluate((node) =>
-    node.getBoundingClientRect().top < document.querySelector(".catch-up__brief").getBoundingClientRect().top));
-  await brief.getByText("Found a clipped row.").click();
-  assert.deepEqual(await page.evaluate(() => window.__reveals), [["pane-a", ["Found a clipped row."]]]);
-  await page.getByText("Turn details").click();
-  await page.getByText("Did the release work?").waitFor({ timeout: 5000 });
-  await page.evaluate(() => window.__focus("pane-b"));
-  await brief.getByText("Renamed parseRow to readRow in four files.").waitFor({ timeout: 5000 });
-  assert.doesNotMatch(await brief.innerText(), /clipped row|split pane/);
-  await page.evaluate(() => window.__focus("pane-a"));
-  assert.match(await brief.innerText(), /Please include the split pane\./);
-  await brief.getByRole("button", { name: "Show 1 earlier request" }).click();
-  await brief.getByText("Check the old page.").waitFor({ timeout: 5000 });
+const outcomes = Array.from({ length: 9 }, (_, i) => ({ kind: "update", text: `Fixed screen ${i + 1}. It fits now.`, at: now - (20 - i) * MIN }));
+
+test("a subagent without a tab shows in Now and Done, and a press opens its panel", async (browser, directory) => {
+  const page = await openPage(browser, directory, [{ ...pane("a", []), runtime: "claude", agents: [{ id: "run", title: "Read the docs", state: "done", at: now - MIN }] }]);
+  page.setDefaultTimeout(5000);
+  await page.evaluate(([entry, ended]) => {
+    window.__setLines([entry]);
+    const row = { runtime: "claude", summary: "", panel: true, startedAt: 1 };
+    window.__agents("pane-a", [
+      { ...row, id: "as-now", title: "Review the styles", status: "working" },
+      { ...row, id: "as-done", title: "Check the links", status: "finished", endedAt: ended },
+      { ...row, id: "native-call", title: "Read the docs", status: "finished", endedAt: ended - 1 },
+    ]);
+  }, [line("a", "working", null, now - 6 * MIN), now - MIN]);
+  const parent = { paneId: "pane-a", sessionId: "session-a", runtime: "claude" };
+  for (const [section, title, id] of [["now", "Review the styles", "as-now"], ["done", "Check the links", "as-done"], ["done", "Read the docs", "call"]]) {
+    await page.evaluate(() => {
+      window.__target = null;
+      window.__focus("pane-a", [{ kind: "terminal", id: "tab-a", title: "Agent a", root: { kind: "leaf", paneId: "pane-a" } }]);
+    });
+    await page.getByTestId("catch-up-" + section).getByText(title).click();
+    assert.deepEqual(await page.evaluate(() => window.__panel("pane-a")), { parent, id, ...(id === "call" ? { native: true } : {}) });
+    assert.deepEqual(await page.evaluate(() => window.__target), { type: "terminal", workspaceId: "ws-1", tabId: "tab-a", paneId: "pane-a" },
+      "the session it belongs to comes to the front, not a tab of its own");
+  }
+  assert.deepEqual(await page.evaluate(() => window.__reveals), [], "it is not looked for in the conversation");
   await page.close();
 });
 
-test("a split and chat follow focus even while held, including same-pane replacement and a moved session's visit", async (browser, directory) => {
-  const leaf = (id, session, view) => ({ kind: "leaf", paneId: id, agentView: view, agentSession: { runtime: "pi", sessionId: session, active: true } });
+test("the lines of one session, in order, each going to its source", async (browser, directory) => {
+  const highlights = [{ kind: "request", text: "Make every screen fit on a small phone", at: now - 30 * MIN }, ...outcomes,
+    { kind: "update", text: "The Safari check failed.", at: now - 5 * MIN }];
+  const plan = { at: now - 2 * MIN, items: [{ text: "Fix the login page", active: "Fixing the login page", state: "active" }, { text: "Open the pull request", state: "open" }] };
+  const page = await openPage(browser, directory, [{ ...pane("a", [], [ASK]), runtime: "claude", title: "claude", highlights, plan }]);
+  page.setDefaultTimeout(5000);
+  await page.evaluate(([entry]) => {
+    window.__setLines([entry]);
+    window.__agents("pane-a", [{ id: "x", title: "Review the styles", status: "working", parent: null, startedAt: 1, endedAt: null, workspaceId: "ws-1", tabId: "tab-b", paneId: "pane-b" }]);
+  }, [{ ...line("a", "working", null, now - 6 * MIN), fromNote: false }]);
+  const panel = page.getByTestId("catch-up-panel");
+  await panel.getByText("Review the styles").waitFor();
+  assert.equal(await panel.locator("h2").textContent(), "Make every screen fit on a small\u2026");
+  assert.deepEqual(await panel.locator("h3").allTextContents(), ["Now", "Done", "Next"]);
+  const top = (id) => page.getByTestId(id).evaluate((node) => node.getBoundingClientRect().top);
+  const order = [];
+  for (const id of ["catch-up-needs", "catch-up-now", "catch-up-done", "catch-up-next", "catch-up-asked"]) order.push(await top(id));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  const done = page.getByTestId("catch-up-done");
+  assert.equal(await done.locator("li").count(), 5);
+  assert.equal(await done.getByRole("img", { name: "Failed" }).count(), 1);
+  assert.match(await done.locator("li").first().innerText(), /^!\s+The Safari check failed/);
+  const more = done.getByRole("button", { name: "5 more from earlier" });
+  await more.press("Enter");
+  assert.equal(await done.locator("li").count(), 10);
+  await done.locator(".catch-up__line").last().click();
+  assert.deepEqual((await page.evaluate(() => window.__reveals)).at(-1)[1][0], "Fixed screen 1.");
+  // Neither an update nor a look at another tab moves the scroll or closes a fold.
+  await page.evaluate(() => { document.getElementById("root").style.height = "260px"; });
+  const scroll = page.getByTestId("catch-up-thread");
+  await scroll.evaluate((node) => { node.scrollTop = 120; });
+  await page.mouse.move(800, 700);
+  await page.evaluate(() => document.activeElement.blur());
+  await page.evaluate(([panes]) => window.__push(panes), [[{ ...pane("a", [], [ASK]), runtime: "claude", title: "claude", plan, highlights: [...highlights, { kind: "update", text: "Fixed the Safari check.", at: now }] }]]);
+  await done.getByText("Fixed the Safari check").waitFor();
+  assert.equal(await scroll.evaluate((node) => node.scrollTop), 120);
+  assert.equal(await done.locator("li").count(), 11);
+  assert.equal(await scroll.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
+  await panel.getByText("Review the styles").click();
+  assert.equal((await page.evaluate(() => window.__target)).paneId, "pane-b", "a session started from it opens its tab");
+  await page.close();
+});
+
+test("a long line ends after a whole word, two lines at most and one under it, at any width; hover has it whole", async (browser, directory) => {
+  const long = "Rebuilt the seed catalogue so that every variety keeps its photographs, notes, watering plan and supplier";
+  const page = await openPage(browser, directory, [{ ...pane("a", [], []), runtime: "claude", title: "claude",
+    highlights: [{ kind: "request", text: "Fix the seed catalogue on the phone", at: now - 9 * MIN }, { kind: "update", text: `${long}.`, at: now - 5 * MIN }] }]);
+  const line = page.getByTestId("catch-up-done").locator(".catch-up__line");
+  await line.waitFor();
+  const words = new Set(long.replace(/,/g, "").toLowerCase().split(" "));
+  const texts = [];
+  for (const width of [360, 300, 283, 260]) {
+    await page.evaluate((px) => { document.getElementById("root").style.width = px + "px"; }, width);
+    await page.waitForTimeout(80);
+    const parts = await line.locator(".catch-up__fit").evaluateAll((nodes) => nodes.map((node) => ({ text: node.textContent, lines: Math.round(node.clientHeight / parseFloat(getComputedStyle(node).lineHeight)), over: node.scrollHeight - node.clientHeight })));
+    assert.deepEqual(parts.map((part) => [part.lines <= 2, part.over]), [[true, 0], [true, 0]], `${width}`);
+    assert.equal(parts[1].lines, 1);
+    for (const { text } of parts) for (const word of text.replace(/[,\u2026]/g, "").toLowerCase().split(" ")) assert.ok(words.has(word), `${width}: "${word}" is cut`);
+    texts.push(parts[1].text);
+  }
+  assert.ok(texts[0].length > texts.at(-1).length && texts.at(-1).endsWith("\u2026"));
+  const title = await line.getAttribute("title");
+  assert.ok(title.includes(long), title);
+  await page.close();
+});
+
+test("a split follows focus even while held, including same-pane replacement and a moved session's visit", async (browser, directory) => {
+  const leaf = (id, session) => ({ kind: "leaf", paneId: id, agentSession: { runtime: "pi", sessionId: session, active: true } });
   const tab = (a, b) => [{ kind: "terminal", id: "split", title: "Work", root: { kind: "split", a, b } }];
-  const first = leaf("pane-a", "session-a", "terminal");
-  const second = leaf("pane-b", "session-b", "chat");
+  const first = leaf("pane-a", "session-a");
+  const second = leaf("pane-b", "session-b");
   const page = await openPage(browser, directory, [{ ...pane("a", A), runtime: "pi" }, { ...pane("b", B), runtime: "pi" }],
     { [JSON.stringify(["ws-1", "pi", "session-b"])]: now - 30 * MIN });
   await page.evaluate((tabs) => window.__focus("pane-a", tabs), tab(first, second));
   await page.locator('[data-testid="catch-up-thread"]').hover();
   await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, second));
-  await page.getByTestId("catch-up-brief").getByText("Renamed parseRow to readRow in four files.").waitFor({ timeout: 5_000 });
-  await page.getByTestId("catch-up-brief").getByText("1 new").first().waitFor({ timeout: 5_000 });
-  assert.equal(await page.getByText("Did the release work?").count(), 0);
-  await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, leaf("pane-b", "fresh", "terminal")));
+  await page.getByTestId("catch-up-done").getByText("Renamed parseRow to readRow in four files").waitFor({ timeout: 5_000 });
+  await page.getByText("Done since you looked").waitFor({ timeout: 5_000 });
+  assert.equal(await page.getByText("Agent a").count(), 0);
+  await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, leaf("pane-b", "fresh")));
   await page.locator('[data-testid="catch-up-calm"]').waitFor({ timeout: 5_000 });
-  assert.equal(await page.locator('[data-testid="catch-up-exchange"]').count(), 0);
-  assert.equal(await page.locator('[data-testid="catch-up-away"]').count(), 0);
+  assert.equal(await page.getByTestId("catch-up-done").count(), 0);
   const shell = { ...second, autorun: "pi", agentSession: { ...second.agentSession, active: false } };
   await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, shell));
   await page.getByTestId("catch-up-overview").waitFor({ timeout: 5_000 });
@@ -490,45 +449,10 @@ test("a split and chat follow focus even while held, including same-pane replace
   await page.close();
 });
 
-test("a long catch-up stays short and surfaces a pull request directly", async (browser, directory) => {
-  const highlights = Array.from({ length: 33 }, (_, i) => ({ kind: "update", at: now - (34 - i) * MIN, text: "Update " + i }));
-  const items = [{ kind: "failed", text: "head /tmp/test.log" },
-    { kind: "pull-request", text: "https://github.com/Test/example/pull/42" }];
-  const page = await openPage(browser, directory, [{ ...pane("a", A), runtime: "codex", highlights,
-    results: [{ index: 0, at: highlights.at(-1).at, items, request: "Check it" }] }]);
-  page.setDefaultTimeout(5000);
-  const brief = page.getByTestId("catch-up-brief");
-  await brief.getByText("Update 32").waitFor();
-  assert.equal(await brief.locator(".catch-up__extract").count(), 1);
-  assert.equal(await page.getByText("head /tmp/test.log").count(), 0);
-  await page.getByRole("button", { name: "Pull request #42" }).waitFor();
-  await brief.getByText("Show 3 earlier updates").click();
-  assert.equal(await brief.locator(".catch-up__extract").count(), 4);
-  await brief.getByText("Show fewer").click();
-  assert.equal(await brief.locator(".catch-up__extract").count(), 1);
-  await page.close();
-});
-
-test("a repeat request awaiting an answer never inherits the previous answer or link", async (browser, directory) => {
-  const highlights = [
-    { kind: "request", text: "Run again.", at: now - 4 * MIN },
-    { kind: "update", text: "All checks passed.", at: now - 3 * MIN },
-    { kind: "request", text: "Run again.", at: now - MIN },
-  ];
-  const items = [{ kind: "pull-request", text: "https://github.com/Test/example/pull/42" }];
-  const page = await openPage(browser, directory, [{ ...pane("a", A), runtime: "codex", highlights,
-    results: [{ index: 0, requestAt: highlights[0].at, at: highlights[1].at, items, request: "Run again." }] }]);
-  const pairs = page.locator(".catch-up__pair");
-  await pairs.nth(1).waitFor({ timeout: 5000 });
-  assert.doesNotMatch(await pairs.first().innerText(), /passed|#42/);
-  assert.match(await pairs.nth(1).innerText(), /passed[\s\S]*#42/);
-  await page.close();
-});
-
-test("Brief links ask for a browser each time and restore focus on cancel", async (browser, directory) => {
-  const url = "https://preview.example.org/";
-  const turns = [exchange("latest", "Where is the preview?", "Live " + url, now - 4 * MIN)];
-  const page = await openPage(browser, directory, [{ ...pane("a", turns), runtime: "codex" }]);
+test("Links ask for a browser each time and restore focus on cancel", async (browser, directory) => {
+  const url = "https://github.com/test/example/pull/42";
+  const page = await openPage(browser, directory, [{ ...pane("a", A), runtime: "codex",
+    results: [{ index: 0, at: now, items: [{ kind: "pull-request", text: url }], request: "Check it" }] }]);
   page.setDefaultTimeout(5000);
   await page.evaluate(() => {
     window.__opens = [];
@@ -536,7 +460,7 @@ test("Brief links ask for a browser each time and restore focus on cancel", asyn
     window.spark.openInSystemBrowser = async href => { window.__opens.push(["system", href]); };
     window.addEventListener("spark:open-browser-url", event => { window.__opens.push(["studio", event.detail.url]); });
   });
-  const open = page.getByRole("button", { name: "preview.example.org", exact: true });
+  const open = page.getByRole("button", { name: "#42", exact: true });
   const menu = page.getByRole("menu", { name: "Link actions" });
   assert.equal(await page.getByRole("button", { name: /Results/ }).count(), 0);
   await open.press("Enter");
@@ -578,10 +502,9 @@ test("Results compares local images, copies the checked path and follows the ori
     window.spark.openExternal = async href => { window.__external = href; };
     window.addEventListener("spark:open-file", event => { window.__file = event.detail.path; });
   });
-  await page.getByText("Codex · Local · Release · topic").waitFor();
-  await page.locator(".catch-up__missed summary").click();
-  await page.locator(".catch-up__missed p").first().waitFor();
-  assert.deepEqual(await page.evaluate(() => window.__requests), []);
+  await page.getByRole("button", { name: /1 image · 1 report/ }).waitFor();
+  // Only the previews were read, never the report.
+  assert.deepEqual(await page.evaluate(() => window.__requests.filter(row => row[2] === "missing.md")), []);
   await page.getByRole("button", { name: /1 image · 1 report/ }).click();
   const drawer = page.getByRole("dialog", { name: "Results" });
   await drawer.getByText("Unavailable paths · 1").waitFor();
@@ -671,7 +594,7 @@ test("a pin copies only the displayed literal on click and dismisses without sen
 
 test("nothing on it changes while the pointer is in it; it catches up once the pointer leaves", async (browser, directory) => {
   const page = await openPage(browser, directory, [pane("a", A)]);
-  await page.locator('[data-testid="catch-up-exchange"]').first().waitFor({ timeout: 5_000 });
+  await openThread(page);
   await page.locator('[data-testid="catch-up-thread"]').hover();
   const more = [...A, exchange("ask@9", "Ship it", "Shipped 2.5.", now)];
   await page.evaluate((panes) => window.__push(panes), [pane("a", more)]);
@@ -689,12 +612,13 @@ test("a live line changing does not parse the answers again", async (browser, di
     exchange("ask@5", "And the tests?", "They pass.\n\n| Suite | Result |\n| --- | --- |\n| rows | green |", now - 10 * MIN),
   ];
   const page = await openPage(browser, directory, [pane("a", long), pane("b", B)]);
+  await openThread(page);
   await page.locator('[data-testid="catch-up-markdown"]').nth(1).waitFor({ timeout: 5_000 });
   const parses = await page.evaluate(() => window.__parses);
   assert.ok(parses >= 2, "the seam sees both answers drawn");
-  // Its own agent starts working: the strip and the newest label change, the answers do not.
+  // Its own agent starts working: the newest label changes, the answers do not.
   await page.evaluate(([entry]) => window.__setLines([entry]), [line("a", "working", "Checking the rollout", now - 6 * MIN)]);
-  await page.locator('[data-testid="catch-up-running"]', { hasText: "Checking the rollout" }).waitFor({ timeout: 5_000 });
+  await page.locator('[data-testid="catch-up-answer"][data-state="working"]').waitFor({ timeout: 5_000 });
   // Another agent's steps tick.
   for (const text of ["Reading b.ts", "Editing b.ts", "Running the tests"]) {
     await page.evaluate(([a, b]) => window.__setLines([a, b]), [line("a", "working", "Checking the rollout", now - 6 * MIN), { ...line("b", "working", text, now - MIN), step: text }]);
@@ -709,11 +633,14 @@ test("a live line changing does not parse the answers again", async (browser, di
   await page.close();
 });
 
-test("nothing needs him: the calm card, and the header alone with no agent tab yet", async (browser, directory) => {
+test("nothing needs him: one calm line, and the header alone with no agent tab yet", async (browser, directory) => {
   const page = await openPage(browser, directory, [pane("a", [])]);
   await page.locator('[data-testid="catch-up-calm"]', { hasText: "Nothing needs you in this tab." }).waitFor({ timeout: 5_000 });
   await page.evaluate(() => window.__focus("pane-editor"));
   await page.getByText("Nothing new").waitFor({ timeout: 5_000 });
+  // An agent just resumed, with no history read yet, is named with its state.
+  await page.evaluate(entry => { window.__push([]); window.__focus("pane-a"); window.__setLines([entry]); }, named("working"));
+  await page.locator(".catch-up__title", { hasText: "New Chat for Codara Studio" }).waitFor({ timeout: 5_000 });
   await page.close();
   const none = await browser.newPage();
   await none.addInitScript(fakeSpark);
@@ -723,34 +650,27 @@ test("nothing needs him: the calm card, and the header alone with no agent tab y
   await none.close();
 });
 
-test("back after 25 minutes: While you were away, then New since you looked before what came after", async (browser, directory) => {
-  const page = await openPage(browser, directory, [pane("a", A, [ASK])], { "pane-a": now - 25 * MIN });
-  const summary = page.locator('[data-testid="catch-up-away"]');
-  await summary.waitFor({ timeout: 5_000 });
-  assert.equal(await summary.locator(".catch-up__away-title").textContent(), "While you were away · 25 min");
-  assert.deepEqual(await summary.locator(".catch-up__away-line").allTextContents(), [
-    "Approve the release of 2.5?",
-    "No, it is shared.",
-    "It's live and healthy: three checks pass.",
-  ]);
-  assert.deepEqual(await summary.locator(".catch-up__dot").evaluateAll((dots) => dots.map((dot) => dot.className.replace("catch-up__dot ", ""))), ["is-asked", "is-answered", "is-done"]);
-  // Inside the release answer, before its + New line: the answer itself is older.
-  const since = page.locator('[data-testid="catch-up-since"]');
-  assert.equal(await since.count(), 1);
-  assert.equal(await since.textContent(), "New since you looked");
-  assert.equal(await page.locator('[data-testid="catch-up-answer"]').first().locator('[data-testid="catch-up-since"]').count(), 1);
+test("back after 25 minutes: Done since you looked, and the thread marks what came after", async (browser, directory) => {
+  const turns = [A[0], exchange("ask@2", "Fix the cache for every user.", "Fixed the cache. It is per user now.", now - 8 * MIN)];
+  const page = await openPage(browser, directory, [pane("a", turns, [ASK])], { "pane-a": now - 25 * MIN });
+  page.setDefaultTimeout(5000);
+  await page.getByText("Done since you looked").waitFor();
+  assert.match(await page.getByTestId("catch-up-done").innerText(), /Fixed the cache[\s\S]*Three checks pass/);
+  await openThread(page);
+  // Inside the release answer, before its update: the answer itself is older.
+  assert.equal(await page.getByTestId("catch-up-since").textContent(), "New since you looked");
+  assert.equal(await page.getByTestId("catch-up-answer").first().getByTestId("catch-up-since").count(), 1);
   await page.close();
-  // Back after five minutes: no summary; the line still marks what came.
-  const soon = await openPage(browser, directory, [pane("a", A)], { "pane-a": now - 9 * MIN });
-  await soon.locator('[data-testid="catch-up-since"]').waitFor({ timeout: 5_000 });
-  assert.equal(await soon.locator('[data-testid="catch-up-away"]').count(), 0);
-  assert.equal(await soon.locator('[data-testid="catch-up-exchange"]').nth(1).locator('> [data-testid="catch-up-since"]').count(), 1, "before the cache answer");
-  await soon.close();
+  const seen = await openPage(browser, directory, [pane("a", turns)], { "pane-a": now });
+  await seen.getByRole("heading", { name: "Done", exact: true }).waitFor({ timeout: 5_000 });
+  await openThread(seen);
+  assert.equal(await seen.getByTestId("catch-up-since").count(), 0);
+  await seen.close();
 });
 
 test("pressing a prompt, an answer, a + New line or an ask asks that pane's terminal to show it; gone, a quiet hint", async (browser, directory) => {
   const page = await openPage(browser, directory, [pane("a", A, [ASK]), pane("b", B)]);
-  await page.locator('[data-testid="catch-up-exchange"]').first().waitFor({ timeout: 5_000 });
+  await openThread(page);
   await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Is the cache per user?" }).click();
   await page.locator('[data-testid="catch-up-answer"]').nth(1).locator(".catch-up__state").click();
   await page.locator('[data-testid="catch-up-new"]').click();
@@ -781,6 +701,7 @@ test("pressing a prompt, an answer, a + New line or an ask asks that pane's term
   await hint.waitFor({ state: "detached", timeout: 6_000 });
   // The other tab: its own pane.
   await page.evaluate(() => window.__focus("pane-b"));
+  await openThread(page);
   await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Rename parseRow" }).click();
   assert.deepEqual((await page.evaluate(() => window.__reveals)).at(-1), ["pane-b", ["Rename parseRow to readRow."]]);
   await page.close();
@@ -789,15 +710,15 @@ test("pressing a prompt, an answer, a + New line or an ask asks that pane's term
 test("the focused SSH pane shows its host, usage and request without approval controls", async (browser, directory) => {
   const page = await openPage(browser, directory, [pane("a", A)]);
   await page.evaluate(() => {
-    window.spark.paneChat = { read: async t => t.remote && t.sessionId === null && ({
-      messages: [{ role: "assistant", text: "Ready to review." }], state: "blocked",
-      remote: { host: "devbox", usage: "100 input · 20 output tokens", question: "Allow edits?", updated: Date.now() },
+    window.spark.paneAgent = { remoteBrief: async t => t.paneId === "away" && t.runtime === "codex" && ({
+      messages: [{ role: "assistant", text: "Ready to review." }], state: "blocked", stale: false,
+      host: "devbox", usage: "100 input · 20 output tokens", question: "Allow edits?", updated: Date.now(),
     }) };
     window.__focus("away", [{ kind: "terminal", id: "remote", title: "Work", root: {
       kind: "leaf", paneId: "away", cwd: "ssh://devbox/tmp/fake-home/demo", worker: { source: "manual", runtime: "codex" },
     } }]);
   });
-  const brief = page.locator(".remote-chat-brief");
+  const brief = page.locator(".remote-brief");
   await brief.getByText("Allow edits?", { exact: false }).waitFor({ timeout: 5000 });
   assert.match(await brief.innerText(), /devbox[\s\S]*Ready to review[\s\S]*20 output tokens/);
   assert.equal(await brief.locator("button, textarea, input").count(), 0);
@@ -807,12 +728,85 @@ test("the focused SSH pane shows its host, usage and request without approval co
 test("a link in an answer opens and does not scroll the terminal", async (browser, directory) => {
   const linked = [exchange("ask@7", "Where is the release log?", "It is [in the docs](https://example.com/release-log). Read it first.", now - 4 * MIN)];
   const page = await openPage(browser, directory, [pane("a", linked)]);
+  await openThread(page);
   const link = page.locator('[data-testid="catch-up-answer"] a', { hasText: "in the docs" });
   await link.waitFor({ timeout: 5_000 });
   await link.click({ modifiers: ["ControlOrMeta"] });
   await page.getByRole("menuitem", { name: "Open in Codara browser" }).waitFor({ timeout: 5000 });
   await page.keyboard.press("Escape");
   assert.deepEqual(await page.evaluate(() => window.__reveals), []);
+  await page.close();
+});
+
+const named = (state, extra = {}) => ({ ...line("a", state, null, now - 4 * MIN), fromNote: false, task: "New Chat for Codara Studio", taskSource: "program", ...extra });
+const waiting = (prompt, at) => ({ key: "ask@w" + at, text: prompt, headline: prompt, at, lastAt: at, prompts: 1, state: "waiting" });
+const RESUMED = {
+  ...pane("a", [exchange("ask@1", "Finish the New Chat screen.", "New Chat finished.", now - 180 * MIN), waiting("resume!", now - 5 * MIN)]),
+  runtime: "claude",
+  highlights: [
+    { kind: "request", text: "Finish the New Chat screen.", at: now - 180 * MIN },
+    { kind: "update", text: "New Chat finished.", at: now - 179 * MIN },
+    { kind: "request", text: "resume!", at: now - 5 * MIN },
+    { kind: "update", text: "Resuming.", at: now - 4 * MIN },
+  ],
+  plan: { at: now - 3 * MIN, items: [
+    { text: "Rerun tests", active: "Rerunning 2 tests that failed", state: "active" },
+    ...["Full test suite", "Open the PR", "Clean up", "Write notes"].map(text => ({ text, state: "open" })),
+  ] },
+};
+
+test("a resumed session: its name, what it does and what is next, with no line for nothing", async (browser, directory) => {
+  const page = await openPage(browser, directory, [RESUMED]);
+  page.setDefaultTimeout(5000);
+  await page.evaluate(entry => window.__setLines([entry]), named("working"));
+  const panel = page.getByTestId("catch-up-panel");
+  await page.getByTestId("catch-up-now").getByText("Rerunning 2 tests that failed").waitFor();
+  assert.equal(await panel.locator("h2").textContent(), "New Chat for Codara Studio");
+  assert.deepEqual(await page.getByTestId("catch-up-next").locator("li").allTextContents(), ["Full test suite", "Open the PR", "Clean up", "Write notes"]);
+  assert.match(await page.getByTestId("catch-up-status").textContent(), /^Working · 4m$/);
+  assert.match(await page.getByTestId("catch-up-done").innerText(), /New Chat finished/);
+  // "resume!" and "Resuming." are nowhere.
+  assert.doesNotMatch(await panel.innerText(), /resum|Nothing/i);
+  await page.evaluate(([panes, entry]) => { window.__push(panes); window.__setLines([entry]); }, [[{ ...RESUMED, questions: [ASK] }], named("needs-you", { fromOpenQuestion: true })]);
+  await page.getByTestId("catch-up-move").waitFor();
+  assert.equal(await page.getByTestId("catch-up-status").textContent(), "Needs you");
+  await page.close();
+});
+
+test("pull requests show the state the watcher knows, a merge outlives its worktree, images show as previews", async (browser, directory) => {
+  const link = n => ({ kind: "pull-request", text: `https://github.com/Test/example/pull/${n}` });
+  const images = ["a.png", "b.png", "c.png", "d.png", "e.png"].map(text => ({ kind: "image", text }));
+  const page = await openPage(browser, directory, []);
+  page.setDefaultTimeout(5000);
+  await page.evaluate(() => {
+    window.__read = [];
+    window.spark.catchUp.resultFile = async (id, cwd, name, preview) => {
+      window.__read.push([name, preview]);
+      return { path: "/tmp/" + name, image: document.createElement("canvas").toDataURL() };
+    };
+  });
+  await page.evaluate(panes => window.__push(panes), [{ ...RESUMED, results: [{ index: 0, requestAt: now - 180 * MIN, at: now - 179 * MIN, request: "Finish", items: [1, 2, 3, 4].map(link).concat(images) }] }]);
+  const row = page.getByTestId("catch-up-prs");
+  const fold = row.locator("button[aria-expanded]");
+  const lines = row.locator(".catch-up__line");
+  await fold.waitFor();
+  assert.equal(await fold.innerText().then(text => text.replace(/\s+/g, " ")), "› 4 linked", "unknown: no state");
+  const watch = (n, phase, checks) => ({ workspaceId: "w" + n, watching: true, repository: "test/example",
+    pullRequest: { number: n, url: `https://github.com/test/example/pull/${n}`, phase, checks, failed: [], title: "x" } });
+  await page.evaluate(list => list.forEach(entry => window.__watch(entry)), [watch(1, "merged", "passing"), watch(2, "open", "failing"), watch(3, "draft", "pending")]);
+  await row.getByText("1 draft · 1 checks failing · 1 merged · 1 more").waitFor();
+  await fold.click();
+  assert.deepEqual(await lines.allTextContents(), ["#4", "#3 · draft", "#2 · checks failing", "#1 · merged"]);
+  await page.evaluate(() => { const spark = window.__watch; spark({ workspaceId: "w1", watching: false }); spark({ workspaceId: "w3", watching: false }); });
+  await page.waitForFunction(() => !document.body.innerText.includes("draft"));
+  assert.deepEqual(await lines.allTextContents(), ["#4", "#3", "#2 · checks failing", "#1 · merged"]);
+  const previews = page.getByRole("button", { name: "5 images" });
+  await previews.locator("img").nth(2).waitFor();
+  assert.equal(await previews.locator("img").count(), 3);
+  assert.equal(await previews.innerText(), "+2");
+  assert.deepEqual(await page.evaluate(() => window.__read), [["a.png", true], ["b.png", true], ["c.png", true]]);
+  await previews.press("Enter");
+  await page.getByRole("dialog", { name: "Results" }).waitFor();
   await page.close();
 });
 

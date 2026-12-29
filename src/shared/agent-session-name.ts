@@ -10,6 +10,8 @@
 // ("terminals") and the agent's name come last. The user's rename of the row
 // itself wins over all of these (agent-inbox.ts).
 
+import { plainMentions } from "./tab-links";
+
 export type AgentNameSource =
   | "tab"
   | "program-rename"
@@ -60,7 +62,7 @@ export const AGENT_SAYS_MAX = 200;
  */
 export function clipAgentLine(text: unknown, max: number): string | null {
   if (typeof text !== "string") return null;
-  const plain = text.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  const plain = plainMentions(text).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
   if (!plain) return null;
   if (plain.length <= max) return plain;
   const room = plain.slice(0, max - 1);

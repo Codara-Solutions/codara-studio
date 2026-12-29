@@ -17,8 +17,6 @@ const KIND_LABELS: Record<string, string> = {
   editor: "Editor",
   diff: "Diff",
   chat: "Chat",
-  whiteboard: "Whiteboard",
-  automations: "Automations",
   usage: "Usage",
 };
 

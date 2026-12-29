@@ -4,11 +4,9 @@ import { BrowserWindow } from "electron";
 import {
   featureTipsMode,
   normalizeFeatureTipsState,
-  withFeaturesUsed,
-  withTipOutcome,
+  withFeatureUsed,
   withTipShown,
   withTipsEnabled,
-  withTipsReset,
   type FeatureTipsBoot,
   type FeatureTipsState,
 } from "@shared/feature-tips";
@@ -91,13 +89,7 @@ export function registerFeatureTipsIpc(handle: IpcHandle): void {
     state: await store.load(),
     ...featureTipsMode(process.env),
   }));
-  handle("feature-tips:record-use", (_event, ids: unknown) =>
-    change((state) => withFeaturesUsed(state, Array.isArray(ids) ? ids.slice(0, 64) : [], Date.now())),
-  );
+  handle("feature-tips:record-use", (_event, id: unknown) => change((state) => withFeatureUsed(state, id, Date.now())));
   handle("feature-tips:tip-shown", (_event, id: unknown) => change((state) => withTipShown(state, id, Date.now())));
-  handle("feature-tips:tip-outcome", (_event, id: unknown, outcome: unknown) =>
-    change((state) => withTipOutcome(state, id, outcome, Date.now())),
-  );
   handle("feature-tips:set-enabled", (_event, enabled: unknown) => change((state) => withTipsEnabled(state, enabled)));
-  handle("feature-tips:reset", () => change(withTipsReset));
 }

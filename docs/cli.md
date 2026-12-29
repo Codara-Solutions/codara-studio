@@ -3,10 +3,10 @@
 `cora` is two things. On its own it is a coding agent in your terminal, built on
 Pi, with no Codara Studio app and no Electron. `cora studio` is a remote for a
 running Studio: start and answer Cora chats, follow a run and its workers live,
-read and edit a run's board, manage accounts and automations, and let one agent
+read and edit a run's board, manage accounts, and let one agent
 hand work to Cora from its own terminal. This page covers both. Agents in Studio's
-panes call `cora tool`, `task`, `inbox`, `inspect`, `server` and `workflow` by those
-names, so these six work with or without `studio` in front. Every other Studio
+panes call `cora tool`, `task`, `inbox`, `inspect` and `server` by those
+names, so these five work with or without `studio` in front. Every other Studio
 command needs it: `cora auth list` stops and says so, with no model call. The same
 goes for a command after options, such as `cora --json task list`: options go after
 the command. To send such words as a prompt, quote them (`cora "auth list"`), use
@@ -262,35 +262,12 @@ forms are gone; `cora` points you to `auth add`, `auth login`, `auth use` or
 | `agent spawn <run> <prompt> [--title T] [--runtime claude \| codex \| grok] [--effort E]` | Adds a worker to a run. |
 | `agent message <run> <all \| task-id> <message>` | Messages one worker, or all of them. |
 
-### Boards, whiteboards and automations
+### Board
 
 | Command | What it does |
 |---|---|
 | `board <run>` | Prints the run's kanban board. |
 | `board <run> add <title> [--desc TEXT]` | Adds a card to the Idea lane. |
-| `whiteboard <run>` | Prints the run's whiteboard. |
-| `whiteboard <run> set <markdown>` | Replaces the whiteboard's content. |
-| `auto list [--run RUN]` | Lists the automations of a workspace. |
-| `auto run \| pause \| resume \| on \| off <automation-id> [--run RUN]` | Runs, pauses, resumes, enables or disables an automation. |
-
-Automation commands work in the workspace of the newest run on disk, or of
-the run you pass with `--run`.
-
-### Workflows
-
-| Command | What it does |
-|---|---|
-| `workflow list` | Lists saved workflows (built-in, yours, and the project's). |
-| `workflow show <name>` | Prints one workflow's source. |
-| `workflow check <name \| file.js> [--args JSON]` | Checks a script without running it and prints the estimate. |
-| `workflow run <name \| file.js> [--args JSON --max-agents N --concurrency N --tokens N]` | Asks for approval in the context chat, then starts the workflow. |
-| `workflow status <workflow-run>` | Prints its progress; works offline. |
-| `workflow wait <workflow-run> [--timeout SECONDS]` | Waits until it finishes or stops. |
-| `workflow stop \| resume <workflow-run>` | Stops it, or resumes it; finished agents do not run again. |
-| `workflow save <file.js> [--scope user \| project]` | Saves a script under its `meta.name`, after approval in the chat. |
-
-Like automations, workflow commands use the newest chat run (or `--run`) for
-their workspace.
 
 ### Benchmark
 
@@ -319,7 +296,7 @@ when they parse, otherwise as text, and a flag with no value is true.
 | `tool list` | Lists the tools. |
 | `tool help <name>` | One tool's description and arguments. |
 | `tool <name> ['{"arg":1}'] [--arg value ...]` | Calls a tool. |
-| `inbox [--peek] [--limit N]` | What the user picked or commented on in a Codara browser tab and sent to the inbox, oldest first. Read items are removed unless `--peek`. Same as `tool preview_inbox`. |
+| `inbox [--peek] [--limit N]` | What the user sent to the agent inbox from Codara, oldest first. Read items are removed unless `--peek`. Same as `tool preview_inbox`. |
 | `inspect <@ref\|selector> [--tabId ID]` | Describes an element to edit it: selector, box model, styles, CSS rules, source `file:line`, and a cropped image saved as a file. `--x N --y N` names a point instead. Same as `tool preview_inspect`. |
 
 ```sh

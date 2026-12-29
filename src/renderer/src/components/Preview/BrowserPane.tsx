@@ -20,18 +20,15 @@ import { openingLevel } from "./site-zoom";
 import { captureFrameDataUrl, holdPreviewCapturePaint, withPreviewCapturePaint } from "./capturePaint";
 import AgentPresence from "./agent-presence/AgentPresence";
 import PageDialogOverlay from "./PageDialogOverlay";
+import { EmptyTab, FailedPage, LoadingPage } from "./PageStates";
+import { crashFailure, loadFailure, type PageFailure } from "./pageFailure";
+import { noteRecentPage } from "./recentPages";
+import { forgetTabIcon, noteTabIcons } from "./siteIcons";
 import { CpuDrawingHint, useCpuDrawingHint } from "./CpuDrawingHint";
 import { PaneStrip } from "./PaneStrip";
 import AddressBar, { type AddressBarHandle } from "./AddressBar";
 import CaptureActions from "./capture/CaptureActions";
 import ResponsiveView from "./capture/ResponsiveView";
-import PointPicker, { type PickedElement } from "./point/PointPicker";
-import PointComposer from "./point/PointComposer";
-import CommentOverlay from "./point/CommentOverlay";
-import type { RunInPage } from "./point/pageScripts";
-import "./point/point.css";
-import { GlobeIcon } from "../icons";
-import { MoonIcon } from "../Terminal/AgentSleepControls";
 import { browserFullScreen, setBrowserFullScreen, stepBrowserFullScreen, useBrowserFullScreen } from "./fullScreen";
 import {
   forgetBrowserTab,
@@ -40,14 +37,16 @@ import {
   noteTabPage,
   noteTabReady,
   noteTabVisible,
+  setTabHistory,
   setTabSnapshot,
+  takeTabHistory,
   takeWakeUrl,
   useBrowserTab,
   wakeTab,
   watchTabActivity,
 } from "./tabs-memory/browserTabs";
-import type { PointInspection } from "@shared/point-format";
 import type { PreviewTabView } from "../../tabs/types";
+import { historySrc } from "@shared/browser-tabs";
 import { formatTabReference } from "@shared/point-format";
 import { useOptionalSelectionRouting } from "../../routing/SelectionRoutingContext";
 
@@ -78,6 +77,7 @@ type CapturedImage = {
 type WebviewMethods = {
   loadURL: (url: string) => Promise<void>;
   reload: () => void;
+  stop: () => void;
   reloadIgnoringCache: () => void;
   goBack: () => void;
   goForward: () => void;
@@ -155,9 +155,8 @@ export interface BrowserPaneHandle {
 
 interface Props {
   /**
-   * The id agents pass as tabId. Page dialogs open over this tab, picks and
-   * comments name it, and a recording started from the toolbar is named
-   * after it.
+   * The id agents pass as tabId. Page dialogs open over this tab, and a
+   * recording started from the toolbar is named after it.
    */
   tabId?: string;
   url: string;
@@ -168,7 +167,7 @@ interface Props {
   // Fires once the guest is dom-ready and its webContents id is known, so the
   // host can announce the tab to main (wiring console capture early).
   onReady?: (webContentsId: number) => void;
-  // Where a recording or pick details started from this pane are saved.
+  // Where a recording started from this pane is saved.
   workspaceId?: string | null;
   // The view saved with the tab, applied when the pane mounts (a restart).
   savedZoom?: number;
@@ -176,8 +175,6 @@ interface Props {
   // A change of the page zoom or the device view, saved with the tab.
   onViewChange?: (view: PreviewTabView) => void;
 }
-
-type PointMode = "pick" | "compose" | "comment";
 
 const BrowserPageFind = lazy(() => import("./BrowserPageFind"));
 const BrowserPageZoom = lazy(() => import("./BrowserPageZoom"));
@@ -204,16 +201,11 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   const [domReady, setDomReady] = useState(false);
   const [canGoBack, setCanGoBack] = useState(false);
   const [canGoForward, setCanGoForward] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<PageFailure | null>(null);
+  const [loading, setLoading] = useState(false);
   const [currentUrl, setCurrentUrl] = useState(url);
   const [responsive, setResponsive] = useState(savedResponsive);
-  const [pointMode, setPointMode] = useState<PointMode | null>(null);
-  const [picked, setPicked] = useState<PickedElement[]>([]);
-  const [inspection, setInspection] = useState<PointInspection | null>(null);
-  const [inspectError, setInspectError] = useState<string | null>(null);
-  const [inspectLoading, setInspectLoading] = useState(false);
-  const [pointNotice, setPointNotice] = useState<string | null>(null);
-  const [hostSize, setHostSize] = useState({ width: 0, height: 0 });
+  const [notice, setNotice] = useState<string | null>(null);
   const routing = useOptionalSelectionRouting();
   const tabRecord = useBrowserTab(tabId);
   const asleep = Boolean(tabRecord?.asleep);
@@ -320,11 +312,16 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   const appliedUrlRef = useRef<string | null>(null);
   const tabIdRef = useRef(tabId);
   tabIdRef.current = tabId;
+  // The page on screen goes into the empty tab's list of recent pages.
+  const recentRef = useRef<(url: string, title: string) => void>(() => {});
+  recentRef.current = (page, title) => {
+    if (visible && !isFreshPartition(partition)) noteRecentPage({ url: page, title, workspaceId });
+  };
 
   // Cache the inspector preload's file:// URL once at mount and feed it into
   // the webview's `preload` attribute. The path lives on disk under
   // out/preload/inspector-preload.js (electron-vite emits both preload
-  // bundles via the same config). Without this the inspect button is inert.
+  // bundles via the same config).
   const [inspectorPreloadUrl, setInspectorPreloadUrl] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -391,11 +388,9 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       if (!initialUrl) return; // empty url -> empty state, do not create the element
       webview = document.createElement("webview") as WebviewElement;
       // Sandboxed safety: keep contextIsolation on for the embedded site.
-      // backgroundThrottling=no keeps timers, animations, and websocket
-      // heartbeats running at full speed when the preview tab is hidden
-      // behind another Codara tab — without this, dev servers (Vite, webpack)
-      // drop their HMR socket on Chromium's throttle and trigger a refresh
-      // when the user comes back.
+      // backgroundThrottling=no: a page an agent opens behind another tab
+      // loads and paints at full speed. Once no agent uses it, a hidden page's
+      // timers are slowed (mayThrottle in tabs-memory/sleepPolicy.ts).
       // transparent=no: the page paints its own canvas, as in a browser: dark
       // when its root asks for the dark scheme (Chromium's text, JSON and XML
       // viewers do). A see-through guest showed that light text on the pane's
@@ -409,7 +404,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       // Must be set before the first navigation; Electron ignores a later
       // change. Any other name could be a `persist:` one that writes to disk.
       if (isFreshPartition(partition)) webview.setAttribute("partition", partition);
-      // The inspector preload reports picks and the first edit per page.
+      // The inspector preload reports the first edit per page.
       if (inspectorPreloadUrl) {
         webview.setAttribute("preload", inspectorPreloadUrl);
       }
@@ -417,7 +412,8 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       webview.style.height = "100%";
       webview.style.border = "0";
       webview.style.background = "white";
-      webview.src = initialUrl;
+      const kept = tabIdRef.current ? takeTabHistory(tabIdRef.current) : false;
+      webview.src = kept ? historySrc(tabIdRef.current!, initialUrl) : initialUrl;
       appliedUrlRef.current = initialUrl;
       if (tabIdRef.current) watchTabActivity(tabIdRef.current, webview);
       host.appendChild(webview);
@@ -443,27 +439,58 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       } catch {
         setCurrentUrl(urlRef.current);
       }
-      setError(null);
       // Announce the guest webContents id so main can wire computer-use console
       // capture from first paint. Best-effort; fires again on every full load.
       try {
         const wcId = wv.getWebContentsId?.();
-        if (typeof wcId === "number") onReadyRef.current?.(wcId);
+        if (typeof wcId === "number") {
+          onReadyRef.current?.(wcId);
+          readIcons(wcId);
+        }
       } catch {
         /* getWebContentsId throws before attach — ignore */
       }
+    };
+    // Chromium names the icons only once every image and advert has loaded,
+    // which takes seconds on a heavy page. The page's head already does.
+    const readIcons = (webContentsId: number) => {
+      const url = wv.getURL?.();
+      void window.spark.previewBridge.pageIcons(webContentsId).then((favicons) => {
+        if (webviewRef.current === wv && wv.getURL?.() === url) onFavicon({ favicons });
+      }).catch(() => undefined);
     };
     const onDidNavigate = (e: { url: string }) => {
       setCurrentUrl(e.url);
       setCanGoBack(wv.canGoBack?.() ?? false);
       setCanGoForward(wv.canGoForward?.() ?? false);
-      setError(null);
+      setFailure(null);
       if (e.url) onUrlChangeRef.current(e.url);
       if (tabIdRef.current && e.url) noteTabPage(tabIdRef.current, { url: e.url });
     };
     const onTitle = (e: { title?: string }) => {
       if (tabIdRef.current) noteTabPage(tabIdRef.current, { title: e.title ?? "" });
+      try {
+        const live = wv.getURL?.();
+        if (live) recentRef.current(live, e.title ?? "");
+      } catch {
+        /* not attached */
+      }
     };
+    const onFavicon = (e: { favicons?: string[] }) => {
+      if (!tabIdRef.current || !e.favicons?.length) return;
+      try {
+        noteTabIcons(tabIdRef.current, {
+          webContentsId: wv.getWebContentsId!(),
+          url: wv.getURL!(),
+          icons: e.favicons,
+          isolated: isFreshPartition(partition),
+        });
+      } catch {
+        /* not attached */
+      }
+    };
+    const onLoadStart = () => setLoading(true);
+    const onLoadStop = () => setLoading(false);
     const onDidNavigateInPage = (e: { url: string; isMainFrame: boolean }) => {
       if (!e.isMainFrame) return;
       setCurrentUrl(e.url);
@@ -484,7 +511,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       // -3 ABORTED is fired when the user navigates before the previous
       // load finishes — not actually an error.
       if (e.errorCode === -3) return;
-      setError(`${e.errorDescription} (${e.errorCode})`);
+      setFailure(loadFailure(e.errorCode, e.errorDescription, e.validatedURL));
     };
     const onRenderProcessGone = (e: {
       details?: { reason?: string; exitCode?: number };
@@ -494,13 +521,8 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       setDomReady(false);
       setCanGoBack(false);
       setCanGoForward(false);
-      setPointMode(null);
-      const reason = e.details?.reason?.trim();
-      setError(
-        reason
-          ? `Preview renderer exited (${reason})`
-          : "Preview renderer exited",
-      );
+      setLoading(false);
+      setFailure(crashFailure(e.details?.reason?.trim(), urlRef.current));
     };
 
     // Host-shortcut forwarding for keystrokes while focus is inside the
@@ -516,6 +538,9 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
     wv.addEventListener("did-fail-load", onDidFailLoad);
     wv.addEventListener("render-process-gone", onRenderProcessGone);
     wv.addEventListener("page-title-updated", onTitle);
+    wv.addEventListener("page-favicon-updated", onFavicon);
+    wv.addEventListener("did-start-loading", onLoadStart);
+    wv.addEventListener("did-stop-loading", onLoadStop);
 
     return () => {
       // Detach our listeners; intentionally do NOT remove the webview
@@ -527,6 +552,9 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       wv.removeEventListener("did-fail-load", onDidFailLoad);
       wv.removeEventListener("render-process-gone", onRenderProcessGone);
       wv.removeEventListener("page-title-updated", onTitle);
+      wv.removeEventListener("page-favicon-updated", onFavicon);
+      wv.removeEventListener("did-start-loading", onLoadStart);
+      wv.removeEventListener("did-stop-loading", onLoadStop);
     };
   }, [hasUrl, preloadReady, inspectorPreloadUrl, asleep]);
 
@@ -555,21 +583,6 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
     }
   }, [url, domReady, getLiveWebview]);
 
-  // Page scripts for the picker and comments. Failures stay inside the page
-  // and come back as a value: a rejected executeJavaScript logs a main-process
-  // stack per call, and the picker calls on every pointer move.
-  const runInPage = useCallback<RunInPage>(
-    async (code) => {
-      const wv = getLiveWebview();
-      if (!wv?.executeJavaScript) throw new Error("The page is still loading.");
-      const wrapped = `(async () => { try { return { ok: true, value: await (${code}\n) }; } catch (err) { return { ok: false, error: String((err && err.message) || err) }; } })()`;
-      const outcome = (await wv.executeJavaScript(wrapped, false)) as { ok: boolean; value?: unknown; error?: string } | null;
-      if (!outcome?.ok) throw new Error(outcome?.error ?? "The page did not answer.");
-      return outcome.value;
-    },
-    [getLiveWebview],
-  );
-
   const capturePage = useCallback(async (): Promise<string> => {
     const wv = getLiveWebview();
     if (!wv || !wv.capturePage) throw new Error("preview tab is not ready");
@@ -577,97 +590,26 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
     return withPreviewCapturePaint(wv, () => captureFrameDataUrl(capture));
   }, [getLiveWebview]);
 
-  const startPointing = useCallback(
-    (mode: "pick" | "comment") => {
-      if (!getLiveWebview()) return;
-      // Picking and commenting work on the main page, which the responsive
-      // view hides under frames laid out at other sizes.
-      setResponsive(false);
-      setPointNotice(null);
-      setPointMode((current) => {
-        if (current === mode || (mode === "pick" && current === "compose")) return null;
-        if (mode === "pick") {
-          setPicked([]);
-          setInspection(null);
-          setInspectError(null);
-        }
-        return mode;
-      });
-    },
-    [getLiveWebview],
-  );
-
-  const stopPointing = useCallback(() => {
-    setPointMode(null);
-    setPicked([]);
-    setInspection(null);
-    setInspectError(null);
-  }, []);
-
-  // A finished pick is described by main (styles, rules, source files,
-  // crops) through the same inspection the agent tool uses.
-  const inspectPicked = useCallback(
-    async (selection: PickedElement[]) => {
-      if (!selection.length) return;
-      setPointMode("compose");
-      if (!tabId || !workspaceId) {
-        setInspectError("This browser tab is not in an open workspace.");
-        return;
-      }
-      setInspectLoading(true);
-      setInspectError(null);
-      try {
-        const result = await window.spark.point.inspect({ workspaceId, tabId, selectors: selection.map((item) => item.ref), crops: "data" });
-        setInspection(result);
-      } catch (err) {
-        setInspectError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setInspectLoading(false);
-      }
-    },
-    [tabId, workspaceId],
-  );
-
-  const removePicked = useCallback((ref: string) => {
-    setPicked((list) => list.filter((item) => item.ref !== ref));
-    setInspection((current) => current ? { ...current, elements: current.elements.filter((element) => element.ref !== ref) } : current);
-  }, []);
-
-  const finishPointing = useCallback((outcome: { message: string }) => {
-    stopPointing();
-    setPointNotice(outcome.message);
-  }, [stopPointing]);
-
   useEffect(() => {
-    if (!pointNotice) return;
-    const timer = setTimeout(() => setPointNotice(null), 3200);
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 3200);
     return () => clearTimeout(timer);
-  }, [pointNotice]);
+  }, [notice]);
 
-  // The Mod+Shift+E / Mod+Shift+X shortcuts name the tab they are for.
-  useEffect(() => {
-    if (!tabId) return;
-    const onPoint = (event: Event) => {
-      const detail = (event as CustomEvent<{ tabId?: string; mode?: "pick" | "comment" }>).detail;
-      if (detail?.tabId === tabId && (detail.mode === "pick" || detail.mode === "comment")) startPointing(detail.mode);
-    };
-    window.addEventListener("spark:browser-point", onPoint);
-    return () => window.removeEventListener("spark:browser-point", onPoint);
-  }, [startPointing, tabId]);
-
-  useEffect(() => {
-    if (!visible && pointMode) stopPointing();
-  }, [pointMode, stopPointing, visible]);
-
-  useEffect(() => {
-    const host = containerRef.current;
-    if (!host) return;
-    const measure = () => setHostSize({ width: host.clientWidth, height: host.clientHeight });
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(host);
-    return () => observer.disconnect();
-  }, []);
+  // A failed or crashed page has no document to reload in the usual way: a
+  // crashed guest is not "live", yet reload brings its process back.
+  const retry = useCallback(() => {
+    const wv = webviewRef.current;
+    if (!wv || !failure) return;
+    setFailure(null);
+    setLoading(true);
+    try {
+      if (failure.kind === "crash") wv.reload?.();
+      else void wv.loadURL?.(failure.url)?.catch(() => {});
+    } catch {
+      wv.src = failure.url;
+    }
+  }, [failure]);
 
   const copyTabReference = useCallback(
     async (detail: "id" | "full") => {
@@ -682,7 +624,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
         ? tabId
         : formatTabReference({ tabId, url: currentUrl || urlRef.current, title, session: routing?.tabSession(tabId) ?? null });
       await window.spark.clipboard.writeText(text);
-      setPointNotice(detail === "id" ? `Copied ${tabId}` : `Copied ${tabId} with its URL and session`);
+      setNotice(detail === "id" ? `Copied ${tabId}` : `Copied ${tabId} with its URL and session`);
     },
     [currentUrl, getLiveWebview, routing, tabId],
   );
@@ -696,7 +638,10 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   }, [isolated, tabId, workspaceId]);
   useEffect(() => {
     if (!tabId) return;
-    return () => forgetBrowserTab(tabId);
+    return () => {
+      forgetBrowserTab(tabId);
+      forgetTabIcon(tabId);
+    };
   }, [tabId]);
   useEffect(() => {
     if (tabId) noteTabVisible(tabId, visible);
@@ -723,13 +668,24 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       const picture = await capturePage().then(shrinkSnapshot).catch(() => null);
       if (cancelled || !isTabAsleep(tabId)) return;
       if (picture) setTabSnapshot(tabId, picture);
+      const guest = (() => {
+        try {
+          return wv.getWebContentsId?.() ?? null;
+        } catch {
+          return null;
+        }
+      })();
+      const kept = guest === null ? false : await window.spark.previewBridge.parkTab({ tabId, webContentsId: guest }).catch(() => false);
+      if (cancelled || !isTabAsleep(tabId)) return;
+      setTabHistory(tabId, kept);
       if (webviewRef.current === wv) webviewRef.current = null;
       domReadyRef.current = false;
       setDomReady(false);
       setCanGoBack(false);
       setCanGoForward(false);
-      setPointMode(null);
       setResponsive(false);
+      setLoading(false);
+      setFailure(null);
       wv.remove();
     })();
     return () => {
@@ -780,6 +736,23 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
     window.addEventListener("spark:browser-action", onAction);
     return () => window.removeEventListener("spark:browser-action", onAction);
   }, [getLiveWebview, tabId]);
+
+  const openUrl = (next: string) => {
+    if (!next) return;
+    // A page that crashed takes no load until its process is back.
+    const wv = getLiveWebview() ?? (failure ? webviewRef.current : null);
+    setFailure(null);
+    if (wv?.loadURL) {
+      // The url effect would load it a second time, into the history twice.
+      appliedUrlRef.current = next;
+      try {
+        void wv.loadURL(next)?.catch(() => {});
+      } catch {
+        wv.src = next;
+      }
+    }
+    onUrlChange(next);
+  };
 
   useImperativeHandle(
     ref,
@@ -982,33 +955,21 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
         url={currentUrl || url}
         canGoBack={canGoBack}
         canGoForward={canGoForward}
-        pointing={pointMode === "pick" || pointMode === "compose"}
-        commenting={pointMode === "comment"}
         tabId={tabId ?? null}
         workspaceId={workspaceId}
         responsive={responsive}
         fullScreen={fullScreen !== "off"}
-        onToggleResponsive={() => {
-          if (!responsive) stopPointing();
-          setResponsive(!responsive);
-        }}
+        onToggleResponsive={() => setResponsive(!responsive)}
         onToggleFullScreen={() => {
           if (tabId) stepBrowserFullScreen(tabId, "button");
         }}
-        onSubmit={(next) => {
-          if (!next) return;
-          const wv = getLiveWebview();
-          if (wv?.loadURL) {
-            try {
-              wv.loadURL(next);
-            } catch {
-              const live = getLiveWebview();
-              if (live) live.src = next;
-            }
-          }
-          onUrlChange(next);
+        loading={loading && !failure}
+        onStop={() => {
+          try { webviewRef.current?.stop?.(); } catch { /* not attached */ }
         }}
+        onSubmit={openUrl}
         onReload={({ ignoreCache }) => {
+          if (failure) return retry();
           const wv = getLiveWebview();
           if (!wv) return;
           try {
@@ -1033,8 +994,6 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
         onOpenExternal={(target) => {
           if (target) void window.spark.openInSystemBrowser?.(target);
         }}
-        onTogglePoint={() => startPointing("pick")}
-        onToggleComment={() => startPointing("comment")}
         onCopyTabId={(detail) => void copyTabReference(detail)}
         onFind={() => openFindIn(paneRef.current)}
         zoom={zoomHandle}
@@ -1059,15 +1018,16 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
             </Suspense>
           ) : null
         }
-        recordTool={
+        recordTool={(menu) => (
           <CaptureActions
+            {...menu}
             url={asleep ? "" : currentUrl || url}
             visible={visible}
             tabId={tabId}
             workspaceId={workspaceId}
             getWebview={getLiveWebview}
           />
-        }
+        )}
       />
       {isFreshPartition(partition) ? (
         <PaneStrip eyebrow="Logged out" data-preview-isolated>
@@ -1075,117 +1035,20 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
         </PaneStrip>
       ) : null}
       {cpuHint ? <CpuDrawingHint onClose={closeCpuHint} /> : null}
-      {error ? (
-        <div
-          style={{
-            flex: "0 0 auto",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "6px 12px",
-            background: "var(--danger-soft)",
-            color: "var(--ink)",
-            fontFamily: "var(--font-mono)",
-            fontSize: 11,
-            borderBottom: "1px solid var(--rule-soft)",
-            // A thin danger edge carries the status; the band tint stays calm.
-            boxShadow: "inset 3px 0 0 var(--danger)",
-          }}
-        >
-          <span
-            aria-hidden
-            style={{
-              flex: "0 0 auto",
-              width: 6,
-              height: 6,
-              borderRadius: 999,
-              background: "var(--danger)",
-            }}
-          />
-          <span
-            className="spark-eyebrow"
-            style={{ color: "var(--danger)", flex: "0 0 auto" }}
-          >
-            Load failed
-          </span>
-          <span
-            style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-            title={error}
-          >
-            {error}
-          </span>
-        </div>
-      ) : null}
       <div
         ref={containerRef}
         style={{
           flex: 1,
           minHeight: 0,
           minWidth: 0,
-          background: "white",
+          background: url ? "white" : "var(--bg)",
           position: "relative",
-          // Recess the webview under the chrome: a 1px soft hairline along the
-          // top edge makes the dark-chrome-to-white-page seam read as
-          // intentional depth rather than a raw cut.
-          boxShadow: "inset 0 1px 0 var(--rule-soft)",
         }}
       >
-        {!url ? <EmptyState onFocusAddress={() => addressRef.current?.focus()} /> : null}
-        {url && !domReady && !error && !asleep ? (
-          <>
-            {/* Safari-style loading hairline: a 2px accent bar pinned to the
-                top seam of the webview, shimmering left-to-right while the page
-                loads. Replaces the centered pulsing "Loading" word. The
-                shimmer animation collapses to a static bar under
-                prefers-reduced-motion via the global reduced-motion rule. */}
-            <div
-              aria-hidden
-              style={{
-                position: "absolute",
-                top: 0,
-                left: 0,
-                right: 0,
-                height: 2,
-                zIndex: 1,
-                pointerEvents: "none",
-                background:
-                  "linear-gradient(90deg, var(--accent-soft) 0%, var(--accent) 50%, var(--accent-soft) 100%)",
-                backgroundSize: "220% 100%",
-                animation: "spark-shimmer 1.1s linear infinite",
-              }}
-            />
-            <div
-              role="status"
-              aria-label="Loading"
-              style={{
-                position: "absolute",
-                inset: 0,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                background: "var(--bg)",
-                pointerEvents: "none",
-              }}
-            >
-              <span
-                className="spark-eyebrow"
-                style={{
-                  color: "var(--muted)",
-                  animation: "spark-pulse 1.4s ease-in-out infinite",
-                }}
-              >
-                Loading
-              </span>
-            </div>
-          </>
-        ) : null}
-        {asleep && tabId ? (
-          <SleepingView
-            snapshot={tabRecord?.snapshot ?? null}
-            title={tabRecord?.title || currentUrl || url}
-            onWake={() => wakeTab(tabId)}
-          />
-        ) : null}
+        {!url ? <EmptyTab workspaceId={workspaceId} visible={visible} onOpen={openUrl} /> : null}
+        {url && !domReady && !failure ? <LoadingPage url={url} snapshot={tabRecord?.snapshot ?? null} /> : null}
+        {failure ? <FailedPage failure={failure} onRetry={retry} /> : null}
+        {loading && !failure && visible ? <div className="bp-progress" aria-hidden /> : null}
         {fullScreen !== "off" ? <FullScreenHint mode={fullScreen} /> : null}
         <AgentPresence tabId={tabId} visible={visible} pageRef={webviewRef} />
         {url ? (
@@ -1213,50 +1076,9 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
             onClose={() => setResponsive(false)}
           />
         ) : null}
-        {pointMode === "pick" || pointMode === "compose" ? (
-          <PointPicker
-            run={runInPage}
-            mode={pointMode === "pick" ? "pick" : "passive"}
-            selection={picked}
-            onSelectionChange={setPicked}
-            onFinish={(selection) => void inspectPicked(selection)}
-            onCancel={stopPointing}
-          />
-        ) : null}
-        {pointMode === "compose" && tabId ? (
-          <PointComposer
-            tabId={tabId}
-            workspaceId={workspaceId}
-            inspection={inspection}
-            loading={inspectLoading}
-            error={inspectError}
-            anchor={picked[0] ? {
-              left: picked[0].info.rect.x / (picked[0].info.scale || 1),
-              top: picked[0].info.rect.y / (picked[0].info.scale || 1),
-              width: picked[0].info.rect.width / (picked[0].info.scale || 1),
-              height: picked[0].info.rect.height / (picked[0].info.scale || 1),
-            } : null}
-            hostSize={hostSize}
-            onRemove={removePicked}
-            onAddMore={() => setPointMode("pick")}
-            onClose={stopPointing}
-            onDone={finishPointing}
-          />
-        ) : null}
-        {pointMode === "comment" && tabId ? (
-          <CommentOverlay
-            tabId={tabId}
-            workspaceId={workspaceId}
-            run={runInPage}
-            capture={capturePage}
-            onClose={stopPointing}
-            onDone={finishPointing}
-          />
-        ) : null}
-        {pointNotice ? (
-          <div className="cp-toast spark-glass--strong spark-overlay-surface" role="status" data-testid="point-notice">
-            <span className="cp-toast__dot" aria-hidden />
-            {pointNotice}
+        {notice ? (
+          <div className="bp-toast spark-overlay-surface" role="status" data-testid="preview-notice">
+            {notice}
           </div>
         ) : null}
       </div>
@@ -1280,25 +1102,6 @@ async function shrinkSnapshot(dataUrl: string): Promise<string | null> {
   return canvas.toDataURL("image/jpeg", 0.72);
 }
 
-function SleepingView({ snapshot, title, onWake }: { snapshot: string | null; title: string; onWake: () => void }) {
-  return (
-    <div className="bp-asleep" data-testid="preview-asleep" onClick={onWake}>
-      {snapshot ? <img className="bp-asleep__picture" src={snapshot} alt="" /> : null}
-      <div className="bp-asleep__card">
-        <span className="bp-asleep__title">
-          <MoonIcon size={13} /> This tab is asleep
-        </span>
-        <span>
-          Its page was closed to free memory. {title ? <>Wake it to load <strong>{title}</strong> again.</> : "Wake it to load the page again."}
-        </span>
-        <button type="button" className="spark-btn" onClick={onWake}>
-          Wake
-        </button>
-      </div>
-    </div>
-  );
-}
-
 function FullScreenHint({ mode }: { mode: "window" | "display" }) {
   const [gone, setGone] = useState(false);
   useEffect(() => {
@@ -1317,67 +1120,6 @@ function FullScreenHint({ mode }: { mode: "window" | "display" }) {
           <span className="spark-kbd">Esc</span> to leave full screen
         </>
       )}
-    </div>
-  );
-}
-
-function EmptyState({ onFocusAddress }: { onFocusAddress: () => void }) {
-  return (
-    <div
-      className="spark-empty"
-      style={{
-        position: "absolute",
-        inset: 0,
-        justifyContent: "center",
-        gap: 12,
-        background: "var(--bg)",
-      }}
-    >
-      {/* A quiet globe glyph anchors the empty state — the same security/scheme
-          icon family used in the address pill, reading as "the web, nothing
-          loaded yet". */}
-      <span
-        aria-hidden
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          width: 40,
-          height: 40,
-          borderRadius: "var(--radius-surface, 7px)",
-          border: "1px solid var(--rule-soft)",
-          background: "var(--panel)",
-          color: "var(--muted)",
-          boxShadow: "var(--lift-hi)",
-        }}
-      >
-        <GlobeIcon size={20} />
-      </span>
-      <div
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          gap: 6,
-        }}
-      >
-        <div className="spark-eyebrow">Browser</div>
-        <div style={{ color: "var(--ink)", fontSize: 14, fontWeight: 600 }}>
-          Nothing to show yet
-        </div>
-      </div>
-      <div className="spark-empty__body" style={{ maxWidth: 360 }}>
-        Type a URL, or a port such as 3000 for a local server. Links your
-        terminals print open in a browser tab here.
-      </div>
-      <button
-        type="button"
-        className="spark-btn"
-        onClick={onFocusAddress}
-        style={{ marginTop: 4 }}
-      >
-        Enter a URL
-      </button>
     </div>
   );
 }

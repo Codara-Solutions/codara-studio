@@ -1,0 +1,47 @@
+.spark-pane-controls:has(.pane-subagents) .spark-pane-agent-status { margin-inline-end: 0; }
+.pane-subagents {
+  pointer-events: auto; margin-inline-end: auto; flex: none;
+  color: var(--ink-dim); font: 400 12px/1.5 var(--font-sans);
+}
+.pane-subagents summary {
+  display: flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 8px;
+  font: 500 11px/16px var(--font-sans); cursor: pointer; border: 1px solid var(--rule-soft);
+  background: color-mix(in oklab, var(--panel-2) 84%, transparent);
+}
+.pane-subagents summary svg { color: var(--ink); margin-right: 1px; }
+.pane-subagents summary:hover, .pane-subagents[open] summary { color: var(--ink); background: var(--panel-3); }
+.pane-subagents .needs-you { color: var(--warn); font-weight: 500; }
+.pane-subagents .waiting-dot { display: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+.pane-subagents ul {
+  position: absolute; z-index: 1; left: 0; top: calc(100% + 5px);
+  width: min(378px, 100%); max-height: min(360px, 65vh); overflow: auto; overscroll-behavior: contain;
+  list-style: none; margin: 0; padding: 0 12px; border-radius: 12px; user-select: text;
+}
+.pane-subagents li { display: flex; align-items: flex-start; gap: 9px; padding: 10px 2px; }
+.pane-subagents li + li { border-top: 1px solid var(--rule-soft); }
+.pane-subagents .ss-mark-icon { display: flex; margin-top: 3px; }
+.pane-subagents li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pane-subagents strong { display: block; color: var(--ink); font-size: 13px; font-weight: 550; }
+.pane-subagents p { margin: 3px 0 0; }
+.pane-subagents p.now { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pane-subagents button {
+  flex: none; background: var(--panel-2); color: var(--ink);
+  font: inherit; border: 1px solid var(--rule); border-radius: 7px; padding: 3px 8px;
+}
+.pane-subagents button.ended { flex: 1; padding: 2px 0; border: 0; background: none; color: var(--ink-dim); text-align: left; }
+.pane-subagents button.ended::after {
+  content: ""; display: inline-block; width: 4px; height: 4px; margin: 0 0 2px 8px;
+  border: solid currentColor; border-width: 0 1.25px 1.25px 0; transform: rotate(-45deg);
+}
+.pane-subagents button.ended[aria-expanded="true"]::after { transform: rotate(45deg); }
+.pane-subagents button.ended:hover { color: var(--ink); }
+.pane-subagents button:not(.ended):hover { background: var(--hover); }
+.pane-subagents time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pane-subagents .agent-replies { white-space: pre-wrap; color: var(--ink); }
+.pane-subagents .agent-replies p { margin-top: 8px; }
+.pane-subagents [data-agent-state="failed"] strong, .pane-subagents [role="alert"] { color: var(--warn); }
+.pane-subagents button:disabled { opacity: 0.5; cursor: default; }
+@container pane-controls (width < 560px) {
+  .pane-subagents summary :is(span, b) { display: none; }
+  .pane-subagents .waiting-dot { display: block; }
+}

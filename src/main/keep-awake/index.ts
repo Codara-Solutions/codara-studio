@@ -10,15 +10,17 @@ import { E2E_BACKGROUND } from "../e2e-background";
 import { logMain } from "../file-log";
 import type { IpcHandle } from "../ipc";
 import { getPreferenceCached, loadPreferences, onPreferenceChange } from "../preferences-store";
+import { chatWork } from "../chat-engine/studio-panes";
 import * as pty from "../pty-manager";
 import { subscribeAgentBoardChanged } from "../agent-board-signal";
-import { terminalAgentStateSnapshot } from "../terminal-agent-notify";
+import { terminalAgentWork } from "../terminal-agent-notify";
 import { runtimeStateIsBusy } from "@shared/types";
 import { combineKeepAwakeActivity, countWorkingTerminalAgents } from "./activity";
 import { batteryFrom, readLinuxPower, systemPowerSupplyProbe } from "./battery";
 import { KeepAwakeController, type LidHold, type SleepBlocker } from "./controller";
 import { detectLidSupport, systemLidSupportProbe } from "./lid-support";
 import { LinuxLidInhibitor } from "./linux-lid-inhibitor";
+import { macBatteryReader, macLidArgs } from "./mac-lid";
 
 // Keep the computer awake while agents work: the Electron side. The decision
 // is controller.ts; this file gives it the OS holds, reads what is working,
@@ -44,7 +46,6 @@ const EVENT_REFRESH_MS = 500;
 let controller: KeepAwakeController | null = null;
 const teardown: Array<() => void> = [];
 let runStore: typeof import("../orchestration/run-store") | null = null;
-let workflowDriver: typeof import("../orchestration/workflow-driver") | null = null;
 let simulated: KeepAwakeActivity = { ...NO_KEEP_AWAKE_ACTIVITY };
 let simulatedBattery: KeepAwakeBattery | null = null;
 
@@ -64,31 +65,31 @@ function broadcast(status: KeepAwakeStatus): void {
 }
 
 function readActivity(): KeepAwakeActivity {
-  const working = terminalAgentStateSnapshot().filter((entry) => runtimeStateIsBusy(entry.state));
-  let terminalAgents = 0;
-  if (working.length > 0) {
+  const now = Date.now();
+  let { working: agents, waking } = chatWork(now);
+  const terminals = terminalAgentWork(now).filter(({ state, wakesSoon }) => wakesSoon || runtimeStateIsBusy(state));
+  if (terminals.length > 0) {
     const lastOutput = new Map(pty.resourceSnapshot().sessions.map((session) => [session.id, session.lastOutputAt]));
-    terminalAgents = countWorkingTerminalAgents(working, (paneId) => lastOutput.get(paneId) ?? null, Date.now());
+    agents += countWorkingTerminalAgents(terminals, (paneId) => lastOutput.get(paneId) ?? null, now);
+    waking += terminals.filter(({ paneId, state, wakesSoon }) => wakesSoon && !runtimeStateIsBusy(state) && lastOutput.has(paneId)).length;
   }
-  const real = combineKeepAwakeActivity({
-    terminalAgents,
-    live: runStore?.liveWorkForQuit() ?? null,
-    activeWorkflows: workflowDriver?.activeWorkflowRunIds().length ?? 0,
-  });
+  const real = combineKeepAwakeActivity({ agents, waking, live: runStore?.liveWorkForQuit() ?? null });
   if (!E2E_BACKGROUND) return real;
   return {
-    terminalAgents: real.terminalAgents + simulated.terminalAgents,
+    agents: real.agents + simulated.agents,
+    waking: real.waking + simulated.waking,
     chats: real.chats + simulated.chats,
-    automations: real.automations + simulated.automations,
     workers: real.workers + simulated.workers,
   };
 }
 
-// Only read while the user wants the lid held (controller.ts), and only on
-// Linux, the one platform with a lid hold. Under the e2e suite the battery
+const readMacBattery = macBatteryReader(() => controller?.refresh("battery"));
+
+// Only read while the user wants the lid held (controller.ts). Under the e2e suite the battery
 // is whatever the spec simulates: the runner's own battery must not decide.
 function readBattery(): KeepAwakeBattery | null {
   if (E2E_BACKGROUND) return simulatedBattery ? { ...simulatedBattery } : null;
+  if (process.platform === "darwin") return readMacBattery();
   return batteryFrom(readLinuxPower(systemPowerSupplyProbe()), powerMonitor.isOnBatteryPower());
 }
 
@@ -189,14 +190,13 @@ function scheduleRefresh(reason: string): () => void {
   };
 }
 
-// Cora's run store and the workflow driver are heavy and boot loads them on
-// its own schedule; this only borrows them once they are in.
+// Cora's run store is heavy and boot loads it on its own schedule; this only
+// borrows it once it is in.
 function attachOrchestration(): void {
   const timer = setTimeout(() => {
     void (async () => {
       try {
         runStore = await import("../orchestration/run-store");
-        workflowDriver = await import("../orchestration/workflow-driver");
         const { subscribeToEvents } = await import("../orchestration/event-log");
         if (!controller) return;
         teardown.push(subscribeToEvents(scheduleRefresh("orchestration")));
@@ -230,6 +230,7 @@ export function startKeepAwake(): void {
   } else if (support.supported && support.command) {
     lid = new LinuxLidInhibitor({
       command: support.command,
+      helper: process.platform === "darwin" ? { args: macLidArgs(), unavailable: "The lid hold could not be started on this Mac." } : undefined,
       onChange: () => controller?.refresh("lid"),
       log,
     });

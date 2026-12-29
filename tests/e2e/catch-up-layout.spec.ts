@@ -235,7 +235,7 @@ test("on by default: fold, resize by drag and keys, move, and all three after a 
     const panel = page.locator('[data-testid="catch-up-panel"]');
     const explorer = page.locator(EXPLORER);
     await showThread(app, page);
-    await expect(panel.getByTestId("catch-up-answer")).toHaveCount(2);
+    await expect(panel.getByRole("button", { name: "What you asked · 2" })).toBeVisible();
     await expect(panel.getByTestId("catch-up-move")).toHaveCount(1);
     // Under the file tree, in the same panel, at its default height.
     await expect(page.locator(`[data-responsive-panel="right"] ${CATCH_UP}`)).toHaveCount(1);

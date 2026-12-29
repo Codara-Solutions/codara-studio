@@ -500,12 +500,10 @@ function testPinNumbers(I) {
   // still reaches Cora chats, background agents and workspaces.
   const runs = [
     { id: "r1", workspaceId: "ws-c", status: "complete" },
-    { id: "r2", workspaceId: "ws-c", status: "complete", automationId: "job-1" },
   ];
   const standing = I.standingPinPlaces([{ id: "ws-c" }], runs);
-  const offBoard = I.pinAgentAs(I.pinAgentAs(I.pinAgentAs(empty, "run:r1", 1), "run:r2", 2), "worktree:ws-c", 3);
+  const offBoard = I.pinAgentAs(I.pinAgentAs(empty, "run:r1", 1), "worktree:ws-c", 3);
   check("with no board, a pinned Cora chat opens as its row does", JSON.stringify(I.agentPinTarget(offBoard, 1, standing)) === JSON.stringify({ type: "run", runId: "r1", workspaceId: "ws-c" }));
-  check("with no board, a pinned Loom pass opens in Automations", I.agentPinTarget(offBoard, 2, standing).type === "automation");
   check("with no board, a pinned background agent selects its worktree", JSON.stringify(I.agentPinTarget(offBoard, 3, standing)) === JSON.stringify({ type: "workspace", workspaceId: "ws-c" }));
   const creatorFirst = [{ key: "worktree:ws-c", target: { type: "terminal", workspaceId: "ws-a", tabId: "t", paneId: "p" } }, ...standing];
   check("with the board on screen, its own target wins", I.agentPinTarget(offBoard, 3, creatorFirst).type === "terminal");
@@ -722,7 +720,7 @@ function testFoldedRows(I) {
   const cards = [
     card("pane:sleeper", { sleeping: true, status: "Sleeping", tone: "muted", message: SLEEP, says: { kind: "said", text: "Parser fixed, 14 tests pass." }, since: NOW - 2 * HOUR }),
     card("pane:noted", { message: null, says: { kind: "said", text: "Wrote the rail note." } }),
-    card("run:auto", { source: "cora", runtime: "cora", message: null, detail: "Automation", says: null, workspaceId: "ws-c" }),
+    card("run:quiet", { source: "cora", runtime: "cora", message: null, detail: "Paused", says: null, workspaceId: "ws-c" }),
     card("pane:seen", { since: NOW - 3 * HOUR, message: "Done.", says: { kind: "said", text: "Done." } }),
   ];
   const context = { now: NOW, pullRequests: {}, branches: { "ws-a": "fix/zebra", "ws-c": null } };
@@ -733,9 +731,9 @@ function testFoldedRows(I) {
   check("a sleeping row's tooltip keeps its own message and the branch", sleeperTip.includes(SLEEP) && sleeperTip.endsWith("Branch: fix/zebra"), sleeperTip);
   const notedTip = I.agentInboxRowTip(by["pane:noted"], true);
   check("a row whose report is only its note shows the note", notedTip === "Wrote the rail note.\nBranch: fix/zebra", notedTip);
-  const autoTip = I.agentInboxRowTip(by["run:auto"], true);
-  check("a run that said nothing keeps its detail in the tooltip", autoTip.includes("Automation"), autoTip);
-  check("and in its spoken extra", I.agentInboxFoldedExtra(by["run:auto"]) === "Automation" && I.agentInboxFoldedExtra(by["pane:noted"]) === null);
+  const quietTip = I.agentInboxRowTip(by["run:quiet"], true);
+  check("a run that said nothing keeps its detail in the tooltip", quietTip.includes("Paused"), quietTip);
+  check("and in its spoken extra", I.agentInboxFoldedExtra(by["run:quiet"]) === "Paused" && I.agentInboxFoldedExtra(by["pane:noted"]) === null);
   check("a two-line row's tooltip stays its message", I.agentInboxRowTip(by["pane:sleeper"], false) === `${SLEEP}\nBranch: fix/zebra`);
   check("a seen row in Done says done before its age", I.agentInboxSpokenStatus(by["pane:seen"], "inbox") === "done 3h ago", I.agentInboxSpokenStatus(by["pane:seen"], "inbox"));
   check("a sleeper in Done says asleep", I.agentInboxSpokenStatus(by["pane:sleeper"], "inbox") === "asleep 2h");

@@ -18,7 +18,7 @@ The code map for the rest of the repository is
 | Command | What it does |
 |---|---|
 | `npm test` | Runs every `scripts/test-*.cjs` and `test-*.mjs`, a few at a time (see below). About 2 minutes. |
-| `npm test -- <regex>` | Runs only the files whose name matches the regex, for example `npm test -- loom-steps` or `npm test -- "^test-(claude\|codex)-"`. A filter matching no files exits with code 2. |
+| `npm test -- <regex>` | Runs only the files whose name matches the regex, for example `npm test -- step-lifecycle` or `npm test -- "^test-(claude\|codex)-"`. A filter matching no files exits with code 2. |
 | `npm run test:changed` | Runs only the suites that can see a file changed since the merge base with `origin/main`, committed or not. `npm run test:changed -- <ref>` picks another base, and `-- --list` prints the selection without running it. Use it in the inner loop; `npm test` stays the gate before landing. |
 | `CODARA_TEST_JOBS=1 npm test` | The old behavior: one suite at a time, in name order, with the name printed before it runs. |
 | `node scripts/test-notify-policy.cjs` | Runs one suite directly. Suites find the repository from their own file location, so you do not need to `cd` first. |
@@ -47,8 +47,7 @@ How `scripts/run-all-tests.cjs` works:
     with nothing else running. Today that is `test-cora-harness.mjs` (its
     timing checks), `test-app-exit-electron.cjs` (Chromium's exit time on a
     loaded macOS runner), `test-renderer-chunks.mjs` (a
-    production Vite build, about 3 GB) and `test-workflow-sandbox.cjs` (its
-    heap-limit case grows QuickJS's WebAssembly memory to 2 GB) and
+    production Vite build, about 3 GB) and
     `test-clipboard-files.cjs` (the real macOS pasteboard through
     osascript, with the app's 3 s limit per call) and
     `test-diagnostics-hang-watchdog.cjs` (a busy loop's CPU share, and an
@@ -136,7 +135,9 @@ with `sudo apt install xvfb`, or point `CODARA_XVFB` at an Xvfb binary). On
 macOS and Windows the window is transparent and inactive. The app plays no
 sounds and raises no OS notifications: it builds each one without showing
 it and lists it in main as `globalThis.__codaraNativeNotifications`, where a
-spec can fire its click. A throwaway script that launches
+spec can fire its click. Native dialogs answer as cancelled and links, files
+and folders open nothing outside the app, unless a spec replaces the method.
+A throwaway script that launches
 Electron itself should call `keepTestAppOffDesktop()` from that module first.
 When no private display can be started on a Linux desktop, Playwright and
 anything else that opens app windows refuse to start instead of showing
@@ -159,8 +160,8 @@ Most suites need only `npm install`. These are the exceptions:
 | A build in `out/` | `test-agent-socket.cjs`, `test-app-exit-electron.cjs` | Launches `out/main/index.js` under Electron with a temporary home. Run `npm run build` (which runs `electron-vite build` with a 4 GB heap) first. Without a build the app never writes its handshake file and the suite fails. |
 | The Electron binary | `test-agent-socket.cjs`, `test-trusted-sender.cjs` | Both boot a headless Electron from `node_modules`. |
 | `dbus-daemon`, `libnotify4`, `python3-gi`, Xvfb (Linux) | `test-notify-linux-click.cjs` | Runs a private bus with a fake notification server. Prints SKIP without them, and fails on CI. |
-| Playwright's Chromium | `test-csv-preview-ui.cjs`, `test-editor-open-mode-ui.cjs`, `test-browser-cdp-session.cjs`, `test-browser-screenshot-locator.cjs`, `test-browser-devtools.cjs`, `test-browser-cdp-access.cjs`, `test-browser-insight.cjs`, `test-browser-capture-chromium.cjs`, `test-preview-waits.cjs`, `test-preview-dialogs.cjs`, `test-preview-find-outline.cjs`, `test-preview-console-filter.cjs`, `test-studio-csp.cjs`, `test-browser-code.cjs`, `test-git-read-pacing.cjs`, `test-git-panel-repo-switch.cjs`, `test-explorer-keyboard-ui.cjs`, `test-source-control-keyboard-ui.cjs` | Install it with `npx playwright install chromium`. Without it they print SKIP for the real-page checks. |
-| Real `git` | `test-worktrees.cjs`, `test-agent-worktrees.cjs`, `test-agent-worktree-base.cjs`, `test-agent-worktree-differential.cjs`, `test-worktree-cleanup.cjs`, `test-worktree-cleanup-agent.cjs`, `test-worktree-setup.cjs`, `test-git-auto-fetch-git.cjs`, `test-dev-update-hint.cjs`, `test-git-split-commits.cjs`, `test-git-optional-locks.cjs`, `test-git-stash.cjs`, `test-github-pull-request-git.cjs`, `test-review-diff.cjs`, `test-result-manifest.cjs`, `test-worker-diff.cjs`, `test-browser-storage-boundary.cjs`, `test-git-checkout-remote.cjs`, `test-rail-discovery-reads.cjs` | Most create throwaway repositories in a temp dir. `test-browser-storage-boundary.cjs` runs `git ls-files` on this checkout, so it needs a git clone. |
+| Playwright's Chromium | `test-csv-preview-ui.cjs`, `test-browser-awkward-pages.cjs`, `test-editor-open-mode-ui.cjs`, `test-browser-cdp-session.cjs`, `test-browser-screenshot-locator.cjs`, `test-browser-devtools.cjs`, `test-browser-cdp-access.cjs`, `test-browser-insight.cjs`, `test-browser-capture-chromium.cjs`, `test-preview-waits.cjs`, `test-preview-dialogs.cjs`, `test-preview-find-outline.cjs`, `test-preview-console-filter.cjs`, `test-studio-csp.cjs`, `test-browser-code.cjs`, `test-git-read-pacing.cjs`, `test-git-panel-repo-switch.cjs`, `test-explorer-keyboard-ui.cjs`, `test-source-control-keyboard-ui.cjs` | Install it with `npx playwright install chromium`. Without it they print SKIP for the real-page checks. |
+| Real `git` | `test-worktrees.cjs`, `test-agent-worktrees.cjs`, `test-agent-worktree-base.cjs`, `test-agent-worktree-differential.cjs`, `test-worktree-cleanup.cjs`, `test-worktree-cleanup-agent.cjs`, `test-worktree-setup.cjs`, `test-git-auto-fetch-git.cjs`, `test-dev-update-hint.cjs`, `test-git-optional-locks.cjs`, `test-git-stash.cjs`, `test-github-pull-request-git.cjs`, `test-result-manifest.cjs`, `test-worker-diff.cjs`, `test-browser-storage-boundary.cjs`, `test-git-checkout-remote.cjs`, `test-rail-discovery-reads.cjs` | Most create throwaway repositories in a temp dir. `test-browser-storage-boundary.cjs` runs `git ls-files` on this checkout, so it needs a git clone. |
 | POSIX tools | `test-owned-process-tree-descendants.cjs` (needs `ps`), `test-pty-inherited-env.cjs` (skips its zsh probes without `/bin/zsh`), `test-ssh-keys.cjs` (skips key generation without `ssh-keygen`) | On Windows they run a reduced set of checks. |
 | A `codara-mobile` checkout next to this repo | `test-cora-history-interop.cjs`, `test-cora-run-interop.cjs`, and some checks in `test-remote-access.cjs` | They print `SKIP` when the sibling repo is missing, as on CI. |
 
@@ -260,20 +261,19 @@ calls.
 | `test-cora-stuck-turns` | Chats that used to end stuck or aborted, on the real run-store, Pi backend and RPC client with a fake Pi process and the fake clock: a message sent mid-turn, Send now in a direct chat, Pi refusing a prompt as already processing, and a worker wait whose result never comes back. |
 | `test-followup-rehoming`, `test-force-pause-resume`, `test-run-resume-guard`, `test-run-recovery-contracts`, `test-wedged-run-recovery`, `test-late-failure-preservation`, `test-manager-turn-recovery` | Regression cases, most from real runs (the file header names the run id): pause, resume, stuck runs, late failures. |
 | `test-manager-turn-policy`, `test-manager-call-settlement`, `test-manager-prompt-cache`, `test-manager-playbooks`, `test-run-manager-session-cleanup`, `test-run-runtime-shutdown` | The manager turn: failure policy, settling tool calls, prompt-cache layout, the playbooks in the system prompt, cleanup. |
-| `test-completion-tail`, `test-codara-complete-application`, `test-result-manifest`, `test-run-verdict`, `test-run-questions`, `test-autonomous-question-policy`, `test-manual-review` | Completion and results: the `codara_complete` outbox, the result manifest, verdicts, questions to the user. |
+| `test-completion-tail`, `test-codara-complete-application`, `test-result-manifest`, `test-run-questions`, `test-autonomous-question-policy`, `test-manual-review` | Completion and results: the `codara_complete` outbox, the result manifest, questions to the user. |
 | `test-lifecycle-events`, `test-buffered-events`, `test-run-retention-sandbox-safety` | The event journal (`event-log.ts`) and run retention. |
 | `test-agent-liveness`, `test-orchestration-timeout-margin`, `test-failure-taxonomy` | Liveness timers, deadlines between the MCP client and the socket, classifying worker failures. |
-| `test-direct-conversation`, `test-cora-evidence-rules`, `test-prompt-punctuation`, `test-autocompaction`, `test-cora-model-preference`, `test-gpt56-catalog` | Direct conversations, prompt rules, compaction, the remembered manager model, the model catalog. |
+| `test-direct-conversation`, `test-cora-evidence-rules`, `test-prompt-punctuation`, `test-autocompaction`, `test-cora-model-preference`, `test-gpt56-catalog` | Direct conversations, prompt rules, compaction, model order and fallback, the model catalog. |
 
 ### Workers
 
 | Suites | Covers |
 |---|---|
-| `test-worker-*` (access, cleanup-safety, diff, independence, model-hint, pane-harness-gate, prompt-budget, session-memory-options, session-reuse, sessions; `test-worker-terminal-controls` belongs to remote access) | Worker prompts, tool access, sessions, diffs, and the pane a worker runs in. |
+| `test-worker-*` (access, cleanup-safety, diff, independence, model-hint, pane-harness-gate, prompt-budget, session-memory-options, session-reuse, sessions) | Worker prompts, tool access, sessions, diffs, and the pane a worker runs in. |
 | `test-worker-feed`, `test-worker-feed-session` | A worker's own conversation as records (`src/shared/worker-feed.ts`, `worker-feed.ts`): bounds, the cap, the file read back after a restart, and the real run-store writing it from a scripted Pi session, with a message sent to the running worker. |
-| `test-worker-activity` | What each live Cora worker is doing now, for the agents rail: the feed writer pushes only changes (`main/orchestration/worker-feed.ts`), the renderer keeps the newer copy (`lib/useWorkerActivity.ts`), and the rail's marks, "+N", groups and labels (`components/chat/agents-rail.ts`). |
-| `test-worker-view` | Going inside a Cora worker (`components/chat/worker-view.ts`): its state, its feed as chat rows, what folds once it finished, and the bar's arrows. |
 | `test-spawn-batch-guard`, `test-parallel-wave`, `test-autopilot-wave`, `test-peer-comms-opt-in`, `test-verifier-scoping`, `test-direct-worker` | How workers are batched and scheduled (`src/shared/parallel-wave.ts`, `autopilot-wave.ts`), and verifiers. |
+| `test-agent-session-chats` | Sessions that run in Chat without a tab (`agent-session-chats.ts`): the answer and its delivery, questions, follow-ups by agent and user, stop, close, idle, a restart mid-turn, limits and folder trust, with a fake agent. |
 | `test-agent-sessions` | Sessions one agent starts for another (`agent-sessions.ts`, `src/shared/agent-sessions.ts`): statuses, the live cap, waits, the launch command, and a brief passed whole through real bash, sh and zsh. |
 | `test-agent-terminal-cleanup`, `test-agent-terminal-lifecycle`, `test-agent-terminal-placement` | Terminals that agents open (`agent-terminal-registry.ts`, `agent-terminal-lifecycle.ts`). |
 
@@ -283,7 +283,7 @@ calls.
 |---|---|
 | `test-pi-runtime`, `test-pi-direct-chat-launch`, `test-pi-backend-session-lifecycle`, `test-pi-rpc-client`, `test-pi-turn`, `test-pi-turn-cost`, `test-pi-mcp-config`, `test-pi-commit-message` | Starting Pi (`pi-runtime.ts`, `pi-runtime-electron.ts`), the RPC client, turns and their cost, the MCP bridge config, what a direct chat gets that a delegated worker does not. |
 | `test-cora-harness` | The standalone `cora` CLI end to end: a real child process against the stub model in `cora-stub-model.mjs`, in a throwaway HOME, with non-loopback network blocked. Exit codes, retries, resume, token refresh rules, MCP, and the terminal interface. |
-| `test-pi-cora-extension`, `test-pi-cora-abandonable-wait`, `test-repeat-guard`, `test-deep-search`, `test-whiteboard-review-extension`, `test-whiteboard-quality` | The Pi extension in `resources/pi-cora/`. |
+| `test-pi-cora-extension`, `test-pi-cora-abandonable-wait`, `test-repeat-guard`, `test-deep-search` | The Pi extension in `resources/pi-cora/`. |
 | `test-pi-manager-compaction`, `test-pi-worker-compaction`, `test-pi-manager-compaction-integration.mjs`, `test-pi-worker-compaction-integration.mjs` | Context compaction for the manager and for workers, including the mid-turn pause and the summary recovery ladder. |
 | `test-pi-fast-mode-fallback-integration.mjs` (with the fast-mode block in `test-pi-cora-extension`) | Fast mode for the manager and workers, Codex only: request shaping per provider (Claude never runs fast), and the standard-speed fallback through a real offline Pi session. |
 | `test-compaction-ledger`, `test-conversation-compaction`, `test-autocompact-limits` | The durable ledger re-injected after each compaction, the run store's conversation cutover, and the owner's auto-compact limit per model and per launch (Pi, Codex, Claude). |
@@ -317,34 +317,47 @@ prints retrieval metrics for the prompts that follow; no model or network.
 `test-unstarted-run-profile` covers the profile a board-minted chat takes on
 its first send (`run-store.ts`).
 
-### Automations, looms and the board
+### Chat drivers (structured chat with an agent's own CLI)
 
 | Suites | Covers |
 |---|---|
-| `test-automations`, `test-automation-loop` | `scheduler.ts` (triggers) and `automation-loop.ts` (runs one iteration after another). |
-| `test-automation-precheck`, `test-automation-catchup` | The precheck command (exit codes, output tail, timeout kills the process tree, the Windows and PowerShell invocations), and missed-run catch-up: which cron and interval times were missed, one catch-up pass or one skip at start and wake, the precheck gating trigger and cadence passes but never Run now, and concurrent job writes. |
-| `test-loom-graph`, `test-loom-predicates`, `test-loom-steps`, `test-step-live-stream`, `test-loom-model` | Loom graphs, guard nodes, fixed step nodes, and the flow editor's model. |
-| `test-flow-form-hooks-order` | The flow editor's worker and step forms call every hook before an early return (read from the syntax tree). |
-| `test-board-store`, `test-board-agent-writes`, `test-board-nudge` | The board of each chat (`board-store.ts`, `board-nudge.ts`). |
-| `test-workflow-sandbox`, `test-workflow-runtime`, `test-workflow-prelude`, `test-workflow-meta`, `test-workflow-schema` | The workflow script sandbox (no escape), the script API, journal replay and resume caching, and schema checks. |
-| `test-workflow-driver`, `test-workflow-admission`, `test-workflow-registry`, `test-workflow-worktree`, `test-pi-worker-workflow-result` | Workflow runs (`workflow-driver.ts`): caps, a failed agent as `null`, stop, resume and restart recovery, saved workflows, worktree isolation, and the result a worker reports. |
-| `test-workflow-agent-memory` | Workflow agents and automation workers run on their prompt alone: no saved Cora memory is pinned into them. |
-| `test-workflow-mcp-roster` | Who may run workflows: the `codara_workflow_*` roster, the socket's untrusted and mid-compaction guards, and consent before `workflow.run` and `workflow.save`. |
+| `test-chat-driver-acp.mjs` | `chat-engine/acp/` and the Grok, Antigravity and Oh My Pi drivers on it, against the scripted agent in `chat-driver-fake-acp.mjs`: approvals, questions, plans, stop, steer, crash, resume, branch, rewind, unknown and malformed updates, and a close that waits for the whole process tree. |
+| `test-chat-subagents-acp.mjs` | What a Chat shows of the subagents of Grok, Antigravity and Oh My Pi, from traffic recorded from the real agents (`chat-driver-fake-subagents.mjs`): parallel, nested and background ones, their questions, failure, stop, and a resume. |
+| `test-chat-driver-pi.mjs` | The same for `chat-engine/pi/` against `chat-driver-fake-pi.mjs`, with its permission extension and the dialogs of the user's own extensions. |
+
+`node scripts/smoke-chat-drivers.mjs` drives the real `grok` and `agy` through
+the same drivers (`pi=/path` and `omp=/path` add those), in a throwaway HOME
+with a model server on this machine. It needs no account. It also continues
+each conversation with the CLI's own terminal command and reads it back.
+
+### The board
+
+| Suites | Covers |
+|---|---|
+| `test-board-store`, `test-board-agent-writes`, `test-user-intent` | The board of each chat (`board-store.ts`), and that its note never reads as the user's own words (`user-intent.ts`). |
+
+### Chat engine
+
+| Suites | Covers |
+|---|---|
+| `test-claude-chat-driver` | The Claude driver (`main/chat-engine/claude/`) against recorded exchanges with a real Claude Code in `fixtures/claude-chat/`: turns, approvals, questions, plans, stop and steer, background work, MCP Apps, errors, commands and a crash. Also saved conversations, copies, launch flags, and that no second copy of Claude Code is installed. `record-claude-chat-fixtures.cjs` records them again with the installed `claude`, a made-up key and a local fake API. |
 
 ### Terminals and agent detection
 
 | Suites | Covers |
 |---|---|
-| `test-pty-inherited-env`, `test-npm-run-script-env`, `test-pty-agent-socket-env`, `test-pty-render-backpressure`, `test-pty-spawn-serialization`, `test-pty-account-reattach`, `test-posix-pty-tree-cleanup`, `test-owned-process-tree-descendants` | `pty-manager.ts`: the environment given to a pane (no agent-socket token, only its own `pane.open` token), backpressure, spawning, re-attaching a live pane whatever account its caller recorded, cleaning up child processes. |
+| `test-pty-inherited-env`, `test-npm-run-script-env`, `test-pty-agent-socket-env`, `test-pty-render-backpressure`, `test-pty-spawn-serialization`, `test-pty-account-reattach`, `test-posix-pty-tree-cleanup`, `test-owned-process-tree-descendants` | `pty-manager.ts`: the environment given to a pane (no agent-socket token, only its own `pane.open` token), backpressure, a keystroke's echo leaving ahead of the 16 ms batch, spawning, re-attaching a live pane whatever account its caller recorded, cleaning up child processes. |
 | `test-terminal-agent-notify`, `test-terminal-agent-notify-pi`, `test-antigravity-cli`, `test-terminal-agent-readiness`, `test-terminal-agent-state-renderer`, `test-agent-patterns`, `test-codex-terminal-screen`, `test-codex-notify` | Telling that an agent in a pane is running, blocked or idle, and when its turn ends (`terminal-agent-notify.ts`, `src/shared/agent-patterns.ts`, the Codex notify installer and session-file tail). |
+| `test-tmux` | tmux in a pane (`src/main/tmux.ts`, `src/shared/tmux.ts`) against a tmux server of its own: the sessions the menus list, the command that attaches (features told on the command line, exact session names), what a client shows, which clients show a pane, a session that is gone, and the target a saved layout keeps. The server parts are skipped without tmux. |
 | `test-terminal-notify-traffic` | One live status listener for mounted terminals and their mirrors, recovery of silent panes, late replies after an exit or unmount, and workspace registration on changes, retries and activation. |
 | `test-agent-session-names` | Session names in the rail's Agents list (`src/shared/agent-session-name.ts`): the order of a name's sources, a default tab name that loses to any real one, a name that never falls back to a worse source, the line under it (Asks, Working, the last report, the branch when nothing is known) and its clipping; main's title cache (`agent-session-titles.ts`) and `readTranscriptTitles`: no read on an activity read, a read when a turn ends, only appended bytes after the first, title records only. |
 | `test-agent-board` | The rail's Agents view: which group every terminal agent and Cora chat lands in and in what order (`src/shared/agent-board.ts`), the layout panes it counts and the cards it keeps unchanged, the remembered switch, and the per-pane prompt, tool, question and last message main's notifier records for it, from hooks and OSC 7501. |
 | `test-terminal-redraw`, `test-terminal-scrollback`, `test-terminal-viewport`, `test-terminal-wake-recovery`, `test-terminal-workspace-memory` | Terminal rendering in the renderer: redraw, scrollback, viewport, recovery after sleep, memory limits. |
-| `test-terminal-dispose-leaks` | Closing a terminal: xterm 5's unregistered ScreenDprMonitor is disposed before the terminal (`terminalDispose.ts`), and `forgetTerminalSessionMemory` drops the pane's buffer snapshot so it no longer holds one of the 16 snapshot slots a hidden workspace needs. |
+| `test-terminal-alt-arrows` | The bytes Alt+arrow sends to a shell on macOS and elsewhere (`altArrows.ts`), which xterm 6 no longer maps to a word jump. |
+| `test-terminal-dispose-leaks` | Closing a terminal: `forgetTerminalSessionMemory` drops the pane's buffer snapshot so it no longer holds one of the 16 snapshot slots a hidden workspace needs. |
 | `test-terminal-replay-slices` | A hidden pane's backlog written to xterm in 128 KB slices (`writeSlices.ts`): main still delivers every byte in order through pause, resume, kill, hibernate, close and a window transfer, and holds at most a backlog for a window that stopped answering; on headless xterm the sliced pane draws the same screen as one write, and a remount while slices are still queued (an OSC string across a slice edge, more than the snapshot's 1 MB of pending bytes, a split line, random output) ends on the screen one write leaves, because the unmount drains xterm's queue first; the drain works on both xterm builds. Then thousands of tiny chunks under a cap of a few hundred bytes: the backlog (`chunk-fifo.ts`) holds what a plain array trimmed from the front would, through pause, resume, snapshot, `sleepOutput` and every reset, without shifting an array. `PTY_MANAGER_TS=<path>` runs the main schedules against another `pty-manager.ts`, `WRITE_SLICES_TS=<path>` the renderer part against another `writeSlices.ts`. |
 | `test-terminal-scrollback-default` | The scrollback default (`terminalScrollbackLineLimitDefault` in `src/shared/types.ts`, read by `storage.ts` with a stand-in for `os.totalmem()`): 3,000 lines, 2,000 at 8 GB of memory or less, a stored number kept exactly, and the machine's default never written to the settings file. |
-| `test-session-registry`, `test-session-restore`, `test-resume-matrix`, `test-resume-policy`, `test-codex-session-tracker`, `test-pi-session-tracker`, `test-grok-sessions`, `test-manual-agent-startup`, `test-pane-format` | Finding agent sessions and resuming them after a restart. |
+| `test-session-registry`, `test-session-restore`, `test-resume-matrix`, `test-resume-policy`, `test-boot-resume-queue`, `test-codex-session-tracker`, `test-pi-session-tracker`, `test-grok-sessions`, `test-manual-agent-startup`, `test-pane-format` | Finding agent sessions and resuming them after a restart. |
 | `test-claude-pretrust` | Claude Code's folder trust for the panes Codara opens (`claude-pretrust.ts`): the folder Claude Code records trust under (physical repository or worktree root), only workspaces and Codara worktrees in scope and never pull-request code, a nested repository or submodule, the home folder or anything above it, the record added under Claude Code's lock with every other key kept and never a missing file created, Codara's list of what it trusted that claude-follow leaves out of the user's `.claude.json` (with no readable list, no folder trust goes there at all), and a failed or slow write that never holds a launch. |
 | `test-session-search` | Agent session search (`src/main/session-search/`): the Claude, Codex, Grok and Pi transcript parsers and Antigravity summary reader on fixtures (prose kept, tool output and injected context left out), the SQLite index's first build, appends read from where the last pass stopped, rewrites, removed files, unreadable folders, copies counted once, agents left out, a pass cut short, scope filters, highlights, and the resume command and workspace a found session opens in. |
 | `test-session-search-kept` | Keep sessions the agent removed: off, a deleted transcript leaves the index; on, it stays as a kept copy that search finds and the transcript view reads (sessions already gone when the setting is turned on included); an unreadable folder drops nothing, agents taken out still leave, a transcript that comes back replaces its copy, Rebuild and a schema change carry kept copies (schema 2 migrates in place), the file stays 0600, and Forget leaves the text nowhere in the file or its WAL. |
@@ -352,14 +365,35 @@ its first send (`run-store.ts`).
 | `test-terminal-scrollback-store` | Each pane's output kept across restarts (`terminal-scrollback-store.ts`, `terminal-scrollback-render.ts`, with the real `@xterm/headless`): the replayed text holds only text, colors and line breaks; folding old bytes keeps screen, cursor and history; endless footer repaints cannot push history out; 0600 files, debounced saves, per-pane and total limits, deletion on close, age and setting off; a replay until the pane's process starts, never over a live PTY. |
 | `test-terminal-scrollback-writes` | How often and how much that store writes, in virtual time: 10 s after a pane goes quiet and at most 60 s after its first unsaved byte, at once when the pane hides, its process exits or the app quits; saves append what was printed since the last one and restore the same text as a whole rewrite. `node scripts/measure-terminal-scrollback-writes.cjs [ref]` (not in the registry) compares the bytes written over 2 minutes with the store at an older commit. |
 | `test-quit-guard` | What a quit or an update restart would cut off (`quit-guard.ts`, `terminalAgentsMidTurn`): terminal agents mid-turn or waiting inside a turn, the quit prompt's wording, and the update restart that waits, restarts on its own after the settle window, on Restart now, or not at all after Don't restart yet. |
+| `test-chat-handoff-switch`, `test-chat-handoff-main`, `test-chat-handoff-tabs` | Moving a session between Chat (the chat engine) and Terminal in one pane: the switch against a fake engine and terminal that fail the suite if both ever own the session (a turn running, background work, queued messages, each side failing to close or open, double clicks, a pane closed mid-switch, a window reload, idle chats sleeping), the terminal's stop confirmed through the process list and what it asks about first, the flags a chat's settings become and that main accepts, and an engine chat across persist, hydration and a quit mid-switch. `chat-handoff.spec.ts` drives the same switch in the real app; `chat-handoff-real.spec.ts` does it with the installed Codex and Claude against local fake models, only with `CODARA_E2E_REAL_AGENTS=1`. |
+| `test-chat-identity` | Who calls Studio's tools from an agent in Chat, for each of the six agents: the caller must descend from the chat's own process, its runtime and session are the engine's, and an outside process, a leftover of the pane's old terminal or last chat, and a nested agent are refused. Uses `chat-studio-harness.cjs`. |
+| `test-chat-child-permission` | An agent a chat starts never does more without asking than the chat (`src/shared/agent-permission.ts`): each mode's limit, launch and resume lines, the pane after a relaunch, and the card for one that cannot ask. The real Claude and Codex are in `tests/e2e/chat-subagents-real.spec.ts`. |
+| `test-inbox-waker` | An agent that could not be woken for a note is tried again a few times and when its state moves, never while it works or asks (`src/main/inbox-waker.ts`), and which tabs the user pointed an agent at (`src/main/pointed-agents.ts`). |
+| `test-agent-resume` | A message starts an agent that sleeps once, however many arrive, and what its sender hears when it needs the user, stops or takes too long (`src/main/agent-resume.ts`). `tests/e2e/agent-wake.spec.ts` does it in the app, in Chat and in Terminal, and checks that no tab or focus moves. |
+| `test-child-results` | A child's answer or question wakes its idle parent once, in Chat and in a terminal, and not a parent that waits for it or has read it (`src/main/child-results.ts`). |
+| `test-chat-studio` | An agent in Chat as the rest of Studio sees it: rail state, one alert per event also when the CLI's own hooks, its notify program and a leftover terminal report the same turn, queued turns, stops, errors, crashes, a chat closed or replaced mid-turn, Catch-up's reports, session binding, titles, the quit prompt, inbox notices and what a phone reads and sends. `chat-studio-real.spec.ts` (opt-in, `CODARA_E2E_REAL_AGENTS=1`) checks alerts and the caller with the installed Claude, a throwaway home and a local model server. `chat-subagents-real.spec.ts` (same switch) has the installed Claude and Codex start each other from Chat. |
 | `test-pty-quit-exits` | The last wait of a quit: every PTY's exit is reported before Electron tears Node down (panes closed just before the quit included), a process that ignores the hangup is killed halfway, and a PTY that never reports cannot hold the quit past the limit. |
 | `test-agent-hibernation-policy`, `test-agent-hibernation-census`, `test-agent-hibernation-prompt-helpers`, `test-agent-hibernation-main`, `test-agent-sleep-summary`, `test-pty-hibernate` | Idle agents sleeping (agent hibernation): the setting, which panes are candidates (every pane but the one with the keyboard) and what a touch does to the idle clock, the notifier evidence and idle clock that must hold, the process census that keeps a pane with a dev server or a late child awake (POSIX and Windows listings, the Windows console-list answer, a prompt theme's own workers holding the terminal, proved on a real Linux terminal by `test-agent-hibernation-prompt-helpers`, Codara's own MCP server at any age, the one minute boot window, the Windows PowerShell tool shell, and real Windows trees in `scripts/fixtures/agent-hibernation`), a pane a phone has open, main's re-check and generation-fenced stop, the card's line read from the transcript (the session's name, its title, the agent's rail note, the last prompt), the output kept for the sleeping view, the sleeping record a reloaded window reads and that ends once the woken pane exits, a hibernated exit that raises no alert, and a sleeping pane across persist, hydration and the quit snapshot. `test-agent-delivery` covers the send refused for a sleeping pane, `test-studio-terminal-share` the phone check. |
-| `test-pane-chat-native` | Chat driving Claude Code's and Codex's own prompt and menus, against a fake CLI that draws recorded screens: images are in the prompt, in order, before Enter or nothing is sent; every model picker is completed or closed; a menu left open releases Send again; `/fast` in Codex. Its clock runs 20 times faster. |
-| `test-pane-chat-sleep` | The real Chat pane across a sleep and a wake, in headless Chromium: a command that continues in Terminal leaves no focused field, a late wake does not take the keyboard from another field, a pane without a transcript points to Terminal, a reader keeps their place when the last turn arrives, an open CLI menu is closed from Chat, and images that did not attach stay in the draft. |
+| `test-chat-driver-codex` | The Codex chat driver (`src/main/chat-engine/codex/`) against `codex app-server` exchanges recorded from the real binary and played back by a child process (`scripts/fixtures/codex-chat/`): pictures, approvals, questions, plans, subagents, MCP tools and views, steering, stop, fast mode, limits, rewind, fork, a killed process and paged history. A request that differs from the recording fails. Also refused, unanswered and dropped messages, an open cancelled halfway, and the version check. |
+| `test-chat-engine` | The chat engine (`src/main/chat-engine/`) against a scripted driver (`chat-engine-fake-driver.cjs`) on a fake clock: one chat per pane and one owner per session, double opens, every close race, crashes, the queue, uncertain delivery that is never repeated, steering, requests answered once, bounded history, visuals and MCP Apps. |
+| `test-chat-engine-children` | With real processes: a crashed agent's running command is ended, a daemon that had left its tree is not. |
+| `test-chat-folder-trust` | Where Chat may start an agent: an unknown folder asks, the user's answer is kept in Studio's own record, and it covers no more than was asked. |
+| `test-chat-engine-input` | The chat engine's edges: renderer input checks, the IPC channels, the private store for queues and visual positions, and the binary, account and environment an agent starts with. |
+| `test-chat-visuals` | The cards `codara_present` shows: strict parsing with an error that names the field (`src/shared/chat-cards.ts`), copying as CSV, axis ticks, which picture files a card may name and the re-check when one is opened (`chat-visuals/images.ts`), and the store that keeps visuals with their session (`chat-visuals/visual-files.ts`): owner-only files, a session learned after the first card, a restart, strict ids, limits that empty closed sessions first and leave a title, damaged files. |
+| `test-chat-visuals-ui` | Every card in headless Chromium at 320 and 760 px in a dark and a light theme: nothing spills, chart values by arrow keys, table view, copying, full size and the focus it gives back, a gallery that asks for pictures by place, the comparison slider, one answer per choice, a diagram with an error, a visual no longer saved. `CARD_SHOTS=<folder>` saves a picture of each. |
+| `test-chat-visual-html` | HTML visuals in Chat (`chat-visuals/html*.ts`, `src/shared/chat-html.ts`): refused viewport heights, local images inlined by their bytes, which files a page may come from, the theme and scripts put into it, its messages, pages that grow with their frame, the policies, and which addresses count as public. |
+| `test-chat-visual-mcp-app` | MCP Apps in Chat (`src/shared/mcp-app.ts`, `chat-visuals/mcp-app.ts`): the host's side of the protocol with its limits, which domains and tools an app gets, which calls ask first, keeping an app, and what it tells the agent. `tests/e2e/chat-visual-frames.spec.ts` attacks both kinds of frame in Electron; `CODARA_VISUAL_SHOTS=<folder>` keeps its pictures. `chat-visual-studio.spec.ts` shows a page from an agent's pane in the built app. |
+| `test-chat-engine-ui` | Chat's rules without React (`components/chat-engine/`): events before the open reply, one update for a burst of deltas, a reload after a gap, messages held while the agent starts, refused and uncertain sends, settings that go back, turns, folds and summaries, nested subagents, diffs, drafts, mentions, the command menu and MCP forms. |
+| `test-chat-engine-browser` | The real Chat pane in headless Chromium against a scripted engine (`chat-engine-harness.cjs`): sending, queueing, steering and stopping, pictures, pickers, commands, approvals, questions, plans and forms by keyboard, following a stream, earlier history, message history, subagents, command output, the drawn cards with a choice that fails, reopening, and a measurement that a delta in a 500 item chat renders one turn and one block. `CODARA_CHAT_SHOTS=/some/dir node scripts/chat-engine-shots.cjs [filter]` (not in the registry) draws every state in light and dark, narrow and wide. |
+| `test-pane-agent`, `test-pane-transcript-commands`, `test-pane-transcript-files` | What Studio reads from an agent in a terminal (`pane-agent.ts`, `pane-transcript*.ts`): its subagents and their replies, the inbox notice and a delegated task that never land in an unsent draft, a rewind done in the CLI, and the commands and changed files of each turn for Results and Catch-up. |
+| `test-remote-agent-brief` | The Catch-up brief of an agent on an SSH host (`remote/agent-brief.ts`), read from its transcript there. |
+| `test-results-drawer`, `test-recorded-diff` | The Results drawer in a real browser, and the diffs a transcript recorded. |
 | `test-app-exit`, `test-app-exit-electron` | Quits nobody confirms (`app-exit.ts`): the dev launcher watch that quits once electron-vite is gone, SIGTERM, SIGINT and SIGHUP quitting without the live-work prompt (installed after Chromium's own handlers), and a new launch replacing an instance whose window cannot load while still only focusing a healthy one. Also the reason lines in main.log for every exit Studio makes itself and for a quit it did not start (Electron's own exit when the display server or session bus is lost), a window closed while not quitting, and a lock request Chromium held for seconds. The Electron suite drives all of it in the built app, including a private session bus that goes away and a lock holder that does not answer (Chromium kills it after 20 s). |
+| `test-saved-notes` | The one-time copy of old Notebook notes to Markdown files (`src/main/saved-notes.ts`): nothing overwritten, nothing done without notes. |
 | `test-gpu-drawing`, `test-gpu-drawing-main`, `test-preferences-load` | Drawing with the graphics card (`src/shared/gpu-drawing.ts`, and `src/main/gpu-drawing.ts` with a fake Electron app and a real state file): on only where Codara never turns it off, off by default on native Wayland, the Settings switch and the `CODARA_WAYLAND_HARDWARE_ACCELERATION` override in both directions, the marker a GPU crash or an unclean exit leaves (CPU drawing at the next start, the switch turned off, one notice, cleared by turning it on by hand), and the startup wiring in `index.ts` with the Vulkan blocks and ANGLE pin kept; early preference loads sharing one read, so turning the switch off at startup is never undone by a late read. |
 | `test-dev-home` | Which data folder `npm run dev` uses (`dev-home.cjs`): its own by default, also from a Studio terminal; the real one with `--real-data`, `CODARA_DEV_REAL_DATA=1` or `.env.local`; a home named in the environment is kept. |
 | `test-dev-log-filter` | The `npm run dev` launcher (`dev.cjs`) hides only Chromium's harmless "Frame latency is negative" stderr lines: the match, other ERROR lines kept, lines split across chunks. |
+| `test-dev-switch` | `npm run dev -- --switch` (`dev-switch.cjs`): the ways to ask for it, a test Studio that inherits nothing from the open one, and finding or updating a branch or pull request without touching the checkout it is called from. |
 | `test-clipboard-files` | Pasting files into a terminal on macOS. |
 | `test-terminal-unicode-width` | Character widths (`src/shared/terminal-unicode.ts`): emoji and CJK take two cells and box drawing one in every pane, the headless screens in main (`codara_terminal_read`, the Codex mirror) wrap where the pane wraps, and file links (`file-link-provider.ts`) underline the right cells after wide characters. |
 | `test-terminal-osc52` | OSC 52 copies from programs in a pane (`osc52.ts`, `terminalClipboard.ts`): parsing as tmux, Neovim and SSH send them, a size cap, clipboard reads never answered, the setting, replayed history, hidden panes and mirrors blocking copies, a burst collapsing to its last copy. |
@@ -411,9 +445,9 @@ build).
 `test-preview-*` (auto-open, capture-paint, input-references, keyboard,
 navigation, registry, workspace, tools-routing: every tool's socket method has
 one handler, `chrome:` ids are gated, every tab tool has a Chrome handler and
-results name the tab they acted on; point: the element probe, source maps,
-source files and the workspace search, crops, regions under comments and the
-text agents receive), `test-browser-pane-webview-liveness`,
+results name the tab they acted on; point: the element probe behind
+`codara_preview_inspect`, source maps, source files and the workspace search,
+and crops), `test-browser-pane-webview-liveness`,
 `test-browser-storage-boundary`, `test-guest-popups`, `test-browser-targets`
 (tab ids and target backends), `test-browser-cdp-session` (the shared
 DevTools protocol session and its console and network recorders),
@@ -449,15 +483,24 @@ X display with `ffmpeg` into `test-results/agent-presence/`.
 
 The browser pane's toolbar and tabs view (`components/Preview/toolbar/`,
 `components/Preview/tabs-memory/`): `test-browser-pane` checks when a tab may
-sleep and why not (on screen, playing media, recording, edited, recently
-used by an agent, its own session), the saved idle time, the memory and "asleep
+sleep and why not (on screen, playing media, recording, downloading, edited,
+recently used by an agent, its own session), when a hidden page is slowed, why
+a page failed, what the recent pages keep, the saved idle time, the memory and "asleep
 for" texts, the full screen steps of the button, F11 and Esc, and the address
 bar's short forms (`5173`, `:3000/admin`). `tests/e2e/browser-pane-toolbar.spec.ts`
-drives the built app: labelled tools, the More menu by keyboard, the Video or
+drives the built app: the View menu by keyboard, the Video or
 GIF chooser, the tabs view with real memory, sleep and wake by hand and by an
 agent call, the timer with a live video and a draft, full screen in the window and on
 the display, Esc from the page, and the narrow toolbar. It saves screenshots
 in both themes to `test-results/browser-pane/`.
+`tests/e2e/browser-page-states.spec.ts` covers the empty tab, a failed and a
+crashed page with their retry, and that a slept tab comes back with its
+history and scroll position.
+`test-browser-site-icons` covers the site icon on a browser tab: which addresses
+are tried or refused, what a public page may not reach through it, the size
+limits, the picture taken from an .ico, the plate, and the per-site store;
+`tests/e2e/browser-site-icons.spec.ts` shows real ones from a made-up server in
+both themes (`test-results/browser-site-icons/`).
 
 What agents do on a page: `test-preview-key-chords` (chord notation, the case
 and codes of chord keys, and which of the user's chords stay in the page),
@@ -506,7 +549,13 @@ shared and blocked tabs, the relayed protocol, the activity log and
 `codara_preview_chrome`, unpairing), and `test-chrome-link-ipc-handlers`
 (every chromeLink channel the preload invokes has a handler in main). The
 real extension in Playwright's Chromium is
-`tests/e2e/chrome-extension.spec.ts`. `test-e2e-extension-ports` reads the
+`tests/e2e/chrome-extension.spec.ts`. `test-browser-awkward-pages` drives
+the real extension, headless, through the real link and the tools agents
+call, on the local pages of `scripts/fixtures/awkward-pages.cjs` (frames,
+shadow roots, canvas, editors, covered buttons, a very large page, a page
+that never stops loading). It adds Firefox when `CODARA_E2E_FIREFOX` names
+one, takes `chrome` or `firefox` and part of a case's name, and prints
+times, sizes and idle cost with `--bench`. `test-e2e-extension-ports` reads the
 end-to-end specs: one that loads the extension and presses Connect must move
 each browser's extension to the test's own port first, or the pairing prompt
 appears in the real Codara of whoever runs the tests.
@@ -573,6 +622,9 @@ byte per character: escaping a regular expression literal keeps its meaning,
 flags `u` and `v`, astral characters, accented group names, `\c`, `\x` and
 `\u` included; the escape's source map; and, after a build, every `.js` under
 `out/`, the thread workers included),
+`test-system-apps` (`src/main/system-apps.ts`: other apps' real names and
+helpers per platform, which may be asked to quit, and the check main makes
+again before it asks; it quits nothing),
 `test-system-activity-model` (the popover's model: how each pane's row is
 named, where a click on it goes, each resource's rows and top processes,
 formatting and the minute of chart history),
@@ -603,15 +655,16 @@ it proves Crashpad starts early), Settings, About and the export.
 | `test-remote-port-forward` | SSH port forwarding: terminal URL and port-listing parsers (ss, netstat, lsof, /proc), local port choice, and the forward lifecycle against an in-process ssh2 server. |
 | `test-remote-access`, `test-remote-access-hostile.mjs`, `test-remote-relay-client`, `test-mutation-ledger` | `src/main/remote-access/`: pairing, the protocol, the relay, idempotent writes, attacks before sign-in. |
 | `test-remote-cora-contract`, `test-cora-history-interop`, `test-cora-run-interop`, `test-cora-run-message-window` | The exact data the phone app receives for Cora chats. |
-| `test-terminal-leases`, `test-studio-terminal-share`, `test-phone-terminal-spawn`, `test-worker-terminal-controls`, `test-remote-access-terminal-launch` | Terminals used from the phone, and that they run the desktop's own launch commands. |
+| `test-terminal-leases`, `test-studio-terminal-share`, `test-phone-terminal-spawn`, `test-remote-access-terminal-launch` | Terminals used from the phone, and that they run the desktop's own launch commands. |
 | `test-remote-access-workspace-roots`, `test-remote-access-cora-send-rate`, `test-remote-access-preview`, `test-remote-access-mobile-v2` | What a phone may not do: add the home folder or a credentials folder as a workspace, send Cora messages faster than its budget, bypass remote Browser Preview URL, rate, frame, open/close, and lifecycle guards, or break remote workspace tree, session search, resume, and desktop close bounds. |
+| `test-remote-access-chats` | The phone's `chats.*` methods over the real RPC session: unknown where there are no chats, checked fields, the per-phone message limit, and change events. |
 | `test-phone-notify`, `test-terminal-phone-notify` | Notifications sent to the phone. |
 | `test-remote-connection-lifecycle`, `test-box-key-retry`, `test-ssh-keys` | SSH workspaces (`src/main/remote/`), not the phone. |
 | `test-ssh-config-match` | Which `~/.ssh/config` and `/etc/ssh/ssh_config` blocks apply to a host (`ssh-config-match.ts`), checked against `ssh -G` when ssh is installed, and the refusals for a Match Codara cannot evaluate or a line ssh cannot read. |
 | `test-remote-proxycommand`, `test-ssh-config-include`, `test-codara-boxes-cli` | SSH over a ProxyCommand (`proxy-command.ts`), `~/.ssh/config` Include and ProxyCommand reading with the refusal of unsafe `%h`/`%r`/`%n`, Studio's edits and hiding of config hosts without writing the file (the dialog is `tests/e2e/ssh-manager.spec.ts`), and the Codara Cloud boxes picker that reads the `codaracloud` CLI (`codara-boxes.ts`). |
 | `test-machine-probe`, `test-host-keys` | The Machines page: the probe's parser on recorded output from a host, a container limited by cgroup v2 and macOS (`scripts/fixtures/machine-probe/`), the service against fake connections (never probes a disconnected host, stops only orphaned sessions), fingerprints against `ssh-keygen`, `known_hosts` matching, and the confirm, refuse and changed-key flows of `connections.ts`. The UI and a real sshd are `tests/e2e/machines.spec.ts`. |
 | `test-machines-default` | Machines on by default: no file and an old saved default both read on, only the user's own choice turns it off; with no SSH machines nothing connects or probes and the Add pane menu has no Where row; after an update a restored SSH agent starts once, in tmux. |
-| `test-session-launcher-agents` | Start a session in headless Chromium: an SSH workspace lists only its host's agents, with loading, empty, unreadable, offline and late answers, and Open shell always works. The machine probe checks agents on the login shell PATH. |
+| `test-session-launcher-agents` | New session and Home in headless Chromium: an SSH workspace lists only its host's agents, with loading, empty, unreadable, offline and late answers, and Open shell always works. The machine probe checks agents on the login shell PATH. |
 | `test-machine-picker` | The Where picker in headless Chromium with fake machines. Checks host tools, a machine whose agents cannot be read, explicit paths, suggestions, pins, a hidden host offered only to its own workspaces, and refusal of missing, replaced or disconnected destinations. |
 | `test-remote-agents`, `test-remote-pty`, `test-pty-remote-agents` | Agents on SSH machines kept in tmux (`remote-agents.ts`, `remote-pty.ts`, and their wiring in `pty-manager.ts`): the launch, attach, probe and kill lines run under `/bin/sh` against fake `tmux` and `claude`, reconnects after a dropped connection, and which closes end the agent. The real sshd and tmux are `tests/e2e/remote-agent.spec.ts`, which starts a throwaway container with `scripts/ssh-test-host.cjs` (`tests/e2e/fixtures/ssh-host`) and is skipped without Docker. |
 
@@ -661,13 +714,7 @@ offline, `fetch: false`, and `HEAD`, the default and `checkout` unchanged),
 proof through another branch name's pull request: nothing removable now
 that was kept then, except through that proof), `test-agent-worktrees-docs` (every
 removal refusal code is documented in `docs/mcp-tools.md`),
-`test-review-diff` (the review tab's combined diff against throwaway
-repositories: every kind of change, no commit yet, the branch view from the
-merge base, file fingerprints across edits and staging, the line budget
-and deferred files, untracked links shown by
-their target and never followed, a nested repository, the capped read of a
-huge untracked file, a conflict, a diff too large for one read, and a
-one-hunk patch git applies), `test-lane-size` (a Source Control lane's
+`test-lane-size` (a Source Control lane's
 split into code, tests, docs and generated: the path rule as a table, the
 parts adding up to the lane's total, and the one numstat the lane already
 runs, with no extra git process), `test-worktree-cleanup`
@@ -716,9 +763,9 @@ summary push), `test-notify-center-model` (folding, eviction, age limits,
 settling, the badge count), `test-notify-center-view` (the bell panel's
 sections, stacks, times, that the badge, tab and pinned header agree, and
 what a click on a gone target does), `test-notify-run-settle` (a run that
-is deleted, stopped, cancelled or ends its automation settles its question),
+is deleted, stopped or cancelled settles its question),
 `test-toast-lifecycle`, `test-auto-updater` (packaged and development checks
-with a simulated clock), `test-sse-client` (stream framing and `notify-release.cjs`).
+with a simulated clock), `test-notify-release` (`notify-release.cjs`).
 
 ### Renderer UI logic
 
@@ -726,12 +773,7 @@ These suites bundle renderer modules without React where they can:
 `test-chat-*`, `test-composer-fast-mode`, `test-model-effort-shortcuts`,
 `test-agent-labels` (the agents you open as tabs read "<Name> agent" in both
 + menus, the commands and the status bar; "worker" stays Cora's word),
-`test-agent-destinations` (where a pick, a comment or a tab reference from a
-browser tab can be sent, and the default),
-`test-review-notes` (review notes: the batch text an agent gets, the review
-tab's rows, anchors and quotes, the folder git actions run in, where a batch
-can go, the command a new agent starts with, and main's per-workspace store
-in Codara's own folder, which a failed read never lets a save wipe),
+`test-agent-destinations` (where a send to an agent can go, and the default),
 `test-dock-layout`, `test-split-drop`, `test-tab-reorder`, `test-tab-groups`
 (group membership, naming, colors, collapse, drops into and out of a group,
 saved groups), `test-session-tab-group` (the group a session gets when its
@@ -741,7 +783,12 @@ start names none), `test-workspace-reorder`, `test-workbench-routing`, `test-edi
 and which row takes over from one that left), `test-explorer-keyboard-ui` (the
 Explorer from the keyboard in headless Chromium: rows, menus, rename, delete
 and focus, in a small and in a virtualized tree),
-`test-file-preview-capabilities`, `test-csv-preview`, `test-csv-preview-ui`,
+`test-file-preview-capabilities`, `test-csv-preview`, `test-csv-preview-ui`
+(CSV, workbook and database tables on the shared grid in headless Chromium),
+`test-xlsx-edit` (a workbook's formats, and a save that changes the edited
+cells and no other part of the file),
+`test-markdown-image` (the local pictures of a Markdown preview: main reads only
+a picture really inside the document's folder or workspace, links resolved),
 `test-viewer-menu` (the viewer bar's View menu: its fixed section order,
 where a sub-menu opens in a wide and a 480 px pane, the rows each file type
 gets, and Find reaching the document inside a pane; `tests/e2e/viewer-bar-menu.spec.ts`
@@ -774,7 +821,11 @@ them in the built app, Freeze top row across a tab and a workspace switch),
 of each file's last view, its 500-file cap, SSH and local keys, what a
 hand-edited list keeps, the off switch, and the Preview or Edit choice for a
 first open; `tests/e2e/file-views-remembered.spec.ts` runs it in the built
-app), `test-editor-open-mode-ui` (heavy, Chromium: a new editor pane opens
+app), `test-text-files` (a save keeps encodings, line endings, permissions and
+links; the JSON layout, front matter and tick box text rules;
+`tests/e2e/viewer-markdown-notes.spec.ts` runs a messy report through
+Preview, Edit and a save in the built app, with `VIEWER_BAR_SHOTS`),
+`test-editor-open-mode-ui` (heavy, Chromium: a new editor pane opens
 Markdown and HTML straight in the chosen mode, with no flash of the other,
 before its own preferences load),
 `test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows
@@ -803,27 +854,44 @@ or has just come back; a zoom below 50% comes back at its level and Zoom out
 never zooms in, nor from a lowest zoom below 10%),
 `test-document-reload-ui` (heavy, Chromium: a deck or Word file that failed
 to load is drawn once the file changes on disk; a slide show stays up
-through a reload, and Escape while the file is read ends it for good),
-`test-share-prompt-ui` (heavy, Chromium, upload stubbed: an agent's offer
-for a tab in the background shares the page as it is when the prompt first
-shows, never an edit made behind the open prompt, and nothing is uploaded
-before Share),
+through a reload, and Escape while the file is read ends it for good; Word
+edits are typed, undone and saved, and a file changed on disk is never
+written over without a yes),
+`test-docx-edit` (editing a Word file's text: every other part and paragraph
+stays byte for byte, what is locked and why, and the copy of the XML that
+the pages are drawn from),
 `test-browser-view-menu` (the browser pane's View menu: every action of its
 old More menu, bar and keys as a row, rows that wait for a page, bound keys
 only; `tests/e2e/browser-view-menu.spec.ts` runs it in the built app),
-`test-run-graph-layout`, `test-overlay-performance`,
+`test-overlay-performance`,
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,
-`test-usage-roster` (who is behind each provider in the title bar's usage
+`test-usage-roster` (who is behind each provider in the status bar's usage
 panel: provider order, every account with its email, what a switch does),
-`test-antigravity-quota` (shared refresh, resets and sign-out),
-`test-usage-glance` (what the hairlines and the panel say: the forecast as
-"at reset" or a run-out time, "not enough history yet", which limit a
-hairline draws, when another account is suggested, which banked ChatGPT
-reset is spent and when spending is off, which providers get a meter and
-what it says without a number), `test-usage-panel-ui` (heavy, Chromium: the
-meter keeps its place through a slow or failed first read, an own-login
-switch, a failed reset and a failed poll), `test-usage-forecast-default` (the
-forecast is on by default and only the user's own choice turns it off),
+`test-usage-day` (one day by the hour: days with a clock change, midnight, how
+each limit moved, which rises are marked as used elsewhere, Codex's logged
+limits, the worker's scan), `test-usage-day-view` (what the page says about
+that day), `test-limit-history` (the limit recorder: what it keeps, for how
+long, a damaged file), `tests/e2e/usage-day.spec.ts` (Today, picking a day and
+the + menu in the built app, a plan without a 5-hour limit),
+`test-home-data` (the home page's saved layouts, where a dragged card
+goes, its service status reader without a network, the library of widgets agents make, and the recorded
+week of limits), `test-home-page`
+(chart columns, light panels, what the composer remembers of each agent, how a past
+session opens again, which widgets can be added),
+`tests/e2e/home-custom-widgets.spec.ts` (widgets an agent makes through its tool
+and from Create widget), `tests/e2e/home-page.spec.ts` (the page in the built app; `HOME_PAGE_SHOTS`
+names a folder for screenshots),
+`test-antigravity-quota` (shared refresh, Gemini limits only, resets and
+sign-out),
+`test-usage-glance` (what the status bar's meters and the panel say: which
+limits each choice of the setting shows, when one counts as nearly used up,
+when another account is suggested, which banked ChatGPT reset is spent and
+when spending is off, which providers get a meter and what it says without a
+number), `test-usage-panel-ui` (heavy, Chromium: the meter keeps its place
+through a slow or failed first read, an own-login switch, a failed reset and
+a failed poll, and providers that are not connected have none),
+`test-usage-bar-preference` (both limits by default, a choice sticks, and a
+preferences file from a build with the usage forecast still loads),
 `test-settings-dialog` (Settings closes only through Escape, X, Done or
 Cancel; every search result is rendered; the face is opaque; a menu closes on
 a scroll only when its anchor moved), `test-settings-search` (every rendered
@@ -836,10 +904,8 @@ another Settings page, and everything not edited follows it),
 card keeps its key while it gains or loses a half), `test-account-card-rejected`
 (a grant the provider refused shows Reconnect, not "Signed in"),
 `test-first-account-ui` (with no account, Accounts shows one sign-in list and
-folds the rest; a failed Google read keeps the full page), `test-quick-commands`
-(saved shell commands and agent prompts: the stored list, repository scope,
-`{branch}` and `{cwd}`, the terminal right-click choice and where a command
-goes), `test-feature-tips` (the feature tips catalog, when a tip may appear
+folds the rest; a failed Google read keeps the full page),
+`test-feature-tips` (the feature tips catalog, when a tip may appear
 and where it goes, the feature-tips.json store and its IPC; a catalog
 selector naming a control the
 renderer no longer has fails here).
@@ -866,10 +932,13 @@ None of these are in the registry.
 |---|---|
 | `smoke-pi-live.cjs`, `smoke-pi-worker-live.cjs`, `profile-pi-subagent-lifecycle.cjs` (`npm run smoke:pi-live`, `smoke:pi-worker-live`, `profile:pi-subagent-lifecycle`) | Real inference on your subscription. They refuse to run unless `CODARA_ALLOW_LIVE_PI_SMOKE=1` is set. |
 | `smoke-cora-*.cjs`, `smoke-harness-comparison.cjs`, `smoke-browser-reference.cjs`, `smoke-preview-dom.cjs` | A running development Studio, reached over the agent socket through `cli/lib/rpc.cjs`. Most also need variables naming a separate lab home and an output file, such as `CODARA_CONTEXT_SMOKE_HOME` and `CODARA_CONTEXT_SMOKE_OUTPUT`. See [docs/harness-lab/README.md](../docs/harness-lab/README.md) for how to set up that instance. |
+| `smoke-claude-chat-driver.cjs` (`npm run smoke:claude-chat-driver`) | `claude` on `PATH`, or `CLAUDE_BIN`. No subscription or network: it drives the real Claude Code through the chat driver against a local fake API and a throwaway home (picture, approval, question, plan, stop, kill, close), then hands the session to `claude --resume` in a terminal and back three times. |
 | `smoke-claude-live-slot-hotswap.cjs` (`npm run smoke:claude-hotswap`) | `claude` on `PATH`. No subscription or network: it runs a real Claude Code session against a local mock API, switches Codara's live slot from one account to another between two turns, and checks that the next request carries the new account's token. On macOS it creates and then deletes one Keychain item named after its temporary slot. |
+| `smoke-chat-driver-codex.cjs` | `codex` on `PATH` (or `CODEX_BINARY`). No subscription, login or network: a throwaway `CODEX_HOME` and a local model. It runs the driver's scenarios on the real binary, then passes one conversation between Chat and `codex resume` in a PTY for three rounds. Pass scenario names to run some; `--record` rewrites the recordings of `test-chat-driver-codex`. |
+| `smoke-chat-engine.mjs` (`npm run smoke:chat-engine`) | The agents on `PATH`; pass `pi=/path` and `omp=/path` for those two. No subscription or login: throwaway homes and local models. It takes one conversation per agent through the whole chat engine: a picture, approvals, the queue, stops, background work, a crash, closes, the agent's own CLI in between and reopening, and checks after every close that no process is left. Name agents to run some. |
+| `smoke-chat-folder-trust.mjs` (`npm run smoke:chat-folder-trust`) | The agents on `PATH`; pass `pi=/path` and `omp=/path` for those two. No subscription or login: throwaway homes and a local model. It opens a repository full of traps (hooks, MCP servers, extensions) with each agent, shows which ones hold them back by themselves, and checks that Chat refuses every folder in which `claude` or `agy` would ask in a terminal. Name agents to run some. |
 | `live-github-push-watch-probe.cjs` | Network access and a signed-in `gh`. |
 | `remote-access-e2e.mjs` with `remote-test-client.mjs` (`npm run test:remote-access-e2e`) | Nothing extra. It starts the real remote-access service over a temp home and drives it the way the phone does. |
-| `profile-pane-chat.cjs` | Run `CODARA_PROFILE_PANE_CHAT=1 node scripts/test-pane-chat.cjs` with headless Playwright Chromium installed. It opens a synthetic 1,000-turn conversation, measures input and tail readiness on each switch, checks transferred message counts and browses older pages. |
 | `profile-session-index.cjs` | Nothing extra. It builds the agent session index from this computer's real transcripts into a temp folder (reading them only) and prints the time, peak memory, index size and search times. `--pace interactive` measures a pass you start; `--claude DIR` and the like point it at other folders. |
 
 ## Snappiness benchmark

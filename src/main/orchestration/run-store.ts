@@ -13,17 +13,13 @@ import type {
   PlanValidation,
   WorkerHandoffArtifact,
   AgentEffortLevel,
-  AutopilotStatus,
   AgentRuntimeDiagnostic,
   Checkpoint,
-  CoraWhiteboardEdge,
-  CoraWhiteboardNode,
   UndoToCheckpointInput,
   UndoToCheckpointResult,
   AgentRuntimeModel,
   BoardCard,
   ChatBackendKind,
-  LoomWorkerConfig,
   ManagerApplicationReceipt,
   RunBoard,
   RunBoardUpdateInput,
@@ -37,7 +33,6 @@ import type {
   PauseRunInput,
   RenameRunInput,
   UpdateChatBackendInput,
-  UpdateCoraWhiteboardInput,
   CancelRunInput,
   ResumeRunInput,
   CreateStepInput,
@@ -96,7 +91,6 @@ import {
   resumeBlockingRunQuestion,
   unresolvedRunQuestions,
 } from "@shared/run-questions";
-import { RUN_IS_WORKING, liveRunDeleteRefusal } from "@shared/run-delete-guard";
 import { makeId } from "@shared/ids";
 import {
   forgetPastedKeys,
@@ -122,7 +116,6 @@ import {
   PANE_RED,
   PANE_STREAM_CUT_NOTE,
 } from "@shared/pane-format";
-import { effectiveChatMode } from "@shared/chat-policy";
 import { contextWindowForModel } from "@shared/context-window";
 import {
   chatContextCapacityTokens,
@@ -135,15 +128,9 @@ import {
   resolveProjectPolicyMode,
   runProjectPolicyMode,
 } from "./project-policy";
-import {
-  CORA_WHITEBOARD_NODE_DEFAULT_SIZES,
-  whiteboardNodeSizeLimits,
-  normalizeWhiteboardEvidence,
-} from "@shared/cora-whiteboard-file";
 import { CODEX_MODEL_BY_TIER, loomRuntimeForModel } from "@shared/model-catalog";
 import {
   applyUserBoardUpdate,
-  composeBoardNudgeMessage,
   emptyRunBoard,
   markLegacyBoardAdopted,
   normalizeBoardCards,
@@ -196,11 +183,10 @@ import { decideWorkerReport, readWorkerReport, readWorkerReportWithProblem } fro
 import {
   createWorkerFeedWriter,
   liveWorkerFeedSnapshot,
-  readWorkerActivity,
   readWorkerFeedFile,
   type WorkerFeedWriter,
 } from "./worker-feed";
-import { WORKER_FEED_FILE, WORKER_FEED_LIMITS, type WorkerActivity, type WorkerFeedSnapshot } from "@shared/worker-feed";
+import { WORKER_FEED_FILE, WORKER_FEED_LIMITS, type WorkerFeedSnapshot } from "@shared/worker-feed";
 import { evaluateWorkerSessionReuse } from "./worker-session-reuse";
 import { classifyWorkerFailure, planWorkerFailureRetry } from "./failure-taxonomy";
 import {
@@ -262,11 +248,6 @@ import {
   pasteAndSubmit,
   writeAutoFailureReport,
 } from "./worker-launch";
-import {
-  decorateWavePrompt,
-  waveHasChat,
-  type WavePeerInfo,
-} from "./worker-access";
 import { writeFileAtomic } from "../fs-atomic";
 import { loadSettings } from "../storage";
 import { estimateWorkerCostUsd } from "../model-prices";
@@ -277,21 +258,6 @@ import {
   type SparkManagerStepDecision,
   type SparkManagerTaskDecision,
 } from "./manager-protocol";
-import {
-  backEdgesToFire,
-  forwardDescendants,
-  isPassComplete,
-  MAX_BACK_EDGE_VISIT_CAP,
-  nextReadyWave,
-  renderNodePrompt,
-  retryDisposition,
-  upstreamOf,
-} from "./loom-graph";
-import { evaluateGuardPredicate } from "./loom-predicates";
-import { resolveInlineNodes, stepNoteMessage, type ResolvedStep } from "./loom-resolve";
-import type { LoomGraph, LoomNodeDef, PreResolvedNode, RecordStepOnlyPassInput } from "@shared/types";
-import type { WorkflowCallMarker, WorkflowRunInfo } from "@shared/workflow";
-import { sampleFromSchema, validateWorkflowResult } from "./workflow-schema";
 import { forgetRunMemory, formatPriorRunsSection, recordRunMemory } from "./run-memory";
 import { forgetRunLearning, learnFromCompletedRun, noteRunMessages } from "./memory-learning";
 import { normalizeManagerPlanInput, openPlanMilestones, renderRunStateDigest } from "./manager-plan";
@@ -544,18 +510,6 @@ const RETENTION_TERMINAL_STATUSES = new Set<RunStatus>([
   "cancelled",
 ]);
 
-// SLICE 6 (bounded loop-back cycles) — the SECOND, independent termination bound.
-// Beyond each back-edge's per-edge visitCap (loom-graph.effectiveVisitCap), this
-// caps the TOTAL worker-node activations across a single loom pass: the sum of
-// loomPass.nodeStates[*].activations (every worker launch + every retry/loop
-// re-launch bumps a node's activations by 1). If a wave would push the running
-// total over this cap, finalizeDirectRun terminalizes the pass as "failed" with a
-// clear message INSTEAD of launching — so even a pathological multi-back-edge
-// graph (or a mis-set visitCap that slipped the per-edge clamp) can never spin
-// forever. Sized well above any realistic loom (10 back-edges × cap 10 × a few
-// body nodes), so it only trips on genuine runaways.
-const MAX_PASS_ACTIVATIONS = 500;
-
 // Lightweight handle for a running worker. The pty itself lives in
 // pty-manager (same place user-spawned terminals live); this just remembers
 // where to send pause/resume keystrokes and how to kill the pane.
@@ -703,7 +657,7 @@ export function liveWorkerActivity(workspaceId: string): LiveWorkerActivity[] {
  * quit guard has to decide inside before-quit. Run status alone is not enough:
  * an idle chat can sit at "running" long after its last turn ended.
  */
-export function liveWorkForQuit(): { chats: number; automations: number; workers: number } {
+export function liveWorkForQuit(): { chats: number; workers: number } {
   const runIds = new Set<string>();
   // A launch entry lives until its attempt finishes, so a running worker sits
   // in both maps: count attempts, not entries.
@@ -721,15 +675,8 @@ export function liveWorkForQuit(): { chats: number; automations: number; workers
     if (isTerminalRunStatus(run.status) || run.status === "paused") continue;
     if (run.sparkCalls.some((call) => call.status === "started" && !call.completedAt)) runIds.add(run.id);
   }
-  let chats = 0;
-  let automations = 0;
-  for (const runId of runIds) {
-    if (runCache.get(runId)?.executionMode === "direct") automations += 1;
-    else chats += 1;
-  }
   return {
-    chats,
-    automations,
+    chats: runIds.size,
     workers: attemptIds.size,
   };
 }
@@ -839,7 +786,6 @@ export type RunLinkSummary = Pick<
   | "title"
   | "status"
   | "updatedAt"
-  | "automationId"
   | "origin"
 >;
 
@@ -904,7 +850,6 @@ export async function listRecentRunLinkSummaries(
       title: run.title,
       status: run.status,
       updatedAt: run.updatedAt,
-      ...(run.automationId ? { automationId: run.automationId } : {}),
       ...(run.origin ? { origin: run.origin } : {}),
     }));
 }
@@ -1047,11 +992,9 @@ async function createRunInternal(
     coraExecutionPolicy: input.coraExecutionPolicy === undefined
       ? undefined
       : normalizeCoraExecutionPolicy(input.coraExecutionPolicy),
-    // Looms v2: ownership + execution mode are stamped at creation (not
-    // patched after) so the run.created event itself already carries them.
-    automationId: input.automationId,
+    // Stamped at creation (not patched after) so the run.created event itself
+    // already carries it.
     executionMode: input.executionMode,
-    ...(input.workflow ? { workflow: input.workflow } : {}),
   };
   run.artifactDir = runDir(run.id);
 
@@ -1066,7 +1009,6 @@ async function createRunInternal(
       cwd: input.cwd,
       workspaceName: input.workspaceName,
       artifactDir: run.artifactDir,
-      automationId: run.automationId,
       executionMode: run.executionMode,
     },
   });
@@ -1085,6 +1027,15 @@ async function createRunInternal(
   }
 
   return run;
+}
+
+/**
+ * A run left on disk by Automations or workflows, which Studio no longer has.
+ * Its files stay as they are: nothing may load, list, resume or prune it.
+ */
+function isRetiredRun(run: unknown): boolean {
+  const saved = run as { automationId?: unknown; workflow?: unknown } | null;
+  return Boolean(saved?.automationId || saved?.workflow);
 }
 
 export async function getRun(runId: string): Promise<RunState | null> {
@@ -1106,7 +1057,9 @@ export async function getRun(runId: string): Promise<RunState | null> {
     if (raced) return raced;
     // The run was deleted while the file was read.
     if ((runCacheEvictions.get(runId) ?? 0) !== evictions) return null;
-    const run = normalizeRun(JSON.parse(raw) as RunState);
+    const saved = JSON.parse(raw) as RunState;
+    if (isRetiredRun(saved)) return null;
+    const run = normalizeRun(saved);
     // A folder whose run.json carries another id is not that run: caching it
     // under its id would replace the run that really has it.
     if (run.id === runId) runCache.set(run.id, run);
@@ -1148,57 +1101,10 @@ export async function readWorkerAttemptPrompt(
   return fs.readFile(promptPath, "utf8");
 }
 
-const WORKER_LOG_TAIL_BYTES = 256 * 1024;
-
-/**
- * The tail of a worker attempt's transcript (stdout.log, what its pane
- * showed), so the user can read a worker whose terminal is gone. Confined the
- * same way as readWorkerAttemptPrompt: the path comes from the attempt record
- * and must resolve inside the run's own directory.
- */
-export async function readWorkerAttemptLog(
-  runId: string,
-  attemptId: string,
-): Promise<{ text: string; truncated: boolean } | null> {
-  const run = await requireRun(runId);
-  const attempt = run.workerAttempts.find((candidate) => candidate.id === attemptId);
-  if (!attempt?.stdoutLogPath) return null;
-  let logPath: string;
-  try {
-    logPath = await fs.realpath(resolvePath(attempt.stdoutLogPath));
-  } catch {
-    return null;
-  }
-  const artifactRoot = await fs.realpath(runDir(run.id));
-  const relativeLog = relative(artifactRoot, logPath);
-  if (
-    relativeLog === "" ||
-    relativeLog.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) ||
-    relativeLog === ".." ||
-    isAbsolute(relativeLog)
-  ) {
-    throw new Error("Worker log path is outside its run artifacts.");
-  }
-  const size = (await fs.stat(logPath)).size;
-  const text = await readFileTailUtf8(logPath, WORKER_LOG_TAIL_BYTES);
-  // The log mirrors the pane, so it carries cursor and screen escapes the
-  // inspector would print as literal junk.
-  return { text: stripAnsiAndControls(text ?? ""), truncated: size > WORKER_LOG_TAIL_BYTES };
-}
-
-/**
- * What each live worker of a run is doing now, for the chat's agents rail:
- * from memory only, one short entry per running Pi worker. Workers without a
- * feed (shell, Claude Code, Codex) have none and show their state alone.
- */
-export function readRunWorkerActivity(runId: string): WorkerActivity[] {
-  return readWorkerActivity(runId);
-}
-
 /**
  * A worker attempt's own conversation as records (src/shared/worker-feed.ts):
  * from memory while its session runs, from feed.jsonl beside its stdout.log
- * after. Confined like readWorkerAttemptLog. An attempt that never kept a feed
+ * after. Confined like readWorkerAttemptPrompt. An attempt that never kept a feed
  * reads as `available: false`.
  */
 export async function readWorkerAttemptFeed(
@@ -1312,79 +1218,6 @@ export async function stopWorkerAttempt(
   return stopped;
 }
 
-/**
- * Run a failed, stopped, or blocked worker task again as a new attempt, so the
- * old attempt's log and report stay as they were. Only while the run is
- * working: a paused or blocked run must be resumed (or its question answered)
- * first, and an ended run belongs to Cora's follow-up flow.
- */
-export async function retryWorkerTask(runId: string, workerTaskId: string): Promise<RunState> {
-  const run = await requireRun(runId);
-  const task = run.workerTasks.find((item) => item.id === workerTaskId);
-  if (!task) throw new Error(`Worker task not found: ${workerTaskId}`);
-  if (!["failed", "cancelled", "blocked"].includes(task.status)) {
-    throw new Error("Only a failed, stopped, or blocked worker can be retried.");
-  }
-  if (run.status === "paused") {
-    throw new Error("Resume the run before retrying a worker.");
-  }
-  if (run.status === "blocked") {
-    throw new Error("Answer the open question in the chat before retrying a worker.");
-  }
-  if (run.status !== "running" && run.status !== "reviewing") {
-    throw new Error("This run has ended. Ask Cora to continue the work instead.");
-  }
-  const step = task.stepId ? run.steps.find((item) => item.id === task.stepId) : undefined;
-  // The worker cycle settles a step with a partial or blocked worker at
-  // completed_unverified, and that step is waiting on exactly this decision, so
-  // retrying the blocked worker reopens it. Any other settled step is history.
-  const reopensUnverifiedStep = step?.status === "completed_unverified" && task.status === "blocked";
-  if (step && isImmutableStepStatus(step.status) && !reopensUnverifiedStep) {
-    throw new Error("That worker's step is already settled. Ask Cora for a follow-up instead.");
-  }
-  const lastAttempt = run.workerAttempts
-    .filter((attempt) => attempt.workerTaskId === task.id)
-    .reduce<WorkerAttempt | undefined>(
-      (latest, attempt) => (!latest || attempt.attemptNumber > latest.attemptNumber ? attempt : latest),
-      undefined,
-    );
-  if (lastAttempt && !ATTEMPT_TERMINAL_STATUSES.has(lastAttempt.status)) {
-    throw new Error("That worker is still running.");
-  }
-  await commitRunChange(run, {
-    type: "worker_task.retry_requested",
-    message: `Worker retried by the user: ${task.title}`,
-    workerTaskId: task.id,
-    payload: { previousAttemptId: lastAttempt?.id ?? null },
-    mutate: (draft, timestamp) => {
-      const draftStep = task.stepId ? draft.steps.find((item) => item.id === task.stepId) : undefined;
-      if (
-        draftStep &&
-        (draftStep.status === "failed" ||
-          draftStep.status === "blocked" ||
-          (reopensUnverifiedStep && draftStep.status === "completed_unverified"))
-      ) {
-        draftStep.status = "running";
-        draftStep.updatedAt = timestamp;
-        draft.currentStepId = draftStep.id;
-      }
-      draft.status = "running";
-      draft.updatedAt = timestamp;
-    },
-  });
-  // A sandboxed attempt's cwd is its throwaway worktree; the retry forks a new
-  // one from the real workspace.
-  const cwd = lastAttempt?.sandboxBaseRepo ?? lastAttempt?.cwd ?? autopilotInputFromRun(run).cwd;
-  const envelope = await prepareWorkerTask({
-    runId,
-    workerTaskId,
-    cwd,
-    unattended: Boolean(lastAttempt?.sandboxWorktreePath),
-  });
-  scheduleAutopilotCycles(runId, [envelope.attemptId]);
-  return requireRun(runId);
-}
-
 async function purgeTerminalRunForRetention(runId: string): Promise<void> {
   // Serialize the final status check with normal run commits. A run can be
   // resumed while the sweep is scanning; checking only the earlier disk
@@ -1410,37 +1243,6 @@ async function purgeTerminalRunForRetention(runId: string): Promise<void> {
       // safe branch deletion runs, so retention must never send an
       // un-reconciled attempt through deleteRun.
       if (unreconciledSandboxAttempts(latest).length > 0) return;
-      await deleteRun(runId);
-    });
-  runMutationQueues.set(runId, next);
-  try {
-    await next;
-  } finally {
-    if (runMutationQueues.get(runId) === next) runMutationQueues.delete(runId);
-  }
-}
-
-// Checked in the run's mutation queue, as retention does, so a commit that
-// makes the run live again lands either before the check or never.
-async function deleteRunUnlessLive(runId: string): Promise<void> {
-  const previous = runMutationQueues.get(runId) ?? Promise.resolve();
-  const next = previous
-    .catch(() => {
-      /* an earlier failed commit must not wedge the delete */
-    })
-    .then(async () => {
-      const latest = await requireRun(runId);
-      const { listJobs } = await import("./scheduler");
-      // A running workflow script writes progress through this same queue,
-      // and discard waits for the script to end: deleting it here could hang.
-      const inFlight =
-        (!!latest.workflow && !!workflowRunControls?.isActive(runId)) ||
-        activeWorkersForRun(runId).length > 0 ||
-        [...activeAutopilotCycles.keys()].some((key) => key.startsWith(`${runId}:`)) ||
-        activeAutopilotPlans.has(runId) ||
-        activeAutopilotReviews.has(runId);
-      const refusal = inFlight ? RUN_IS_WORKING : liveRunDeleteRefusal(latest, await listJobs());
-      if (refusal) throw new Error(refusal);
       await deleteRun(runId);
     });
   runMutationQueues.set(runId, next);
@@ -1488,7 +1290,8 @@ async function runRetentionSweep(): Promise<void> {
           const raw = await fs.readFile(runPath(name), "utf8");
           const parsed = JSON.parse(raw) as { createdAt?: unknown; status?: unknown };
           readable = true;
-          status = parsed.status;
+          // A retired run keeps no status, so it counts as protected below.
+          if (!isRetiredRun(parsed)) status = parsed.status;
           if (typeof parsed.createdAt === "string") {
             const parsedMs = Date.parse(parsed.createdAt);
             if (Number.isFinite(parsedMs)) createdMs = parsedMs;
@@ -1578,8 +1381,7 @@ export async function reassignCoraProfileRuns(
   return reassigned;
 }
 
-// Mirrors isUnstartedChatRun in the renderer (chat/cora-view.ts): a run the
-// board minted that has never had a conversation.
+// A run the board minted that has never had a conversation.
 function isUnstartedRun(run: RunState): boolean {
   return (
     run.status === "idle" &&
@@ -1676,10 +1478,9 @@ async function resolveDirectWorkerModel(chipModel: string | undefined): Promise<
   return pickDirectWorkerModel(chipModel, connected);
 }
 
-/** The worker model for the next pass of a direct chat (not a Loom run). */
+/** The worker model for the next pass of a direct chat. */
 async function directChatPassModel(run: RunState): Promise<string> {
   const chipModel = run.chatModel?.trim() || undefined;
-  if (run.automationId) return chipModel || "gpt-5.6-sol";
   return (await resolveDirectWorkerModel(chipModel)) ?? chipModel ?? "gpt-5.6-sol";
 }
 
@@ -1735,7 +1536,6 @@ export async function startAutopilot(input: StartAutopilotInput): Promise<RunSta
       // the manager keep what the user picked.
       chatModel: chipModel,
       effort: input.chatEffort ?? "medium",
-      access: "full",
     });
   }
 
@@ -1750,8 +1550,8 @@ export async function startAutopilot(input: StartAutopilotInput): Promise<RunSta
       origin: input.origin,
       projectPolicyMode: input.projectPolicyMode,
       title: chatTitleFromInput(input),
-      // Engine choice from the "Run plan" / "Smart Merge" pickers and from
-      // per-automation loop config. Threading these through createRun stamps
+      // Engine choice from the "Run plan" / "Smart Merge" pickers. Threading
+      // these through createRun stamps
       // run.chatBackend/chatModel/chatMode/chatEffort so askManagerBackend
       // dispatches to the right manager backend with the right model.
       // Undefined → Pi + backend defaults.
@@ -2143,321 +1943,12 @@ export async function startAutopilot(input: StartAutopilotInput): Promise<RunSta
   return scheduledAttemptIds.length > 0 ? await requireRun(run.id) : run;
 }
 
-// ── Workflow runs ───────────────────────────────────────────────────────────
-// A workflow run is a direct run with a `workflow` block. workflow-driver.ts
-// owns its lifecycle: it creates the run, launches one worker task per
-// agent() call through the ordinary prepare/launch path and settles each call
-// from that attempt's report. The driver registers these controls so the
-// generic Stop, Resume, Cancel and Delete entry points reach it.
-
-export interface WorkflowRunControls {
-  stop(runId: string, reason: string): Promise<void>;
-  resume(runId: string): Promise<void>;
-  cancel(runId: string, reason: string): Promise<void>;
-  /** The run is being deleted: end its script without touching run state. */
-  discard(runId: string): Promise<void>;
-  /** Its script is running in this session. */
-  isActive(runId: string): boolean;
-}
-
-let workflowRunControls: WorkflowRunControls | null = null;
-
-export function setWorkflowRunControls(controls: WorkflowRunControls | null): void {
-  workflowRunControls = controls;
-}
-
-export async function createWorkflowRun(input: {
-  workspaceId: string;
-  workspaceName?: string;
-  cwd: string;
-  title: string;
-  workflow: WorkflowRunInfo;
-}): Promise<RunState> {
-  const run = await createRun({
-    workspaceId: input.workspaceId,
-    workspaceName: input.workspaceName ?? "workspace",
-    cwd: input.cwd,
-    title: input.title,
-    executionMode: "direct",
-    workflow: input.workflow,
-    chatBackend: "pi",
-    chatModel: input.workflow.defaults.model,
-    chatMode: "auto",
-    chatEffort: input.workflow.defaults.effort,
-  });
-  return commitRunChange(run, {
-    type: "workflow.started",
-    message: `Workflow ${input.workflow.name} started`,
-    payload: { name: input.workflow.name, ref: input.workflow.ref, caps: input.workflow.caps },
-    mutate: (draft, timestamp) => {
-      draft.status = "running";
-      draft.autopilot = {
-        ...(draft.autopilot ?? { status: "idle", updatedAt: timestamp }),
-        status: "running",
-        lastAction: "workflow_started",
-        startedAt: timestamp,
-        updatedAt: timestamp,
-      };
-      draft.updatedAt = timestamp;
-    },
-  });
-}
-
-/**
- * Writes the driver's view of a workflow run. Progress writes (no `event`)
- * persist run.json only, so a run with hundreds of agents does not flood
- * events.jsonl; state changes pass an event and an optional run status.
- */
-export async function saveWorkflowRunInfo(
-  runId: string,
-  patch: Partial<WorkflowRunInfo>,
-  options: {
-    event?: { type: string; message: string; payload?: Record<string, unknown> };
-    status?: RunStatus;
-  } = {},
-): Promise<RunState | null> {
-  const run = await getRun(runId);
-  if (!run?.workflow) return run;
-  if (!options.event && options.status === undefined) {
-    // Serialized with commitRunChange: the agents' task and attempt commits
-    // land on the same run.json, and a progress write from an older snapshot
-    // would erase them.
-    let saved: RunState | null = null;
-    const previous = runMutationQueues.get(runId) ?? Promise.resolve();
-    const next = previous
-      .catch(() => {
-        /* an earlier failed commit must not wedge progress writes */
-      })
-      .then(async () => {
-        const latest = await getRun(runId);
-        if (!latest?.workflow) return;
-        latest.workflow = { ...latest.workflow, ...patch };
-        latest.updatedAt = new Date().toISOString();
-        await saveRun(latest);
-        saved = latest;
-      });
-    runMutationQueues.set(runId, next);
-    try {
-      await next;
-    } finally {
-      if (runMutationQueues.get(runId) === next) runMutationQueues.delete(runId);
-    }
-    return saved;
-  }
-  const event = options.event ?? { type: "workflow.updated", message: "Workflow updated" };
-  return commitRunChange(run, {
-    type: event.type,
-    message: event.message,
-    payload: event.payload ?? {},
-    mutate: (draft, timestamp) => {
-      if (!draft.workflow) return false;
-      draft.workflow = { ...draft.workflow, ...patch };
-      if (options.status !== undefined) {
-        draft.status = options.status;
-        const autopilotStatus: AutopilotStatus =
-          options.status === "running"
-            ? "running"
-            : options.status === "paused"
-              ? "paused"
-              : options.status === "complete" || options.status === "failed" || options.status === "cancelled"
-                ? options.status
-                : "idle";
-        draft.autopilot = {
-          ...(draft.autopilot ?? { status: "idle", updatedAt: timestamp }),
-          status: autopilotStatus,
-          lastAction: event.type,
-          updatedAt: timestamp,
-        };
-        // Phases settle with the run: a phase is only "done" once the script
-        // can no longer issue calls into it.
-        for (const step of draft.steps) {
-          if (["complete", "completed_unverified", "skipped", "failed"].includes(step.status)) continue;
-          if (options.status === "paused") {
-            if (step.status === "running" || step.status === "reviewing") {
-              step.status = "ready";
-              step.updatedAt = timestamp;
-            }
-          } else if (isTerminalRunStatus(options.status)) {
-            step.status = options.status === "complete" ? "complete" : "failed";
-            step.updatedAt = timestamp;
-          }
-        }
-        if (isTerminalRunStatus(options.status)) draft.currentStepId = undefined;
-      }
-      draft.updatedAt = timestamp;
-    },
-  });
-}
-
-export interface WorkflowAgentLaunchInput {
-  runId: string;
-  /** The attempt's working directory: the workspace or the call's worktree. */
-  cwd: string;
-  phase: string;
-  label: string;
-  prompt: string;
-  model: string;
-  effort: AgentEffortLevel;
-  access: "full" | "edits" | "readonly";
-  verifier: boolean;
-  call: WorkflowCallMarker;
-  onStarted?: (info: { workerTaskId: string; attemptId: string }) => void;
-  /** Running usage of the attempt after each model response, for the run's ceilings. */
-  onUsage?: (usage: { in: number; out: number; usd: number }) => void;
-}
-
-// Live usage listeners of workflow attempts, by attempt id. The Pi worker
-// session reports into it as responses arrive, so a workflow's ceilings see
-// what a running agent spends instead of only what a finished one spent.
-// Every autonomous worker runs on Pi; the only other session is the
-// human-assisted pane, which spends no model tokens to report.
-const workflowAttemptUsage = new Map<string, (usage: { in: number; out: number; usd: number }) => void>();
-
-export interface WorkflowAgentLaunchResult {
-  workerTaskId: string;
-  attemptId: string;
-  exitCode: number | null;
-  attemptStatus: WorkerAttemptStatus;
-  error?: string;
-  /** The raw final-report.json, untrusted. */
-  report: Record<string, unknown> | null;
-  usage: { in: number; out: number; usd: number };
-}
-
-const workflowStepLocks = new Map<string, Promise<unknown>>();
-
-// Calls of one phase arrive concurrently from parallel(); the lock keeps them
-// from each creating their own step for the same phase.
-async function workflowPhaseStep(runId: string, phase: string): Promise<string> {
-  const previous = workflowStepLocks.get(runId) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(async () => {
-    const run = await requireRun(runId);
-    const existing = run.steps.find((step) => step.title === phase && !isImmutableStepStatus(step.status));
-    if (existing) return existing.id;
-    const created = await createStep({
-      runId,
-      title: phase,
-      goal: `Workflow phase: ${phase}`,
-      kind: "worker_batch",
-      riskLevel: "low",
-      plannedAgents: [],
-      acceptanceCriteria: [],
-    });
-    const step = created.steps.at(-1);
-    if (!step) throw new Error(`Workflow phase step was not created: ${phase}`);
-    return step.id;
-  });
-  workflowStepLocks.set(runId, next);
-  try {
-    return await next;
-  } finally {
-    if (workflowStepLocks.get(runId) === next) workflowStepLocks.delete(runId);
-  }
-}
-
-export async function launchWorkflowAgentTask(input: WorkflowAgentLaunchInput): Promise<WorkflowAgentLaunchResult> {
-  const stepId = await workflowPhaseStep(input.runId, input.phase);
-  const runtime = runtimeForWorkerModelId(input.model) ?? loomRuntimeForModel(input.model);
-  let run = await createWorkerTask({
-    runId: input.runId,
-    stepId,
-    title: input.label,
-    description: input.prompt,
-    runtimePreference: runtime,
-    modelHint: input.model,
-    effortHint: input.effort,
-    allowedPaths: [],
-    forbiddenPaths: [],
-    expectedOutputs: [],
-    verificationCommands: [],
-    canRunParallel: true,
-    conflictsWith: [],
-    taskClass: input.verifier ? "verifier" : "feature",
-    createdBy: "spark",
-    accessHint: input.access === "full" ? undefined : input.access,
-    workflowCall: input.call,
-  });
-  const task = [...run.workerTasks].reverse().find((item) => item.workflowCall?.key === input.call.key);
-  if (!task) throw new Error("Workflow worker task creation failed.");
-  const envelope = await prepareWorkerTask({ runId: input.runId, workerTaskId: task.id, cwd: input.cwd });
-  input.onStarted?.({ workerTaskId: task.id, attemptId: envelope.attemptId });
-  if (input.onUsage) workflowAttemptUsage.set(envelope.attemptId, input.onUsage);
-  try {
-    run = await launchWorkerAttempt({ runId: input.runId, attemptId: envelope.attemptId });
-  } catch (err) {
-    workflowAttemptUsage.delete(envelope.attemptId);
-    run = await requireRun(input.runId);
-    const failed = run.workerAttempts.find((item) => item.id === envelope.attemptId);
-    return {
-      workerTaskId: task.id,
-      attemptId: envelope.attemptId,
-      exitCode: null,
-      attemptStatus: failed?.status ?? "failed",
-      error: err instanceof Error ? err.message : String(err),
-      report: null,
-      usage: { in: 0, out: 0, usd: 0 },
-    };
-  }
-  workflowAttemptUsage.delete(envelope.attemptId);
-  const attempt = run.workerAttempts.find((item) => item.id === envelope.attemptId);
-  let report: Record<string, unknown> | null = null;
-  if (attempt?.finalReportPath) {
-    try {
-      const parsed = JSON.parse(await fs.readFile(attempt.finalReportPath, "utf8")) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) report = parsed as Record<string, unknown>;
-    } catch {
-      report = null;
-    }
-  }
-  return {
-    workerTaskId: task.id,
-    attemptId: envelope.attemptId,
-    exitCode: attempt?.exitCode ?? null,
-    attemptStatus: attempt?.status ?? "failed",
-    error: attempt?.error,
-    report,
-    usage: {
-      in: (attempt?.inputTokens ?? 0) + (attempt?.cacheReadTokens ?? 0) + (attempt?.cacheWriteTokens ?? 0),
-      out: attempt?.outputTokens ?? 0,
-      usd: attempt?.costUsd ?? 0,
-    },
-  };
-}
-
-/** Marks the attempts a restart orphaned on a workflow run; their calls rerun on resume. */
-export async function interruptWorkflowAttempts(runId: string, reason: "app_restart" | "pause"): Promise<RunState> {
-  const run = await requireRun(runId);
-  return commitRunChange(run, {
-    type: "workflow.attempts_interrupted",
-    message: "Workflow agents interrupted",
-    payload: { reason },
-    mutate: (draft, timestamp) => {
-      let changed = false;
-      for (const attempt of draft.workerAttempts) {
-        if (ATTEMPT_TERMINAL_STATUSES.has(attempt.status)) continue;
-        attempt.status = "cancelled";
-        attempt.interruptedBy = reason;
-        attempt.finishedAt = attempt.finishedAt ?? timestamp;
-        attempt.error = attempt.error ?? (reason === "app_restart" ? "Interrupted by an app restart." : "Stopped by the user.");
-        const task = draft.workerTasks.find((item) => item.id === attempt.workerTaskId);
-        if (task && !["accepted", "failed", "cancelled", "blocked"].includes(task.status)) {
-          task.status = "cancelled";
-          task.updatedAt = timestamp;
-        }
-        changed = true;
-      }
-      if (!changed) return false;
-      draft.updatedAt = timestamp;
-    },
-  });
-}
-
-// ── Looms v2: direct-worker runs ────────────────────────────────────────────
-// An automation iteration runs ONE CLI worker (claude/codex) with the rendered
-// loop prompt — no manager LLM anywhere in the path. Direct runs reuse the
-// hardened worker pipeline unchanged (prepareWorkerTask → autopilot cycle →
-// final-report.json) and finalizeDirectRun replaces the manager review as the
-// terminal hop (see the executionMode seam in runAutopilotManagerReview).
+// ── Direct chats ────────────────────────────────────────────────────────────
+// A direct chat's turn is ONE worker with the user's message as its prompt, no
+// manager LLM anywhere in the path. Direct runs reuse the worker pipeline
+// unchanged (prepareWorkerTask → autopilot cycle → final-report.json) and
+// finalizeDirectRun replaces the manager review as the terminal hop (see the
+// executionMode seam in runAutopilotManagerReview).
 
 const DIRECT_ATTEMPT_TERMINAL = new Set<WorkerAttemptStatus>([
   "succeeded",
@@ -2483,14 +1974,9 @@ async function fileExists(target: string): Promise<boolean> {
   }
 }
 
-// LoomWorkerConfig and WorkerTask now share the full effort vocabulary,
-// including GPT-5.6's max setting, so automation workers preserve the user's
-// exact choice instead of silently clamping it to xhigh.
-function loomEffortToWorkerEffort(
-  effort: AgentEffortLevel | undefined,
-): WorkerTask["effortHint"] {
-  return effort;
-}
+// The one node every direct turn runs as. Saved in RunState.loomPass and on the
+// worker task, so runs already on disk keep reading the same.
+const DIRECT_NODE_ID = "w0";
 
 export async function startDirectWorkerRun(input: StartDirectWorkerRunInput): Promise<RunState> {
   let run = await createRun({
@@ -2501,18 +1987,16 @@ export async function startDirectWorkerRun(input: StartDirectWorkerRunInput): Pr
     origin: input.origin,
     projectPolicyMode: input.projectPolicyMode,
     title: input.title,
-    automationId: input.automationId,
     executionMode: "direct",
     chatBackend: "pi",
     chatModel: input.chatModel ?? input.model,
     chatMode: "auto",
     chatEffort: input.effort,
   });
-  const owner = input.automationId ? "Loom" : "Cora";
   run = await commitRunChange(run, {
     type: "direct_run.started",
-    message: `${owner} direct-worker run started`,
-    payload: { automationId: input.automationId ?? null, model: input.model ?? null },
+    message: "Cora direct-worker run started",
+    payload: { model: input.model ?? null },
     mutate: (draft, timestamp) => {
       draft.status = "running";
       draft.autopilot = {
@@ -2525,31 +2009,8 @@ export async function startDirectWorkerRun(input: StartDirectWorkerRunInput): Pr
       draft.updatedAt = timestamp;
     },
   });
-  // MULTI-NODE entry seam: the loop driver may hand the WHOLE layer-0 frontier
-  // (≥2 entry nodes) as `nodes`. Each entry's prompt was already var-substituted
-  // by the driver, so we note + launch them as ONE wave (one task/attempt each,
-  // pendingNodeIds seeded for all). The degenerate single-node path (no `nodes`)
-  // is preserved byte-identically below.
-  if (input.nodes && input.nodes.length > 0) {
-    for (const node of input.nodes) {
-      run = await addRunMessage({
-        runId: run.id,
-        clientMessageId: `loom-entry-${node.nodeId}`,
-        author: "user",
-        kind: "note",
-        message: node.template,
-        deliveryState: "acknowledged",
-        skipDirectDispatch: true,
-      });
-    }
-    return launchDirectNodeTasks(run.id, input.cwd, 1, input.nodes, {
-      vars: input.vars,
-      freshPass: input.freshPass,
-      preResolved: input.preResolved,
-    });
-  }
-  // The prompt lands as a user note so history detail, {{lastOutput}}
-  // provenance, and the codara_ask_user long-poll all see a normal transcript.
+  // The prompt lands as a user note so the codara_ask_user long-poll sees a
+  // normal transcript.
   run = await addRunMessage({
     runId: run.id,
     clientMessageId: input.clientMessageId,
@@ -2566,71 +2027,20 @@ export async function startDirectWorkerRun(input: StartDirectWorkerRunInput): Pr
     prompt: input.prompt,
     model: input.model,
     effort: input.effort,
-    harness: input.harness,
-    loomNodeId: input.loomNodeId,
-    access: input.access,
-    blockedTools: input.blockedTools,
-    vars: input.vars,
-    freshPass: input.freshPass,
   });
 }
 
-// Same-run chaining (loop.isolate === false): iteration N+1 reuses the run so
-// cost accumulates and the transcript carries across passes. The model/effort
-// may differ per pass — the launcher reads them per task.
+// The chat's next turn reuses the run so cost accumulates and the transcript
+// carries across turns. The model/effort may differ per turn: the launcher
+// reads them per task.
 export async function addDirectIteration(input: AddDirectIterationInput): Promise<RunState> {
   let run = await requireRun(input.runId);
   if (run.executionMode !== "direct") {
     throw new Error(`addDirectIteration requires a direct-mode run: ${input.runId}`);
   }
-  // Race defense: never stack two live CLI workers on one loom run. The loop
-  // driver already HOLDs on non-terminal runs; this is the engine-side bound.
+  // Race defense: never stack two live workers on one direct chat.
   if (run.workerAttempts.some((a) => !DIRECT_ATTEMPT_TERMINAL.has(a.status))) {
     return run;
-  }
-  // MULTI-NODE entry seam (same-run pass-chaining): the loop driver may chain a
-  // fresh PASS whose layer 0 is the WHOLE entry frontier (≥2 nodes). Note each
-  // already-rendered entry prompt, then launch them as ONE wave. freshPass is
-  // set TRUE on this pass-chaining call so launchDirectNodeTasks rebuilds the
-  // loomPass from scratch (the previous pass's downstream/loop state must NOT
-  // carry over). The single-node / answer-resume path below is unchanged.
-  if (input.nodes && input.nodes.length > 0) {
-    const cwdMulti = workspaceCwdFromRun(run);
-    if (!cwdMulti) throw new Error(`Direct run has no workspace cwd: ${input.runId}`);
-    for (let i = 0; i < input.nodes.length; i += 1) {
-      run = await addRunMessage({
-        runId: run.id,
-        clientMessageId: `${input.clientMessageId ?? "loom-entry"}-${input.nodes[i].nodeId}-${i}`,
-        author: "user",
-        kind: "note",
-        message: input.nodes[i].template,
-        deliveryState: "acknowledged",
-        skipDirectDispatch: true,
-      });
-    }
-    const passNumberMulti = run.steps.length + 1;
-    run = await commitRunChange(run, {
-      type: "direct_run.iteration_started",
-      message: `Loom iteration ${passNumberMulti} started`,
-      payload: { model: input.model ?? null, effort: input.effort ?? null },
-      mutate: (draft, timestamp) => {
-        draft.status = "running";
-        draft.autopilot = {
-          ...(draft.autopilot ?? { status: "idle", updatedAt: timestamp }),
-          status: "running",
-          lastAction: "direct_iteration_started",
-          stopReason: undefined,
-          resumedAt: timestamp,
-          updatedAt: timestamp,
-        };
-        draft.updatedAt = timestamp;
-      },
-    });
-    return launchDirectNodeTasks(run.id, cwdMulti, passNumberMulti, input.nodes, {
-      vars: input.vars,
-      freshPass: input.freshPass,
-      preResolved: input.preResolved,
-    });
   }
   const requestedQueuedIds = [...new Set(input.queuedMessageIds ?? [])];
   let directInputMessageIds: string[] = [];
@@ -2659,7 +2069,7 @@ export async function addDirectIteration(input: AddDirectIterationInput): Promis
   let claimedQueuedMessageIds: string[] = [];
   run = await commitRunChange(run, {
     type: "direct_run.iteration_started",
-    message: `Loom iteration ${passNumber} started`,
+    message: `Direct turn ${passNumber} started`,
     payload: {
       model: input.model ?? null,
       effort: input.effort ?? null,
@@ -2708,97 +2118,28 @@ export async function addDirectIteration(input: AddDirectIterationInput): Promis
     .filter((message): message is HumanRunMessage => Boolean(message));
   const cwd = workspaceCwdFromRun(run);
   if (!cwd) throw new Error(`Direct run has no workspace cwd: ${input.runId}`);
-  if (!run.automationId && directConversationNeedsCompaction(run, directInputMessages)) {
+  if (directConversationNeedsCompaction(run, directInputMessages)) {
     await performAutoCompaction(run.id, cwd);
     run = await requireRun(run.id);
   }
   const directPrompt = directInputMessages.length === 0
     ? input.prompt
-    : run.automationId
-      ? renderBundledManagerInput(directInputMessages)
-      : buildDirectTurnPrompt(run, directInputMessages);
+    : buildDirectTurnPrompt(run, directInputMessages);
   return launchDirectIterationTask({
     runId: run.id,
     cwd,
     passNumber,
     // A direct chat's turn is named after the message it answers, never a
-    // generated "follow-up N" (the chat does not show it; Runs and the
-    // worker view do).
-    title: run.automationId
-      ? undefined
-      : directTurnTitle(directInputMessages.at(-1)?.message ?? input.prompt),
+    // generated "follow-up N" (the chat does not show it; the worker's tab
+    // does).
+    title: directTurnTitle(directInputMessages.at(-1)?.message ?? input.prompt),
     prompt: directPrompt,
     model: input.model,
     effort: input.effort,
-    harness: input.harness,
-    loomNodeId: input.loomNodeId,
-    access: input.access,
-    blockedTools: input.blockedTools,
-    vars: input.vars,
-    freshPass: input.freshPass,
   });
 }
 
-// One node to launch within a loom-pass wave. The `template` is rendered through
-// loom-graph.renderNodePrompt against the pass vars + the settled upstream
-// outputs; `incoming` is this node's forward-edge parent ids (computed by the
-// caller via the pure upstreamOf), whose outputs feed the {{incoming}} token.
-// For the ENTRY (layer-0) wave the "template" is the prompt automation-loop
-// already assembled (var-substituted + firedPath note + agent footer) with no
-// remaining tokens, so the re-render is a no-op and the launched string is
-// byte-identical to the pre-graph single-node launch.
-interface DirectNodeLaunch {
-  nodeId: string;
-  template: string;
-  worker: LoomWorkerConfig;
-  incoming?: string[]; // forward-parent node ids (empty/omitted for entry nodes)
-  isolate?: boolean; // per-node isolation; reserved (run-level isolate stays in the loop)
-  label?: string; // shown in the awareness peer list
-  access?: "full" | "edits" | "readonly"; // per-worker tool-access preset
-  blockedTools?: string[]; // claude-only extra hard-denies
-  collab?: { awareness?: boolean; chat?: boolean }; // parallel-wave collaboration
-}
-
-// Single-node delegate kept under its original name so its sole callers
-// (startDirectWorkerRun / addDirectIteration) and the surrounding mental model
-// don't churn: it forwards to launchDirectNodeTasks with one node. For ONE node
-// the wave is behaviorally identical to the pre-graph single-task launch — the
-// prompt is the already-assembled entry string, rendered with empty upstream
-// context (renderNodePrompt no-op).
 const QUEUED_DIRECT_MESSAGE_GONE = "The queued direct-run message was removed before Cora could resume it.";
-
-async function launchDirectIterationTask(opts: {
-  runId: string;
-  cwd: string;
-  passNumber: number; // 1-based
-  title?: string;
-  prompt: string;
-  model: string;
-  effort?: AgentEffortLevel;
-  harness?: LoomWorkerConfig["harness"];
-  loomNodeId?: string;
-  access?: "full" | "edits" | "readonly";
-  blockedTools?: string[];
-  vars?: Record<string, string>;
-  freshPass?: boolean;
-}): Promise<RunState> {
-  return launchDirectNodeTasks(
-    opts.runId,
-    opts.cwd,
-    opts.passNumber,
-    [
-      {
-        nodeId: opts.loomNodeId ?? "w0",
-        template: opts.prompt,
-        worker: { harness: opts.harness, model: opts.model, effort: opts.effort ?? "medium" },
-        access: opts.access,
-        blockedTools: opts.blockedTools,
-        // collab is intentionally omitted: a single-node launch has no peers.
-      },
-    ],
-    { vars: opts.vars, freshPass: opts.freshPass, title: opts.title },
-  );
-}
 
 /** A direct chat turn's name: its message, cut like a chat title. */
 function directTurnTitle(message: string): string | undefined {
@@ -2810,134 +2151,23 @@ function directTurnTitle(message: string): string | undefined {
   return `${(lastSpace > 24 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
 }
 
-// Shared tail of both direct entry points: synthesize ONE step for the wave,
-// one worker task PER NODE (each stamped with workerTask.loomNodeId), wait for
-// the checkpoint queue, prepare every node's attempt, seed/advance
-// RunState.loomPass for this layer, then hand ALL attempt ids to the autopilot
-// cycle machinery in ONE scheduleAutopilotCycles call so the autopilot join
-// barrier is the wave boundary. Modeled on forceFanOutBatch's manager-less task
-// creation. For a single node this is behaviorally identical to the pre-graph
-// launchDirectIterationTask (one step, one task, one attempt, one cycle).
-async function launchDirectNodeTasks(
-  runId: string,
-  cwd: string,
-  passNumber: number, // 1-based
-  nodes: DirectNodeLaunch[],
-  _opts?: {
-    layer?: number;
-    // The pass-level {{var}} snapshot — seeded onto loomPass.vars on the entry
-    // wave, re-read (off the run) for later waves.
-    vars?: Record<string, string>;
-    // Outputs of already-settled nodes, keyed by node id; feeds {{node:<id>}}
-    // and each launching node's {{incoming}} (its forward parents' outputs).
-    nodeOutputs?: Record<string, string>;
-    // Add each rendered node prompt as a user note (provenance/transcript). The
-    // entry points already note their prompt, so this is set only for the later
-    // waves finalizeDirectRun launches.
-    addPromptNotes?: boolean;
-    // PASS BOUNDARY: when true, rebuild loomPass FROM SCRATCH (only this wave's
-    // nodes, activations 1, fresh attemptIds, no carried back-edge budget) — the
-    // loop driver's same-run pass-chaining launch sets this so pass 2+ of a
-    // multi-node loom re-runs downstream nodes and re-arms loops. Absent/false on
-    // a mid-pass answer-resume AND on finalizeDirectRun's intra-pass advance/
-    // relaunch launches (those MUST keep the merge/preserve behavior so a wave
-    // join and a bounded loop see the prior pass state). Single-node: the reset
-    // re-seeds the one running node = today's behavior.
-    freshPass?: boolean;
-    // Looms v3: nodes the loop driver settled inline BEFORE this entry wave
-    // (entry steps, or guards/merges wired off the trigger). Seeded into the
-    // loomPass as already-settled (so the walk never re-runs them and the live
-    // board paints them), fed to this wave's {{node:<id>}} / {{incoming}}, and
-    // each step leaves its transcript note. Empty/absent on every pre-v3 path.
-    preResolved?: PreResolvedNode[];
-    // A direct chat turn's own name (directTurnTitle); Looms keep "Loom pass N".
-    title?: string;
-  },
-): Promise<RunState> {
-  if (nodes.length === 0) throw new Error("launchDirectNodeTasks requires at least one node.");
-  const layer = _opts?.layer ?? 0;
-  const vars = _opts?.vars ?? {};
-  const preResolved = _opts?.preResolved ?? [];
-  const nodeOutputs: Record<string, string> = { ..._opts?.nodeOutputs };
-  for (const pr of preResolved) if (pr.output !== undefined && nodeOutputs[pr.nodeId] === undefined) nodeOutputs[pr.nodeId] = pr.output;
-  const freshPass = _opts?.freshPass === true;
+// Shared tail of both direct entry points: one step, one worker task and one
+// attempt for the turn, recorded in RunState.loomPass, then handed to the
+// autopilot cycle machinery.
+async function launchDirectIterationTask(opts: {
+  runId: string;
+  cwd: string;
+  passNumber: number; // 1-based
+  title?: string;
+  prompt: string;
+  model: string;
+  effort?: AgentEffortLevel;
+}): Promise<RunState> {
+  const { runId, cwd, passNumber, prompt, model } = opts;
   let run = await requireRun(runId);
-
-  // Runtime family is still used for cost estimates. The CLI itself is pinned
-  // separately so even a custom model ID cannot change the launch.
-  const runtimeOf = ({ harness, model }: LoomWorkerConfig): WorkerRuntime =>
-    harness === "claude" || harness === "codex" || harness === "grok" ? harness : loomRuntimeForModel(model);
-
-  // Render every launching node's prompt from its template through the pure
-  // renderNodePrompt: pass vars + the {{node:<id>}} outputs map + this node's
-  // {{incoming}} (its forward parents' outputs). For the entry wave the template
-  // is already fully assembled and carries no tokens, so this is a no-op and the
-  // launched string is byte-identical to the pre-graph single-node launch.
-  // Downstream (advance/relaunch) waves pass `incoming`, so renderNodePrompt's
-  // auto-incoming rule applies: a template that references neither {{incoming}}
-  // nor {{node:*}} gets its upstream output appended — a downstream worker must
-  // never run blind on "this"/"it" prompts written without explicit tokens.
-  const rendered = nodes.map((node) =>
-    renderNodePrompt(node.template, {
-      vars,
-      nodeOutputs,
-      incoming: (node.incoming ?? []).map((id) => nodeOutputs[id] ?? ""),
-    }),
-  );
-
-  // Parallel-wave collaboration: wrap each worker's rendered prompt with the
-  // awareness (peers listed) and/or chat (shared board) blocks its node enabled,
-  // but only when this wave actually has peers. decorateWavePrompt is a no-op for
-  // a lone worker or a node with no collab, so the default wave is byte-identical
-  // to before. The chat board lives at <runDir>/mail — create it once when any
-  // node in this wave will genuinely post to a peer (a board of one has no
-  // readers, so waveHasChat gates the mkdir too).
-  const dir = runDir(runId);
-  const mailDir = join(dir, "mail");
-  const peerInfos: WavePeerInfo[] = nodes.map((node, i) => ({
-    nodeId: node.nodeId,
-    label: node.label,
-    model: node.worker.model,
-    prompt: rendered[i],
-    collab: node.collab,
-    access: node.access,
-    blockedTools: node.blockedTools,
-  }));
-  const othersOf = (i: number): WavePeerInfo[] => peerInfos.filter((_, j) => j !== i);
-  // Per-node: did we render a chat block for it? Drives BOTH the mail-dir mkdir
-  // and (for a codex worker) making <runDir>/mail writable via --add-dir at
-  // launch, so a chat participant can read AND post to the board.
-  const nodeHasChat = nodes.map((node, i) => waveHasChat(node.collab, othersOf(i)));
-  if (nodeHasChat.some(Boolean)) {
-    await fs.mkdir(mailDir, { recursive: true }).catch(() => undefined);
-  }
-  const decorated = nodes.map((node, i) =>
-    decorateWavePrompt(rendered[i], {
-      self: peerInfos[i],
-      peers: othersOf(i),
-      collab: node.collab,
-      runDir: dir,
-    }),
-  );
-
-  const passTitle = run.automationId
-    ? `Loom pass ${passNumber}`
-    : _opts?.title ?? (passNumber === 1 ? run.title : `Cora follow-up ${passNumber}`);
-  // Later waves get a user note per node so the transcript shows what each
-  // downstream worker was asked (the entry points already noted layer 0).
-  if (_opts?.addPromptNotes) {
-    for (let i = 0; i < nodes.length; i += 1) {
-      run = await addRunMessage({
-        runId: run.id,
-        clientMessageId: `loom-node-${nodes[i].nodeId}-${run.workerAttempts.length}-${i}`,
-        author: "user",
-        kind: "note",
-        message: decorated[i],
-        deliveryState: "acknowledged",
-        skipDirectDispatch: true,
-      });
-    }
-  }
+  // The model's family; used for cost estimates and the provider choice.
+  const runtime = loomRuntimeForModel(model);
+  const passTitle = opts.title ?? (passNumber === 1 ? run.title : `Cora follow-up ${passNumber}`);
 
   run = await createStep({
     runId,
@@ -2945,494 +2175,84 @@ async function launchDirectNodeTasks(
     goal: "Execute the instruction directly and write an evidence-backed final report.",
     kind: "worker_batch",
     riskLevel: "low",
-    plannedAgents: nodes.map((node, i) => ({
-      label: `worker ${passNumber}.${i + 1}`,
-      summary: decorated[i].length > 200 ? `${decorated[i].slice(0, 200)}…` : decorated[i],
-      runtimePreference: runtimeOf(node.worker),
-      taskClass: "feature",
-    })),
+    plannedAgents: [
+      {
+        label: `worker ${passNumber}.1`,
+        summary: prompt.length > 200 ? `${prompt.slice(0, 200)}…` : prompt,
+        runtimePreference: runtime,
+        taskClass: "feature",
+      },
+    ],
     acceptanceCriteria: [
       "The direct worker completed the instruction and reported its real results in final-report.json.",
     ],
   });
   const stepId = run.steps.at(-1)?.id;
 
-  // One worker task per node, each stamped with its graph node id.
-  const taskIds: Array<{ nodeId: string; taskId: string }> = [];
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i];
-    run = await createWorkerTask({
-      runId: run.id,
-      stepId,
-      title: passTitle,
-      description: decorated[i],
-      runtimePreference: runtimeOf(node.worker),
-      automationHarness: node.worker.harness,
-      modelHint: node.worker.model,
-      effortHint: loomEffortToWorkerEffort(node.worker.effort),
-      allowedPaths: [],
-      forbiddenPaths: [],
-      expectedOutputs: [],
-      verificationCommands: [],
-      canRunParallel: nodes.length > 1,
-      conflictsWith: [],
-      taskClass: "feature",
-      createdBy: "spark",
-      loomNodeId: node.nodeId,
-      // Per-worker tool access — buildLaunchCommandLine maps these to CLI flags.
-      // blockedTools is claude-only; ignored for codex tasks at launch.
-      accessHint: node.access,
-      blockedToolsHint: node.blockedTools,
-      // When this node rendered a chat block, remember the board dir so a codex
-      // launch can --add-dir it (codex's sandbox otherwise can't reach the
-      // out-of-workspace mail dir). Absent when the node isn't a chat participant.
-      collabMailDirHint: nodeHasChat[i] ? mailDir : undefined,
-    });
-    const taskId = run.workerTasks.at(-1)?.id;
-    if (!taskId) throw new Error("Direct worker task creation failed.");
-    taskIds.push({ nodeId: node.nodeId, taskId });
-  }
+  run = await createWorkerTask({
+    runId: run.id,
+    stepId,
+    title: passTitle,
+    description: prompt,
+    runtimePreference: runtime,
+    modelHint: model,
+    effortHint: opts.effort ?? "medium",
+    allowedPaths: [],
+    forbiddenPaths: [],
+    expectedOutputs: [],
+    verificationCommands: [],
+    canRunParallel: false,
+    conflictsWith: [],
+    taskClass: "feature",
+    createdBy: "spark",
+    loomNodeId: DIRECT_NODE_ID,
+  });
+  const taskId = run.workerTasks.at(-1)?.id;
+  if (!taskId) throw new Error("Direct worker task creation failed.");
 
   // The sandbox fork point is the run's shadow-ref checkpoint, but checkpoints
   // land through a background queue (createRun's baseline + the prompt note
-  // above are both still in flight here — managed runs hide this behind
-  // manager-planning latency; direct runs have none). Wait for the queue so
-  // the worktree forks from the CURRENT tree: without this, pass 1 forks from
-  // the default branch (empty shadow ref → resolveDefaultBranch) and chained
-  // passes fork one pass stale, stranding the previous pass's merged work.
+  // above are both still in flight here; managed runs hide this behind
+  // manager-planning latency, direct runs have none). Wait for the queue so
+  // the worktree forks from the CURRENT tree: without this, turn 1 forks from
+  // the default branch (empty shadow ref → resolveDefaultBranch) and later
+  // turns fork one turn stale, stranding the previous turn's merged work.
   await withCheckpointLock.wait(runId);
 
   // unattended:true so the user's autopilotSandbox setting applies exactly as
   // it does for managed unattended workers (worktree isolation + merge-back
   // on success are both handled inside the worker pipeline, not the manager).
-  const attempts: Array<{ nodeId: string; attemptId: string }> = [];
-  for (const { nodeId, taskId } of taskIds) {
-    const envelope = await prepareWorkerTask({
-      runId: run.id,
-      workerTaskId: taskId,
-      cwd,
-      unattended: true,
-    });
-    attempts.push({ nodeId, attemptId: envelope.attemptId });
-  }
+  const { attemptId } = await prepareWorkerTask({
+    runId: run.id,
+    workerTaskId: taskId,
+    cwd,
+    unattended: true,
+  });
 
-  // Seed / advance RunState.loomPass for this wave: every launched node becomes
-  // "running" at its layer, its attempt id recorded; pendingNodeIds is the set
-  // of node ids in this wave (the join barrier finalizeDirectRun waits on).
-  //
-  // FIX 2 — PASS BOUNDARY vs MID-PASS. This commit rebuilds loomPass wholesale,
-  // so it is the seam where pass state either carries forward (mid-pass joins +
-  // bounded loops) or resets (a brand-new pass). `freshPass` distinguishes them:
-  //   • freshPass (the loop driver's same-run pass-chaining launch): rebuild FROM
-  //     SCRATCH — only THIS wave's nodes, activations 1, fresh attemptIds, no
-  //     carried output/back-edge budget, vars from the new pass snapshot. Without
-  //     this, pass 2+ of a multi-node loom would leave downstream nodes
-  //     "succeeded" (never relaunched), back-edges exhausted (loops never
-  //     re-fire), and activations as lifetime (not per-pass) counts. Single-node:
-  //     the reset re-seeds the one running node = today's behavior exactly.
-  //   • NOT freshPass (finalizeDirectRun's intra-pass advance/relaunch, AND a
-  //     mid-pass answer-resume): MERGE into the existing loomPass — preserve
-  //     prior node outputs/activations/back-edge budget so a within-pass wave
-  //     join and a bounded loop settle correctly.
   run = await requireRun(run.id);
   await commitRunChange(run, {
     type: "direct_run.node_wave_launched",
-    message: `Loom pass ${passNumber} wave launched (${attempts.length} node${attempts.length === 1 ? "" : "s"})`,
-    payload: { passNumber, layer, nodeIds: attempts.map((a) => a.nodeId), freshPass },
+    message: `Direct turn ${passNumber} launched`,
+    payload: { passNumber, nodeIds: [DIRECT_NODE_ID] },
     mutate: (draft, timestamp) => {
-      const prior = draft.loomPass;
-      // freshPass starts from an EMPTY state (the previous pass is discarded);
-      // otherwise we merge into the prior node states.
-      const nodeStates = freshPass ? {} : { ...(prior?.nodeStates ?? {}) };
-      // Looms v3: pre-resolved entry nodes settle at layer 0 (they ran before
-      // this wave). A step's note is pushed here so the transcript reads in
-      // execution order: step output, then the worker prompt it fed.
-      for (const pr of preResolved) {
-        const existing = nodeStates[pr.nodeId];
-        nodeStates[pr.nodeId] = {
-          status: pr.status,
-          attemptIds: existing?.attemptIds ?? [],
-          output: pr.output,
-          layer: Math.max(0, layer - 1),
-          activations: existing?.activations,
-          branchResult: pr.branchResult,
-        };
-        if (pr.kind === "step" && pr.note) {
-          draft.humanMessages.push({
-            id: makeId("msg"),
-            runId: draft.id,
-            author: "spark",
-            kind: "note",
-            message: pr.note,
-            attachments: [],
-            intent: "answer",
-            deliveryState: "acknowledged",
-            conversationEpoch: conversationEpoch(draft),
-            createdAt: timestamp,
-            loomNodeId: pr.nodeId,
-          });
-        }
-      }
-      for (const { nodeId, attemptId } of attempts) {
-        const existing = freshPass ? undefined : nodeStates[nodeId];
-        nodeStates[nodeId] = {
-          status: "running",
-          attemptIds: freshPass ? [attemptId] : [...(existing?.attemptIds ?? []), attemptId],
-          output: existing?.output,
-          layer,
-          activations: (existing?.activations ?? 0) + 1,
-        };
-      }
-      // FIX 3(a) — pendingNodeIds is the join barrier. On a MID-PASS launch we
-      // UNION the new wave with any node still recorded "blocked" that we are NOT
-      // relaunching: a single-node answer-resume otherwise replaces pendingNodeIds
-      // with just the resumed node, so when it succeeds the wave aggregate reads
-      // "complete" and a co-blocked sibling's question is silently abandoned.
-      // Keeping the still-blocked siblings pending re-enters them at the next
-      // finalize. For freshPass (and single-node) this reduces to exactly the new
-      // wave (a fresh pass has no prior blocked node; one node has no sibling).
-      const launchSet = new Set(attempts.map((a) => a.nodeId));
-      const stillBlocked = freshPass
-        ? []
-        : (prior?.pendingNodeIds ?? []).filter(
-            (id) => !launchSet.has(id) && nodeStates[id]?.status === "blocked",
-          );
       draft.loomPass = {
         graphVersion: 1,
-        nodeStates,
-        layerCursor: layer,
-        pendingNodeIds: [...attempts.map((a) => a.nodeId), ...stillBlocked],
-        // Seed the pass var snapshot on the entry wave; on a mid-pass wave preserve
-        // the one the entry stored (`vars` is {} when not passed). freshPass takes
-        // the NEW pass snapshot (the prior pass's vars are discarded with it).
-        vars: freshPass
-          ? Object.keys(vars).length > 0
-            ? vars
-            : undefined
-          : (prior?.vars ?? (Object.keys(vars).length > 0 ? vars : undefined)),
-        // SLICE 6: carry the per-back-edge fire budget across MID-PASS waves so a
-        // loop's remaining-fire counters survive each wholesale rebuild. freshPass
-        // drops it (undefined) so a new pass re-arms every loop from a clean slate.
-        backEdgeVisits: freshPass ? undefined : prior?.backEdgeVisits,
+        nodeStates: {
+          [DIRECT_NODE_ID]: { status: "running", attemptIds: [attemptId], layer: 0, activations: 1 },
+        },
+        layerCursor: 0,
+        pendingNodeIds: [DIRECT_NODE_ID],
       };
       draft.updatedAt = timestamp;
     },
   });
 
-  scheduleAutopilotCycles(run.id, attempts.map((a) => a.attemptId));
+  scheduleAutopilotCycles(run.id, [attemptId]);
   return requireRun(run.id);
 }
 
-// Looms v3: a pass that settled ENTIRELY inline — every node a step/guard/merge
-// (or the surviving entry route led to none) — never launches a worker. It still
-// gets a run: the pass needs a transcript (each step's output is a spark note),
-// a loomPass so the live board and the Hub paint every node's outcome, and a
-// terminal status the loop driver reads through the same onTerminal path a
-// worker pass takes. The run is born terminal: created, seeded, finalized in
-// one breath — commitRunChange's complete/failed plumbing fires as usual.
-export async function recordStepOnlyPass(input: RecordStepOnlyPassInput): Promise<RunState> {
-  let run = await createRun({
-    workspaceId: input.workspaceId,
-    workspaceName: input.workspaceName ?? "workspace",
-    cwd: input.cwd,
-    origin: input.origin,
-    projectPolicyMode: input.projectPolicyMode,
-    title: input.title,
-    automationId: input.automationId,
-    executionMode: "direct",
-    chatBackend: "pi",
-    chatMode: "auto",
-  });
-  run = await commitRunChange(run, {
-    type: "direct_run.started",
-    message: "Loom step-only pass started",
-    payload: { automationId: input.automationId, model: null, stepOnly: true },
-    mutate: (draft, timestamp) => {
-      draft.status = "running";
-      draft.autopilot = {
-        ...(draft.autopilot ?? { status: "idle", updatedAt: timestamp }),
-        status: "running",
-        lastAction: "started",
-        startedAt: timestamp,
-        updatedAt: timestamp,
-      };
-      draft.updatedAt = timestamp;
-    },
-  });
-  const status: RunStatus = input.status;
-  return commitRunChange(run, {
-    type: "direct_run.finalized",
-    message: status === "complete" ? "Loom step-only pass finalized: complete" : "Loom step-only pass failed",
-    payload: {
-      attemptIds: [],
-      reportStatuses: [],
-      nextStatus: status,
-      settledNodeIds: [],
-      advancingTo: null,
-      retryingNodeIds: null,
-      resolvedMergeNodeIds: input.preResolved.filter((n) => n.kind === "merge").map((n) => n.nodeId),
-      resolvedGuardNodeIds: input.preResolved.filter((n) => n.kind === "guard").map((n) => n.nodeId),
-      resolvedStepNodeIds: input.preResolved.filter((n) => n.kind === "step").map((n) => n.nodeId),
-      skippedNodeIds: input.preResolved.filter((n) => n.status === "skipped").map((n) => n.nodeId),
-      stepOnly: true,
-    },
-    mutate: (draft, timestamp) => {
-      const nodeStates: NonNullable<RunState["loomPass"]>["nodeStates"] = {};
-      for (const pr of input.preResolved) {
-        nodeStates[pr.nodeId] = {
-          status: pr.status,
-          attemptIds: [],
-          output: pr.output,
-          layer: 0,
-          branchResult: pr.branchResult,
-        };
-        if (pr.kind === "step" && pr.note) {
-          draft.humanMessages.push({
-            id: makeId("msg"),
-            runId: draft.id,
-            author: "spark",
-            kind: "note",
-            message: pr.note,
-            attachments: [],
-            intent: "answer",
-            deliveryState: "acknowledged",
-            conversationEpoch: conversationEpoch(draft),
-            createdAt: timestamp,
-            loomNodeId: pr.nodeId,
-          });
-        }
-      }
-      // The pass summary is the LAST spark note (the loop contract). Only push
-      // it when it differs from the last step note so a sink step's output is
-      // never duplicated in the transcript.
-      const lastNote = [...draft.humanMessages].reverse().find((m) => m.author === "spark");
-      if (input.summary.trim() && lastNote?.message !== input.summary) {
-        draft.humanMessages.push({
-          id: makeId("msg"),
-          runId: draft.id,
-          author: "spark",
-          kind: "note",
-          message: input.summary,
-          attachments: [],
-          intent: "answer",
-          deliveryState: "acknowledged",
-          conversationEpoch: conversationEpoch(draft),
-          createdAt: timestamp,
-        });
-      }
-      draft.loomPass = {
-        graphVersion: 1,
-        nodeStates,
-        layerCursor: 0,
-        pendingNodeIds: [],
-        vars: input.vars && Object.keys(input.vars).length > 0 ? input.vars : undefined,
-      };
-      draft.status = status;
-      draft.autopilot = {
-        ...(draft.autopilot ?? { status: "idle", updatedAt: timestamp }),
-        status: status === "complete" ? "idle" : "failed",
-        lastAction: "direct_run_finalized",
-        updatedAt: timestamp,
-      };
-      draft.updatedAt = timestamp;
-    },
-  });
-}
-
-// ── Looms v3.1: LIVE steps-only passes ──────────────────────────────────────
-// recordStepOnlyPass (above) records a pass after the fact: created and
-// finalized in one breath, invisible while it executed. These three give a
-// steps-only pass the same live presence a worker pass has: the run exists
-// from the first step, each step settles into loomPass as it finishes, and
-// the combined child output streams into stepsLogPath for the hub to tail.
-
-export interface StartStepOnlyPassInput {
-  workspaceId: string;
-  workspaceName?: string;
-  cwd: string;
-  origin?: RecordStepOnlyPassInput["origin"];
-  projectPolicyMode?: RecordStepOnlyPassInput["projectPolicyMode"];
-  automationId: string;
-  title: string;
-  vars?: Record<string, string>;
-  /** The pass's entry inline nodes; painted "running" from the start. */
-  entryNodeIds: string[];
-}
-
-export async function startStepOnlyPass(input: StartStepOnlyPassInput): Promise<RunState> {
-  let run = await createRun({
-    workspaceId: input.workspaceId,
-    workspaceName: input.workspaceName ?? "workspace",
-    cwd: input.cwd,
-    origin: input.origin,
-    projectPolicyMode: input.projectPolicyMode,
-    title: input.title,
-    automationId: input.automationId,
-    executionMode: "direct",
-    chatBackend: "pi",
-    chatMode: "auto",
-  });
-  const stepsLogPath = join(runDir(run.id), "steps.log");
-  try {
-    await fs.writeFile(stepsLogPath, "", { flag: "a" });
-  } catch {
-    /* the tail treats a missing file as "not yet"; streaming just degrades */
-  }
-  return commitRunChange(run, {
-    type: "direct_run.started",
-    message: "Loom step-only pass started",
-    payload: { automationId: input.automationId, model: null, stepOnly: true, live: true },
-    mutate: (draft, timestamp) => {
-      draft.status = "running";
-      const nodeStates: NonNullable<RunState["loomPass"]>["nodeStates"] = {};
-      for (const id of input.entryNodeIds) {
-        nodeStates[id] = { status: "running", attemptIds: [], layer: 0 };
-      }
-      draft.loomPass = {
-        graphVersion: 1,
-        nodeStates,
-        layerCursor: 0,
-        pendingNodeIds: [...input.entryNodeIds],
-        vars: input.vars && Object.keys(input.vars).length > 0 ? input.vars : undefined,
-        stepsLogPath,
-      };
-      draft.autopilot = {
-        ...(draft.autopilot ?? { status: "idle", updatedAt: timestamp }),
-        status: "running",
-        lastAction: "started",
-        startedAt: timestamp,
-        updatedAt: timestamp,
-      };
-      draft.updatedAt = timestamp;
-    },
-  });
-}
-
-/** One inline node's live transition: "running" when a step starts, or its
- *  settled status + output (and transcript note) when it finishes. */
-export async function updateStepOnlyNode(input: {
-  runId: string;
-  nodeId: string;
-  status: "running" | "succeeded" | "failed";
-  output?: string;
-  note?: string;
-}): Promise<RunState> {
-  const run = await requireRun(input.runId);
-  return commitRunChange(run, {
-    type: "direct_run.step_progress",
-    message: `Step ${input.nodeId}: ${input.status}`,
-    payload: { nodeId: input.nodeId, status: input.status },
-    mutate: (draft, timestamp) => {
-      const pass = draft.loomPass;
-      if (!pass) return false;
-      const prior = pass.nodeStates[input.nodeId];
-      pass.nodeStates[input.nodeId] = {
-        status: input.status,
-        attemptIds: prior?.attemptIds ?? [],
-        output: input.output ?? prior?.output,
-        layer: prior?.layer ?? 0,
-        activations: prior?.activations,
-        branchResult: prior?.branchResult,
-      };
-      if (input.status !== "running") {
-        pass.pendingNodeIds = pass.pendingNodeIds.filter((id) => id !== input.nodeId);
-      } else if (!pass.pendingNodeIds.includes(input.nodeId)) {
-        pass.pendingNodeIds.push(input.nodeId);
-      }
-      if (input.note) {
-        draft.humanMessages.push({
-          id: makeId("msg"),
-          runId: draft.id,
-          author: "spark",
-          kind: "note",
-          message: input.note,
-          attachments: [],
-          intent: "answer",
-          deliveryState: "acknowledged",
-          conversationEpoch: conversationEpoch(draft),
-          createdAt: timestamp,
-          loomNodeId: input.nodeId,
-        });
-      }
-      draft.updatedAt = timestamp;
-    },
-  });
-}
-
-/** Finalize a live steps-only pass started by startStepOnlyPass. Node states
- *  are reconciled from the full resolution (guards/merges/skips included);
- *  step notes were already pushed live by updateStepOnlyNode, so only the
- *  pass summary is appended here (when it differs from the last note). */
-export async function finalizeStepOnlyPass(input: {
-  runId: string;
-  preResolved: PreResolvedNode[];
-  status: "complete" | "failed";
-  summary: string;
-}): Promise<RunState> {
-  const run = await requireRun(input.runId);
-  const status: RunStatus = input.status;
-  return commitRunChange(run, {
-    type: "direct_run.finalized",
-    message:
-      status === "complete" ? "Loom step-only pass finalized: complete" : "Loom step-only pass failed",
-    payload: {
-      attemptIds: [],
-      reportStatuses: [],
-      nextStatus: status,
-      settledNodeIds: [],
-      advancingTo: null,
-      retryingNodeIds: null,
-      resolvedMergeNodeIds: input.preResolved.filter((n) => n.kind === "merge").map((n) => n.nodeId),
-      resolvedGuardNodeIds: input.preResolved.filter((n) => n.kind === "guard").map((n) => n.nodeId),
-      resolvedStepNodeIds: input.preResolved.filter((n) => n.kind === "step").map((n) => n.nodeId),
-      skippedNodeIds: input.preResolved.filter((n) => n.status === "skipped").map((n) => n.nodeId),
-      stepOnly: true,
-      live: true,
-    },
-    mutate: (draft, timestamp) => {
-      const pass = draft.loomPass;
-      if (!pass) return false;
-      for (const pr of input.preResolved) {
-        const prior = pass.nodeStates[pr.nodeId];
-        pass.nodeStates[pr.nodeId] = {
-          status: pr.status,
-          attemptIds: prior?.attemptIds ?? [],
-          output: pr.output ?? prior?.output,
-          layer: prior?.layer ?? 0,
-          branchResult: pr.branchResult,
-        };
-      }
-      pass.pendingNodeIds = [];
-      const lastNote = [...draft.humanMessages].reverse().find((m) => m.author === "spark");
-      if (input.summary.trim() && lastNote?.message !== input.summary) {
-        draft.humanMessages.push({
-          id: makeId("msg"),
-          runId: draft.id,
-          author: "spark",
-          kind: "note",
-          message: input.summary,
-          attachments: [],
-          intent: "answer",
-          deliveryState: "acknowledged",
-          conversationEpoch: conversationEpoch(draft),
-          createdAt: timestamp,
-        });
-      }
-      draft.status = status;
-      draft.autopilot = {
-        ...(draft.autopilot ?? { status: "idle", updatedAt: timestamp }),
-        status: status === "complete" ? "idle" : "failed",
-        lastAction: "direct_run_finalized",
-        updatedAt: timestamp,
-      };
-      draft.updatedAt = timestamp;
-    },
-  });
-}
-
-// Force-fail a live (or stuck-preparing) attempt. Used by the automation-loop
-// watchdog and boot recovery. Ends with finalizeDirectRun so the loop driver
-// sees a terminal run.
+// Force-fail a live (or stuck-preparing) attempt. Used by boot recovery. Ends
+// with finalizeDirectRun so a direct run ends with it.
 export async function failWorkerAttempt(
   runId: string,
   attemptId: string,
@@ -3516,10 +2336,8 @@ export async function settleRecoveredDirectAttempt(
     });
   }
   // The in-process merge-back lives in launchWorkerAttempt's finish path — a
-  // quit between the worker finishing and that merge strands the pass's edits
-  // in the worktree while the loop records the pass complete (and runs its
-  // untilGitClean/untilTestsPass checks against a tree that never got the
-  // work). Mirror the finish path's gates here; best-effort, never throws.
+  // quit between the worker finishing and that merge strands the turn's edits
+  // in the worktree while the chat reads as complete. Mirror the finish path's gates here; best-effort, never throws.
   await mergeBackRecoveredSandbox(runId, attemptId).catch(() => undefined);
   await finalizeDirectRun(runId);
 }
@@ -3527,7 +2345,7 @@ export async function settleRecoveredDirectAttempt(
 // Converge EVERY succeeded-but-unmerged sandbox attempt of a recovered run, not
 // just the one the recovery table named. A crash mid-wave can strand several
 // parallel siblings unmerged at once; each is its own worktree that must land in
-// the base repo before the loop driver records the pass. We loop over a snapshot
+// the base repo before the run is finalized. We loop over a snapshot
 // of attempt ids (each merge re-reads the run, so a fresh `requireRun` per pass
 // sees the prior merge's sandboxMergedBack flag and skips it). attemptId is kept
 // in the signature for call-site symmetry but no longer singles out one attempt.
@@ -3606,66 +2424,9 @@ async function mergeBackOneRecoveredAttempt(runId: string, attemptId: string): P
   }
 }
 
-// Boot-recovery: the app quit mid-iteration and no report exists. Fail the
-// orphaned attempt, reset its task/step, and launch ONE fresh attempt for the
-// same task in place (the loop's iteration record keeps its number — retries
-// are attempt-level, not iteration-level). Returns the new attemptId, or null
-// when the run/task is no longer in a relaunchable state.
-export async function relaunchDirectAttempt(
-  runId: string,
-  attemptId: string,
-): Promise<string | null> {
-  const run = await requireRun(runId);
-  if (run.executionMode !== "direct") return null;
-  if (run.status === "paused" || run.status === "blocked" || run.status === "cancelled" || isTerminalRunStatus(run.status)) {
-    return null;
-  }
-  const attempt = run.workerAttempts.find((a) => a.id === attemptId);
-  if (!attempt) return null;
-  const task = run.workerTasks.find((t) => t.id === attempt.workerTaskId);
-  if (!task) return null;
-
-  await commitRunChange(run, {
-    type: "direct_run.attempt_relaunched",
-    message: "Relaunching direct worker attempt after app restart",
-    payload: { staleAttemptId: attemptId, workerTaskId: task.id },
-    mutate: (draft, timestamp) => {
-      const a = draft.workerAttempts.find((x) => x.id === attemptId);
-      if (a && !DIRECT_ATTEMPT_TERMINAL.has(a.status)) {
-        a.status = "failed";
-        a.error = "app restarted mid-iteration";
-        a.finishedAt = a.finishedAt ?? timestamp;
-      }
-      const t = draft.workerTasks.find((x) => x.id === task.id);
-      if (t) {
-        t.status = "queued";
-        t.updatedAt = timestamp;
-      }
-      const s = t?.stepId ? draft.steps.find((x) => x.id === t.stepId) : undefined;
-      if (s && !["complete", "completed_unverified", "skipped"].includes(s.status)) {
-        s.status = "ready";
-        s.updatedAt = timestamp;
-      }
-      draft.status = "running";
-      draft.updatedAt = timestamp;
-    },
-  });
-
-  const cwd = workspaceCwdFromRun(await requireRun(runId));
-  if (!cwd) return null;
-  const envelope = await prepareWorkerTask({
-    runId,
-    workerTaskId: task.id,
-    cwd,
-    unattended: true,
-  });
-  scheduleAutopilotCycles(runId, [envelope.attemptId]);
-  return envelope.attemptId;
-}
-
-// Newest worker attempt belonging to a given loom graph node, identified by the
-// node id stamped on the node's worker task. Pre-graph direct runs (no
-// loomNodeId on any task) fall through to the run's newest attempt — which, for
+// Newest worker attempt of a direct turn, identified by the node id stamped on
+// its worker task. Direct runs saved before the stamp (no loomNodeId on any
+// task) fall through to the run's newest attempt, which, for
 // the single-task-per-pass shape they always had, is exactly that node's
 // attempt. Returns undefined when the node has no attempt yet.
 export function newestAttemptForNode(run: RunState, nodeId: string): WorkerAttempt | undefined {
@@ -3679,9 +2440,8 @@ export function newestAttemptForNode(run: RunState, nodeId: string): WorkerAttem
   return undefined;
 }
 
-// Derive an attempt's iteration summary (the loop's sentinel/untilPhrase
-// contract). Ladder: report.summary → cleaned pty tail → raw-log tail → honest
-// placeholder. Sentinels (SPARK_LOOP_CONTINUE/DONE) survive every rung. The pty
+// Derive an attempt's summary, the turn's reply. Ladder: report.summary →
+// cleaned pty tail → raw-log tail → honest placeholder. The pty
 // rung only helps in the force-fail window (runWorkerSession kills the pty
 // before this review is even scheduled, and boot recovery runs in a fresh
 // process) — the raw byte log persists the same stream, so its tail covers
@@ -3726,731 +2486,124 @@ function mapDirectOutcome(
   return attemptStatus === "succeeded" ? "complete" : "failed";
 }
 
-// Fetch the loom's node graph for this direct run (via its automationId). Returns
-// undefined for pre-graph runs / unknown jobs / non-loom runs — the caller then
-// keeps the degenerate single-wave terminalize behavior, so single-node looms
-// (and pre-graph runs) are unaffected. Lazily imports scheduler to avoid a static
-// cycle (scheduler already lazy-imports run-store), matching direct-worker.ts.
-async function loomGraphForRun(run: RunState): Promise<LoomGraph | undefined> {
-  if (!run.automationId) return undefined;
-  try {
-    const { getJob } = await import("./scheduler");
-    const job = await getJob(run.automationId);
-    return job?.graph;
-  } catch {
-    return undefined;
-  }
-}
-
-// The direct-run replacement for the manager review: read each settled wave
-// node's final report, derive its summary, map the outcome, and either ADVANCE
-// the pass to the next ready wave (sequential chains) or TERMINALIZE the run.
+// The direct-run replacement for the manager review: read the settled worker's
+// final report, derive its summary, map the outcome and terminalize the run.
 // Runs through commitRunChange so the complete-transition plumbing (seen bit,
 // run memory, notifications) fires identically to a managed completion.
-//
-// Looms v2.5: a loom PASS executes its graph node-by-node as worker attempts in
-// THIS one run, layer by layer, with the autopilot join barrier as the wave
-// boundary. finalizeDirectRun is the join: it only settles once EVERY node in
-// the current wave (loomPass.pendingNodeIds) has its newest attempt terminal.
-// For a single-node loom a pass has exactly ONE node, so "every pending node's
-// newest attempt is terminal" reduces to "workerAttempts.at(-1) is terminal" —
-// byte-identical to the pre-graph behavior. (Pre-graph direct runs with no
-// loomPass fall through to the same single-attempt path.)
 async function finalizeDirectRun(runId: string): Promise<void> {
   const run = await requireRun(runId);
   if (run.executionMode !== "direct") return;
-  // A workflow run ends when its script returns, not when its workers go
-  // idle: between two agent() calls none may be running.
-  if (run.workflow) return;
-  // paused/cancelled are user decisions; blocked/terminal mean this iteration
-  // was already decided (idempotency under watchdog + cycle double-fires).
+  // paused/cancelled are user decisions; blocked/terminal mean this turn was
+  // already decided (idempotency under recovery + cycle double-fires).
   if (run.status === "paused" || run.status === "blocked" || run.status === "cancelled") return;
   if (isTerminalRunStatus(run.status)) return;
 
-  // The wave's pending nodes (the join barrier). When loomPass is present, the
-  // pass's current layer; otherwise the degenerate single-node case keyed off
-  // the newest attempt, exactly as before.
-  const pendingNodeIds =
-    run.loomPass && run.loomPass.pendingNodeIds.length > 0
-      ? run.loomPass.pendingNodeIds
-      : undefined;
-
-  // Map each pending node to its newest attempt; bail unless they are ALL
-  // terminal (the join hasn't completed yet). For one pending node this is the
-  // same `workerAttempts.at(-1)` terminal check as the pre-graph code.
-  const waveAttempts: Array<{ nodeId: string; attempt: WorkerAttempt }> = [];
-  if (pendingNodeIds) {
-    // ADVANCE idempotency: while terminalizing flips the run terminal (so a
-    // re-entry early-returns on isTerminalRunStatus above), ADVANCING leaves the
-    // run "running". A re-entry in the narrow window between the settle commit
-    // (which marks the wave's nodes succeeded) and the next-wave seed would see
-    // the SAME pending nodes with terminal attempts and try to settle/advance
-    // them again — a duplicate wave. Guard on the recorded node status: once a
-    // pending node is no longer "running"/"pending" in loomPass, this wave was
-    // already processed, so bail. (A still-"running" node means a genuinely
-    // fresh join.) A RELAUNCH (retry) leaves its node "running" but re-launches
-    // it WITHIN this same finalizeDirectRun call — by the time any re-entry could
-    // fire (the review is single-flight per run), the fresh retry attempt is the
-    // node's newest and is non-terminal, so the per-node terminal check below
-    // bails; relaunch needs no separate idempotency flag here.
-    const recorded = run.loomPass?.nodeStates;
-    if (recorded && pendingNodeIds.every((id) => {
-      const st = recorded[id]?.status;
-      return st !== undefined && st !== "running" && st !== "pending";
-    })) {
-      return;
-    }
-    for (const nodeId of pendingNodeIds) {
-      const a = newestAttemptForNode(run, nodeId);
-      if (!a || !DIRECT_ATTEMPT_TERMINAL.has(a.status)) return; // wave not joined yet
-      waveAttempts.push({ nodeId, attempt: a });
-    }
-  } else {
-    const a = run.workerAttempts.at(-1);
-    if (!a || !DIRECT_ATTEMPT_TERMINAL.has(a.status)) return;
-    waveAttempts.push({ nodeId: run.loomPass?.pendingNodeIds[0] ?? "w0", attempt: a });
+  const pendingNodeId = run.loomPass?.pendingNodeIds[0];
+  if (pendingNodeId) {
+    // A hand-off leaves the run "running" after this turn settled. A re-entry
+    // before the next turn is recorded would settle the same turn twice.
+    const recorded = run.loomPass?.nodeStates[pendingNodeId]?.status;
+    if (recorded !== undefined && recorded !== "running" && recorded !== "pending") return;
   }
+  const nodeId = pendingNodeId ?? DIRECT_NODE_ID;
+  const attempt = pendingNodeId ? newestAttemptForNode(run, pendingNodeId) : run.workerAttempts.at(-1);
+  if (!attempt || !DIRECT_ATTEMPT_TERMINAL.has(attempt.status)) return;
 
-  // The loom's node graph (via automationId). Needed up-front this slice for
-  // BOTH per-node worker retry (read node.retry) and guard resolution. Undefined
-  // for pre-graph / non-loom runs — those keep the degenerate single-wave path.
-  const graph: LoomGraph | undefined = run.loomPass ? await loomGraphForRun(run) : undefined;
-  const nodeById = new Map<string, LoomNodeDef>((graph?.nodes ?? []).map((n) => [n.id, n]));
-  // cwd for predicate evaluation (retry-until + guard predicates) — shared with
-  // the advance launch below. Undefined-safe: predicates that need a shell never
-  // run with an empty cwd (the advance/relaunch re-checks cwd before launching).
-  const predicateCwd = workspaceCwdFromRun(run) ?? "";
+  const report = attempt.finalReportPath ? await readWorkerReport(attempt.finalReportPath) : null;
+  const summary = await deriveAttemptSummary(attempt, report);
+  const outcome = mapDirectOutcome(report?.status, attempt.status);
 
-  // Settle EVERY wave node: derive its summary + per-node outcome. For a
-  // sequential chain the wave is one node, so this loops once.
-  const settled: Array<{
-    nodeId: string;
-    attempt: WorkerAttempt;
-    summary: string;
-    reportStatus: WorkerReport["status"] | undefined;
-    nodeStatus: "succeeded" | "failed" | "blocked";
-  }> = [];
-  for (const { nodeId, attempt } of waveAttempts) {
-    const report = attempt.finalReportPath ? await readWorkerReport(attempt.finalReportPath) : null;
-    const summary = await deriveAttemptSummary(attempt, report);
-    const outcome = mapDirectOutcome(report?.status, attempt.status);
-    settled.push({
-      nodeId,
-      attempt,
-      summary,
-      reportStatus: report?.status,
-      nodeStatus: outcome === "complete" ? "succeeded" : outcome === "blocked" ? "blocked" : "failed",
-    });
-  }
-
-  // ── SLICE 5: per-node worker RETRY ────────────────────────────────────────
-  // BEFORE treating a settled WORKER node as succeeded/failed, honor a retry
-  // clause: the node is "satisfied" iff it succeeded AND (no retry.until OR the
-  // until-predicate holds against its OWN just-produced output). When not
-  // satisfied and activations remain, the node RE-LAUNCHES as a fresh single-
-  // node wave (the run stays RUNNING — we neither advance nor fail). When not
-  // satisfied and activations are exhausted, it has failed (fails the pass as
-  // today). A blocked node never retries (blocked holds the pass). A worker with
-  // no retry behaves EXACTLY as today (effective === its nodeStatus). This is a
-  // bounded self-retry, NOT a graph back-edge.
-  const effective: Array<{
-    nodeId: string;
-    effectiveStatus: "succeeded" | "failed" | "blocked" | "relaunch";
-  }> = [];
-  for (const s of settled) {
-    const node = nodeById.get(s.nodeId);
-    const retry = node && node.kind === "worker" ? node.retry : undefined;
-    if (!retry || retry.maxAttempts <= 0 || s.nodeStatus === "blocked") {
-      effective.push({ nodeId: s.nodeId, effectiveStatus: s.nodeStatus });
-      continue;
-    }
-    const succeeded = s.nodeStatus === "succeeded";
-    // until held? No until ⇒ true; else evaluate against this node's own output
-    // (the worker's just-produced summary) + its forward-parents' outputs.
-    let untilHeld = true;
-    if (succeeded && retry.until) {
-      const incomingOutputs: Record<string, string> = {};
-      if (graph) {
-        for (const pid of upstreamOf(graph, s.nodeId)) {
-          const out = run.loomPass?.nodeStates[pid]?.output;
-          if (out !== undefined) incomingOutputs[pid] = out;
-        }
-      }
-      untilHeld = await evaluateGuardPredicate(retry.until, {
-        cwd: predicateCwd,
-        sourceOutput: s.summary,
-        incomingOutputs,
-      });
-    } else if (!succeeded) {
-      untilHeld = false;
-    }
-    const activations = run.loomPass?.nodeStates[s.nodeId]?.activations ?? 0;
-    const disposition = retryDisposition({
-      succeeded,
-      untilHeld,
-      activations,
-      maxAttempts: retry.maxAttempts,
-    });
-    effective.push({
-      nodeId: s.nodeId,
-      effectiveStatus:
-        disposition === "satisfied" ? "succeeded" : disposition === "relaunch" ? "relaunch" : "failed",
-    });
-  }
-  const effOf = (nodeId: string) =>
-    effective.find((e) => e.nodeId === nodeId)?.effectiveStatus ?? "succeeded";
-  const relaunchNodeIds = effective.filter((e) => e.effectiveStatus === "relaunch").map((e) => e.nodeId);
-
-  // Aggregate wave outcome (retry-aware). Precedence: any blocked node blocks the
-  // pass (holds for the user); else any failed/exhausted node fails the pass;
-  // else any node wants to RELAUNCH (the pass continues running, no advance);
-  // else the wave fully succeeded and we advance/terminalize. Blocked and
-  // failure are checked BEFORE relaunch so a hard failure/hold in the same wave
-  // wins over a sibling's pending re-attempt (matching "any failed node fails").
-  const aggregate: RunStatus = effective.some((e) => e.effectiveStatus === "blocked")
-    ? "blocked"
-    : effective.some((e) => e.effectiveStatus === "failed")
-      ? "failed"
-      : "complete";
-  const relaunching = aggregate === "complete" && relaunchNodeIds.length > 0;
-
-  // ── SLICE 4/5: decide ADVANCE vs TERMINALIZE (inline merge + guard join) ──
-  // Only a fully-succeeded wave (and one with no pending retry relaunch) can
-  // advance. Project the just-settled worker nodes onto the pass's nodeStates,
-  // then run the INLINE-RESOLUTION LOOP that — each turn — resolves every ready
-  // MERGE (its output is the labeled concat of its succeeded parents) AND every
-  // ready GUARD (await its predicate; record branchResult pass/fail), then prunes
-  // the now-dead-only branches to "skipped" (computeSkips), feeding all of it back
-  // into the projection. Repeat until stable, so a chain of merges/guards/skips
-  // collapses in ONE finalize. THEN ask the pure walk for the next WORKER wave.
-  // If it is all-worker we keep the run RUNNING and launch it; if empty AND the
-  // pass is complete we terminalize; if it still contains a non-worker node we
-  // terminalize cleanly rather than dropping it. A failed/blocked wave (or a
-  // relaunch) never advances. A single-node loom (or any sink wave) resolves
-  // nothing, nextReadyWave is [] and it terminalizes — identical to slice 3.
-  let nextWaveNodeIds: string[] = [];
-  let nextWaveNodes: LoomNodeDef[] = [];
-  // Merge nodes resolved inline by the loop below: their status flips to
-  // "succeeded" with the joined output, persisted in the SAME advance commit so
-  // {{node:<mergeId>}} / {{incoming}} downstream and boot recovery see them.
-  const resolvedMerges: Array<{ nodeId: string; output: string }> = [];
-  // Guard nodes resolved inline (status succeeded + which branch they routed) and
-  // the nodes pruned dead by those routes (status skipped). Both are persisted in
-  // the SAME advance commit; neither launches an attempt nor pushes a note.
-  const resolvedGuards: Array<{ nodeId: string; branch: "pass" | "fail"; output: string }> = [];
-  // Looms v3: STEP nodes executed inline this advance (status + output + the raw
-  // result). Persisted like guards, plus a transcript note each so a sink step's
-  // output is the pass summary onTerminal reads.
-  const resolvedSteps: ResolvedStep[] = [];
-  const skippedNodeIds = new Set<string>();
-  // ── SLICE 6: bounded loop-back state for this advance ──────────────────────
-  // The per-edge fire counters carried into this advance (defaults {} for an
-  // acyclic / pre-slice-6 pass). `workingVisits` is a mutable copy bumped each
-  // time a back-edge fires below; it is persisted in the advance commit so the
-  // remaining-fire budget survives a restart mid-cycle. `resetByBackEdge`
-  // collects every node a fired back-edge flips back to "pending" so the commit
-  // re-applies the reset to the durable nodeStates. `backEdgeFired` flags that at
-  // least one loop re-opened (drives the commit message + the activation-cap
-  // bookkeeping). `activationCapHit` short-circuits to a failed terminalization
-  // (the second, per-pass termination bound) when re-launching would run away.
-  const workingVisits: Record<string, number> = { ...(run.loomPass?.backEdgeVisits ?? {}) };
-  const resetByBackEdge = new Set<string>();
-  let backEdgeFired = false;
-  let activationCapHit = false;
-  if (aggregate === "complete" && !relaunching && run.loomPass && graph) {
-    // Local projection of the pass's node states: status + output + branchResult.
-    // Seeded from the recorded states, then the just-settled worker nodes'
-    // summaries are layered on top (relaunch nodes are excluded by the
-    // !relaunching guard above, so every settled node here is succeeded).
-    const projected: Record<
-      string,
-      {
-        status: "pending" | "skipped" | "running" | "succeeded" | "failed" | "blocked";
-        output?: string;
-        branchResult?: "pass" | "fail";
-      }
-    > = {};
-    for (const [id, ns] of Object.entries(run.loomPass.nodeStates)) {
-      projected[id] = { status: ns.status, output: ns.output, branchResult: ns.branchResult };
-    }
-    for (const s of settled) projected[s.nodeId] = { status: "succeeded", output: s.summary };
-
-    // Cumulative worker-node activations across the whole pass so far — the input
-    // to the per-pass activation backstop (bound 2). Every launch/relaunch/loop
-    // re-launch bumped a node's activations by 1, so this sum monotonically grows.
-    const totalActivations = (): number =>
-      Object.values(run.loomPass!.nodeStates).reduce((sum, ns) => sum + (ns.activations ?? 0), 0);
-
-    // Reset one back-edge's loop body in the projection: every body node flips
-    // back to "pending" with output/branchResult cleared (a fresh re-run), so the
-    // body re-enters readiness. CRUCIALLY also un-skip every node FORWARD-REACHABLE
-    // from the body — the loop-EXIT branch a body guard pruned to "skipped" on the
-    // prior fail-turn (e.g. the "DONE" sink past a fix-until guard) must become
-    // "pending" again so a later turn's guard routing can re-reach it; otherwise a
-    // loop could never exit to its sink. computeSkips re-prunes from the fresh
-    // routing on the next stabilization turn, so un-skipping never wrongly runs a
-    // node — it only restores eligibility. Body nodes (which actually re-run) and
-    // descendant exits (which become eligible) both persist as "pending".
-    const resetCycleBody = (resetNodes: string[]) => {
-      const widen = new Set<string>(resetNodes);
-      for (const id of forwardDescendants(graph!, resetNodes)) widen.add(id);
-      for (const id of widen) {
-        projected[id] = { status: "pending" };
-        resetByBackEdge.add(id);
-        // A node re-opened by a loop is no longer a settled skip; drop any stale
-        // skip record so the persisted state matches the live re-run.
-        skippedNodeIds.delete(id);
-      }
-    };
-
-    // OUTER loop: stabilize merges/guards/skips, THEN fire any armed+firable
-    // back-edges (which re-open loop bodies), THEN re-stabilize — repeating until
-    // a turn neither resolves anything NOR fires a back-edge. Bounded by the
-    // per-edge visitCap (an exhausted edge stops firing) AND, defensively, by an
-    // iteration cap derived from the total fire budget so a malformed graph can't
-    // spin even before the activation backstop trips. computeSkips/merge/guard are
-    // monotonic within a stabilization; a back-edge reset is the only thing that
-    // re-opens them, and each fire consumes one unit of an edge's bounded budget.
-    const maxBackEdgeFires =
-      graph.edges.filter((e) => e.backEdge === true).length * MAX_BACK_EDGE_VISIT_CAP + 1;
-    for (let outer = maxBackEdgeFires; outer >= 0; outer -= 1) {
-      // Inline-resolution turn (loom-resolve.resolveInlineNodes): resolve every
-      // ready MERGE (pure join), GUARD (await its predicate; record branchResult)
-      // and STEP (execute its action; record its output), then prune the now-
-      // dead-only branches to "skipped" — repeating within the call until a turn
-      // makes no progress, so a chain of merges/guards/steps/skips collapses in
-      // ONE finalize. Shared with the loop driver's entry pre-resolution so both
-      // seams settle inline nodes byte-identically.
-      const turn = await resolveInlineNodes(graph, projected, {
-        cwd: predicateCwd,
-        vars: run.loomPass?.vars ?? {},
-        env: { SPARK_RUN_ID: run.id, ...(run.automationId ? { SPARK_AUTOMATION_ID: run.automationId } : {}) },
-        automationId: run.automationId,
-        workspaceId: run.workspaceId,
-      });
-      resolvedMerges.push(...turn.merges);
-      resolvedGuards.push(...turn.guards);
-      resolvedSteps.push(...turn.steps);
-      for (const id of turn.skipped) skippedNodeIds.add(id);
-
-      // The stabilized projection is settled for this turn. Now fire any armed +
-      // firable back-edges: an armed back-edge whose source ROUTED to it AND whose
-      // per-edge visit budget remains. Firing resets its loop body to "pending"
-      // (re-opening readiness) and consumes one unit of its budget. An exhausted
-      // (or un-armed) back-edge does NOT fire — the loop EXITS and flow falls
-      // through (the guard's other branch / downstream of the body). Acyclic
-      // graphs have no back-edge, so this is [] and the outer loop runs once.
-      const firing = backEdgesToFire(graph, projected, workingVisits);
-      if (firing.length === 0) break;
-      for (const { edge, resetNodes } of firing) {
-        workingVisits[edge.id] = (workingVisits[edge.id] ?? 0) + 1;
-        resetCycleBody(resetNodes);
-        backEdgeFired = true;
-      }
-      // Re-stabilize on the next outer iteration (the reset re-opened the body).
-    }
-
-    if (!isPassComplete(graph, projected, workingVisits)) {
-      const ready = nextReadyWave(graph, projected);
-      nextWaveNodes = ready.map((id) => nodeById.get(id)).filter((n): n is LoomNodeDef => Boolean(n));
-      // Only WORKER nodes are launchable as a wave. Merges + guards were already
-      // resolved inline above (so neither can appear here); if the ready wave
-      // still contains any non-worker node, do NOT advance: terminalize cleanly
-      // rather than dropping it.
-      if (nextWaveNodes.length === ready.length && nextWaveNodes.every((n) => n.kind === "worker")) {
-        // ── Bound 2: per-pass activation backstop. Launching this wave bumps each
-        // of its nodes' activations by 1; if that would push the pass's cumulative
-        // worker activations over MAX_PASS_ACTIVATIONS, do NOT advance — fail the
-        // pass with a clear cap message. This is the independent backstop that
-        // guarantees termination even if a back-edge's visitCap were mis-set or
-        // many back-edges interleaved. Acyclic / normally-bounded passes never
-        // approach the cap, so this is inert for every slice-1..5 graph.
-        if (totalActivations() + ready.length > MAX_PASS_ACTIVATIONS) {
-          activationCapHit = true;
-          nextWaveNodeIds = [];
-          nextWaveNodes = [];
-        } else {
-          nextWaveNodeIds = ready;
-        }
-      } else {
-        nextWaveNodeIds = [];
-        nextWaveNodes = [];
-      }
-    }
-  }
-  // Looms v3: a step that failed (non-zero exit / non-2xx / thrown, without
-  // continueOnError) fails the pass exactly like a failed worker does — no
-  // further wave launches, the run terminalizes "failed" with the step's note as
-  // the pass summary.
-  const stepFailed = resolvedSteps.some((st) => st.status === "failed");
-  if (stepFailed) {
-    nextWaveNodeIds = [];
-    nextWaveNodes = [];
-  }
-  const advancing = nextWaveNodeIds.length > 0;
-
-  // SLICE 6: the per-pass activation backstop tripped — the loom kept re-opening
-  // loop bodies past the safe cap. Terminalize the pass as FAILED with a clear,
-  // self-explaining summary (recorded as the pass's last spark note below). This
-  // never coincides with advancing/relaunching (the cap check only fires when we
-  // would otherwise advance, and zeroes nextWaveNodeIds), so the run terminalizes.
-  const activationCapSummary =
-    "Loom graph exceeded the per-pass activation cap " +
-    `(${MAX_PASS_ACTIVATIONS}); a loop-back never terminated. Pass failed.`;
-
-  // The run status this commit lands on: keep RUNNING when advancing (the next
-  // wave is about to launch) OR relaunching (a retry node re-runs in place),
-  // else the aggregate terminal status — UNLESS the activation backstop tripped,
-  // in which case the pass fails outright. advancing and relaunching are mutually
-  // exclusive: relaunching short-circuits the advance block (its !relaunching
-  // guard leaves nextWaveNodeIds empty).
-  const stayingLive = advancing || relaunching;
-  let committedStatus: RunStatus = activationCapHit || stepFailed
-    ? "failed"
-    : stayingLive
-      ? "running"
-      : aggregate;
-
-  // FIX 3(b) — co-blocked sibling backstop. Before terminalizing a non-staying-
-  // live "complete" run, scan the WHOLE pass for any node still recorded
-  // "blocked" whose newest attempt is terminal (a report-blocked node from an
-  // earlier wave whose question is still unanswered). A single-node answer-resume
-  // that succeeds would otherwise let the wave aggregate read "complete" while a
-  // sibling node is still blocked — terminalizing the run and abandoning the
-  // sibling's question. Forcing "blocked" re-enters the run blocked so
-  // maybeResumeAnsweredPass re-fires for the sibling. Settled-this-wave nodes are
-  // excluded (their fresh status is in `settled`, not yet in nodeStates). For a
-  // single-node loom / pre-graph run there is no sibling, so this never fires.
-  if (!stayingLive && !activationCapHit && committedStatus === "complete" && run.loomPass) {
-    const settledThisWave = new Set(settled.map((s) => s.nodeId));
-    const hasBlockedSibling = Object.entries(run.loomPass.nodeStates).some(([nodeId, ns]) => {
-      if (ns.status !== "blocked" || settledThisWave.has(nodeId)) return false;
-      const att = newestAttemptForNode(run, nodeId);
-      return Boolean(att && DIRECT_ATTEMPT_TERMINAL.has(att.status));
-    });
-    if (hasBlockedSibling) committedStatus = "blocked";
-  }
-
-  // A direct chat (not a Loom) whose pass settled with messages queued during
-  // it goes straight on with them: the run stays "running" and the next pass
-  // starts right after this commit, so the chat never flashes done or failed
-  // in between. Whether anything is queued is read inside the commit, on the
-  // run as it is then, so a message sent while this pass settled is not left
-  // queued in a finished chat. A pass Send now stopped with nothing left
+  // A direct chat whose turn settled with messages queued during it goes
+  // straight on with them: the run stays "running" and the next turn starts
+  // right after this commit, so the chat never flashes done or failed in
+  // between. Whether anything is queued is read inside the commit, on the run
+  // as it is then, so a message sent while this turn settled is not left
+  // queued in a finished chat. A turn Send now stopped with nothing left
   // queued (taken back meanwhile) ends as cancelled: the user stopped it,
   // nothing failed.
-  const directChat = !run.automationId;
-  const handOffEligible =
-    directChat &&
-    !stayingLive &&
-    !activationCapHit &&
-    !stepFailed &&
-    committedStatus !== "blocked";
   // A Send now stop is one that wrote no usable report and did not succeed: a
   // worker that finished anyway keeps its turn and its reply.
-  const stoppedBySendNow = (s: (typeof settled)[number]) =>
-    s.attempt.interruptedBy === "send_now" &&
-    s.attempt.status !== "succeeded" &&
-    s.reportStatus !== "complete" &&
-    s.reportStatus !== "partial";
-  const sendNowOnly = directChat && settled.length > 0 && settled.every(stoppedBySendNow);
+  const sendNowStop =
+    attempt.interruptedBy === "send_now" &&
+    attempt.status !== "succeeded" &&
+    report?.status !== "complete" &&
+    report?.status !== "partial";
   let handOff = false;
-  let finalStatus: RunStatus = committedStatus;
-
-  // FIX 3(c) — duplicate-question dedupe. A node that settles "blocked" again
-  // with the SAME question (e.g. an idempotent finalize re-entry, or a co-blocked
-  // sibling whose state is re-walked) must NOT push a second identical question
-  // note (it would spam the Hub and confuse answerForBlockedNode's newest-question
-  // scan). Captured PRE-commit: for each node that will settle blocked, its prior
-  // recorded status and the newest question message it already left. The mutate
-  // skips the push only when the node is ALREADY recorded blocked with an
-  // identical message; a new or changed question is always pushed.
-  const priorBlockedNote = new Map<string, { status: string | undefined; message: string | undefined }>();
-  for (const s of settled) {
-    if (s.nodeStatus !== "blocked") continue;
-    const recorded = run.loomPass?.nodeStates[s.nodeId]?.status;
-    let lastQuestion: string | undefined;
-    for (let i = run.humanMessages.length - 1; i >= 0; i -= 1) {
-      const m = run.humanMessages[i];
-      if (m.author === "spark" && m.kind === "question" && m.loomNodeId === s.nodeId) {
-        lastQuestion = m.message;
-        break;
-      }
-    }
-    priorBlockedNote.set(s.nodeId, { status: recorded, message: lastQuestion });
-  }
 
   await commitRunChange(run, {
     type: "direct_run.finalized",
-    message: activationCapHit
-      ? `Loom pass failed: per-pass activation cap (${MAX_PASS_ACTIVATIONS}) exceeded`
-      : stepFailed
-        ? `Loom pass failed: step ${resolvedSteps.filter((st) => st.status === "failed").map((st) => st.nodeId).join(", ")} failed`
-      : advancing
-        ? backEdgeFired
-          ? `Loom wave settled; looping back to ${nextWaveNodeIds.join(", ")}`
-          : `Loom wave settled; advancing to ${nextWaveNodeIds.join(", ")}`
-        : relaunching
-          ? `Loom wave settled; retrying ${relaunchNodeIds.join(", ")}`
-          : `Loom iteration finalized: ${aggregate}`,
+    message: `Direct turn finalized: ${outcome}`,
     payload: {
-      attemptIds: settled.map((s) => s.attempt.id),
-      reportStatuses: settled.map((s) => s.reportStatus ?? null),
-      nextStatus: committedStatus,
-      settledNodeIds: settled.map((s) => s.nodeId),
-      advancingTo: advancing ? nextWaveNodeIds : null,
-      retryingNodeIds: relaunching ? relaunchNodeIds : null,
-      resolvedMergeNodeIds: resolvedMerges.length > 0 ? resolvedMerges.map((m) => m.nodeId) : null,
-      resolvedGuardNodeIds: resolvedGuards.length > 0 ? resolvedGuards.map((g) => g.nodeId) : null,
-      resolvedStepNodeIds: resolvedSteps.length > 0 ? resolvedSteps.map((st) => st.nodeId) : null,
-      skippedNodeIds: skippedNodeIds.size > 0 ? [...skippedNodeIds] : null,
-      // SLICE 6: which loop bodies a back-edge re-opened this advance, and the
-      // updated per-edge fire budget (observability + boot-recovery audit trail).
-      loopBackResetNodeIds: backEdgeFired ? [...resetByBackEdge] : null,
-      backEdgeVisits: backEdgeFired ? { ...workingVisits } : null,
-      activationCapExceeded: activationCapHit ? true : null,
+      attemptIds: [attempt.id],
+      reportStatuses: [report?.status ?? null],
+      nextStatus: outcome,
+      settledNodeIds: [nodeId],
     },
     mutate: (draft, timestamp) => {
       if (draft.status === "paused" || draft.status === "cancelled" || draft.status === "blocked") {
         return false;
       }
       if (isTerminalRunStatus(draft.status)) return false;
-      handOff = handOffEligible && queuedManagerInputMessages(draft).length > 0;
-      finalStatus = handOff
+      handOff = outcome !== "blocked" && queuedManagerInputMessages(draft).length > 0;
+      const finalStatus: RunStatus = handOff
         ? "running"
-        : sendNowOnly && !stayingLive && committedStatus === "failed"
+        : sendNowStop && outcome === "failed"
           ? "cancelled"
-          : committedStatus;
-      for (const s of settled) {
-        // A node electing to RELAUNCH (bounded retry) is NOT settled here: it
-        // stays running and is re-launched right after this commit (which bumps
-        // its activations + appends a fresh attempt). Skipping it leaves its
-        // task/step/nodeState untouched and pushes NO spark note (the re-launch
-        // owns the next attempt's transcript).
-        const eff = effOf(s.nodeId);
-        if (eff === "relaunch") continue;
-        const sendNowStop = directChat && stoppedBySendNow(s);
-        const t = draft.workerTasks.find((x) => x.id === s.attempt.workerTaskId);
-        if (t) {
-          t.status = sendNowStop
-            ? "cancelled"
-            : eff === "succeeded"
-              ? "accepted"
-              : eff === "blocked"
-                ? "blocked"
-                : "failed";
-          t.updatedAt = timestamp;
-        }
-        const step = t?.stepId ? draft.steps.find((x) => x.id === t.stepId) : undefined;
-        if (step && eff !== "blocked") {
-          step.status = eff === "succeeded" ? "complete" : "failed";
-          step.updatedAt = timestamp;
-          if (draft.currentStepId === step.id) draft.currentStepId = undefined;
-        }
-        // Record the settled node's outcome + output into the loom pass, keyed
-        // by node id so the advance walk (and later slices) read per-node
-        // results. The advance launch below feeds these as {{node:<id>}} /
-        // {{incoming}} to the next wave. (Uses the retry-effective status so an
-        // exhausted retry records "failed".)
-        if (draft.loomPass) {
-          const ns = draft.loomPass.nodeStates[s.nodeId];
-          if (ns) {
-            ns.status = eff;
-            ns.output = s.summary;
-          }
-        }
-        // The summary message IS the loop contract: automation-loop scans the
-        // LAST spark note for sentinels/untilPhrase and renders it in history.
-        // Pushed in the SAME commit that flips status so the completion-summary
-        // suppressor sees it and never appends a templated duplicate after it.
-        // Stamped with the node id so per-node attribution survives in the
-        // transcript. When terminalizing a chain, the sink node settles last, so
-        // its note is the LAST spark note — exactly the pass-level summary
-        // onTerminal reads. (undefined-safe for pre-graph runs.)
-        //
-        // FIX 3(c): a node re-settling blocked with the SAME question it already
-        // asked must not push a duplicate question note (the Hub would show it
-        // twice and answerForBlockedNode's newest-question scan would re-pair it).
-        // Only suppress when the node was ALREADY recorded blocked with an
-        // identical message; a new/changed question still pushes.
-        const priorNote = priorBlockedNote.get(s.nodeId);
-        const isDuplicateQuestion =
-          eff === "blocked" && priorNote?.status === "blocked" && priorNote.message === s.summary;
-        // A turn Send now stopped wrote no answer; its work shows as stopped
-        // and the next pass replies.
-        if (!isDuplicateQuestion && !sendNowStop) {
-          const messageId = makeId("msg");
-          draft.humanMessages.push({
-            id: messageId,
-            clientMessageId:
-              eff === "blocked"
-                ? `loom-question-${draft.id}-${s.nodeId}-${s.attempt.id}`
-                : undefined,
-            runId: draft.id,
-            author: "spark",
-            kind: eff === "blocked" ? "question" : "note",
-            message: s.summary,
-            attachments: [],
-            intent: "answer",
-            deliveryState: "acknowledged",
-            conversationEpoch: conversationEpoch(draft),
-            createdAt: timestamp,
-            loomNodeId: s.nodeId,
-          });
-        }
+          : outcome;
+      const t = draft.workerTasks.find((x) => x.id === attempt.workerTaskId);
+      if (t) {
+        t.status = sendNowStop
+          ? "cancelled"
+          : outcome === "complete"
+            ? "accepted"
+            : outcome === "blocked"
+              ? "blocked"
+              : "failed";
+        t.updatedAt = timestamp;
       }
-      // Persist every inline-resolved MERGE node's status="succeeded" + joined
-      // output into loomPass.nodeStates in the SAME commit, so the advance launch
-      // below feeds {{node:<mergeId>}} / {{incoming}} from it AND boot recovery
-      // re-derives the same frontier. A merge launches NO worker, so it gets no
-      // task/step transition and pushes NO humanMessages note (it is not a worker
-      // and must not become the pass's last spark note). Merge nodes are absent
-      // from nodeStates (launchDirectNodeTasks only seeds launched nodes), so the
-      // entry is CREATED here with an empty attemptIds list, layer = the next
-      // layer above the current cursor (it resolves between waves).
-      if (draft.loomPass) {
-        const mergeLayer = (draft.loomPass.layerCursor ?? 0) + 1;
-        for (const m of resolvedMerges) {
-          const existing = draft.loomPass.nodeStates[m.nodeId];
-          draft.loomPass.nodeStates[m.nodeId] = {
-            status: "succeeded",
-            attemptIds: existing?.attemptIds ?? [],
-            output: m.output,
-            layer: existing?.layer ?? mergeLayer,
-            activations: existing?.activations,
-          };
-        }
-        // Persist every inline-resolved GUARD: status="succeeded" + branchResult
-        // (which branch it routed) + a short "guard: pass/fail" output. Like a
-        // merge it launches NO worker, gets no task/step transition and pushes NO
-        // note. Created here if absent (guards aren't seeded by the launcher).
-        // edgeIsLive reads branchResult to prune the un-taken branch.
-        const guardLayer = (draft.loomPass.layerCursor ?? 0) + 1;
-        for (const g of resolvedGuards) {
-          const existing = draft.loomPass.nodeStates[g.nodeId];
-          draft.loomPass.nodeStates[g.nodeId] = {
-            status: "succeeded",
-            attemptIds: existing?.attemptIds ?? [],
-            output: g.output,
-            layer: existing?.layer ?? guardLayer,
-            activations: existing?.activations,
-            branchResult: g.branch,
-          };
-        }
-        // Looms v3: persist every inline-executed STEP — status (succeeded, or
-        // failed when its action failed without continueOnError) + its recorded
-        // output. Like a guard it launches NO worker and gets no task/step
-        // transition, but UNLIKE a guard it DOES leave a transcript note: the
-        // step's output is real pass content ({{lastOutput}} for a sink step,
-        // the thing the user asked to "see what was printed"). Created here if
-        // absent (steps aren't seeded by the launcher).
-        const stepLayer = (draft.loomPass.layerCursor ?? 0) + 1;
-        for (const st of resolvedSteps) {
-          const existing = draft.loomPass.nodeStates[st.nodeId];
-          draft.loomPass.nodeStates[st.nodeId] = {
-            status: st.status,
-            attemptIds: existing?.attemptIds ?? [],
-            output: st.output,
-            layer: existing?.layer ?? stepLayer,
-            activations: existing?.activations,
-          };
-          draft.humanMessages.push({
-            id: makeId("msg"),
-            runId: draft.id,
-            author: "spark",
-            kind: "note",
-            message: stepNoteMessage(st),
-            attachments: [],
-            intent: "answer",
-            deliveryState: "acknowledged",
-            conversationEpoch: conversationEpoch(draft),
-            createdAt: timestamp,
-            loomNodeId: st.nodeId,
-          });
-        }
-        // Persist every pruned node as "skipped" so the walk treats it as settled
-        // (never launched, never waited on) and boot recovery re-derives the same
-        // dead frontier. A skipped node launches no worker and pushes no note.
-        const skipLayer = (draft.loomPass.layerCursor ?? 0) + 1;
-        for (const id of skippedNodeIds) {
-          const existing = draft.loomPass.nodeStates[id];
-          draft.loomPass.nodeStates[id] = {
-            status: "skipped",
-            attemptIds: existing?.attemptIds ?? [],
-            output: existing?.output,
-            layer: existing?.layer ?? skipLayer,
-            activations: existing?.activations,
-            branchResult: existing?.branchResult,
-          };
-        }
-        // ── SLICE 6: reset every fired-back-edge loop-body node to "pending" ──
-        // Applied LAST so it OVERRIDES the settled/merge/guard/skip persistence
-        // above for any node a back-edge re-opened: clear status→pending,
-        // output→undefined, branchResult→undefined; PRESERVE attemptIds history
-        // (the prior attempts happened) and activations (the activation backstop
-        // counts cumulative launches across the whole pass — never decremented).
-        // The just-settled worker's completion note was still pushed above (the
-        // attempt really ran); the RESET itself pushes NO note — only the node's
-        // NEXT re-run attempt will, when it settles. nextReadyWave then re-surfaces
-        // the re-opened body as the next worker wave (launched after this commit).
-        for (const id of resetByBackEdge) {
-          const existing = draft.loomPass.nodeStates[id];
-          draft.loomPass.nodeStates[id] = {
-            status: "pending",
-            attemptIds: existing?.attemptIds ?? [],
-            output: undefined,
-            layer: existing?.layer ?? (draft.loomPass.layerCursor ?? 0),
-            activations: existing?.activations,
-            branchResult: undefined,
-          };
-        }
-        // Persist the updated per-back-edge fire budget so a restart mid-cycle
-        // resumes with the same remaining fires (recoverDirectRuns re-derives the
-        // wave from pendingNodeIds; the durable backEdgeVisits gate the next fire).
-        // Only written when a back-edge actually fired (acyclic passes leave it
-        // undefined — byte-identical to slice 1..5).
-        if (backEdgeFired) draft.loomPass.backEdgeVisits = { ...workingVisits };
+      const step = t?.stepId ? draft.steps.find((x) => x.id === t.stepId) : undefined;
+      if (step && outcome !== "blocked") {
+        step.status = outcome === "complete" ? "complete" : "failed";
+        step.updatedAt = timestamp;
+        if (draft.currentStepId === step.id) draft.currentStepId = undefined;
       }
-      // SLICE 6: the per-pass activation backstop tripped — terminalize FAILED.
-      // Push the cap summary as the LAST spark note so onTerminal surfaces the
-      // reason (mirrors a settled worker's note being the pass-level summary). No
-      // node settled into a note this turn when the cap trips at a fresh advance,
-      // so this note is the pass's terminal summary.
-      if (activationCapHit) {
+      const node = draft.loomPass?.nodeStates[nodeId];
+      if (node) {
+        node.status = outcome === "complete" ? "succeeded" : outcome === "blocked" ? "blocked" : "failed";
+        node.output = summary;
+      }
+      // Pushed in the SAME commit that flips status so the completion-summary
+      // suppressor sees it and never appends a templated duplicate after it.
+      // A turn Send now stopped wrote no answer; its work shows as stopped
+      // and the next turn replies.
+      if (!sendNowStop) {
         draft.humanMessages.push({
           id: makeId("msg"),
+          clientMessageId:
+            outcome === "blocked" ? `loom-question-${draft.id}-${nodeId}-${attempt.id}` : undefined,
           runId: draft.id,
           author: "spark",
-          kind: "note",
-          message: activationCapSummary,
+          kind: outcome === "blocked" ? "question" : "note",
+          message: summary,
           attachments: [],
           intent: "answer",
           deliveryState: "acknowledged",
           conversationEpoch: conversationEpoch(draft),
           createdAt: timestamp,
+          loomNodeId: nodeId,
         });
       }
-      // ADVANCE (chain continues) / RELAUNCH (retry in place): leave the run
-      // RUNNING — the next wave (or the retry attempt) is launched right after
-      // this commit. TERMINALIZE (sink reached / failed / blocked): flip to the
-      // aggregate terminal status as the pre-graph code did.
       draft.status = finalStatus;
       draft.autopilot = {
         ...(draft.autopilot ?? { status: "idle", updatedAt: timestamp }),
-        status: stayingLive || handOff
+        status: handOff
           ? "running"
           : finalStatus === "complete" || finalStatus === "cancelled"
             ? "idle"
             : finalStatus === "blocked"
               ? "blocked"
               : "failed",
-        lastAction: advancing
-          ? "direct_run_wave_advanced"
-          : relaunching
-            ? "direct_run_node_retried"
-            : handOff
-              ? "direct_queue_handoff"
-              : "direct_run_finalized",
+        lastAction: handOff ? "direct_queue_handoff" : "direct_run_finalized",
         updatedAt: timestamp,
       };
       draft.updatedAt = timestamp;
@@ -4463,94 +2616,10 @@ async function finalizeDirectRun(runId: string): Promise<void> {
       runId,
       type: "direct_run.queue_handoff",
       message: "Direct chat pass settled; its queued messages start the next pass",
-      payload: { attemptIds: settled.map((s) => s.attempt.id) },
+      payload: { attemptIds: [attempt.id] },
     }).catch(() => undefined);
     await handOffDirectChatQueue(runId);
     return;
-  }
-
-  // RELAUNCH: a bounded per-node retry — re-run the unsatisfied node(s) IN PLACE
-  // at the SAME layer (not a graph advance). The commit above left the run
-  // RUNNING and did NOT settle these nodes; launchDirectNodeTasks appends a fresh
-  // attempt, bumps activations, flips them back to "running", and resets
-  // pendingNodeIds to exactly the retry nodes — so the next finalize re-evaluates
-  // only them against this same projection. Re-render the node's ORIGINAL prompt
-  // against current vars + upstream outputs (a retry is a fresh attempt of the
-  // same instruction, not a continuation).
-  if (relaunching && graph) {
-    const fresh = await requireRun(runId);
-    if (fresh.status !== "running") return;
-    const cwd = workspaceCwdFromRun(fresh);
-    if (!cwd) return;
-    const vars = fresh.loomPass?.vars ?? {};
-    const nodeOutputs: Record<string, string> = {};
-    for (const [id, ns] of Object.entries(fresh.loomPass?.nodeStates ?? {})) {
-      if (ns.output !== undefined) nodeOutputs[id] = ns.output;
-    }
-    const passNumber = fresh.steps.length + 1;
-    const retryLayer = fresh.loomPass?.layerCursor ?? 0; // SAME layer (retry in place)
-    const retryNodes = relaunchNodeIds
-      .map((id) => nodeById.get(id))
-      .filter((n): n is Extract<LoomNodeDef, { kind: "worker" }> => n?.kind === "worker");
-    await launchDirectNodeTasks(
-      runId,
-      cwd,
-      passNumber,
-      retryNodes.map((wn) => ({
-        nodeId: wn.id,
-        template: wn.prompt,
-        worker: wn.worker,
-        incoming: upstreamOf(graph!, wn.id),
-        label: wn.label,
-        access: wn.access,
-        blockedTools: wn.blockedTools,
-        collab: wn.collab,
-      })),
-      { layer: retryLayer, vars, nodeOutputs, addPromptNotes: true },
-    );
-    return; // run stays live; the retry's finalize will decide again
-  }
-
-  // ADVANCE: launch the next ready wave in the SAME run. The commit above left
-  // the run RUNNING and recorded the upstream outputs; build the launch
-  // descriptors (template = node.prompt, incoming = forward parents) and hand
-  // them to launchDirectNodeTasks, which renders each via renderNodePrompt
-  // against the pass vars + those outputs. No terminal status was pushed, so
-  // the loop driver keeps holding until the SINK wave finalizes.
-  if (advancing && graph) {
-    const fresh = await requireRun(runId);
-    // Re-check: a pause/cancel/block could have landed between the commit and
-    // here (the mutate bails on those, but the cache could still have flipped).
-    if (fresh.status !== "running") return;
-    const cwd = workspaceCwdFromRun(fresh);
-    if (!cwd) return;
-    const vars = fresh.loomPass?.vars ?? {};
-    const nodeOutputs: Record<string, string> = {};
-    for (const [id, ns] of Object.entries(fresh.loomPass?.nodeStates ?? {})) {
-      if (ns.output !== undefined) nodeOutputs[id] = ns.output;
-    }
-    const passNumber = fresh.steps.length + 1;
-    const nextLayer = (fresh.loomPass?.layerCursor ?? 0) + 1;
-    await launchDirectNodeTasks(
-      runId,
-      cwd,
-      passNumber,
-      nextWaveNodes.map((node) => {
-        const wn = node as Extract<LoomNodeDef, { kind: "worker" }>;
-        return {
-          nodeId: wn.id,
-          template: wn.prompt,
-          worker: wn.worker,
-          incoming: upstreamOf(graph!, wn.id),
-          label: wn.label,
-          access: wn.access,
-          blockedTools: wn.blockedTools,
-          collab: wn.collab,
-        };
-      }),
-      { layer: nextLayer, vars, nodeOutputs, addPromptNotes: true },
-    );
-    return; // run stays live; the next wave's finalize will decide again
   }
 
   // commitRunChange emits the canonical blocked lifecycle event from the
@@ -4692,7 +2761,7 @@ function steeringFollowupEarnedAnotherTurn(
  *     before this point, and it owns its own continuation
  *     (schedulePendingManagerResume).
  *   - terminal runs: the revived-terminal branch in addRunMessage replans them.
- *   - direct/loom runs: the loop driver decides what runs next.
+ *   - direct runs: their queue starts the next turn.
  */
 function scheduleResumeForUserMessage(
   run: RunState,
@@ -5489,7 +3558,7 @@ export async function recoverManagerTurnRecoveries(): Promise<void> {
 /**
  * Boot recovery for MANAGED (non-direct) runs' worker attempts.
  *
- * Direct/loom runs get recoverDirectRuns (direct-worker.ts); orchestrated runs
+ * Direct runs get recoverDirectRuns (direct-worker.ts); orchestrated runs
  * got nothing, so an attempt left non-terminal when the app died stayed
  * "running" forever. Every mechanism that can end a worker attempt lives in
  * memory, the Pi RPC client's child exit listeners, the final-report poll, the
@@ -5517,8 +3586,7 @@ export async function recoverOrphanedManagedWorkerAttempts(): Promise<void> {
     return;
   }
   for (const run of runs) {
-    // Direct runs are recoverDirectRuns' job, it can relaunch them, which
-    // needs loom ownership checks this pass has no business making.
+    // Direct runs are recoverDirectRuns' job.
     if (run.executionMode === "direct") continue;
     if (isTerminalRunStatus(run.status)) continue;
     // Paused and blocked runs are NOT skipped. Their status is user-owned and
@@ -5670,11 +3738,11 @@ export async function describeVerificationFreshness(
     const task = (run.workerTasks ?? []).find((candidate) => candidate.id === attempt.workerTaskId);
     if (!task) continue;
     // A chat that escalated from the direct lane keeps the direct worker's
-    // passes (the only tasks a chat run stamps with a loom node). Those edits
+    // turns (the only tasks a run stamps with a node id). Those edits
     // were answered as the direct lane's own reply, so they must not leave the
     // manager's first codara_complete, or a settled turn, waiting on a
     // verifier for work it never orchestrated.
-    if (task.loomNodeId && run.executionMode !== "direct" && !run.automationId) continue;
+    if (task.loomNodeId && run.executionMode !== "direct") continue;
     const report = await readWorkerReport(attempt.finalReportPath).catch(() => null);
     if (!report) continue;
     const finishedAt = Date.parse(attempt.finishedAt ?? attempt.startedAt ?? "") || 0;
@@ -5905,8 +3973,7 @@ export async function pauseManagedRunsAfterRestart(): Promise<void> {
   }
   const reason = "Paused because the app was restarted. Resume when you're ready.";
   for (const run of runs) {
-    // Looms/automations are scheduled work the user set up to run on its own;
-    // their own recovery decides whether to continue. This is about Cora.
+    // recoverDirectRuns settles these.
     if (run.executionMode === "direct") continue;
     if (!["planning", "running", "reviewing"].includes(run.status)) continue;
     await commitRunChange(run, {
@@ -5984,7 +4051,7 @@ export async function recoverPendingManagerResumes(): Promise<void> {
 
 /** A live MCP long-poll cannot survive process exit. Convert managed provider
  * and consent questions to the durable scheduled-manager strategy; direct
- * worker report blockers keep their Loom-owned continuation path. */
+ * worker report blockers have no live RPC and keep their question. */
 export async function recoverAbandonedActiveRpcQuestions(): Promise<void> {
   const runs = await listRuns();
   for (const run of runs) {
@@ -6472,8 +4539,8 @@ async function runAutopilotManagerReview(
   if (run.status === "paused" || run.status === "blocked" || run.status === "cancelled") return;
   if (hasAutopilotCycles(runId) || activeWorkersForRun(runId).length > 0) return;
 
-  // Looms v2: direct runs never consult a manager — the worker's final report
-  // is the verdict. This is THE seam that replaces review for automations.
+  // Direct runs never consult a manager: the worker's final report is the
+  // verdict.
   if (run.executionMode === "direct") {
     await finalizeDirectRun(runId);
     return;
@@ -7038,7 +5105,7 @@ async function prepareManagerTurn(
       // A chat escalated from the direct lane has worker history and Cora
       // replies but no manager session yet, so its first manager turn replays
       // the dialogue the way a rebuilt session does. Its direct passes are the
-      // only chat tasks stamped with a loom node; a fan-out or council batch
+      // only tasks stamped with a node id; a fan-out or council batch
       // forced before the first turn has tasks too but no dialogue to replay.
       const escalatedFromDirect =
         draft.sparkCalls.length === 0 && draft.workerTasks.some((task) => Boolean(task.loomNodeId));
@@ -7079,17 +5146,6 @@ async function prepareManagerTurn(
     subscriptionHeadroom = describeHeadroomForPrompt(await readCachedSubscriptionHeadroomSummary());
   } catch {
     subscriptionHeadroom = null;
-  }
-  // Labs: the usage forecast's line for Cora, only when the user turned on
-  // both the forecast and its Cora idea. Same rule: never cost a turn.
-  try {
-    const { readCoraForecastHint } = await import("../usage-forecast");
-    const forecastHint = readCoraForecastHint();
-    if (forecastHint) {
-      subscriptionHeadroom = subscriptionHeadroom ? `${subscriptionHeadroom}\n${forecastHint}` : forecastHint;
-    }
-  } catch {
-    // The forecast is optional; the turn goes on without it.
   }
   // Cora memory rides the same dynamic tail. formatCoraMemoryForTurn is
   // hash-gated per run (null when this run already carries the unchanged
@@ -7412,7 +5468,7 @@ async function askManagerBackendUnderTurnLock(
   transientRetryCount = 0,
   managerRecoveryClaimId?: string,
 ): Promise<RunState | null> {
-  // Defense in depth: a direct (loom) run must never reach a manager LLM. If
+  // Defense in depth: a direct run must never reach a manager LLM. If
   // a code path gets here anyway, surface it loudly instead of silently
   // spending API tokens the user explicitly opted out of.
   if (run.executionMode === "direct") {
@@ -11852,10 +9908,6 @@ export async function releaseRunQuestion(
 
 export async function pauseRun(input: PauseRunInput): Promise<RunState> {
   const run = await requireRun(input.runId);
-  if (run.workflow && workflowRunControls) {
-    await workflowRunControls.stop(run.id, input.reason?.trim() || "Paused by user");
-    return requireRun(run.id);
-  }
   const reason = input.reason?.trim() || "Paused by user";
   const recordPauseMessage = shouldRecordPauseReasonAsUserNote(reason);
   await sendPauseSignals(run, reason);
@@ -12319,11 +10371,10 @@ function interruptedAttemptsForResume(run: RunState): ResumeInterruptedAttempt[]
 }
 
 /**
- * The manager turn a paused resume dispatches gets its context the same way the
- * board nudge does: one synthetic queued user note (the house pattern for
- * synthetic conversation input — see nudgeBoardManager). Anything else would
- * have to travel through the prompt builder, which is a pure function of the
- * run plus its queued input.
+ * The manager turn a paused resume dispatches gets its context as one synthetic
+ * queued user note (the house pattern for synthetic conversation input).
+ * Anything else would have to travel through the prompt builder, which is a
+ * pure function of the run plus its queued input.
  */
 function composeResumeInterruptedNote(rows: ResumeInterruptedAttempt[]): string {
   const listed = rows.slice(0, RESUME_INTERRUPTED_NOTE_LIMIT);
@@ -12403,7 +10454,7 @@ async function queuedDirectInputNeedsManager(run: RunState, queued: readonly Hum
 }
 
 function isFinishedDirectChat(run: RunState): boolean {
-  return run.executionMode === "direct" && !run.automationId && !run.workflow && isTerminalRunStatus(run.status);
+  return run.executionMode === "direct" && isTerminalRunStatus(run.status);
 }
 
 /**
@@ -12425,8 +10476,6 @@ async function startFinishedDirectChatQueue(run: RunState, queued: readonly Huma
     model: await directChatPassModel(run),
     effort: run.chatEffort ?? "medium",
     queuedMessageIds: queued.map((message) => message.id),
-    access: "full",
-    freshPass: true,
   });
 }
 
@@ -12482,10 +10531,6 @@ export async function resumeRun(input: ResumeRunInput): Promise<RunState> {
   if (blockingQuestion) {
     throw new Error(`Run is blocked on question ${blockingQuestion.id}. Answer it to resume.`);
   }
-  if (run.workflow && workflowRunControls) {
-    await workflowRunControls.resume(run.id);
-    return requireRun(run.id);
-  }
   const queuedDirectMessages = queuedManagerInputMessages(run);
   // A paused direct chat resumes below: its pass settles and the hand-off
   // sends the queue (finalizeDirectRun).
@@ -12519,19 +10564,15 @@ export async function resumeRun(input: ResumeRunInput): Promise<RunState> {
   // it is the one driver that can relaunch the interrupted work, and it owns
   // the retry bookkeeping.
   //
-  // Three shapes keep the old signal path, matching nudgeBoardManager's
-  // eligibility rules for the same synthetic-note-plus-chat-turn move:
-  //   - direct (loom) runs: their manager calls are deliberately suppressed, so
-  //     a chat turn drives nothing;
-  //   - automation runs: an automation drives itself from its schedule and has
-  //     no conversational manager to hand a note to;
+  // Two shapes keep the old signal path:
+  //   - direct runs: their manager calls are deliberately suppressed, so a
+  //     chat turn drives nothing;
   //   - a run paused with a manager turn STILL in flight (the soft pauseRun
   //     path never kills the turn): it already has its driver, and a second
   //     concurrent turn would race the first one's decision.
   const pausedWithNoWorkers =
     run.status === "paused" &&
     run.executionMode !== "direct" &&
-    !run.automationId &&
     !activeManagerCall(run);
   if (
     activeWorkersForRun(run.id).length === 0 &&
@@ -12803,10 +10844,6 @@ export async function cancelRun(input: CancelRunInput): Promise<RunState> {
   if (run.status === "complete" || run.status === "failed" || run.status === "cancelled") {
     return run;
   }
-  if (run.workflow && workflowRunControls) {
-    await workflowRunControls.cancel(run.id, input.reason?.trim() || "Run cancelled");
-    return requireRun(run.id);
-  }
   const reason = input.reason?.trim() || "Run cancelled";
   // Tear down like Stop does. An ESC alone left the manager turn running and
   // each worker exiting on its own, and those exits landed as failures that
@@ -12994,7 +11031,6 @@ export async function addRunMessage(
   if (
     !input.skipDirectDispatch &&
     run.executionMode === "direct" &&
-    !run.automationId &&
     input.author === "user" &&
     input.kind === "note" &&
     isTerminalRunStatus(run.status) &&
@@ -13034,8 +11070,6 @@ export async function addRunMessage(
       effort: run.chatEffort ?? "medium",
       clientMessageId: input.clientMessageId,
       attachments: input.attachments,
-      access: "full",
-      freshPass: true,
     });
   }
   if (input.author === "user" && activeConversationRewinds.has(run.id)) {
@@ -13235,7 +11269,7 @@ export async function addRunMessage(
       // planning state so the autopilot loop wakes up and the run badge shifts
       // off "complete" while the manager replans. Keep the prior terminal as
       // last_status if downstream code wants to know.
-      // Direct (loom) runs are exempt: addDirectIteration owns their status
+      // Direct runs are exempt: addDirectIteration owns their status
       // transitions, and a stray user note must never wake a manager.
       if (input.author === "user" && draftWasTerminal && draft.executionMode !== "direct") {
         revivedTerminal = true;
@@ -13292,7 +11326,7 @@ export async function addRunMessage(
   }
 
   // Re-engage the manager only after the undo baseline is durable. Never for
-  // direct (loom) runs — the loop driver decides what runs next.
+  // direct runs: their queue starts the next turn.
   if (input.author === "user" && revivedTerminal && updated.executionMode !== "direct") {
     const autopilotInput = autopilotInputFromRun(updated);
     scheduleInitialChatDecision(updated.id, autopilotInput, { afterCurrent: true });
@@ -13486,9 +11520,6 @@ async function interruptForSendNow(runId: string): Promise<void> {
 export async function deliverQueuedMessagesNow(runId: string): Promise<RunState> {
   const run = await requireRun(runId);
   if (run.executionMode === "direct") {
-    if (run.automationId || run.workflow) {
-      throw new Error("A Loom or workflow run takes messages through its own driver.");
-    }
     return deliverDirectChatQueueNow(run);
   }
   // The queue emptied in the meantime: the scheduler already claimed it, which
@@ -13600,8 +11631,6 @@ async function handOffDirectChatQueue(runId: string, depth = 0): Promise<void> {
       model: await directChatPassModel(run),
       effort: run.chatEffort ?? "medium",
       queuedMessageIds: queued.map((message) => message.id),
-      access: "full",
-      freshPass: true,
     });
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
@@ -13676,7 +11705,7 @@ async function endDirectChatHandOff(runId: string, depth: number): Promise<void>
 // same order the chat events fired.
 const withCheckpointLock = createKeyedTaskQueue();
 
-// Per-baseRepo merge-back chain (Looms v4 parallel fan-out). Two SAME-WAVE
+// Per-baseRepo merge-back chain. Two SAME-WAVE
 // sibling workers each ran in their OWN sandbox worktree forked off the run
 // checkpoint, and on success each `git apply`s its diff back into the SAME base
 // repo working tree. Two such applies interleaving can corrupt the tree (a
@@ -14089,149 +12118,8 @@ export async function updateRunStatus(input: UpdateRunStatusInput): Promise<RunS
   });
 }
 
-const WHITEBOARD_MAX_NODES = 500;
-const WHITEBOARD_MAX_EDGES = 1_000;
-const WHITEBOARD_COORDINATE_LIMIT = 100_000;
-
-/** Persist the visual model Cora and the renderer share for one chat. */
-export async function updateCoraWhiteboard(
-  input: UpdateCoraWhiteboardInput,
-): Promise<RunState> {
-  const run = await requireRun(input.runId);
-  const action = input.action ?? "replace";
-  if (action !== "replace" && action !== "merge" && action !== "clear") {
-    throw new Error(`Unsupported whiteboard action: ${String(action)}`);
-  }
-
-  return commitRunChange(run, {
-    type: "run.whiteboard_updated",
-    message: action === "clear" ? "Cleared Cora whiteboard" : "Updated Cora whiteboard",
-    payload: {
-      action,
-      editor: input.editor ?? "cora",
-      baseRevision: input.baseRevision,
-      nodeCount: input.nodes?.length ?? 0,
-      edgeCount: input.edges?.length ?? 0,
-    },
-    mutate: (draft, timestamp) => {
-      const currentRevision = draft.whiteboard?.revision ?? 0;
-      if (
-        input.baseRevision !== undefined &&
-        Math.max(0, Math.floor(input.baseRevision)) !== currentRevision
-      ) {
-        throw new Error(
-          `Whiteboard changed since revision ${input.baseRevision}. Read it again and apply the update to revision ${currentRevision}.`,
-        );
-      }
-      if (action === "clear") {
-        if (!draft.whiteboard) return false;
-        delete draft.whiteboard;
-        draft.updatedAt = timestamp;
-        return;
-      }
-
-      const prior = action === "merge" ? draft.whiteboard : undefined;
-      const removedNodes = new Set((input.removeNodeIds ?? []).map(sanitizeWhiteboardId).filter(Boolean));
-      const removedEdges = new Set((input.removeEdgeIds ?? []).map(sanitizeWhiteboardId).filter(Boolean));
-      const nodesById = new Map<string, CoraWhiteboardNode>();
-      const edgesById = new Map<string, CoraWhiteboardEdge>();
-      // Sanitization maps distinct raw ids like "step 1"/"step-1" to the same
-      // id; silently upserting one over the other would lose a card, so two
-      // different raw ids colliding is an input error.
-      const rawIdBySanitized = new Map<string, string>();
-      const guardIdCollision = (sanitized: string, raw: unknown, what: "node" | "edge") => {
-        const rawId = typeof raw === "string" ? raw.trim() : "";
-        const existing = rawIdBySanitized.get(`${what}:${sanitized}`);
-        if (existing !== undefined && existing !== rawId) {
-          throw new Error(
-            `Whiteboard ${what} ids "${existing}" and "${rawId}" both normalize to "${sanitized}". Use ids made of letters, digits, and . _ : - so they stay distinct.`,
-          );
-        }
-        rawIdBySanitized.set(`${what}:${sanitized}`, rawId);
-      };
-
-      for (const node of prior?.nodes ?? []) {
-        if (!removedNodes.has(node.id)) nodesById.set(node.id, node);
-      }
-      for (const node of input.nodes ?? []) {
-        // Merge upserts by id: fields omitted from the payload keep the prior
-        // node's values instead of silently resetting to defaults.
-        const priorNode = prior ? nodesById.get(sanitizeWhiteboardId(node?.id)) : undefined;
-        const normalized = normalizeWhiteboardNode(node, priorNode);
-        guardIdCollision(normalized.id, node?.id, "node");
-        if (removedNodes.has(normalized.id)) continue;
-        nodesById.set(normalized.id, normalized);
-      }
-      if (nodesById.size > WHITEBOARD_MAX_NODES) {
-        throw new Error(
-          `The whiteboard would hold ${nodesById.size} nodes; the limit is ${WHITEBOARD_MAX_NODES}. Remove nodes or rebuild a smaller board.`,
-        );
-      }
-      const nodes = Array.from(nodesById.values());
-      const validNodeIds = new Set(nodes.map((node) => node.id));
-
-      for (const edge of prior?.edges ?? []) {
-        if (!removedEdges.has(edge.id) && validNodeIds.has(edge.from) && validNodeIds.has(edge.to)) {
-          edgesById.set(edge.id, edge);
-        }
-      }
-      for (const edge of input.edges ?? []) {
-        const priorEdge = prior ? edgesById.get(sanitizeWhiteboardId(edge?.id)) : undefined;
-        const normalized = normalizeWhiteboardEdge(edge, priorEdge);
-        guardIdCollision(normalized.id, edge?.id, "edge");
-        if (removedEdges.has(normalized.id)) continue;
-        if (!validNodeIds.has(normalized.from) || !validNodeIds.has(normalized.to)) {
-          throw new Error(`Whiteboard edge ${normalized.id} references a missing node.`);
-        }
-        edgesById.set(normalized.id, normalized);
-      }
-      if (edgesById.size > WHITEBOARD_MAX_EDGES) {
-        throw new Error(
-          `The whiteboard would hold ${edgesById.size} edges; the limit is ${WHITEBOARD_MAX_EDGES}. Remove edges or rebuild a smaller board.`,
-        );
-      }
-
-      const title = sanitizeWhiteboardText(input.title ?? prior?.title ?? "Cora whiteboard", 100);
-      const summary = sanitizeWhiteboardText(input.summary ?? prior?.summary ?? "", 700) || undefined;
-      draft.whiteboard = {
-        version: 1,
-        revision: currentRevision + 1,
-        lastEditedBy: input.editor ?? "cora",
-        title: title || "Cora whiteboard",
-        summary,
-        nodes,
-        edges: Array.from(edgesById.values()),
-        updatedAt: timestamp,
-      };
-      draft.updatedAt = timestamp;
-    },
-  });
-}
-
-export async function reviewCoraWhiteboard(input: {
-  runId: string; baseRevision: number; summary: string; limitations: string[];
-}): Promise<RunState> {
-  const run = await requireRun(input.runId);
-  return commitRunChange(run, {
-    type: "run.whiteboard_updated",
-    message: "Reviewed Cora whiteboard",
-    mutate: (draft, timestamp) => {
-      if (!draft.whiteboard || (draft.whiteboard.revision ?? 0) !== input.baseRevision) {
-        throw new Error("Whiteboard changed during review. Read and inspect the current revision again.");
-      }
-      draft.whiteboard.review = {
-        revision: input.baseRevision,
-        reviewedAt: timestamp,
-        summary: sanitizeWhiteboardText(input.summary, 700),
-        limitations: input.limitations.slice(0, 20).map((value) => sanitizeWhiteboardText(value, 400)),
-      };
-      draft.updatedAt = timestamp;
-    },
-  });
-}
-
 // ── Cora Board (the per-chat kanban) ────────────────────────────────────────
-// Persisted on RunState.board exactly like the whiteboard: every write is one
+// Persisted on RunState.board: every write is one
 // commitRunChange with the baseRevision guard evaluated inside the mutate (so
 // it validates against the state at the head of the per-run mutation queue,
 // not the caller's snapshot). The card model itself lives in board-store.ts.
@@ -14428,209 +12316,6 @@ export async function updateRunBoardFromAgent(input: {
     },
   });
   return updated.board ?? emptyRunBoard();
-}
-
-// ── Board nudge ─────────────────────────────────────────────────────────────
-// When cards are queued on a run's board and that run's manager is idle, the
-// board-nudge module asks this function to hand the queued cards to the
-// manager: it injects one synthetic queued user note describing them (the
-// house pattern for synthetic conversation input; flagged boardNote so the
-// renderer can label it) and schedules a chat decision, exactly like the
-// terminal-revive path in addRunMessage. It never touches automation runs and
-// never interrupts an active manager.
-
-export type BoardNudgeOutcome = "nudged" | "busy" | "no_queued" | "ineligible";
-
-export async function nudgeBoardManager(runId: string): Promise<BoardNudgeOutcome> {
-  const run = await getRun(runId);
-  if (!run) return "ineligible";
-  if (run.automationId || run.executionMode === "direct") return "ineligible";
-  // paused/blocked wait for the user; cancelled is terminal-by-choice. All
-  // three come back through the nudge module's pending set when the run's
-  // status next changes.
-  if (run.status === "blocked" || run.status === "paused" || run.status === "cancelled") {
-    return "busy";
-  }
-  const queued = (run.board?.cards ?? []).filter((card) => card.status === "queued");
-  if (queued.length === 0) return "no_queued";
-  if (
-    isRunMidAutoCompaction(runId) ||
-    activeManagerCall(run) ||
-    activeWorkersForRun(runId).length > 0 ||
-    activeAutopilotPlans.has(runId) ||
-    activeAutopilotReviews.has(runId) ||
-    [...activeAutopilotCycles.keys()].some((key) => key.startsWith(`${runId}:`))
-  ) {
-    // The manager (or its workers) is mid-flight; it will either read the
-    // board itself or get nudged when the run settles.
-    return "busy";
-  }
-
-  const noteId = makeId("msg");
-  let injected = false;
-  let alreadyPending = false;
-  const updated = await commitRunChange(run, {
-    type: "run.board_nudged",
-    message: `Cora Board: ${queued.length} queued card(s) handed to the manager`,
-    payload: { noteMessageId: noteId, cardIds: queued.map((card) => card.id) },
-    mutate: (draft, timestamp) => {
-      // Re-check everything the pre-read validated: the commit runs behind
-      // whatever else was in the mutation queue.
-      if (draft.automationId || draft.executionMode === "direct") return false;
-      if (draft.status === "blocked" || draft.status === "paused" || draft.status === "cancelled") {
-        return false;
-      }
-      const stillQueued = (draft.board?.cards ?? []).filter((card) => card.status === "queued");
-      if (stillQueued.length === 0) return false;
-      // One undelivered nudge at a time: if an earlier board note is still
-      // queued in this conversation epoch, the manager will see the board
-      // anyway — stacking a second note would double-prompt the same work.
-      const epoch = draft.conversationEpoch ?? 0;
-      const undeliveredNudge = draft.humanMessages.some(
-        (message) =>
-          message.boardNote === true &&
-          message.deliveryState === "queued" &&
-          (message.conversationEpoch ?? 0) === epoch,
-      );
-      if (undeliveredNudge) {
-        alreadyPending = true;
-        return false;
-      }
-      draft.humanMessages.push({
-        id: noteId,
-        runId: draft.id,
-        author: "user",
-        kind: "note",
-        boardNote: true,
-        message: composeBoardNudgeMessage(stillQueued),
-        intent: "turn",
-        // "queued" (not acknowledged) is what makes the next manager turn
-        // consume this as its new input (see queuedManagerInputMessages).
-        deliveryState: "queued",
-        conversationEpoch: draft.conversationEpoch ?? 0,
-        createdAt: timestamp,
-      });
-      if (draft.status === "idle" || draft.status === "complete" || draft.status === "failed") {
-        // Mirror the terminal-revive path: flip to planning so surfaces show
-        // the manager is about to act.
-        draft.status = "planning";
-        if (draft.autopilot) {
-          draft.autopilot.lastAction = "board_nudge";
-          draft.autopilot.updatedAt = timestamp;
-        }
-      }
-      draft.updatedAt = timestamp;
-      injected = true;
-    },
-  });
-  if (injected) {
-    scheduleInitialChatDecision(updated.id, autopilotInputFromRun(updated), { afterCurrent: true });
-    return "nudged";
-  }
-  // An earlier note is still queued: the cards are already handed over, so
-  // report "nudged" (the caller's ledger marks them) without stacking a
-  // second note or a second decision.
-  return alreadyPending ? "nudged" : "busy";
-}
-
-function sanitizeWhiteboardId(value: unknown): string {
-  if (typeof value !== "string") return "";
-  return value.trim().replace(/[^a-zA-Z0-9._:-]+/g, "-").slice(0, 80);
-}
-
-function sanitizeWhiteboardText(value: unknown, maxLength: number): string {
-  if (typeof value !== "string") return "";
-  return value.replace(/\r\n/g, "\n").trim().slice(0, maxLength);
-}
-
-function finiteWhiteboardNumber(value: unknown, fallback: number, min: number, max: number): number {
-  const number = typeof value === "number" ? value : Number(value);
-  // The fallback is clamped too: a merge that changes a node's kind inherits
-  // the prior size, which may sit outside the new kind's limits.
-  const chosen = Number.isFinite(number) ? number : fallback;
-  return Math.max(min, Math.min(max, Math.round(chosen)));
-}
-
-const WHITEBOARD_TONES: readonly NonNullable<CoraWhiteboardEdge["tone"]>[] = [
-  "default", "accent", "success", "warning", "danger",
-];
-
-/**
- * Sanitize one node. When `prior` is present (a merge upsert over an existing
- * node), omitted fields inherit the prior value; explicitly provided empty
- * strings still clear a field.
- */
-function normalizeWhiteboardNode(
-  node: Pick<CoraWhiteboardNode, "id"> & Partial<CoraWhiteboardNode>,
-  prior?: CoraWhiteboardNode,
-): CoraWhiteboardNode {
-  const id = sanitizeWhiteboardId(node?.id);
-  const title = sanitizeWhiteboardText(node?.title, 120) || prior?.title || "";
-  if (!id || !title) throw new Error("Every whiteboard node needs a non-empty id and title.");
-  const allowedKinds: CoraWhiteboardNode["kind"][] = [
-    "topic", "group", "file", "symbol", "flow", "condition", "decision", "risk", "note",
-  ];
-  const kind = node.kind && allowedKinds.includes(node.kind) ? node.kind : prior?.kind ?? "note";
-  const defaultSize = CORA_WHITEBOARD_NODE_DEFAULT_SIZES[kind];
-  const limits = whiteboardNodeSizeLimits(kind);
-  const body = node.body === undefined
-    ? prior?.body
-    : sanitizeWhiteboardText(node.body, 900) || undefined;
-  const tone = node.tone === undefined
-    ? prior?.tone
-    : WHITEBOARD_TONES.includes(node.tone) ? node.tone : undefined;
-  return {
-    ...normalizeWhiteboardEvidence({ ...prior, ...node }),
-    id,
-    kind,
-    title,
-    body,
-    x: finiteWhiteboardNumber(
-      node.x,
-      prior?.x ?? 80,
-      -WHITEBOARD_COORDINATE_LIMIT,
-      WHITEBOARD_COORDINATE_LIMIT,
-    ),
-    y: finiteWhiteboardNumber(
-      node.y,
-      prior?.y ?? 80,
-      -WHITEBOARD_COORDINATE_LIMIT,
-      WHITEBOARD_COORDINATE_LIMIT,
-    ),
-    width: finiteWhiteboardNumber(
-      node.width,
-      prior?.width ?? defaultSize.width,
-      limits.minWidth,
-      limits.maxWidth,
-    ),
-    height: finiteWhiteboardNumber(
-      node.height,
-      prior?.height ?? defaultSize.height,
-      limits.minHeight,
-      limits.maxHeight,
-    ),
-    tone,
-  };
-}
-
-function normalizeWhiteboardEdge(
-  edge: Pick<CoraWhiteboardEdge, "id"> & Partial<CoraWhiteboardEdge>,
-  prior?: CoraWhiteboardEdge,
-): CoraWhiteboardEdge {
-  const id = sanitizeWhiteboardId(edge?.id);
-  const from = sanitizeWhiteboardId(edge?.from ?? prior?.from);
-  const to = sanitizeWhiteboardId(edge?.to ?? prior?.to);
-  if (!id || !from || !to) throw new Error("Every whiteboard edge needs id, from, and to fields.");
-  const label = edge.label === undefined
-    ? prior?.label
-    : sanitizeWhiteboardText(edge.label, 100) || undefined;
-  const tone = edge.tone === undefined
-    ? prior?.tone
-    : WHITEBOARD_TONES.includes(edge.tone) ? edge.tone : undefined;
-  const style = edge.style === undefined
-    ? prior?.style
-    : edge.style === "dashed" ? "dashed" : undefined;
-  return { ...normalizeWhiteboardEvidence({ ...prior, ...edge }), id, from, to, label, tone, style };
 }
 
 /** Stored-response outcome for the call-scoped codara_complete application. */
@@ -15191,15 +12876,10 @@ export async function createWorkerTask(input: CreateWorkerTaskInput): Promise<Ru
     councilRole: input.councilRole,
     createdBy: input.createdBy ?? "user",
     loomNodeId: input.loomNodeId,
-    automationHarness: input.automationHarness,
-    accessHint: input.accessHint,
-    blockedToolsHint: input.blockedToolsHint,
-    collabMailDirHint: input.collabMailDirHint,
     followUpOfTaskId: input.followUpOfTaskId,
     resumeSessionId: input.resumeSessionId,
     verifierBrief: input.verifierBrief,
     autoVerifierForTaskId: input.autoVerifierForTaskId,
-    ...(input.workflowCall ? { workflowCall: input.workflowCall } : {}),
     createdAt: now,
     updatedAt: now,
   };
@@ -15390,7 +13070,7 @@ export async function prepareWorkerTask(input: PrepareWorkerTaskInput): Promise<
   }
   const priorHandoffs = await collectPriorWorkerHandoffs(run, task);
   const priorVerifierRound = await collectPriorVerifierRound(run, task);
-  const prompt = run.automationId && task.automationHarness !== undefined ? task.description : renderWorkerPrompt({
+  const prompt = renderWorkerPrompt({
     cwd: effectiveCwd,
     run,
     step,
@@ -15426,10 +13106,6 @@ export async function prepareWorkerTask(input: PrepareWorkerTaskInput): Promise<
       nativeCodexProfileId: attempt.nativeCodexProfileId,
       nativeClaudeProfileId: attempt.nativeClaudeProfileId,
       paths,
-      // Looms v2: lets the renderer suppress the workers tab (and the
-      // direct-worker spawn handler claim the pty) synchronously from the
-      // event payload, with no getRun round-trip race.
-      automationId: run.automationId,
       executionMode: run.executionMode,
     },
   });
@@ -15540,9 +13216,6 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
     throw new Error(`Cannot launch worker task for ${taskStep.status} step: ${taskStep.title}`);
   }
 
-  const isAutomationRun = run.executionMode === "direct" && Boolean(run.automationId);
-  const nativeAutomation = isAutomationRun && task.automationHarness !== undefined;
-
   const paths = workerArtifactPaths(run.id, task.stepId, task.id, attempt.id);
   await fs.mkdir(paths.attemptDir, { recursive: true });
   await Promise.all([
@@ -15553,18 +13226,14 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
   ]);
 
   const promptText = await readWorkerPromptForLaunch(paths);
-  const fakeWorkflowWorker = Boolean(task.workflowCall) && process.env.CODARA_WORKFLOW_FAKE_WORKERS === "1";
-  // The worker view e2e's stand-in for a Pi worker (CODARA_FAKE_PI_WORKERS=1),
-  // never for a workflow call: see runFakePiWorkerSession.
+  // The e2e stand-in for a Pi worker (CODARA_FAKE_PI_WORKERS=1): see
+  // runFakePiWorkerSession.
   const fakePiWorker =
-    !task.workflowCall &&
     process.env.CODARA_FAKE_PI_WORKERS === "1" &&
     (task.runtimePreference === "claude" || task.runtimePreference === "codex" || task.runtimePreference === "grok");
   // Direct chats keep the user's exact model selection. Managed workers use
-  // the enabled roster; automation workers keep their validated model hints.
+  // the enabled roster.
   const isPiWorker =
-    !nativeAutomation &&
-    !fakeWorkflowWorker &&
     !fakePiWorker &&
     (task.runtimePreference === "claude" ||
       task.runtimePreference === "codex" ||
@@ -15573,8 +13242,7 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
   // its Pi session gets what they pasted, in memory; prompt.md, a relaunch
   // and the shell/manual pty paste keep the scrubbed text.
   const livePiPrompt = isPiWorker && run.executionMode === "direct" ? withPastedText(run.id, promptText) : null;
-  const routeSettings = isPiWorker ? await loadSettings().catch(() => null) : null;
-  const workerSettings = isAutomationRun ? null : routeSettings;
+  const workerSettings = isPiWorker ? await loadSettings().catch(() => null) : null;
   // Enabled models some route can carry now: a GPT model with no ChatGPT
   // sign-in stays eligible when its OpenRouter id is verified, instead of
   // being swapped for another family before routing runs.
@@ -15589,18 +13257,16 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
   const plannedPiWorkerModel = isPiWorker
     ? piModelForWorker(
         task,
-        isAutomationRun,
         workerSettings
           ? routableWorkerModels.length > 0 ? routableWorkerModels : availableCoraWorkerModels(workerSettings)
           : undefined,
-        run.executionMode === "direct" && !isAutomationRun,
+        run.executionMode === "direct",
       )
     : undefined;
   // The same model on the first route in Settings' order that carries it
   // now; attempt.model records that id, so the run shows the route it used.
-  // Automation runs keep their pinned model and are routed the same way.
-  const piWorkerModel = plannedPiWorkerModel && routeSettings
-    ? await routeCoraModel(plannedPiWorkerModel, routeSettings).catch(() => plannedPiWorkerModel)
+  const piWorkerModel = plannedPiWorkerModel && workerSettings
+    ? await routeCoraModel(plannedPiWorkerModel, workerSettings).catch(() => plannedPiWorkerModel)
     : plannedPiWorkerModel;
   // OpenRouter ids carry no `@effort`; the planned one becomes the thinking level.
   const routedThinking = piWorkerModel && !piWorkerModel.includes("@")
@@ -15617,12 +13283,8 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
     );
   }
   if (workerLaunchAborted(attempt.id)) return run;
-  const command = nativeAutomation
-    ? `${task.automationHarness} CLI (${task.modelHint}, ${task.effortHint})`
-    : fakeWorkflowWorker
-    ? "fake workflow worker"
-    : fakePiWorker
-      ? "fake Pi worker"
+  const command = fakePiWorker
+    ? "fake Pi worker"
     : isPiWorker
       ? `Pi harness (${launchRuntime}/${piWorkerModel || "subscription default"}, ${task.effortHint ?? "high"})`
       : "pwsh (manual)";
@@ -15635,7 +13297,7 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
   attempt.failureKind = undefined;
   attempt.command = command;
   attempt.runtime = launchRuntime;
-  attempt.model = nativeAutomation ? task.modelHint : piWorkerModel ?? sanitizeWorkerModelHint(task.modelHint?.trim() || undefined);
+  attempt.model = piWorkerModel ?? sanitizeWorkerModelHint(task.modelHint?.trim() || undefined);
   attempt.promptPath = paths.promptMd;
   attempt.stdoutLogPath = paths.stdoutLog;
   attempt.stderrLogPath = paths.stderrLog;
@@ -15664,13 +13326,10 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
       command,
       paths,
       // This event is what materializes the renderer's worker pane (App.tsx),
-      // so it carries the same loom stamp envelope_prepared does: a direct/loom
+      // so it carries the same mode stamp envelope_prepared does: a direct
       // attempt must be recognizable synchronously from the payload, with no
-      // getRun round-trip, or the Automations Hub's worker would briefly claim
-      // a chat terminal tab.
-      automationId: run.automationId,
+      // getRun round-trip.
       executionMode: run.executionMode,
-      ...(run.workflow ? { workflow: true } : {}),
     },
   });
   await updatePeerCommsRegistry(run, launchStep, task, attempt.id, paths, "launching").catch(() => undefined);
@@ -15681,12 +13340,8 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
   // claim can then auto-restore the workspace to this exact pre-mutation state.
   // Best-effort: a failed snapshot or non-git workspace yields sha=null and just
   // disables restore for this attempt; it must never block the launch.
-  // Workflow agents skip it: a fan-out of dozens would serialize on the
-  // checkpoint lock, and the script, not a verifier verdict, decides what
-  // their results mean.
   if (
     taskWritesWorkspace(task) &&
-    !task.workflowCall &&
     runProjectPolicyMode(run) === "trusted"
   ) {
     try {
@@ -15734,7 +13389,7 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
   // A checkpoint SHA gives Git workspaces their exact before/after diff. For
   // ordinary folders (for example Playground) keep a bounded copy of only the
   // paths this worker owns so those edits receive the same useful summary.
-  if (taskWritesWorkspace(task) && !task.workflowCall && !attempt.preWorkerCheckpointSha) {
+  if (taskWritesWorkspace(task) && !attempt.preWorkerCheckpointSha) {
     const cwd = workspaceCwdFromRun(run) ?? attempt.cwd;
     const declaredPaths = task.allowedPaths.length > 0
       ? task.allowedPaths
@@ -15772,11 +13427,7 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
     contextWindowTokens?: number;
   };
   try {
-    result = nativeAutomation
-      ? await runNativeAutomation(run, task, attempt, paths, command)
-      : fakeWorkflowWorker
-      ? await runFakeWorkflowWorkerSession({ run, task, attemptId: attempt.id, paths, command })
-      : fakePiWorker
+    result = fakePiWorker
       ? await runFakePiWorkerSession({ run, task, attemptId: attempt.id, paths, command })
       : isPiWorker
       ? await runPiWorkerSession({
@@ -15942,8 +13593,8 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
   ) {
     const settings = await loadSettings();
     if (settings.autopilotSandbox) {
-      // Serialize the merge into THIS base repo: same-wave sibling workers (Looms
-      // parallel fan-out) each apply their diff into the same tree, and two
+      // Serialize the merge into THIS base repo: same-wave sibling workers
+      // each apply their diff into the same tree, and two
       // interleaved `git add -A` + `git apply` would corrupt it. The lock wraps
       // only the merge git op (not the surrounding bookkeeping/eventing), so
       // distinct base repos still merge in parallel. A throw here still releases
@@ -16005,8 +13656,7 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
     }
   }
 
-  // A native automation owns its CLI choice. Only the graph may request a retry.
-  if (runAlreadyEnded || nativeAutomation) return run;
+  if (runAlreadyEnded) return run;
 
   run = await reviewWorkerReportArtifact({
     run,
@@ -16018,15 +13668,7 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
   return run;
 }
 
-/**
- * refuseLive: refuse a run that is working or that a Loom still holds as its
- * current run (it adds its next pass to that run).
- */
-export async function deleteRun(runId: string, options: { refuseLive?: boolean } = {}): Promise<void> {
-  if (options.refuseLive) {
-    await deleteRunUnlessLive(runId);
-    return;
-  }
+export async function deleteRun(runId: string): Promise<void> {
   const run = await requireRun(runId);
   // A copied or renamed folder keeps the id of the run it came from. Every
   // step below acts on that id, so it would delete the other run: remove only
@@ -16041,7 +13683,6 @@ export async function deleteRun(runId: string, options: { refuseLive?: boolean }
       return;
     }
   }
-  if (run.workflow && workflowRunControls) await workflowRunControls.discard(run.id);
   const sandboxBlockers = unreconciledSandboxAttempts(run);
   if (sandboxBlockers.length > 0) {
     const labels = sandboxBlockers
@@ -16379,7 +14020,7 @@ async function performAutoCompaction(
       );
       return;
     }
-    const directConversation = run.executionMode === "direct" && !run.automationId;
+    const directConversation = run.executionMode === "direct";
     // Direct turns have no manager session; their canonical dialogue is the
     // complete input to a fresh summary call.
     if (!chatConfig.sessionUuid && !directConversation) {
@@ -16670,7 +14311,7 @@ async function compactConversationUnderTurnLock(runId: string): Promise<RunState
     throw new Error(`Cannot compact while this run is ${run.status}.`);
   }
   if (!resolveChatBackendConfig(run).sessionUuid &&
-      !(run.executionMode === "direct" && !run.automationId && directConversationMessages(run).length > 0)) {
+      !(run.executionMode === "direct" && directConversationMessages(run).length > 0)) {
     throw new Error("There is no provider conversation to compact yet.");
   }
   const cwd = workspaceCwdFromRun(run);
@@ -17031,9 +14672,8 @@ async function performConversationRewind(
           (draft.executionMode === "direct" ? "direct_worker" : "manager_decision");
         if (draft.executionMode === "direct" || source === "direct_worker") {
           // A report-blocked direct run has no live RPC after rewind. Keep the
-          // question ownerless so the automation loop's exact linked-answer
-          // seam can launch the continuation; fabricating active_rpc ownership
-          // would restore the run to running and suppress that seam.
+          // question ownerless; fabricating active_rpc ownership would restore
+          // the run to running with nothing driving it.
           delete draft.blockedOn;
           draft.status = "blocked";
           draft.autopilot = {
@@ -17222,10 +14862,6 @@ export function workerExitInterruptedByForcePause(input: {
 // deleteRun trips the OS file-in-use prompt. Use this before deleting.
 export async function forcePauseRun(runId: string): Promise<RunState> {
   const run = await requireRun(runId);
-  if (run.workflow && workflowRunControls) {
-    await workflowRunControls.stop(run.id, "Stopped by the user");
-    return requireRun(run.id);
-  }
   // Opened BEFORE the first teardown step and closed only once the pause commit
   // is durable: every worker exit inside this window is the pause's doing.
   openForcePauseWindow(run.id);
@@ -17501,41 +15137,6 @@ async function chmodReadable(dir: string): Promise<void> {
   }
 }
 
-async function settleWorkflowAgentReport(
-  run: RunState,
-  task: WorkerTask,
-  attempt: WorkerAttempt,
-  paths: WorkerArtifactPaths,
-): Promise<RunState> {
-  const report = await readWorkerReport(paths.finalReportJson).catch(() => null);
-  return commitRunChange(run, {
-    type: "worker_report.parsed",
-    message: report ? `Workflow agent report: ${report.status}` : "Workflow agent ended without a report",
-    stepId: task.stepId,
-    workerTaskId: task.id,
-    payload: { attemptId: attempt.id, reportStatus: report?.status ?? null, finalReportJson: paths.finalReportJson },
-    mutate: (draft, timestamp) => {
-      const target = draft.workerTasks.find((item) => item.id === task.id);
-      if (!target) return false;
-      target.status =
-        report?.status === "complete" || report?.status === "partial"
-          ? "accepted"
-          : report?.status === "blocked"
-            ? "blocked"
-            : "failed";
-      target.updatedAt = timestamp;
-      const targetStep = target.stepId ? draft.steps.find((item) => item.id === target.stepId) : undefined;
-      if (targetStep && targetStep.status === "failed") {
-        // One failed agent resolves to null in the script; it does not fail
-        // the phase, which settles with the run.
-        targetStep.status = "running";
-        targetStep.updatedAt = timestamp;
-      }
-      draft.updatedAt = timestamp;
-    },
-  });
-}
-
 async function reviewWorkerReportArtifact({
   run,
   task,
@@ -17556,11 +15157,6 @@ async function reviewWorkerReportArtifact({
   const step = task.stepId ? current.steps.find((entry) => entry.id === task.stepId) : undefined;
   if (current.status === "cancelled" || step?.status === "skipped") {
     return current;
-  }
-  // A workflow agent's report is read by the script, not reviewed: no launch
-  // fallback, verifier loop or follow-up may run behind the script's back.
-  if (current.workflow && task.workflowCall) {
-    return settleWorkflowAgentReport(current, task, attempt, paths);
   }
   const report = await readWorkerReport(paths.finalReportJson);
   if (!report) {
@@ -18208,7 +15804,7 @@ async function maybeQueueCliLaunchFallback({
     kind: failureKind,
     sameRuntimeAttempts: lineage.filter((t) => t.runtimePreference === task.runtimePreference).length,
     oppositeRuntimeAvailable: oppositeAvailable,
-    allowRuntimeSwitch: run.executionMode !== "direct" || Boolean(run.automationId),
+    allowRuntimeSwitch: run.executionMode !== "direct",
   });
   if (retryPlan.action === "no_auto_retry") return null;
   const retriesSameRuntime = retryPlan.action === "retry_same_runtime";
@@ -18275,15 +15871,11 @@ async function maybeQueueCliLaunchFallback({
         peers: task.peers,
         isolated: task.isolated,
         peerComms: task.peerComms,
-        // Loom identity survives the retry: newestAttemptForNode judges a graph
-        // node by the newest attempt among tasks stamped with its id, so a
-        // fallback without loomNodeId would leave the node forever settled on
-        // the failed first attempt. The node-derived fence hints travel with
-        // the id: a fenced node's replacement must run under the same fence.
+        // The node id survives the retry: newestAttemptForNode judges a direct
+        // turn by the newest attempt among tasks stamped with it, so a fallback
+        // without loomNodeId would leave the turn forever settled on the failed
+        // first attempt.
         loomNodeId: task.loomNodeId,
-        accessHint: task.accessHint,
-        blockedToolsHint: task.blockedToolsHint,
-        collabMailDirHint: task.collabMailDirHint,
         verifierBrief: task.verifierBrief,
         autoVerifierForTaskId: task.autoVerifierForTaskId,
         createdBy: "system",
@@ -19343,50 +16935,8 @@ function normalizeRun(run: RunState): RunState {
     run.chatSessionUuid = undefined;
     run.chatSessionMode = undefined;
   }
-  if (run.whiteboard) {
-    const normalizedNodes: CoraWhiteboardNode[] = [];
-    for (const node of run.whiteboard.nodes ?? []) {
-      try {
-        normalizedNodes.push(normalizeWhiteboardNode(node));
-      } catch {
-        /* discard malformed legacy/external nodes instead of losing the run */
-      }
-    }
-    const nodes = normalizedNodes.slice(0, WHITEBOARD_MAX_NODES);
-    const nodeIds = new Set(nodes.map((node) => node.id));
-    const edges: CoraWhiteboardEdge[] = [];
-    for (const edge of run.whiteboard.edges ?? []) {
-      try {
-        const normalized = normalizeWhiteboardEdge(edge);
-        if (nodeIds.has(normalized.from) && nodeIds.has(normalized.to)) edges.push(normalized);
-      } catch {
-        /* discard malformed legacy/external edges */
-      }
-    }
-    run.whiteboard = {
-      version: 1,
-      revision: Math.max(0, Math.floor(run.whiteboard.revision ?? 0)),
-      review: run.whiteboard.review?.revision === (run.whiteboard.revision ?? 0)
-        && typeof run.whiteboard.review.summary === "string"
-        && typeof run.whiteboard.review.reviewedAt === "string"
-        && Array.isArray(run.whiteboard.review.limitations)
-        ? { ...run.whiteboard.review, limitations: run.whiteboard.review.limitations.filter((value): value is string => typeof value === "string").slice(0, 20) }
-        : undefined,
-      lastEditedBy:
-        run.whiteboard.lastEditedBy === "user" ||
-        run.whiteboard.lastEditedBy === "import" ||
-        run.whiteboard.lastEditedBy === "cora"
-          ? run.whiteboard.lastEditedBy
-          : "cora",
-      title: sanitizeWhiteboardText(run.whiteboard.title, 100) || "Cora whiteboard",
-      summary: sanitizeWhiteboardText(run.whiteboard.summary, 700) || undefined,
-      nodes,
-      edges: edges.slice(0, WHITEBOARD_MAX_EDGES),
-      updatedAt: run.whiteboard.updatedAt || run.updatedAt,
-    };
-  }
   if (run.board !== undefined) {
-    // Same defensive rebuild as the whiteboard: a hand-edited or older-build
+    // A defensive rebuild: a hand-edited or older-build
     // board degrades card by card instead of losing the run.
     const board = normalizeStoredRunBoard(run.board);
     if (board) run.board = board;
@@ -19410,20 +16960,7 @@ function normalizeRun(run: RunState): RunState {
     seenAssumptionSignatures.add(assumption.signature);
     return true;
   });
-  const migrateLegacyDirectLoomNotes =
-    run.executionMode === "direct" &&
-    Boolean(run.automationId) &&
-    run.status === "blocked" &&
-    !run.blockedOn &&
-    run.humanMessages.some(
-      (message) =>
-        message.author === "spark" &&
-        message.kind === "question" &&
-        Boolean(message.loomNodeId),
-    );
-  run.humanMessages = normalizeHumanRunQuestionMessages(run.humanMessages, {
-    migrateLegacyDirectLoomNotes,
-  });
+  run.humanMessages = normalizeHumanRunQuestionMessages(run.humanMessages);
   for (const message of run.humanMessages) {
     const legacyMessage = message.conversationEpoch === undefined;
     message.attachments ??= [];
@@ -21346,25 +18883,21 @@ const MANAGER_PEER_ID = "manager";
 // True only when a live CC/Codex execute- or auto-mode manager drives this run
 // — the ONLY flows where anything ever READS the manager inbox (the
 // orchestrator.message_workers / check_messages RPCs and the wait_for_workers
-// drain). Fan-out, council, loom, and non-execute autopilot parallel batches
+// drain). Fan-out, council, direct, and non-execute autopilot parallel batches
 // have no manager session, so advertising a `manager` mailbox participant
 // there would leave workers awaiting replies that can never come.
 //
-// executionMode "direct" is the load-bearing exclusion. A loom/automation run
-// is created programmatically, so it carries chatBackend "pi" by default and no
-// chatMode at all, which effectiveChatMode collapses to "auto", so the backend
-// and mode fields alone can no longer tell a chat manager from a loom. Direct
-// runs are finalized by finalizeDirectRun via scheduleAutopilotReview, so
-// claiming a manager here would also strand every loom wave at "reviewing"
-// (the wave join, downstream layers and pass chaining all hang off it).
+// executionMode "direct" is the load-bearing exclusion: a direct run carries
+// chatBackend "pi" like a managed one. Direct runs are
+// finalized by finalizeDirectRun via scheduleAutopilotReview, so claiming a
+// manager here would strand every direct turn at "reviewing".
 // This is the single predicate for "a live CLI manager session drives this
 // run"; the worker auto-accept and resume paths call it rather than restating
 // it, and worker-prompt's managerInboxIsRead mirrors it.
 export function runHasMcpManager(run: RunState): boolean {
   return (
     run.executionMode !== "direct" &&
-    run.chatBackend === "pi" &&
-    effectiveChatMode(run.chatMode) === "auto"
+    run.chatBackend === "pi"
   );
 }
 
@@ -21722,14 +19255,13 @@ function piThinkingForWorker(task: WorkerTask): PiThinkingLevel {
 
 function piModelForWorker(
   task: WorkerTask,
-  isAutomationRun = false,
   enabledModels?: readonly string[],
   isDirectRun = false,
   usableRuntimes?: ReadonlySet<string>,
 ): string | undefined {
   // Share selection with queued worker labels so the advertised model and
   // the launch target agree before an attempt has started.
-  return plannedWorkerModel(task, { isAutomationRun, isDirectRun, enabledModels, usableRuntimes });
+  return plannedWorkerModel(task, { isDirectRun, enabledModels, usableRuntimes });
 }
 
 function piWorkerToolLabel(value: unknown): string {
@@ -21746,7 +19278,6 @@ function piWorkerToolLabel(value: unknown): string {
     codara_preview_screenshot: "Inspect preview",
     codara_preview_navigate: "Open preview",
     codara_preview_close: "Close browser tab",
-    codara_whiteboard_update: "Update whiteboard",
   };
   return known[normalized] ?? normalized
     .replace(/^codara_/, "")
@@ -22074,8 +19605,7 @@ async function waitForPiWorkerTurn(
 
 const PI_WORKER_FALLBACK_COLS = 110;
 const PI_WORKER_FALLBACK_ROWS = 32;
-// WorkerAttempt.runtimeActivity is one ellipsized console line on the Runs
-// card; anything longer than this is noise the title= tooltip can carry.
+// WorkerAttempt.runtimeActivity is one ellipsized console line; anything longer than this is noise the title= tooltip can carry.
 const PI_WORKER_ACTIVITY_MAX_CHARS = 120;
 
 /**
@@ -22111,179 +19641,6 @@ async function ensurePiWorkerDisplayPty(attemptId: string, cwd: string): Promise
  * provider subscriptions, native tools, and extension behavior are uniform
  * with the Cora manager.
  */
-// Frozen contract with resources/pi-cora/worker.ts: CODARA_PI_WORKFLOW turns
-// the direct lane's submit_result into a workflow return value, and the
-// schema file becomes its `result` parameter. Access presets reuse the loom
-// fence, with writes contained to the workspace plus the attempt directory.
-function applyWorkflowWorkerEnv(env: NodeJS.ProcessEnv, task: WorkerTask, paths: WorkerArtifactPaths): void {
-  const call = task.workflowCall;
-  if (!call) return;
-  env.CODARA_PI_WORKFLOW = "1";
-  if (call.schemaPath) env.CODARA_PI_WORKFLOW_RESULT_SCHEMA_PATH = call.schemaPath;
-  if (task.accessHint === "edits" || task.accessHint === "readonly") {
-    env.CODARA_PI_WORKER_ACCESS = task.accessHint;
-    env.CODARA_PI_WORKER_WRITE_ALLOW = JSON.stringify([resolvePath(paths.attemptDir)]);
-  }
-  if (typeof call.compactAtTokens === "number" && call.compactAtTokens > 0) {
-    // The script's own limit for this agent outranks the owner's percentage,
-    // which the extension would otherwise prefer.
-    env.CODARA_PI_COMPACT_AT_TOKENS = String(Math.round(call.compactAtTokens));
-    delete env.CODARA_PI_COMPACT_PERCENT;
-  }
-  const heavyBin = workflowHeavyBinDir;
-  if (heavyBin) {
-    const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
-    const current = env[pathKey] ?? process.env.PATH ?? "";
-    env[pathKey] = current ? `${heavyBin}${process.platform === "win32" ? ";" : ":"}${current}` : heavyBin;
-    Object.assign(env, workflowHeavyEnv);
-  }
-}
-
-let workflowHeavyBinDir: string | null = null;
-let workflowHeavyEnv: Record<string, string> = {};
-
-/** Where `codara-heavy` lives and its settings; the workflow driver sets them once at boot. */
-export function setWorkflowHeavyBinDir(dir: string | null, env: Record<string, string> = {}): void {
-  workflowHeavyBinDir = dir;
-  workflowHeavyEnv = { ...env };
-}
-
-async function workflowResultProblem(
-  task: WorkerTask,
-  paths: WorkerArtifactPaths,
-  status: string,
-): Promise<string | null> {
-  const schemaPath = task.workflowCall?.schemaPath;
-  if (!schemaPath || (status !== "complete" && status !== "partial")) return null;
-  try {
-    const schema = JSON.parse(await fs.readFile(schemaPath, "utf8")) as Record<string, unknown>;
-    const raw = JSON.parse(await fs.readFile(paths.finalReportJson, "utf8")) as Record<string, unknown>;
-    if (raw.result === undefined) return "the result is missing";
-    const checked = validateWorkflowResult(schema, raw.result);
-    return checked.ok ? null : checked.errors.join("; ");
-  } catch (err) {
-    return `the result could not be read (${err instanceof Error ? err.message : String(err)})`;
-  }
-}
-
-async function runNativeAutomation(
-  run: RunState,
-  task: WorkerTask,
-  attempt: WorkerAttempt,
-  paths: WorkerArtifactPaths,
-  command: string,
-): Promise<{ exitCode: number; error?: string; costUsd?: number }> {
-  const attemptId = attempt.id;
-  const controller = new AbortController();
-  activeWorkerProcesses.set(attemptId, {
-    runId: run.id, stepId: task.stepId, workerTaskId: task.id, attemptId, command,
-    processGenerationId: randomUUID(), inputCapability: "none", write: () => undefined,
-    kill: () => controller.abort(),
-  });
-  try {
-    if (workerLaunchAborted(attemptId) || !(await markAttemptRunning(run.id, task.id, attemptId, new Date().toISOString()))) {
-      return { exitCode: 1, error: "Worker stopped before launch." };
-    }
-    if (runProjectPolicyMode(run) !== "trusted") throw new Error("CLI automations require a trusted workspace.");
-    const { runAutomationCli } = await import("./automation-cli");
-    const { summary, costUsd } = await runAutomationCli(task, attempt.cwd, controller.signal);
-    await recordWorkerOutput(run, task, attemptId, paths, "stdout", summary);
-    controller.signal.throwIfAborted();
-    await fs.writeFile(paths.finalReportJson, JSON.stringify({ status: "complete", summary }));
-    return { exitCode: 0, costUsd };
-  } catch (error) {
-    const { redactSecrets } = await import("@shared/git-fix");
-    const summary = redactSecrets(error instanceof Error ? error.message : String(error));
-    await recordWorkerOutput(run, task, attemptId, paths, "stderr", summary);
-    await fs.writeFile(paths.finalReportJson, JSON.stringify({ status: "failed", summary }));
-    return { exitCode: 1, error: summary };
-  } finally {
-    activeWorkerProcesses.delete(attemptId);
-  }
-}
-
-// Test seam for the workflow e2e (CODARA_WORKFLOW_FAKE_WORKERS=1): stands in
-// for the Pi session of a workflow agent so a spec can run whole workflows
-// without a subscription. The prompt drives it: FAKE_DELAY_MS=<n>,
-// FAKE_TOKENS=<n>, FAKE_FAIL, and a `FAKE_RESULT: <json>` line; without one a
-// schema call gets a sample of its schema. Stop kills it like a real worker.
-async function runFakeWorkflowWorkerSession({
-  run,
-  task,
-  attemptId,
-  paths,
-  command,
-}: {
-  run: RunState;
-  task: WorkerTask;
-  attemptId: string;
-  paths: WorkerArtifactPaths;
-  command: string;
-}): Promise<{ exitCode: number; error?: string; inputTokens?: number; outputTokens?: number }> {
-  const prompt = task.description;
-  const delay = Math.min(60_000, Number(/FAKE_DELAY_MS=(\d+)/.exec(prompt)?.[1] ?? 300));
-  const tokens = Number(/FAKE_TOKENS=(\d+)/.exec(prompt)?.[1] ?? 1000);
-  if (!(await markAttemptRunning(run.id, task.id, attemptId, new Date().toISOString()))) {
-    return { exitCode: 1, error: "Fake workflow worker was cancelled before it started." };
-  }
-  let killed = false;
-  let wake: () => void = () => undefined;
-  activeWorkerProcesses.set(attemptId, {
-    runId: run.id,
-    stepId: task.stepId,
-    workerTaskId: task.id,
-    attemptId,
-    command,
-    processGenerationId: randomUUID(),
-    inputCapability: "none",
-    write: () => undefined,
-    kill: () => {
-      killed = true;
-      wake();
-    },
-  });
-  try {
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, delay);
-      wake = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-    });
-    if (killed) return { exitCode: 1, error: "Fake workflow worker was stopped." };
-    const fail = /FAKE_FAIL/.test(prompt);
-    let result: unknown;
-    const resultLine = /^FAKE_RESULT:\s*(.+)$/m.exec(prompt)?.[1];
-    if (resultLine) {
-      try {
-        result = JSON.parse(resultLine) as unknown;
-      } catch {
-        result = undefined;
-      }
-    } else if (task.workflowCall?.schemaPath) {
-      const schema = JSON.parse(await fs.readFile(task.workflowCall.schemaPath, "utf8")) as unknown;
-      result = sampleFromSchema(schema);
-    }
-    const report = {
-      status: fail ? "failed" : "complete",
-      summary: fail ? "Fake worker failed on purpose." : `Fake result for: ${task.title}`,
-      ...(result !== undefined && !fail ? { result } : {}),
-      files_changed: [],
-      commands_run: [],
-      tests: [],
-      proof: [],
-      risks: [],
-      followups: [],
-      handoff: [],
-    };
-    await fs.writeFile(paths.finalReportJson, JSON.stringify(report, null, 2), "utf8");
-    await fs.appendFile(paths.stdoutLog, `fake workflow worker: ${report.summary}\n`, "utf8").catch(() => undefined);
-    return { exitCode: 0, inputTokens: tokens, outputTokens: Math.round(tokens / 10) };
-  } finally {
-    activeWorkerProcesses.delete(attemptId);
-  }
-}
-
 // Test seam for the Cora worker view e2e (CODARA_FAKE_PI_WORKERS=1): stands in
 // for a Pi worker's session so a spec can go inside a running worker, message
 // it and stop it without a subscription. It writes a short scripted feed,
@@ -22438,7 +19795,6 @@ async function runPiWorkerSession({
   contextTokens?: number;
   contextWindowTokens?: number;
 }> {
-  const isAutomationRun = run.executionMode === "direct" && Boolean(run.automationId);
   const provider = piProviderForWorker(task, model);
   const thinking = thinkingOverride ?? piThinkingForWorker(task);
   const modelLabel = `${model} via ${coraRouteLabel(model)}`;
@@ -22676,33 +20032,14 @@ async function runPiWorkerSession({
       // context headroom; piWorkerResumeSessionId re-fences verifiers and
       // restricts the resume to the task's FIRST attempt.
       resumeSessionId: piWorkerResumeSessionId(run, task, attemptId),
-      directTask: piWorkerDirectTaskOption(run, task, paths.finalReportJson),
+      directTask: piWorkerDirectTaskOption(run, paths.finalReportJson),
       // Frozen contract with resources/pi-cora/worker.ts: parallel-batch
       // workers get CODARA_PI_PEER_DIR + CODARA_PI_SELF_ID to reach the
       // run's mailbox natively. Same gate as the prompt-side guidance.
       peerCommsDir: peerCommsEnabled ? paths.peerCommsDir : undefined,
       peerSelfId: peerCommsEnabled ? task.id : undefined,
-      // Automation (loom) workers: flips the bridge roster to SPARK_MCP_MODE
-      // "worker" (ask_user + request_next_iteration), stamps the automation/
-      // node identity, and arms the extension's tool-access fence. A fenced
-      // worker's writes are contained to the workspace plus these dirs (the
-      // attempt dir carries the mandatory final report; the mail dir is the
-      // chat board for collab participants).
-      automation: isAutomationRun
-        ? {
-            automationId: run.automationId as string,
-            nodeId: task.loomNodeId,
-            access: task.accessHint,
-            blockedTools: task.blockedToolsHint,
-            writeAllowDirs: [
-              paths.attemptDir,
-              ...(task.collabMailDirHint ? [task.collabMailDirHint] : []),
-            ],
-          }
-        : undefined,
     });
     if (scratchpadPath) plan.env.CODARA_PI_SCRATCHPAD_PATH = scratchpadPath;
-    if (task.workflowCall) applyWorkflowWorkerEnv(plan.env, task, paths);
     // The plan creator may write a per-session MCP bridge file. Capture it
     // before the durable profile stamp so any stamp failure still reaches the
     // finally cleanup path.
@@ -22883,15 +20220,6 @@ async function runPiWorkerSession({
           if (gauge > 0) lastContextTokens = gauge;
           reportedContextWindowTokens =
             piWorkerMessageContextWindow(event) ?? reportedContextWindowTokens;
-          try {
-            workflowAttemptUsage.get(attemptId)?.({
-              in: usageTotals.input + usageTotals.cacheRead + usageTotals.cacheWrite,
-              out: usageTotals.output,
-              usd: resolvedPiCostUsd(),
-            });
-          } catch {
-            // A listener failure must not end the worker's session.
-          }
         }
         const failure = piWorkerEventFailure(event);
         const fastFallback = failure ? fastModeFallbackNote(failure) : null;
@@ -23004,26 +20332,6 @@ async function runPiWorkerSession({
         `Pi worker completed without a parseable final-report.json${problem ? ` (${problem})` : ""}.`,
       );
     }
-    // The report file is untrusted even though Pi checked the tool call, so
-    // main validates the result too and asks once, naming the exact errors.
-    const resultProblem = await workflowResultProblem(task, paths, report.status);
-    if (resultProblem) {
-      paint("\r\n  \x1b[33m↻ Fixing the workflow result…\x1b[0m\r\n");
-      feed.steer(`Your submit_result call did not return a valid result: ${resultProblem}. Call it again.`, "cora");
-      await waitForPiWorkerTurn(
-        client,
-        `Your submit_result call did not return a valid \`result\`: ${resultProblem}. ` +
-          "Do not redo the work. Call submit_result again with the same status and summary and a `result` that matches the schema in the tool's parameters exactly.",
-        reportStall,
-        () => interrupted,
-        compactionProgress,
-        taskContract,
-        wrapUpRequested,
-        readScratchpad,
-      );
-      report = (await readWorkerReport(paths.finalReportJson)) ?? report;
-    }
-
     applyHookStateReport({ paneId: attemptId, state: "done", note: "Pi worker report ready" });
     paintPiWorkerReportOutcome(paint, report);
     await logQueue.catch(() => undefined);

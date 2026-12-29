@@ -270,25 +270,6 @@ async function main() {
     /compactAtTokens: this\.compactAtTokens\(\)/.test(piTurn) &&
       /this\.launchEnv\.CODARA_PI_COMPACT_PERCENT/.test(piTurn),
   );
-  const meter = await bundle(
-    "context-meter",
-    path.join(
-      ROOT,
-      "src",
-      "renderer",
-      "src",
-      "components",
-      "chat",
-      "composer",
-      "context-meter.ts",
-    ),
-  );
-  check(
-    "the context bar uses the same 256k denominator as its label",
-    Math.abs(meter.contextMeterRatio(97_000, 256_000) - 97_000 / 256_000) < Number.EPSILON,
-  );
-  check("the context bar clamps overflow", meter.contextMeterRatio(300_000, 256_000) === 1);
-  check("the context bar rejects invalid counters", meter.contextMeterRatio(97_000, 0) === 0);
 
   // Finding 8: newline-bearing attachment names/paths must not forge markers.
   const evil = backend.buildManagerTurnPrompt(

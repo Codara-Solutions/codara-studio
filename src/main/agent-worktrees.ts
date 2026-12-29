@@ -76,7 +76,7 @@ import { parseGitHubRemoteUrl } from "./github-ci-watch";
 // No Electron import: the socket passes every app dependency in, so the unit
 // suite drives this module against throwaway repositories.
 
-export type WorktreeCallerRole = "manager" | "studio" | "talk" | "worker" | "automation";
+export type WorktreeCallerRole = "manager" | "studio" | "talk" | "worker";
 
 export interface WorktreeCaller {
   role: WorktreeCallerRole;
@@ -345,7 +345,7 @@ export const REGENERABLE_IGNORED_PATTERNS: readonly string[] = [
 export const WORKTREE_MESSAGES: Record<WorktreeCode, string> = {
   WORKTREE_DISABLED: "agent worktrees are turned off in Settings > Git",
   WORKTREE_FORBIDDEN:
-    "worktree changes are unavailable to workers, automation and talk chats, and finished runs",
+    "worktree changes are unavailable to workers and talk chats, and finished runs",
   WORKTREE_NO_WORKSPACE: "could not tell which Codara workspace you run in",
   WORKTREE_REMOTE_UNSUPPORTED: "worktrees are not supported for SSH workspaces yet",
   WORKTREE_NOT_A_REPO: "your workspace is not a git repository",
@@ -394,7 +394,7 @@ export const WORKTREE_MESSAGES: Record<WorktreeCode, string> = {
 
 export const WORKTREE_HINTS: Partial<Record<WorktreeCode, string>> = {
   WORKTREE_DISABLED: "ask the user",
-  WORKTREE_FORBIDDEN: "call it from a terminal or Cora chat of your own workspace; workers and automations cannot change worktrees",
+  WORKTREE_FORBIDDEN: "call it from a terminal or Cora chat of your own workspace; workers cannot change worktrees",
   WORKTREE_REMOTE_UNSUPPORTED: "use a local workspace; pass workspace: a local repository's id or folder",
   WORKTREE_BRANCH_NOT_FOUND: "check the name with git branch -a, or drop checkout:true to make a new branch",
   WORKTREE_BASE_NOT_FOUND: "pass base: a branch, tag or commit that exists, or leave it out to fork from the default branch",
@@ -1319,7 +1319,7 @@ export async function gateCaller(
   if (options.mutation && preferences.agentWorktreesEnabled === false) {
     return refusal("WORKTREE_DISABLED");
   }
-  if (caller.role === "worker" || caller.role === "automation") {
+  if (caller.role === "worker") {
     return refusal("WORKTREE_FORBIDDEN", undefined, { reason: `${caller.role} sessions cannot manage worktrees` });
   }
   if (!caller.runId) return { preferences };
@@ -1332,9 +1332,6 @@ export async function gateCaller(
   if (!run) return refusal("WORKTREE_FORBIDDEN", undefined, { reason: "the calling run was not found" });
   if (TERMINAL_RUN_STATUSES.has(run.status)) {
     return refusal("WORKTREE_FORBIDDEN", undefined, { reason: `the calling run is ${run.status}` });
-  }
-  if (run.automationId) {
-    return refusal("WORKTREE_FORBIDDEN", undefined, { reason: "automation runs cannot manage worktrees" });
   }
   return { run, preferences };
 }

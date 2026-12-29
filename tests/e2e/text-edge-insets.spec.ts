@@ -190,7 +190,7 @@ cat "$file"
 `,
   );
 
-  // An automation waiting on a question, so the rail and the Agents list have
+  // A Cora chat waiting on a question, so the rail and the Agents list have
   // something that needs the user.
   const runDir = join(home, "runs", "run-palette");
   await mkdir(runDir, { recursive: true });
@@ -198,9 +198,14 @@ cat "$file"
   await writeFile(
     join(runDir, "run.json"),
     JSON.stringify({
-      id: "run-palette", automationId: "test-job", workspaceId: "wt-charts", title: "Pick a chart palette", status: "blocked",
+      id: "run-palette", workspaceId: "wt-charts", title: "Pick a chart palette", status: "blocked",
       settingsSnapshot: { workspaceCwd: charts }, artifactDir: runDir, createdAt: asked, updatedAt: asked, conversationEpoch: 0,
-      plans: [], steps: [], workerTasks: [], workerAttempts: [], checkpoints: [], assumptions: [], sparkCalls: [],
+      plans: [], workerTasks: [], workerAttempts: [], checkpoints: [], assumptions: [], sparkCalls: [],
+      // The rail lists a Cora run once it has steps.
+      steps: [{
+        id: "step-1", runId: "run-palette", index: 0, title: "Choose a palette", goal: "Choose a palette", status: "blocked",
+        acceptanceCriteria: [], verificationCommands: [], workerTaskIds: [], createdAt: asked, updatedAt: asked,
+      }],
       humanMessages: [
         {
           id: "msg-palette", runId: "run-palette", author: "spark", kind: "question", createdAt: asked,
@@ -411,7 +416,6 @@ test("text keeps its room from the edge of its surface", async () => {
     };
     await overlay("jump palette", () => page.keyboard.press("Control+Shift+J"));
     await overlay("quick open", () => page.keyboard.press("Control+P"));
-    await overlay("quick commands", () => page.keyboard.press("Control+Shift+P"));
     await overlay("new session", () => page.getByRole("button", { name: "New session", exact: true }).click(), '[role="dialog"][aria-label="New session"]');
     await overlay("new tab menu", () => page.getByRole("button", { name: "New tab", exact: true }).first().click());
     // The button toggles its menu: press it only while the menu is closed.

@@ -1,6 +1,7 @@
 import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, realpath, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { APP_THEME_IDS } from "../../src/shared/types";
@@ -55,7 +56,7 @@ async function prepareFixture(theme: string): Promise<Fixture> {
   return { root, userDataDir, workspaceDir, holder };
 }
 
-async function launch(fixture: Fixture): Promise<ElectronApplication> {
+async function launch(fixture: Fixture, env: Record<string, string> = {}): Promise<ElectronApplication> {
   return electron.launch({
     args: ["."],
     env: {
@@ -65,6 +66,7 @@ async function launch(fixture: Fixture): Promise<ElectronApplication> {
       SPARK_HOME_DIR: fixture.userDataDir,
       SPARK_SKIP_LEGACY_MIGRATION: "1",
       SPARK_NO_SHELL_INTEGRATION: "1",
+      ...env,
     },
   });
 }
@@ -345,24 +347,24 @@ async function cpuList(page: Page, theme: string, fixture: Fixture, electronApp:
   // The whole list, heaviest first, in the headline's scale, on one line each.
   await expect
     .poll(() => rows.locator(".sa-row__value").allTextContents())
-    .toEqual(["5.8%", "4.0%", "3.8%"]);
-  await expect(rows.locator(".sa-row__name")).toHaveText(["Codara", "Other apps", "Claude Code · probe-workspace"]);
-  await expect(rows.nth(2).locator(".sa-row__where")).toHaveText("next-server, chrome-headless ×3, claude");
+    .toEqual(["5.8%", "3.8%", "1.7%", "0.8%", "0.4%", "1.1%"]);
+  await expect(rows.locator(".sa-row__name")).toHaveText(["Codara", "Claude Code · probe-workspace", "chrome", "cosmic-comp", "rclone", "Other apps"]);
+  await expect(rows.nth(1).locator(".sa-row__where")).toHaveText("next-server, chrome-headless ×3, claude");
   await expect(popover.getByText("no no something sh")).toHaveCount(0);
 
   // The agent's words moved to the row's detail.
-  await rows.nth(2).getByRole("button", { name: /Show what runs in/ }).click();
+  await rows.nth(1).getByRole("button", { name: /Show what runs in/ }).click();
   await expect(popover.getByText("Last prompt: no no something sh was using like 2000%")).toBeVisible();
-  await rows.nth(2).getByRole("button", { name: /Hide what runs in/ }).click();
+  await rows.nth(1).getByRole("button", { name: /Hide what runs in/ }).click();
 
   // Idle panes are one line until asked for.
   const idle = popover.locator(".sa-idle");
   await expect(idle).toHaveText("8 idle panes");
   await shoot(page, `normal-${theme}`);
   await idle.click();
-  await expect(rows).toHaveCount(11);
+  await expect(rows).toHaveCount(14);
   await idle.click();
-  await expect(rows).toHaveCount(3);
+  await expect(rows).toHaveCount(6);
 
   // The runaway leads, says what it is and whose it is, and shows what it runs.
   await fakeProcesses(electronApp, runawayMoment(fixture));
@@ -473,7 +475,7 @@ test("resource tabs fit across themes and distinguish GPU load from video memory
       ],
     });
     const panel = await openPopover(page, "ram");
-    await expect(panel.locator(".sa-row__value").first()).toHaveText("12.9 GB", { timeout: 8_000 });
+    await expect(panel.locator(".sa-row__value").last()).toHaveText("12.9 GB", { timeout: 8_000 });
     await expect.poll(() => panel.locator(".sa-chart svg path").nth(1)
       .evaluate(path => (path as SVGPathElement).getBBox().width)).toBeGreaterThan(250);
     for (const theme of APP_THEME_IDS) {
@@ -493,6 +495,187 @@ test("resource tabs fit across themes and distinguish GPU load from video memory
     await expect(panel.getByRole("tab", { name: "Swap" })).toBeFocused();
   } finally {
     await app.close();
+  }
+});
+
+// ── Other apps ──────────────────────────────────────────────────────────────
+
+const GB = 1024 ** 3;
+// No process can have this id, so a request about it can reach nothing.
+const NO_SUCH_PID = 2 ** 30;
+const memoryApp = (name: string, memoryBytes: number, processCount: number, quittable = true) => ({
+  ...app(name, 0, processCount),
+  memoryBytes,
+  processes: [
+    { pid: NO_SUCH_PID, name: `${name} Helper`, command: "", cpuPercent: 0, memoryBytes: memoryBytes / 4, gpuMemoryBytes: null, swapBytes: null },
+  ],
+  quit: quittable ? { pid: NO_SUCH_PID, startedAt: "2026/12/28 09:00:00" } : null,
+});
+const appsMoment = (chromeBytes: number) => ({
+  cpuPercent: 19,
+  groups: [
+    group({ owner: "codara", memoryBytes: 1.7 * GB, processCount: 14 }),
+    group({ paneId: "pane-a", workspaceId: "ws-probe", runtime: "claude", memoryBytes: 1.1 * GB, processCount: 6, apps: [app("claude", 0), app("node", 0, 3)] }),
+    group({ paneId: "pane-server", workspaceId: "ws-probe", serverId: "web", memoryBytes: 0.9 * GB, apps: [app("next-server", 0)] }),
+    group({
+      owner: "outside",
+      memoryBytes: chromeBytes + 7.4 * GB,
+      processCount: 700,
+      apps: [
+        memoryApp("Google Chrome", chromeBytes, 57),
+        memoryApp("macOS", 2.8 * GB, 412, false),
+        memoryApp("Safari", 2.1 * GB, 31),
+        memoryApp("Slack", 0.6 * GB, 6),
+        memoryApp("Dock Helper", 0.05 * GB, 1),
+      ],
+    }),
+  ],
+});
+
+test("other apps are rows of their own, and quitting one asks first", async () => {
+  test.setTimeout(90_000);
+  const fixture = await prepareFixture("codara-classic");
+  const electronApp = await launch(fixture);
+  try {
+    const page = await electronApp.firstWindow();
+    await widen(electronApp);
+    await expect(meter(page, "ram")).toBeVisible({ timeout: 15_000 });
+    await fakeProcesses(electronApp, appsMoment(6.2 * GB));
+    if (SHOTS) await page.waitForTimeout(SHOT_CPU_HISTORY_MS);
+    const popover = await openPopover(page, "ram");
+    const names = popover.locator(".sa-rows .sa-row__name");
+    const order = ["Google Chrome", "macOS", "Safari", "Codara", "Claude Code · probe-workspace", "Dev server · probe-workspace", "Slack", "Other apps"];
+    await expect(names).toHaveText(order, { timeout: 8_000 });
+    const row = (name: string) => popover.locator(".sa-row").filter({ has: page.locator(".sa-row__name", { hasText: name }) });
+    const chrome = row("Google Chrome");
+    await expect(chrome.locator(".sa-row__value")).toHaveText("6.2 GB");
+    await expect(chrome.locator(".sa-row__where")).toHaveText("57 processes");
+    await chrome.getByRole("button", { name: "Show what runs in Google Chrome" }).click();
+    await expect(chrome.locator(".sa-row__detail")).toContainText("Google Chrome Helper");
+    await chrome.getByRole("button", { name: "Hide what runs in Google Chrome" }).click();
+
+    // Each row offers what fits it, and nothing where nothing does.
+    await expect(row("macOS").locator(".sa-row__action")).toHaveCount(0);
+    await expect(row("Codara").first().locator(".sa-row__action")).toHaveCount(0);
+    await expect(row("Other apps").locator(".sa-row__action")).toHaveCount(0);
+    await expect(row("Dev server").getByRole("button", { name: "Stop Dev server · probe-workspace" })).toHaveText("Stop");
+
+    // Shown on hover, and by the keyboard.
+    const quit = chrome.getByRole("button", { name: "Quit Google Chrome" });
+    await popover.locator(".sa-total").hover();
+    await expect(quit).toHaveCSS("opacity", "0");
+    await chrome.hover();
+    await expect(quit).toHaveCSS("opacity", "1");
+    for (const [name, theme] of [["dark", "codara-classic"], ["light", "codara-daylight"]] as const) {
+      if (!SHOTS) break;
+      await page.evaluate((id) => window.spark.preferences.set("theme", id), theme);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await popover.locator(".sa-total").hover();
+      await chrome.hover();
+      await page.waitForTimeout(400);
+      await shoot(page, `apps-${name}`);
+      await quit.click();
+      await page.waitForTimeout(200);
+      await shoot(page, `quit-${name}`);
+      await page.keyboard.press("Escape");
+      await chrome.hover();
+    }
+    await popover.locator(".sa-total").hover();
+    await chrome.locator(".sa-row__main").focus();
+    await page.keyboard.press("Tab");
+    await expect(quit).toBeFocused();
+    await expect(quit).toHaveCSS("opacity", "1");
+
+    // The question sits in the row, on Cancel, and Escape answers only it.
+    await page.keyboard.press("Enter");
+    const question = chrome.getByRole("alertdialog");
+    await expect(question).toContainText("Quit Google Chrome? Unsaved work may be lost.");
+    await expect(question.getByRole("button", { name: "Cancel" })).toBeFocused();
+    // Meanwhile the list holds still, whatever the next readings say.
+    await fakeProcesses(electronApp, appsMoment(1.5 * GB));
+    await page.waitForTimeout(2_500);
+    await expect(names).toHaveText(order);
+    await page.keyboard.press("Escape");
+    await expect(question).toHaveCount(0);
+    await expect(popover).toBeVisible();
+    await expect(quit).toBeFocused();
+    await expect(names.first()).toHaveText("macOS", { timeout: 5_000 });
+
+    // Main looks again before it acts: this process does not exist.
+    await quit.click();
+    await question.getByRole("button", { name: "Quit" }).click();
+    await expect(chrome.locator(".sa-row__answer")).toHaveText(process.platform === "darwin" ? "It is no longer running." : "Studio may not quit this app.");
+  } finally {
+    await electronApp.close();
+  }
+});
+
+test("quitting another app asks that app, and only that one", async () => {
+  test.skip(process.platform !== "darwin", "Studio quits other apps on macOS only");
+  test.setTimeout(120_000);
+  const fixture = await prepareFixture("codara-classic");
+  // An app of the test's own, in the menu bar class so nothing shows, that
+  // holds enough memory for a row. Real process data, a real quit.
+  const name = `Test Holder ${process.pid}`;
+  const folder = await realpath(fixture.root);
+  const bundle = join(folder, `${name}.app`);
+  const script = 'let hold; function run() { hold = $.NSString.string.stringByPaddingToLengthWithStringStartingAtIndex(120000000, "x", 0); }';
+  execFileSync("/usr/bin/osacompile", ["-l", "JavaScript", "-s", "-o", bundle, "-e", script]);
+  const plist = join(bundle, "Contents", "Info.plist");
+  execFileSync("/usr/bin/plutil", ["-replace", "LSUIElement", "-bool", "true", plist]);
+  execFileSync("/usr/bin/plutil", ["-replace", "CFBundleIdentifier", "-string", `dev.test.holder.${process.pid}`, plist]);
+  execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", bundle], { stdio: "ignore" });
+  const pidOf = (): number | null => {
+    const line = execFileSync("/bin/ps", ["-axo", "pid=,comm="], { encoding: "utf8" }).split("\n").find((entry) => entry.includes(`${bundle}/`));
+    return line ? Number.parseInt(line, 10) : null;
+  };
+  const electronApp = await launch(fixture, { CODARA_E2E_APPS_DIR: folder });
+  try {
+    execFileSync("/usr/bin/open", ["-g", "-n", bundle]);
+    await expect.poll(pidOf, { timeout: 15_000 }).not.toBeNull();
+    const pid = pidOf();
+    const page = await electronApp.firstWindow();
+    await widen(electronApp);
+    await expect(meter(page, "ram")).toBeVisible({ timeout: 15_000 });
+    // Main's own data, cut down to the test's app: no app of the person at
+    // this computer is on the list, so none can be pressed.
+    await expect(async () => {
+      await electronApp.evaluate(({ ipcMain }, only) => {
+        const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...args: unknown[]) => unknown> })._invokeHandlers;
+        const holder = globalThis as unknown as { __saOriginal?: (...args: unknown[]) => unknown };
+        holder.__saOriginal ??= handlers.get("system:resourceSnapshot");
+        const original = holder.__saOriginal!;
+        handlers.set("system:resourceSnapshot", async (...args: unknown[]) => {
+          const snapshot = (await original(...args)) as { processes: { groups: { owner: string; apps: { name: string }[] }[] } | null };
+          for (const entry of snapshot.processes?.groups ?? []) {
+            if (entry.owner === "outside") entry.apps = entry.apps.filter((candidate) => candidate.name === only);
+          }
+          return snapshot;
+        });
+      }, name);
+    }).toPass({ timeout: 10_000 });
+    const popover = await openPopover(page, "ram");
+    const row = popover.locator('.sa-row[data-owner="app"]');
+    await expect(row.locator(".sa-row__name")).toHaveText(name, { timeout: 20_000 });
+    await expect(row).toHaveCount(1);
+    const quit = row.getByRole("button", { name: `Quit ${name}` });
+    await row.hover();
+    await quit.click();
+    await row.getByRole("button", { name: "Cancel" }).click();
+    await page.waitForTimeout(1_000);
+    expect(pidOf(), "Cancel leaves it running").toBe(pid);
+
+    await row.hover();
+    await quit.click();
+    await row.getByRole("alertdialog").getByRole("button", { name: "Quit" }).click();
+    await expect.poll(pidOf, { timeout: 15_000 }).toBeNull();
+    await expect(row).toHaveCount(0, { timeout: 10_000 });
+    await expect(popover).toBeVisible();
+  } finally {
+    const pid = pidOf();
+    if (pid) process.kill(pid, "SIGKILL");
+    await electronApp.close();
+    await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 

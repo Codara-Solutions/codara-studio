@@ -380,9 +380,6 @@ function tempDir() {
     { model: "test", effort: "high" });
   assert.deepEqual(sessions.delegateStartupDefaults("grok", ["--effort=max", "--", "--model", "brief"]),
     { model: undefined, effort: undefined });
-  const piMatches = sessions.delegateMatches("pi", [piModel], "Claude Code example");
-  assert.deepEqual(piMatches.matches, [piModel]);
-  assert.equal(sessions.delegateMatches("pi", [piModel], "unknown-id").custom, false);
   const piRequest = sessions.parseAgentSessionStart({ brief: "x", runtime: "pi", model: piModel.id, effort: "minimal" });
   assert.equal(piRequest.model, piModel.id);
   const piLine = sessions.agentSessionCommand({ ...piRequest, briefPath: privatePath, codexTrust: null });
@@ -400,10 +397,6 @@ function tempDir() {
     { id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)" },
     { id: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)" },
   ]);
-  assert.equal(sessions.delegateMatches("antigravity", agyRows, "4 neon").matches[0].id, "gemini-4-neon-xhigh");
-  assert.equal(sessions.delegateMatches("antigravity", agyRows, "sonnet 5.5").matches[0].id, "claude-sonnet-5-5-high");
-  assert.equal(sessions.delegateMatches("codex", codexRows, "stand-in-codex").custom, true);
-  assert.equal(sessions.delegateMatches("codex", codexRows, "--flag").custom, false);
   assert.match(sessions.parseAgentSessionStart({ brief: "x", runtime: "claude", effort: "huge" }), /effort must be/);
   for (const model of ["--dangerously-skip-permissions", "a b", "a;b", "$(x)", "a'b", ""]) {
     assert.equal(typeof sessions.parseAgentSessionStart({ brief: "x", runtime: "claude", model }), "string", model);
@@ -640,9 +633,23 @@ function tempDir() {
     { id: "as-local", runtime: "claude", title: "Task", status: "working", summary: "Running tests", tabId: "tab-local",
       workspaceId: "ws-caller", paneId: "local", startedAt: T0 + 2, model: "sample high" },
     { id: "as-remote", runtime: "claude", title: "Task", status: "needs_you", summary: "Approve?", workspace: "Target",
-      startedAt: T0 + 1, model: "CLI default" },
+      startedAt: T0 + 1, model: "" },
   ]);
   assert.equal(lookup("ws-target")[1].tabId, "tab-remote", "a verified child also opens across workspaces");
+  // A structured chat follows its conversation: resumed in another pane it
+  // keeps its children, those that left their tab included.
+  const started = (who) => persisted.startedBy(who).map(({ id }) => id);
+  const own = ["as-delay-true", "as-closed", "as-elsewhere", "as-remote", "as-local", "as-sibling"];
+  assert.deepEqual(started(parent).sort(), [...own].sort());
+  assert.deepEqual(started({ ...parent, paneId: "resumed elsewhere" }).sort(), [...own].sort());
+  assert.deepEqual(started({ ...parent, sessionId: "previous" }), ["as-stale"]);
+  assert.deepEqual(started({ ...parent, runtime: "codex" }), ["as-different"]);
+  assert.deepEqual(started({ ...parent, sessionId: null }), [], "a pane alone names no parent, nor does a start that never bound");
+  const early = record({ id: "as-early", paneId: "early", parent: { ...parent, paneId: "new chat", sessionId: "" } });
+  await persisted.add(early);
+  assert.deepEqual(started({ ...parent, paneId: "new chat", sessionId: null }), []);
+  persisted.deferParent(early, async () => true);
+  assert.deepEqual(started({ ...parent, paneId: "new chat", sessionId: null }), ["as-early"], "its first turn already shows them");
   const nested = { paneId: "local", runtime: "claude", sessionId: "native" };
   assert.equal(persisted.parentOf(nested, "ws-caller").parent.sessionId, "current");
   assert.equal(persisted.parentOf({ ...nested, sessionId: "switched" }, "ws-caller"), undefined);
@@ -812,13 +819,23 @@ function tempDir() {
   changes.noteTurnEnd({ paneId: turn.paneId, at: T0 + 3_200, failed: false, message: "read the notice" });
   assert.equal(changes.view(turn).finalMessage, "current", "a Studio notice keeps the settled answer");
   assert.equal(control("close", turn, "finished", idle), null, "and the session stays its starter's to close");
-  const stopped = record({ id: "as-stopped", paneId: "stopped" });
+  for (const runtime of ["claude", "codex"]) {
+    const asked = record({ id: `as-asked-${runtime}`, paneId: `asked-${runtime}`, runtime });
+    state = live({ runtime });
+    await changes.add(asked);
+    changes.noteTurnStart(asked.paneId, T0 + 100, "input");
+    changes.noteTurnEnd({ paneId: asked.paneId, at: T0 + 300, failed: false, message: "11:42" });
+    assert.equal(changes.view(asked).finalMessage, "11:42", "answering a startup question is not a new task");
+    assert.equal(control("close", asked, "finished", { ...idle, runtime }), null, "and the starter can still close the tab");
+  }
+  state = live();
+  const stopped = record({ id: "as-stopped", paneId: "stopped", nativeSessionId: "native-stopped" });
   await changes.add(stopped);
   changes.noteTurnStart(stopped.paneId, T0 + 100, "input");
   changes.noteTurnEnd({ paneId: stopped.paneId, at: T0 + 300, failed: false, message: "private" });
   assert.equal(stopped.finalMessage, null, "an independent submit after a silent stop has no delegated answer");
   for (const source of ["input", "prompt"]) {
-    const noticed = record({ id: `as-noticed-${source}`, paneId: `noticed-${source}` });
+    const noticed = record({ id: `as-noticed-${source}`, paneId: `noticed-${source}`, nativeSessionId: `native-${source}` });
     await changes.add(noticed);
     changes.noteTurnStart(noticed.paneId, T0 + 100, source, true);
     changes.noteTurnEnd({ paneId: noticed.paneId, at: T0 + 300, failed: false, message: "read the notice" });

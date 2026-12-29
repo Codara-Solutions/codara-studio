@@ -4,7 +4,7 @@ const path = require("node:path");
 const esbuild = require("esbuild");
 
 async function main() {
-  const output = await esbuild.build({ entryPoints: [path.join(__dirname, "../src/renderer/src/components/Preview/registry.ts")], bundle: true, write: false, platform: "node", format: "cjs",
+  const output = await esbuild.build({ entryPoints: [path.join(__dirname, "../src/renderer/src/components/Preview/registry.ts")], bundle: true, write: false, platform: "node", format: "cjs", loader: { ".css": "empty" },
     plugins: [{ name: "shared", setup(build) { build.onResolve({ filter: /^@shared\// }, (args) => ({ path: path.join(__dirname, "../src/shared", `${args.path.slice("@shared/".length)}.ts`) })); } }],
   });
   const mod = { exports: {} };

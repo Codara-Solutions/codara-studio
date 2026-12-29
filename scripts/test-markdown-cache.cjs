@@ -20,8 +20,7 @@
 //   - A settled reply renders once and is then served from the rendered
 //     cache; when a lazy grammar it needed arrives, only that entry renders
 //     again, now coloured.
-//   - Share's one-pass render waits for the grammars its code needs, and so
-//     does Copy as rich text, which uses it.
+//   - Copy as rich text's one-pass render waits for the grammars its code needs.
 //   - Code that embeds a lazy grammar (a gql`...` query in JS/TS, ERB in
 //     YAML, PHP in a PHP template) waits for it and is not cached half
 //     coloured.
@@ -62,8 +61,7 @@ const ENTRY = `
     RENDERED_BYTES_PER_CHAR,
     MAX_RENDERED_MARKDOWN_BYTES,
   } from "./src/renderer/src/components/chat/Markdown";
-  export { renderMarkdownDocument } from "./src/renderer/src/components/share/markdown";
-  export { copyMarkdownAsRichText } from "./src/renderer/src/components/markdown-preview/richText";
+  export { copyMarkdownAsRichText, renderMarkdownBody } from "./src/renderer/src/components/markdown-preview/richText";
   import { rehypeHighlightShared } from "./src/renderer/src/lib/rehype-highlight-shared";
   export { React, renderToStaticMarkup };
   const fresh = rehypeHighlight();
@@ -282,13 +280,12 @@ async function main() {
     assert.equal(M.renderSettledMarkdown(perl), colouredPerl);
   });
 
-  await test("Share waits for the lazy grammars its code needs", async () => {
+  await test("The rich text render waits for the lazy grammars its code needs", async () => {
     assert.equal(H.isHighlightLanguageLoaded("java"), false, "java is loaded by nothing before this");
-    const html = await M.renderMarkdownDocument(
-      `# Shared\n\n${fence("java", "public class Main { int count = 1; }")}\n\n` +
+    const html = await M.renderMarkdownBody(
+      `# Copied\n\n${fence("java", "public class Main { int count = 1; }")}\n\n` +
         "1. In a list:\n\n   ```cs\n   namespace Demo {}\n   ```\n\n" +
         `<pre><code class="language-swift">let x = 1</code></pre>`,
-      "Shared",
     );
     assert.match(html, /<span class="hljs-keyword">public<\/span>/);
     assert.match(html, /<span class="hljs-keyword">namespace<\/span>/, "a fence inside a list counts");
@@ -429,9 +426,9 @@ async function main() {
     const { pending } = G.Highlight.renderWithPendingLanguages(() => G.renderShared(fence("ts", "const n: number = 1;")));
     assert.deepEqual(pending, []);
     assert.equal(G.Highlight.getHighlightCacheStats().entries, 1);
-    // Share loads them before its one-pass render.
-    const share = await G.renderMarkdownDocument(fence("ts", hosts[1][2]), "Shared");
-    assert.ok(share.includes(M.renderFresh(fence("ts", hosts[1][2]))), "Share colours the query");
+    // Copy as rich text loads them before its one-pass render.
+    const copy = await G.renderMarkdownBody(fence("ts", hosts[1][2]));
+    assert.ok(copy.includes(M.renderFresh(fence("ts", hosts[1][2]))), "the copy colours the query");
   });
 
   await testSettleInBrowser();

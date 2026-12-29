@@ -328,7 +328,7 @@ async function main() {
   const persisted = tabs.stripTransientPaneState(sleeping, true);
   check("persist drops the sleeping mark, keeps the pin and the pointer", !("hibernation" in persisted) && persisted.keepAwake === true && persisted.agentSession?.sessionId);
   const persistedOff = tabs.stripTransientPaneState(sleeping, false);
-  check("with restore off, persist still keeps the pin", !("hibernation" in persistedOff) && persistedOff.keepAwake === true && !("agentSession" in persistedOff));
+  check("with terminal output off, persist still keeps the pin and the pointer", !("hibernation" in persistedOff) && persistedOff.keepAwake === true && persistedOff.agentSession?.sessionId);
 
   const hydrated = JSON.parse(JSON.stringify(sleeping));
   hydrated.keepAwake = "yes";
@@ -337,11 +337,11 @@ async function main() {
 
   // A pane asleep at quit comes back asleep.
   check(
-    "with restore on, persist writes that the pane was asleep",
+    "persist writes that the pane was asleep",
     JSON.stringify(persisted.restoreAsleep) === JSON.stringify({ runtime: "claude", sleptAt: 5 }),
     persisted.restoreAsleep,
   );
-  check("with restore off, it does not", !("restoreAsleep" in persistedOff), persistedOff);
+  check("with terminal output off too", persistedOff.restoreAsleep?.sleptAt === 5, persistedOff);
   const requested = tabs.stripTransientPaneState(
     leaf("p1", { agentSession: session({ active: true }), hibernation: { runtime: "claude", sleptAt: 5, resumeRequested: true, wakeError: "boom" } }),
     true,

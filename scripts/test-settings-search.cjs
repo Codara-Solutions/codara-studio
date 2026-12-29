@@ -20,8 +20,6 @@ const esbuild = require("esbuild");
 const ROOT = path.resolve(__dirname, "..");
 const COMPONENTS = path.join(ROOT, "src", "renderer", "src", "components");
 const read = (file) => fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
-// The Quick commands page lives with the rest of the feature.
-const QUICK_COMMANDS_PAGE = path.join(ROOT, "src", "renderer", "src", "quick-commands", "QuickCommandsSettings.tsx");
 // Settings › Accounts › Agent tools lives with the update feature.
 const PI_GOOGLE = path.join(ROOT, "src", "renderer", "src", "components", "settings", "PiGoogle.tsx");
 const SESSION_ACCOUNTS = path.join(ROOT, "src", "renderer", "src", "components", "settings", "SessionAccounts.tsx");
@@ -81,10 +79,9 @@ const DIALOG_FUNCTION_TABS = {
   ClaudeAccountSwitchSetting: "agents",
   PiRuntimeInstallRow: "agents",
   PiLoginPanel: "agents",
-  UsageForecastSettings: "agents",
+  UsageSettings: "agents",
   SessionsSettings: "sessions",
   KeybindingsTab: "keybindings",
-  RunsSettings: "runs",
   AboutSettings: "about",
 };
 
@@ -104,7 +101,6 @@ const ROW_PROPS = {
   NumberRow: ["title"],
   Label: ["text", "anchor"],
   Disclosure: ["anchor"],
-  GlassSliderRow: ["label"],
 };
 
 /** Every row name a source renders: [{ name, line }]. */
@@ -184,7 +180,7 @@ async function main() {
       const rows = renderedRows(body);
       const tab = DIALOG_FUNCTION_TABS[name];
       if (!tab) {
-        if (rows.length > 0 && !["SearchResults", "NumberRow", "GlassSliderRow"].includes(name)) {
+        if (rows.length > 0 && !["SearchResults", "NumberRow"].includes(name)) {
           missing.push(`${name} renders rows but has no page in DIALOG_FUNCTION_TABS`);
         }
         continue;
@@ -203,9 +199,6 @@ async function main() {
     }
     for (const row of renderedRows(read(path.join(COMPONENTS, "machines", "MachinesSettings.tsx")))) {
       if (!findable("machines", row.name)) missing.push(`machines › ${row.name}`);
-    }
-    for (const row of renderedRows(read(path.join(COMPONENTS, "share", "SharedPagesSettings.tsx")))) {
-      if (!findable("shared-pages", row.name)) missing.push(`shared-pages › ${row.name}`);
     }
     for (const file of CHROME_SECTION_FILES) {
       for (const row of renderedRows(read(path.join(COMPONENTS, "chrome", file)))) {
@@ -232,9 +225,6 @@ async function main() {
     }
     for (const row of launchArgsRows()) {
       if (!findable("agents", row.name)) missing.push(`agents › ${row.name} (LaunchArgsSection.tsx)`);
-    }
-    for (const row of renderedRows(read(QUICK_COMMANDS_PAGE))) {
-      if (!findable("quick-commands", row.name)) missing.push(`quick-commands › ${row.name} (QuickCommandsSettings.tsx)`);
     }
     assert.deepEqual(missing, [], `rows without a search entry:\n  ${missing.join("\n  ")}`);
   });
@@ -269,6 +259,7 @@ async function main() {
     for (const row of renderedRows(read(path.join(COMPONENTS, "keep-awake", "KeepAwakeSettings.tsx")))) rendered.general.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "session-search", "SessionSearchSettings.tsx")))) rendered.sessions.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "SavedTerminalOutputRow.tsx")))) rendered.terminal.add(row.name);
+    for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "TerminalRightClickRow.tsx")))) rendered.terminal.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "GpuDrawingRow.tsx")))) rendered.general.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "PiProvidersSection.tsx")))) rendered.agents.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "feedback", "FeedbackAdminTokenRow.tsx")))) rendered.about.add(row.name);
@@ -277,9 +268,6 @@ async function main() {
     );
     rendered.machines = new Set(
       renderedRows(read(path.join(COMPONENTS, "machines", "MachinesSettings.tsx"))).map((row) => row.name),
-    );
-    rendered["shared-pages"] = new Set(
-      renderedRows(read(path.join(COMPONENTS, "share", "SharedPagesSettings.tsx"))).map((row) => row.name),
     );
     for (const row of renderedRows(read(path.join(COMPONENTS, "cross-workspace", "CrossWorkspaceTerminalsSetting.tsx")))) rendered.agents.add(row.name);
     for (const row of launchArgsRows()) rendered.agents.add(row.name);
@@ -290,7 +278,6 @@ async function main() {
     const toolLabels = [...labels.matchAll(/^  [a-z]+: "([^"]+)",$/gm)].map((match) => match[1]);
     assert.ok(toolLabels.includes("Claude Code") && toolLabels.includes("Pi"), "AGENT_CLI_LABELS read");
     for (const label of toolLabels) rendered.agents.add(label);
-    rendered["quick-commands"] = new Set(renderedRows(read(QUICK_COMMANDS_PAGE)).map((row) => row.name));
     rendered.capabilities = new Set(Object.values(CAPABILITY_PAGE_LABEL));
     const cards = read(path.join(COMPONENTS, "AccountCards.tsx"));
     const families = read(path.join(ROOT, "src", "shared", "agent-families.ts"));
@@ -404,8 +391,6 @@ async function main() {
 
   check("the settings the owner asked about are all found first", () => {
     assert.equal(top("liquid glass"), "Liquid glass");
-    assert.equal(top("glass blur"), "Blur");
-    assert.equal(top("fringe"), "Fringe");
     assert.equal(top("fast mode"), "Fast mode");
     assert.equal(top("connect to chrome"), "Connect to Chrome");
     assert.equal(top("codex flags"), "Codex flags");
@@ -414,7 +399,8 @@ async function main() {
     assert.equal(top("antigravity"), "Antigravity account");
     assert.equal(top("launch arguments"), "Startup flags");
     assert.equal(top("open links in"), "Open links in");
-    assert.equal(top("restore sessions"), "Resume running agent sessions when Codara reopens");
+    assert.equal(top("output restart"), "Keep terminal output across restarts");
+    assert.ok(!searchSettings("resume").some((entry) => /when Codara reopens$/.test(entry.title)));
     assert.equal(top("remote access"), "Allow remote access");
     assert.equal(top("keep awake"), "Keep awake");
     assert.equal(top("caffeinate"), "Keep awake");
@@ -425,19 +411,14 @@ async function main() {
     assert.equal(top("browser tab sleep"), "Free memory from idle browser tabs");
     assert.ok(rankOf("notifications", "In-app toast") >= 0);
     assert.ok(rankOf("accounts", "Accounts") >= 0 || searchSettings("accounts").length > 0);
-    assert.ok(searchSettings("runs").some((entry) => entry.tab === "runs"));
     assert.ok(searchSettings("keybindings").some((entry) => entry.tab === "keybindings"));
   });
 
   check("this round's commands are found by the words people use for them", () => {
     assert.equal(top("jump palette"), "Jump to a workspace, tab or agent");
     assert.ok(rankOf("palette", "Jump to a workspace, tab or agent") >= 0, "the jump palette under palette");
-    assert.ok(rankOf("palette", "Run a quick command") >= 0, "the quick commands palette under palette");
-    assert.equal(top("quick commands"), "Saved commands");
-    assert.ok(rankOf("quick commands", "Run a quick command") >= 0);
     assert.equal(top("clean up worktrees"), "Clean up worktrees");
     assert.ok(rankOf("prune worktrees", "Clean up worktrees") === 0, "prune finds the cleanup screen");
-    assert.equal(top("review notes"), "Review changes");
   });
 
   check("word order does not matter", () => {
@@ -470,8 +451,7 @@ async function main() {
   check("a row ranks above the rows folded under it", () => {
     assert.equal(top("glas"), "Liquid glass");
     assert.equal(top("glass"), "Liquid glass");
-    assert.ok(rankOf("glass", "Fine-tune glass") < rankOf("glass", "Tint"));
-    assert.equal(top("glass tint"), "Tint");
+    assert.ok(rankOf("worktree", "Worktree setup file") < rankOf("worktree", "Copy-branch setup command"));
   });
 
   check("synonyms and filler words", () => {

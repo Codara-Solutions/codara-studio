@@ -248,7 +248,7 @@ async function main() {
 
     const textMenu = (kind, openInApp, patch = {}) =>
       M.fileViewMenu({
-        kind, preview: kind === "html", zoom: null, fullscreen: null, wrap: null, canShare: false, canCopySource: true, platform: "Linux x86_64", ...patch,
+        kind, preview: kind === "html", zoom: null, fullscreen: null, wrap: null, canCopySource: true, platform: "Linux x86_64", ...patch,
         run: { copySource: noop, copyRichText: noop, copyPath: noop, reveal: noop, openInBrowser: noop, find: noop, goToLine: noop, openInApp },
       });
 
@@ -280,11 +280,9 @@ async function main() {
       }
     });
 
-    await test("absent on HTML, on a board, on a remote file and where the tab does not offer it", async () => {
+    await test("absent on HTML, on a remote file and where the tab does not offer it", async () => {
       assert.ok(!ids(textMenu("html", noop).share).includes("open-in-app"), "HTML");
       assert.ok(!ids(textMenu("code", noop, { remote: true }).share).includes("open-in-app"), "remote");
-      const board = M.boardViewMenu({ zoom: null, tab: tab(noop), markdown: () => "" });
-      assert.deepEqual(ids(board.share), ["copy-markdown", "copy-path", "reveal"], "board");
       const image = M.imageViewMenu({ zoom: null, actualPixels: noop, background: "checker", setBackground: noop, copyImage: null, tab: tab(null) });
       assert.deepEqual(ids(image.share), ["copy-image", "copy-path", "reveal"], "a tab that offers none");
     });

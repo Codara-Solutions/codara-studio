@@ -17,6 +17,7 @@ import {
   getWorkspaceAgentCounts,
   setExternalTerminalSize,
 } from "./terminalRegistry";
+import { savedAgentPermission } from "../../tabs/engineChatLeaf";
 import { closePaneOverlay, openPaneOverlay } from "./paneOverlays";
 import { assignPaneToGroup } from "../../tabs/tabGroupBridge";
 import { tabLinkBridge } from "../../tabs/tabLinkBridge";
@@ -46,6 +47,13 @@ let workspaceActionHandler: ((request: Record<string, unknown>) => unknown) | nu
 
 export function setWorkspaceActionHandler(handler: typeof workspaceActionHandler): void {
   workspaceActionHandler = handler;
+}
+
+/** Starts a pane's resting agent out of sight. Resolves to why it did not start, or null. */
+let agentWaker: ((paneId: string) => Promise<string | null>) | null = null;
+
+export function setAgentWaker(waker: typeof agentWaker): void {
+  agentWaker = waker;
 }
 
 export function registerTerminalRpcHandler(): void {
@@ -129,6 +137,9 @@ async function dispatch(req: BridgeRequest): Promise<unknown> {
     case "workspaceAction":
       if (!workspaceActionHandler) throw new Error("Workspace layout is still loading.");
       return workspaceActionHandler(req.params);
+    case "wakeAgent":
+      if (!agentWaker) throw new Error("Studio is still loading.");
+      return { refused: await agentWaker(readString(req.params, "paneId") ?? "") };
     case "openFile":
       return openFile(req.params);
     default:
@@ -154,6 +165,7 @@ async function create(params: Record<string, unknown>): Promise<unknown> {
   const groupName = readString(params, "group");
   const openedBy = readString(params, "openedBy");
   const agentOwner = sanitizeTerminalAgentOwner(params.agentOwner);
+  const agentPermission = savedAgentPermission(params.agentPermission, undefined);
   const resume = readResume(params.resume);
   return createAgentTerminal({
     cwd: cwd ?? undefined,
@@ -169,6 +181,7 @@ async function create(params: Record<string, unknown>): Promise<unknown> {
     ...(openedBy ? { openedBy: openedBy.slice(0, 200) } : {}),
     ...(params.delegated === true ? { delegated: true } : {}),
     ...(agentOwner ? { agentOwner } : {}),
+    ...(agentPermission ? { agentPermission } : {}),
     ...(resume ? { resume } : {}),
   });
 }

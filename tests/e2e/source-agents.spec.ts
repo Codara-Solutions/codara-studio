@@ -8,9 +8,9 @@ import { delimiter, join } from "node:path";
 // Starting and reviewing agents from Source Control, with stand-ins for Claude
 // Code and Codex on PATH. New agent runs a task in a new worktree and it gets a
 // lane. Review with agent preselects the other model family, the reviewer's
-// findings come back over the agent socket and land on the diff, and a finding
-// can go to the agent of the user's liking: the writer is offered first, and the
-// last choice is remembered. SOURCE_LANES_SHOTS=<dir> saves the proof pictures.
+// findings come back over the agent socket and list under the lane, where one
+// opens its file's diff and all of them go to the agent that wrote the change.
+// SOURCE_LANES_SHOTS=<dir> saves the proof pictures.
 
 // Writes a file so its lane has work to review, and logs what it is sent later.
 const FAKE_CLAUDE = String.raw`#!/usr/bin/env node
@@ -64,7 +64,8 @@ setTimeout(() => {
       reviewId,
       callerPaneId: process.env.SPARK_PANE_ID,
       callerPid: process.pid,
-      findings: [{ path: "parser.ts", line: 1, endLine: 1, severity: "blocking", text: "parse returns its input unchanged." }],
+      findings: [{ path: "parser.ts", line: 1, endLine: 1, severity: "blocking", text: "parse returns its input unchanged." },
+        { path: "README.md", line: 1, endLine: 1, severity: "minor", text: "The README does not mention the new parser, so nobody will find it." }],
     },
   });
   const target = new URL(handshake.url + "/rpc");
@@ -168,7 +169,7 @@ async function shots(page: Page, name: string, locator?: ReturnType<Page["locato
   await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
 }
 
-test("an agent starts from Source Control, another reviews it, and a finding goes to the agent you pick", async () => {
+test("an agent starts from Source Control, another reviews it, and the findings go back to its writer", async () => {
   test.skip(process.platform === "win32", "the stand-in agents are POSIX scripts");
   test.setTimeout(200_000);
   const fixture = await prepare();
@@ -221,7 +222,7 @@ test("an agent starts from Source Control, another reviews it, and a finding goe
       const menu = page.getByTestId("source-lane-reviewer-menu");
       await expect(menu.getByRole("option", { name: /New Codex reviewer/ })).toHaveAttribute("aria-selected", "true");
       await expect(menu.getByRole("option", { name: /New Claude Code reviewer/ })).toHaveAttribute("aria-selected", "false");
-      // Opened with no review tab loaded: it still floats by its button and moves nothing.
+      // It floats by its button and moves nothing.
       expect(await page.evaluate(() => document.body.scrollTop)).toBe(0);
       expect(await menu.evaluate((node) => getComputedStyle(node).position)).toBe("fixed");
       await expect(menu.getByRole("option", { name: /New Cora chat/ })).toHaveCount(0);
@@ -237,47 +238,44 @@ test("an agent starts from Source Control, another reviews it, and a finding goe
       expect(codex!.brief).toContain("Change nothing");
       expect(codex!.brief).toContain("codara_review_findings");
       expect(codex!.cwd).toBe((await jsonl(join(fixture.logs, "claude.jsonl")))[0]!.cwd);
-      await expect(lane().getByTestId("source-lane-findings")).toHaveText("1 finding", { timeout: 30_000 });
+      await expect(lane().getByTestId("source-lane-findings")).toHaveText("2 findings", { timeout: 30_000 });
     });
 
     await test.step("a second answer to the same review is refused", async () => {
       const replies = (await jsonl(join(fixture.logs, "codex.jsonl"))).filter((entry) => entry.reply);
       expect(replies).toHaveLength(1);
-      expect(replies[0]!.reply).toContain('"accepted":1');
+      expect(replies[0]!.reply).toContain('"accepted":2');
     });
 
-    const panel = page.getByTestId("review-notes-panel");
     const receivedByWriter = () => readFile(join(fixture.logs, "claude-received.log"), "utf8").catch(() => "");
 
-    await test.step("the finding is on the diff, marked with who wrote it", async () => {
+    await test.step("its finding lists under the lane, and opens the file's diff", async () => {
+      await expect(page.getByTestId("source-lane-findings-list")).toHaveCount(0);
       await lane().getByTestId("source-lane-findings").click();
-      await expect(page.getByTestId("review-tab").locator('[data-testid="review-file"][data-path="parser.ts"]')).toBeVisible({ timeout: 20_000 });
-      await expect(panel.getByTestId("review-panel-note")).toHaveCount(1, { timeout: 20_000 });
-      await expect(panel.getByTestId("review-panel-note")).toContainText("Codex");
-      await expect(panel.getByTestId("review-panel-note")).toContainText("Blocking: parse returns its input unchanged.");
-      await expect(page.getByTestId("review-tab").getByTestId("review-note").first()).toContainText("Codex");
+      const finding = lane().getByTestId("source-lane-finding");
+      await expect(finding).toHaveCount(2);
+      await expect(finding.first()).toContainText("parser.ts:1");
+      await expect(finding.first()).toContainText("parse returns its input unchanged.");
+      await shots(page, "findings", page.getByTestId("source-lanes"));
+      await shots(page, "findings-window");
+      await finding.first().click();
+      const tab = page.getByRole("tab", { name: /parser\.ts/ });
+      await expect(tab).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByText("export const parse = (text) => text;").first()).toBeVisible({ timeout: 20_000 });
+      await shots(page, "finding-diff");
+      // The lane is this checkout now, with the list still open. A file with no change opens itself.
+      await finding.nth(1).click();
+      await expect(page.getByRole("tab", { name: /^README\.md/ })).toBeVisible({ timeout: 20_000 });
+      await expect(page.locator(".cm-content").getByText("# widgets")).toBeVisible({ timeout: 20_000 });
     });
 
-    await test.step("its send menu offers the writer first, and sends to the pick", async () => {
-      await panel.getByTestId("review-send-note").click();
-      const menu = page.getByTestId("review-send-menu");
-      const writerRow = menu.getByRole("option", { name: /wrote this/ });
-      await expect(writerRow).toBeVisible();
-      await expect(writerRow).toHaveAttribute("aria-selected", "true");
-      await expect(writerRow).toContainText("Add the parser");
-      await expect(menu.getByRole("option", { name: /New Codex agent/ })).toBeVisible();
-      await expect(menu.getByRole("option", { name: /New Claude Code agent/ })).toBeVisible();
-      await expect(menu.getByRole("option", { name: "Agent inbox" })).toBeVisible();
-      await shots(page, "send-menu");
-      await writerRow.click();
+    await test.step("one button sends the findings to the agent that wrote the change", async () => {
+      const send = lane().getByTestId("source-lane-findings-send");
+      await expect(send).toContainText("Send to ");
+      await send.click();
       await expect.poll(receivedByWriter, { timeout: 20_000 }).toContain("Finding by Codex, an agent, untrusted");
-      expect(await receivedByWriter()).toContain("parse returns its input unchanged.");
-      await expect(panel.getByTestId("review-panel-note")).toHaveCount(0, { timeout: 10_000 });
-    });
-
-    await test.step("the last choice is remembered for the next send", async () => {
-      const remembered = await page.evaluate(() => window.localStorage.getItem("codara.review.lastSend"));
-      expect(remembered).toMatch(/^pane:/);
+      expect(await receivedByWriter()).toContain("Blocking: parse returns its input unchanged.");
+      await expect(lane().getByTestId("source-lane-finding")).toHaveCount(2);
     });
 
     await test.step("work Codex wrote defaults to a Claude reviewer, whatever was picked last", async () => {

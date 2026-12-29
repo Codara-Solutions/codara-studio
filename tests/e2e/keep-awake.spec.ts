@@ -28,7 +28,7 @@ interface ProbeSnapshot {
   holding: boolean | null;
 }
 
-type Activity = Partial<{ terminalAgents: number; chats: number; automations: number; workers: number }>;
+type Activity = Partial<{ agents: number; chats: number; workers: number }>;
 
 async function probe(app: ElectronApplication): Promise<ProbeSnapshot> {
   return app.evaluate(() => {
@@ -89,11 +89,11 @@ test("keep awake follows agent work, from the title bar and Settings, and ends w
     expect(cupBox!.x).toBeGreaterThanOrEqual(meters!.x + meters!.width);
     expect(cupBox!.x - (meters!.x + meters!.width)).toBeLessThan(16);
 
-    // A terminal agent mid-turn takes the hold and lights the cup; when it
+    // An agent mid-turn takes the hold and lights the cup; when it
     // finishes the hold is released.
-    await simulate(app, { terminalAgents: 1 });
+    await simulate(app, { agents: 1 });
     await expect(cup).toHaveAttribute("data-keep-awake-state", "holding");
-    await expect(cup).toHaveAttribute("aria-label", "Keep awake: on. Keeping this computer awake: 1 terminal agent is working.");
+    await expect(cup).toHaveAttribute("aria-label", "Keep awake: on. Keeping this computer awake: 1 agent is working.");
     expect((await probe(app)).blocker).toMatchObject({ active: true, starts: 1 });
     await simulate(app, { chats: 1, workers: 2 });
     await expect(cup).toHaveAttribute("aria-label", /1 plan and 2 workers are working\.$/);
@@ -125,7 +125,7 @@ test("keep awake follows agent work, from the title bar and Settings, and ends w
     await expect(cup).toHaveAttribute("data-keep-awake-state", "off");
     await expect.poll(async () => (await probe(app!)).blocker.active).toBe(false);
     // Off ignores work.
-    await simulate(app, { automations: 1 });
+    await simulate(app, { chats: 1 });
     expect((await probe(app)).blocker.active).toBe(false);
     await simulate(app, {});
 
@@ -191,12 +191,12 @@ test("keep awake follows agent work, from the title bar and Settings, and ends w
     await expect(settings).toHaveCount(0);
 
     // Quitting releases every hold, and nothing takes one again after.
-    await simulate(app, { terminalAgents: 2 });
+    await simulate(app, { agents: 2 });
     expect((await probe(app)).blocker.active).toBe(true);
     const afterQuit = await app.evaluate(({ app: electronApp }) => {
       electronApp.emit("will-quit", { preventDefault() {} });
       const keepAwake = (globalThis as Record<string, any>).__codaraKeepAwake;
-      keepAwake.simulate({ terminalAgents: 2, chats: 1 });
+      keepAwake.simulate({ agents: 2, chats: 1 });
       return { blocker: { ...keepAwake.blocker }, holding: keepAwake.status()?.holding ?? null };
     });
     expect(afterQuit.blocker.active).toBe(false);
@@ -218,7 +218,7 @@ test("the screen stays on only when asked, and only while the computer is held a
     await page.waitForLoadState("domcontentloaded");
     const cup = page.locator(".keep-awake-button");
     await expect(cup).toHaveAttribute("data-keep-awake-mode", "agents", { timeout: 15_000 });
-    await simulate(app, { terminalAgents: 1 });
+    await simulate(app, { agents: 1 });
     await expect(cup).toHaveAttribute("data-keep-awake-state", "holding");
     expect((await probe(app)).screen.starts, "off by default").toBe(0);
 
@@ -248,7 +248,7 @@ test("the screen stays on only when asked, and only while the computer is held a
     await expect(note).toHaveText(offNote);
     await expect(screenSwitch).toHaveAttribute("aria-checked", "true");
     await popover.getByRole("radio", { name: /^Off/ }).click();
-    await simulate(app, { terminalAgents: 1 });
+    await simulate(app, { agents: 1 });
     expect((await probe(app)).screen.active).toBe(false);
     await popover.getByRole("radio", { name: /^Always/ }).click();
     await expect.poll(async () => (await probe(app!)).screen.active).toBe(true);

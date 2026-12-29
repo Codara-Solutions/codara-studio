@@ -59,7 +59,7 @@ interface PiBackendSession extends PiProcessOwner {
   accountProfileId?: string;
   model: string;
   thinking: PiThinkingLevel;
-  mode: "talk" | "execute" | "automation";
+  mode: "execute";
   chatMode: ChatMode;
   executionPolicy: CoraExecutionPolicy;
   projectPolicyMode: ProjectPolicyMode;
@@ -132,13 +132,6 @@ export function piProviderForModel(model: string): PiProvider {
   if (provider) return provider;
   if (model.includes("/")) return "openrouter";
   throw new Error(`Cora's Pi backend does not support model ${model}`);
-}
-
-// resolveChatBackendConfig already collapses every chat to auto or automation,
-// so the retired talk/plan personas can no longer reach the Pi runtime.
-function piModeForChat(mode: ChatMode): "talk" | "execute" | "automation" {
-  if (mode === "automation") return "automation";
-  return "execute";
 }
 
 function piThinkingForEffort(effort: ManagerRequestInput["chat"]["effort"]): PiThinkingLevel {
@@ -387,7 +380,7 @@ async function ensureSession(
   const provider = piProviderForModel(input.chat.model);
   const model = input.chat.model;
   const thinking = piThinkingForEffort(input.chat.effort);
-  const mode = piModeForChat(input.chat.mode);
+  const mode = "execute";
   const executionPolicy = input.chat.executionPolicy;
   const projectPolicyMode = runProjectPolicyMode(input.run);
   const openRouterApiKey = provider === "openrouter"

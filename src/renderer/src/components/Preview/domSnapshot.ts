@@ -11,9 +11,12 @@ export function snapshotProbe(
   const names = createNames();
   const encoder = new TextEncoder();
   const limit = Number.isFinite(opts.maxBytes) ? Math.max(1, Math.min(100_000, Math.floor(opts.maxBytes))) : 12_000;
+  const OPTIONS_MAX = 20;
   const lines: string[] = [];
   let bytes = 0;
   let truncated = false;
+  // Something on the page has no outline of its own: a canvas, another site's frame, a closed component.
+  let opaque = false;
   const clean = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim();
   function add(line: string) {
     const size = encoder.encode((lines.length ? "\n" : "") + line).length;
@@ -21,57 +24,82 @@ export function snapshotProbe(
     lines.push(line);
     bytes += size;
   }
-  function walk(el: Element, depth: number) {
+  /** What an element shows inside: its frame's page, its component's parts, what a slot takes in, or its children. */
+  function inside(el: Element): Element[] {
+    const frame = dom.frame(el);
+    if (frame) return frame.body ? [frame.body] : [];
+    const assigned = el.tagName === "SLOT" ? (el as HTMLSlotElement).assignedElements() : [];
+    return assigned.length ? assigned : Array.from((el.shadowRoot ?? el).children);
+  }
+  const CONTROLS = "a[href], button, input, textarea, select, summary, [contenteditable=\"true\"], [tabindex], " +
+    "button link checkbox radio tab switch textbox searchbox combobox option menuitem menuitemcheckbox menuitemradio treeitem slider spinbutton".split(" ").map(role => `[role="${role}"]`).join(", ");
+  function walk(el: Element, depth: number, pressable = false) {
     if (truncated || /^(SCRIPT|STYLE|NOSCRIPT|META|LINK|OPTION|OPTGROUP)$/.test(el.tagName) ||
-        el.matches("[inert], [aria-hidden=\"true\"]") || getComputedStyle(el).display === "none") return;
+        el.matches("[inert], [aria-hidden=\"true\"]")) return;
+    const style = getComputedStyle(el);
+    if (style.display === "none") return;
     const tag = el.tagName.toLowerCase();
     const role = el.getAttribute("role") || ({ a: "link", button: "button", select: "combobox", textarea: "textbox",
       h1: "heading", h2: "heading", h3: "heading", h4: "heading", h5: "heading", h6: "heading",
       dialog: "dialog", th: "columnheader", td: "cell", tr: "row", table: "table", li: "listitem", img: "image",
-      summary: "button", iframe: "frame" } as Record<string, string>)[tag] ||
+      summary: "button", iframe: "frame", canvas: "canvas" } as Record<string, string>)[tag] ||
       (tag === "input" ? ({ checkbox: "checkbox", radio: "radio", range: "slider", button: "button",
         submit: "button", reset: "button", image: "button", number: "spinbutton", search: "searchbox" } as Record<string, string>)[(el as HTMLInputElement).type] || "textbox" : "");
-    const control = el.matches("a[href], button, input, textarea, select, summary, [contenteditable=\"true\"], [tabindex], [role=\"button\"], [role=\"checkbox\"], [role=\"link\"], [role=\"tab\"], [role=\"switch\"], [role=\"textbox\"], [role=\"combobox\"]");
-    const labelledBy = (el.getAttribute("aria-labelledby") || "").split(/\s+/).map(id => document.getElementById(id)?.textContent).filter(Boolean).join(" ");
+    // A div with a click handler says so only by its cursor.
+    const plain = !role && !pressable && style.cursor === "pointer" && !el.querySelector(CONTROLS) && dom.text(el) !== "";
+    const control = plain || el.matches(CONTROLS);
+    const labelledBy = (el.getAttribute("aria-labelledby") || "").split(/\s+/).map(id => id && (el.getRootNode() as Document | ShadowRoot).getElementById(id)?.textContent).filter(Boolean).join(" ");
     const labels = "labels" in el ? Array.from((el as HTMLInputElement).labels ?? []).map(label => {
       const clone = label.cloneNode(true) as Element;
       clone.querySelectorAll("input, select, textarea, button").forEach(node => node.remove());
       return clone.textContent;
     }).join(" ") : "";
-    const ownText = Array.from(el.childNodes).filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.textContent).join(" ");
+    const slot = tag === "slot";
+    const texts = slot ? (el as HTMLSlotElement).assignedNodes() : el.shadowRoot ? [] : Array.from(el.childNodes);
+    const ownText = texts.filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.textContent).join(" ");
     // Focusable containers (dialogs, panels, tables) still expose their children.
-    const leaf = /^(a|button|input|textarea|select|summary|img|iframe|h[1-6])$/.test(tag) ||
-      el.matches("[contenteditable=\"true\"], [role=\"button\"], [role=\"checkbox\"], [role=\"link\"], [role=\"tab\"], [role=\"switch\"], [role=\"textbox\"]");
+    const leaf = /^(a|button|input|textarea|select|summary|img|canvas|h[1-6])$/.test(tag) ||
+      el.matches("[contenteditable=\"true\"], [role=\"button\"], [role=\"checkbox\"], [role=\"link\"], [role=\"tab\"], [role=\"switch\"], [role=\"textbox\"], [role=\"option\"], [role=\"radio\"]") || plain;
     const ownName = clean(el.getAttribute("aria-label") || labelledBy || labels || el.getAttribute("alt") || el.getAttribute("title") || (tag === "input" && role === "button" ? (el as HTMLInputElement).value : "") ||
-      (leaf ? (el as HTMLElement).innerText : ownText));
+      (leaf ? dom.text(el) : ownText));
     // An icon-only link or button is named by its icon, or by where it goes.
     const name = ownName || (control && leaf ? names.fallbackName(el) : "");
     const target = tag === "a" ? names.linkTarget(el) : null;
     let emitted = false;
-    if (dom.visible(el) && (role || control || (name && tag !== "label"))) {
-      const parts = [role || (control ? "control" : "text")];
+    // Parts a page's script cannot look into: named by where they are, to be seen in a screenshot.
+    const sealed = tag === "canvas" || (tag === "iframe" && !dom.frame(el)) || (tag.includes("-") && !el.shadowRoot && !el.firstElementChild && !name);
+    const at = sealed ? dom.box(el) : null;
+    if (at && (at.width < 5 || at.height < 5)) return;
+    // An unnamed list item or cell says nothing; what is in it follows. A slot has no box of its own.
+    const said = name || control || at || !/^(listitem|cell|columnheader)$/.test(role);
+    if (said && (role || control || at || (name && tag !== "label")) && dom.visible(slot ? dom.parent(el) ?? el : el)) {
+      const parts = [role || (control ? "control" : at ? tag : "text")];
       if (control) parts.push(dom.ref(el));
       if (el.id) parts.push(`#${el.id}`);
       if (name) parts.push(JSON.stringify(name.slice(0, 300)));
-      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
-        parts.push(`value=${JSON.stringify(el instanceof HTMLInputElement && el.type === "password" ? "[redacted]" : el.value)}`);
-        if (el instanceof HTMLInputElement && /^(checkbox|radio)$/.test(el.type)) parts.push(`checked=${el.checked}`);
+      if (dom.is(el, "HTMLInputElement") || dom.is(el, "HTMLTextAreaElement") || dom.is(el, "HTMLSelectElement")) {
+        parts.push(`value=${JSON.stringify(dom.is(el, "HTMLInputElement") && el.type === "password" ? "[redacted]" : el.value)}`);
+        if (dom.is(el, "HTMLInputElement") && /^(checkbox|radio)$/.test(el.type)) parts.push(`checked=${el.checked}`);
         if ("readOnly" in el && el.readOnly) parts.push("readonly");
       }
       for (const attr of ["aria-expanded", "aria-checked", "aria-selected", "aria-busy"]) {
         if (el.hasAttribute(attr)) parts.push(`${attr.slice(5)}=${el.getAttribute(attr)}`);
       }
       if (el.matches(":disabled, [aria-disabled=\"true\"]")) parts.push("disabled");
-      if (el instanceof HTMLSelectElement) parts.push(`options=${JSON.stringify(Array.from(el.options).map(option => ({
+      // Every option of a country list would push the page out of the outline.
+      if (dom.is(el, "HTMLSelectElement")) parts.push(`options=${JSON.stringify(Array.from(el.options).slice(0, OPTIONS_MAX).map(option => ({
         value: option.value, label: option.label,
-        ...(option.disabled || (option.parentElement instanceof HTMLOptGroupElement && option.parentElement.disabled) ? { disabled: true } : {}),
-      })))}`);
+        ...(option.disabled || (dom.is(option.parentElement, "HTMLOptGroupElement") && option.parentElement.disabled) ? { disabled: true } : {}),
+      })))}${el.options.length > OPTIONS_MAX ? ` and ${el.options.length - OPTIONS_MAX} more (codara_preview_type takes any label)` : ""}`);
       if (target) parts.push(`-> ${target.length > 160 ? `${target.slice(0, 160)}...` : target}`);
-      if (tag === "iframe") parts.push("(frame content requires visual inspection)");
+      if (at) {
+        parts.push(`at ${Math.round(at.x)},${Math.round(at.y)} ${Math.round(at.width)}x${Math.round(at.height)}`);
+        opaque = true;
+      }
       add("  ".repeat(depth) + parts.join(" "));
       emitted = true;
     }
-    if (!leaf) for (const child of Array.from(el.children)) walk(child, depth + (emitted ? 1 : 0));
+    if (!leaf) for (const child of inside(el)) walk(child, depth + (emitted ? 1 : 0), pressable || style.cursor === "pointer");
   }
   const root = opts.selector ? dom.find(opts.selector) : Array.from(document.querySelectorAll("dialog:modal")).at(-1) ?? document.body;
   if (!root) throw new Error(`Snapshot scope not found: ${opts.selector}`);
@@ -82,7 +110,11 @@ export function snapshotProbe(
   const scope = opts.selector ?? "";
   const id = Array.from(crypto.getRandomValues(new Uint32Array(2)), value => value.toString(36)).join("-");
   host.__codaraPreviewSnapshot = { id, scope, lines, truncated };
-  const base = { url: location.href, title: document.title, mode: opts.mode, snapshotId: id, truncated };
+  const hint = [
+    truncated ? "Cut short: read a part with selector, look for one thing with codara_preview_find, or raise maxBytes." : "",
+    opaque ? "Lines with \"at x,y WxH\" cannot be read as text: look with codara_preview_screenshot and click there by x and y." : "",
+  ].filter(Boolean).join(" ");
+  const base = { url: location.href, title: document.title, mode: opts.mode, snapshotId: id, truncated, ...(hint ? { hint } : {}) };
   if (opts.since && previous?.id === opts.since && previous.scope === scope && !previous.truncated && !truncated) {
     // Include position in the diff so repeated text and reordering remain observable.
     const before = new Set(previous.lines.map((line, i) => `${i + 1}: ${line}`));

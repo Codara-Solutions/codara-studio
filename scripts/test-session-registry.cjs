@@ -147,6 +147,18 @@ async function main() {
     recordSessionStart(rec({ source: "prompt", timestamp: "2026-07-15T12:32:05.000Z" }));
     check("record: a prompt keeps the same-id resume boundary", lastExplicitSwitch("pane-1") === Date.parse(resumed));
 
+    const unprompted = (fields) => {
+      recordSessionStart(rec({ paneId: "p-empty", active: true, ...fields }));
+      return latestSessionStart("p-empty")?.unprompted === true;
+    };
+    check("empty: a startup opens a session nobody wrote to", unprompted({ sessionId: "e1", source: "startup", timestamp: "2026-07-15T12:00:00Z" }));
+    check("empty: a quit does not change that", unprompted({ sessionId: "e1", source: "shutdown", timestamp: "2026-07-15T12:00:01Z" }));
+    check("empty: a prompt does", !unprompted({ sessionId: "e1", source: "prompt", timestamp: "2026-07-15T12:00:02Z" }));
+    check("empty: and a later event cannot take it back", !unprompted({ sessionId: "e1", source: "startup", unprompted: true, timestamp: "2026-07-15T12:00:03Z" }));
+    check("empty: /clear opens an empty session", unprompted({ sessionId: "e2", source: "clear", timestamp: "2026-07-15T12:00:04Z" }));
+    check("empty: a resumed session has a conversation", !unprompted({ sessionId: "e3", source: "resume", timestamp: "2026-07-15T12:00:05Z" }));
+    check("empty: a session first seen at the quit is not known to be empty", !unprompted({ sessionId: "e4", source: "shutdown", timestamp: "2026-07-15T12:00:06Z" }));
+
     // Persistence is debounced (500ms) — wait it out plus write time.
     await new Promise((resolve) => setTimeout(resolve, 900));
     const file = path.join(tmpDir, "agent-session-starts.json");

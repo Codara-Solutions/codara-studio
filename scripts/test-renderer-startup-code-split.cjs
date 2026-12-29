@@ -7,17 +7,11 @@
 //   - a part behind useLatch stays mounted after it closes (Find in files
 //     keeps its query and toggles, quick open its file-list cache); without
 //     the latch it remounts and loses them
-//   - a composer shortcut pressed before the chat chunk loaded reaches the
-//     composer once it mounts (sendToComposer); the old next-frame broadcast
-//     reached no one
-//   - the shortcut still reaches listeners outside the chat chunk on the next
-//     frame, so a chat that remembers a worker grid comes back at once
 //   - a chunk that fails to load shows a retry in its own place (none for a
 //     workspace that is not shown), and Retry loads it; an ordinary render error still reaches the app's boundary
 //   - the idle preload loads the chunks one at a time, in order, and stops
 //     when cancelled
-// Then the wiring in App.tsx, the chip cache that keeps ChatComposer out of
-// the entry chunk, and, when out/renderer exists, the entry and chunk files.
+// Then the wiring in App.tsx and, when out/renderer exists, the entry and chunk files.
 //
 //   node scripts/test-renderer-startup-code-split.cjs
 
@@ -50,7 +44,6 @@ async function launchBrowser() {
 const HARNESS = `import React, { Suspense, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { LazyPartBoundary, lazyPart, preloadWhenIdle, useLatch } from "./src/renderer/src/lazyParts";
-import { composerListenerMounted, sendToComposer } from "./src/renderer/src/components/chat/composerReady";
 
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 let nextInstance = 0;
@@ -80,68 +73,6 @@ async function latch(Host) {
   root.unmount();
   el.remove();
   return seen;
-}
-
-const got = [];
-function FakeComposer({ visible = true }) {
-  useEffect(() => {
-    if (!visible) return;
-    const onFocus = () => got.push("focus");
-    window.addEventListener("spark:focus-composer", onFocus);
-    const release = composerListenerMounted();
-    return () => {
-      release();
-      window.removeEventListener("spark:focus-composer", onFocus);
-    };
-  }, [visible]);
-  return <div data-composer hidden={!visible} />;
-}
-
-async function shortcut(waitForChunk) {
-  got.length = 0;
-  const chat = lazyPart("Chat", () => new Promise((r) => setTimeout(() => r({ default: FakeComposer }), 200)));
-  const el = document.createElement("div");
-  document.body.append(el);
-  const root = createRoot(el);
-  root.render(<Suspense fallback={null}><chat.Component /></Suspense>);
-  if (waitForChunk) await sendToComposer("spark:focus-composer", chat.preload);
-  else window.requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("spark:focus-composer")));
-  await tick(400);
-  const result = { got: [...got], mounted: Boolean(el.querySelector("[data-composer]")) };
-  root.unmount();
-  el.remove();
-  return result;
-}
-
-// The chat tab remembers a worker grid: the chat stays hidden (its composer
-// does not listen) until the always-mounted surface memory hears
-// spark:focus-composer and brings the conversation back.
-function RememberedSurface({ chat }) {
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    const leave = () => setVisible(true);
-    window.addEventListener("spark:focus-composer", leave);
-    return () => window.removeEventListener("spark:focus-composer", leave);
-  }, []);
-  return <Suspense fallback={null}><chat.Component visible={visible} /></Suspense>;
-}
-
-async function rememberedSurface() {
-  got.length = 0;
-  const chat = lazyPart("Chat", () => Promise.resolve({ default: FakeComposer }));
-  await chat.preload();
-  const el = document.createElement("div");
-  document.body.append(el);
-  const root = createRoot(el);
-  root.render(<RememberedSurface chat={chat} />);
-  await tick();
-  const started = performance.now();
-  void sendToComposer("spark:focus-composer", chat.preload);
-  await tick(400);
-  const result = { got: [...got], visible: el.querySelector("[data-composer]")?.hidden === false, fast: performance.now() - started < 2_000 };
-  root.unmount();
-  el.remove();
-  return result;
 }
 
 class Outer extends React.Component {
@@ -221,9 +152,6 @@ async function idlePreload() {
 window.__run = async () => ({
   latched: await latch(LatchedHost),
   unlatched: await latch(UnlatchedHost),
-  waited: await shortcut(true),
-  nextFrame: await shortcut(false),
-  rememberedSurface: await rememberedSurface(),
   chunkFailure: await chunkFailure(),
   hiddenFailure: await hiddenFailure(),
   renderError: await renderError(),
@@ -263,10 +191,6 @@ async function behaviour() {
     assert.equal(r.unlatched[1], null, "control: without the latch, closing unmounts");
     assert.notEqual(r.unlatched[2], r.unlatched[0], "control: without the latch, reopening remounts and loses state");
 
-    assert.deepEqual(r.waited, { got: ["focus"], mounted: true }, "a shortcut pressed before the chat chunk loaded reaches the composer");
-    assert.deepEqual(r.nextFrame.got, [], "control: the next-frame broadcast fires before the chunk loads and reaches no one");
-    assert.deepEqual(r.rememberedSurface, { got: ["focus"], visible: true, fast: true }, "a shortcut on a chat that remembers a worker grid brings the conversation back and focuses its composer at once");
-
     assert.deepEqual(r.chunkFailure.failed, { retry: true, sibling: true, outer: false }, "a failed chunk shows a retry in place and the rest stays");
     assert.deepEqual(r.chunkFailure.retried, { loaded: true, calls: 2 }, "Retry loads the chunk again");
     assert.deepEqual(r.hiddenFailure, { hidden: false, shown: true }, "a failed part of a workspace not shown draws no retry until it is shown");
@@ -283,32 +207,7 @@ async function behaviour() {
   }
 }
 
-function loadChipCache() {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "codara-test-chip-cache-"));
-  const outfile = path.join(tmp, "composerChipCache.cjs");
-  try {
-    esbuild.buildSync({
-      entryPoints: [path.join(ROOT, "src/renderer/src/components/chat/composerChipCache.ts")],
-      bundle: true,
-      format: "cjs",
-      platform: "node",
-      outfile,
-    });
-    return require(outfile);
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
-}
-
 function wiring() {
-  const cache = loadChipCache();
-  assert.equal(cache.peekChatComposerChipConfig("ws-1:draft-1"), undefined);
-  const cfg = { backend: "pi", model: "claude-opus-5-5", effort: "high", profileId: "default" };
-  cache.setChatComposerChipConfig("ws-1:draft-1", cfg);
-  assert.deepEqual(cache.peekChatComposerChipConfig("ws-1:draft-1"), cfg);
-  cache.deleteChatComposerChipConfig("ws-1:draft-1");
-  assert.equal(cache.peekChatComposerChipConfig("ws-1:draft-1"), undefined);
-
   const app = fs.readFileSync(path.join(ROOT, "src/renderer/src/App.tsx"), "utf8");
   assert.ok(!app.includes('from "./components/chat/ChatComposer"'), "App.tsx must not statically import ChatComposer");
   for (const [name, target] of [
@@ -327,10 +226,9 @@ function wiring() {
   assert.match(app, /\{searchPanelMounted && \(/);
   assert.match(app, /\{fileSearchPanelMounted && \(/);
   assert.doesNotMatch(app, /chatStackMounted|import\("\.\/tabs\/ChatStack"\)/);
-  assert.doesNotMatch(app, /sendToComposer\(/, "shortcuts no longer load the old interactive composer");
   assert.match(app, /preloadWhenIdle\(\[SearchPanelPart\.preload, FileSearchPanelPart\.preload\]\)/);
   const stack = fs.readFileSync(path.join(ROOT, "src/renderer/src/tabs/TerminalStack.tsx"), "utf8");
-  assert.match(stack, /const PaneChat = React\.lazy\(\(\) => import\("\.\.\/components\/Terminal\/PaneChat"\)\)/);
+  assert.match(stack, /const EngineChatPane = React\.lazy\(\(\) => import\("\.\/EngineChatPane"\)\)/);
 
   const indexHtmlPath = path.join(ROOT, "out/renderer/index.html");
   if (!fs.existsSync(indexHtmlPath)) return "no out/ build present";
@@ -340,7 +238,7 @@ function wiring() {
   const entryBytes = fs.statSync(path.join(ROOT, "out/renderer", m[1])).size;
   assert.ok(entryBytes < 1_350_000, `renderer entry chunk regressed: ${entryBytes} bytes (limit 1,350,000)`);
   const assets = fs.readdirSync(path.join(ROOT, "out/renderer/assets"));
-  for (const prefix of ["PaneChat-", "DiffStack-", "PreviewStack-", "SearchPanel-", "FileSearchPanel-", "SshManagerDialog-"]) {
+  for (const prefix of ["EngineChatPane-", "EngineChat-", "DiffStack-", "PreviewStack-", "SearchPanel-", "FileSearchPanel-", "SshManagerDialog-"]) {
     assert.ok(assets.some((f) => f.startsWith(prefix) && f.endsWith(".js")), `expected lazy chunk ${prefix}*.js in out/renderer/assets`);
   }
   return `entry ${(entryBytes / 1000).toFixed(1)} kB`;

@@ -1,0 +1,88 @@
+.grid-view {
+  --grid-pad: calc(8px * var(--grid-zoom));
+  --grid-line: color-mix(in srgb, var(--ink) 10%, var(--bg));
+  --grid-line-strong: color-mix(in srgb, var(--ink) 55%, var(--bg));
+  --grid-gutter: color-mix(in srgb, var(--ink) 4%, var(--bg));
+  --grid-tint: color-mix(in srgb, var(--accent) 12%, transparent);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  outline: none;
+  color: var(--ink);
+  background: var(--bg);
+  font: 400 13px var(--font-sans);
+  container-type: inline-size;
+}
+.grid-view *, .grid-view *::before, .grid-view *::after { box-sizing: border-box; }
+
+.grid-message { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: auto; max-width: 460px; padding: 24px; color: var(--muted); font-size: 13px; line-height: 1.5; text-align: center; }
+.grid-message strong { color: var(--ink); font-weight: 600; }
+
+/* The value bar. A long value opens over the grid, so the cells never jump. */
+.grid-bar { display: flex; align-items: center; flex: 0 0 33px; border-bottom: 1px solid var(--grid-line); position: relative; z-index: 6; }
+.grid-address { flex: 0 0 64px; align-self: stretch; display: grid; place-items: center; border-right: 1px solid var(--grid-line); color: var(--ink-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+.grid-value-box { position: relative; flex: 1; min-width: 0; height: 32px; }
+.grid-value {
+  position: absolute; inset: 0 0 auto; width: 100%; height: 32px; padding: 7px 8px; resize: none; overflow: hidden;
+  border: 0; border-radius: 0; outline: none; color: var(--ink); background: var(--bg); font: inherit; line-height: 18px; white-space: pre;
+}
+.grid-value:focus { height: auto; max-height: 190px; overflow: auto; field-sizing: content; white-space: pre-wrap; overflow-wrap: anywhere; box-shadow: 0 0 0 1px var(--accent), 0 8px 20px rgb(0 0 0 / 18%); }
+.grid-value:disabled { opacity: 1; }
+.grid-host { flex: 1; min-width: 0; min-height: 0; }
+.grid-scroll { height: 100%; width: 100%; overflow: auto; outline: none; cursor: cell; user-select: none; background: var(--bg); font-size: calc(13px * var(--grid-zoom)); font-variant-numeric: tabular-nums; }
+.grid-canvas, .grid-frozen, .grid-body { position: relative; }
+/* clip, not hidden: hidden would make this the box the sticky parts stick to. */
+.grid-canvas { isolation: isolate; overflow: clip; }
+.grid-head { position: sticky; top: 0; z-index: 5; background: var(--bg); }
+.grid-letters { display: flex; position: relative; background: var(--grid-gutter); }
+.grid-letter, .grid-gutter {
+  display: grid; place-items: center; flex-shrink: 0; height: 100%; color: var(--muted); background: var(--grid-gutter); cursor: default;
+  font-size: calc(11px * var(--grid-zoom)); font-weight: 400; border-right: 1px solid var(--grid-line); border-bottom: 1px solid var(--grid-line);
+}
+.grid-gutter { position: sticky; left: 0; z-index: 3; }
+.grid-letter.is-selected, .grid-gutter.is-selected { color: var(--accent-text); background: color-mix(in srgb, var(--accent) 14%, var(--bg)); font-weight: 600; }
+.grid-sort {
+  position: absolute; right: 9px; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; opacity: 0; color: var(--ink-dim);
+  background: var(--grid-gutter); font: 11px/16px var(--font-sans); cursor: pointer;
+}
+.grid-letter:hover .grid-sort, .grid-sort:focus-visible, .grid-sort.is-active { opacity: 1; }
+.grid-sort.is-active { color: var(--accent-text); font-weight: 700; }
+.grid-sort:hover { background: color-mix(in srgb, var(--ink) 12%, var(--bg)); }
+
+.grid-row { display: flex; position: absolute; left: 0; }
+.grid-cell {
+  flex-shrink: 0; padding: 0 var(--grid-pad); border-right: 1px solid var(--grid-line); border-bottom: 1px solid var(--grid-line);
+  display: flex; align-items: center;
+}
+.grid-row > .grid-cell[style*="sticky"] { z-index: 2; background-color: var(--bg); }
+.grid-text { flex: 1; min-width: 0; overflow: hidden; white-space: pre; text-overflow: ellipsis; line-height: 1.4; }
+.grid-text[data-run] { z-index: 1; padding: 0 var(--grid-pad); pointer-events: none; background: linear-gradient(var(--bg), var(--bg)) no-repeat 0 0 / calc(100% - 1px) 100%; }
+.is-tinted > .grid-text[data-run], .is-striped .grid-text[data-run] { background: none; }
+.is-wrapped { align-items: flex-start; }
+.is-wrapped > .grid-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 100%; padding: calc(4px * var(--grid-zoom)) 0; line-height: calc(18px * var(--grid-zoom)); }
+.grid-view .grid-scroll:focus-visible { outline: none; box-shadow: none; }
+.grid-view .grid-scroll:focus-visible:not([aria-activedescendant]) { box-shadow: inset 0 0 0 2px var(--accent); }
+/* Over the cell's own rules, so the selection is one unbroken line. */
+.grid-ring { position: absolute; inset: 0 -1px -1px 0; z-index: 2; border: 0 solid var(--accent); pointer-events: none; }
+.grid-cell.is-active { z-index: 2; }
+.grid-cell.is-tinted { background-image: linear-gradient(var(--grid-tint), var(--grid-tint)); }
+.grid-cell.is-merged { background-color: var(--bg); pointer-events: auto; }
+.is-striped > .grid-cell { background-color: color-mix(in srgb, var(--ink) 3%, var(--bg)); }
+.is-last-frozen > .grid-cell, .is-last-frozen > .grid-gutter { border-bottom-color: color-mix(in srgb, var(--ink) 30%, var(--bg)); }
+.grid-over { position: absolute; left: 0; pointer-events: none; }
+.grid-over:has(> .grid-editor) { z-index: 6 !important; }
+.grid-editor {
+  display: block; field-sizing: content; max-width: 460px; max-height: 240px; overflow: auto; resize: none; pointer-events: auto; cursor: text;
+  padding: calc(4px * var(--grid-zoom)) calc(var(--grid-pad) - 1px); border: 0; border-radius: 0; outline: 2px solid var(--accent); outline-offset: -1px;
+  color: var(--ink); background: var(--bg); box-shadow: 0 4px 14px rgb(0 0 0 / 22%); font: inherit; line-height: calc(18px * var(--grid-zoom)); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.grid-view .column-resize { width: 7px; }
+
+.grid-tabs { display: flex; flex: 0 0 27px; min-width: 0; overflow-x: auto; scrollbar-width: none; border-top: 1px solid var(--grid-line); background: var(--grid-gutter); }
+.grid-tabs button { padding: 0 14px; border: 0; border-right: 1px solid var(--grid-line); color: var(--muted); background: transparent; font: 400 12px var(--font-sans); white-space: nowrap; cursor: pointer; }
+.grid-tabs button:hover { color: var(--ink); }
+.grid-tabs button[aria-selected="true"] { color: var(--accent-text); background: var(--bg); font-weight: 600; box-shadow: inset 0 -2px var(--accent); }
+.grid-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

@@ -59,6 +59,7 @@
    user is in, never show a focus ring for it. */
 .codara-find-scroller:focus {
   outline: none;
+  box-shadow: none;
 }
 
 .codara-find {

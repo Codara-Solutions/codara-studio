@@ -30,11 +30,9 @@ export type CommandId =
   | "settings.open"
   | "capabilities.open"
   | "feedback.open"
-  | "automations.open"
   | "usage.open"
-  | "review.open"
+  | "home.open"
   | "worktrees.cleanup"
-  | "session.openInspector"
   | "composer.focus"
   | "chat.new"
   | "sidebar.toggleLeft"
@@ -49,7 +47,6 @@ export type CommandId =
   | "terminal.copyContext"
   | "terminal.focusNext"
   | "terminal.focusNextAll"
-  | "quickCommands.open"
   | "view.selectByIndex"
   | "view.zoomIn"
   | "view.zoomOut"
@@ -57,7 +54,6 @@ export type CommandId =
   | "tab.newTerminal"
   | "tab.newEditor"
   | "tab.newPreview"
-  | "tab.newWhiteboard"
   | "tab.close"
   | "tab.closeOthers"
   | "tab.cycleNext"
@@ -81,8 +77,6 @@ export type CommandId =
   | "chat.stop"
   | "markdown.togglePreview"
   | "editor.toggleWordWrap"
-  | "browser.pickElement"
-  | "browser.comment"
   | "browser.fullScreen"
   | "browser.devTools";
 
@@ -201,15 +195,6 @@ export const COMMANDS: Command[] = [
     defaultChords: [],
   },
   {
-    id: "automations.open",
-    label: "Open Automations",
-    group: "Navigation",
-    // Mod+Shift+A — jump to the Automations Hub. Free chord (no built-in or
-    // browser binding collides with it). The same view is reachable from the
-    // tray menu and a matching global accelerator in main.
-    defaultChords: [mod("a", { shift: true })],
-  },
-  {
     id: "usage.open",
     label: "Open Usage",
     group: "Navigation",
@@ -218,12 +203,11 @@ export const COMMANDS: Command[] = [
     defaultChords: [mod("u", { shift: true })],
   },
   {
-    id: "review.open",
-    label: "Review changes",
+    id: "home.open",
+    label: "Open Home",
     group: "Navigation",
-    // No default chord: Mod+Shift+G is the editor's find-previous. The Source
-    // Control header has a button for it too.
-    defaultChords: [],
+    // Mod+Shift+O: the only O binding in the table, and free on macOS.
+    defaultChords: [mod("o", { shift: true })],
   },
   {
     id: "worktrees.cleanup",
@@ -233,15 +217,6 @@ export const COMMANDS: Command[] = [
     // workspaces' repositories with size, activity and merge state, and
     // removes the ones picked under the guarded removal.
     defaultChords: [],
-  },
-  {
-    id: "session.openInspector",
-    label: "Show run details",
-    group: "General",
-    // Mod+Shift+I — overlay with cost / events / context window / failure
-    // tabs against the active chat run. Mod+I alone often triggers DevTools
-    // in Chromium contexts, so the inspector lives on its Shifted variant.
-    defaultChords: [mod("i", { shift: true })],
   },
   {
     id: "composer.focus",
@@ -351,15 +326,6 @@ export const COMMANDS: Command[] = [
     defaultChords: [ctrl("Tab", { shift: true })],
   },
   {
-    id: "quickCommands.open",
-    label: "Run a quick command",
-    group: "Terminal",
-    // Mod+Shift+P, the command palette chord of VS Code and Sublime, opens
-    // the palette of saved shell commands and agent prompts. Mod+P stays
-    // Quick Open.
-    defaultChords: [mod("p", { shift: true })],
-  },
-  {
     id: "view.selectByIndex",
     label: "Switch tab 1 to 9",
     group: "Tabs",
@@ -420,15 +386,6 @@ export const COMMANDS: Command[] = [
     group: "Tabs",
     // Mod+E — swapped with Open File (which took the standard Mod+P quick-open).
     defaultChords: [mod("e")],
-  },
-  {
-    id: "tab.newWhiteboard",
-    label: "New whiteboard",
-    group: "Tabs",
-    // Mod+Shift+W — free chord: Mod+W is Close tab, and nothing binds the
-    // shifted variant by default (terminal.closePane ships unbound; no main-
-    // process accelerator claims it either).
-    defaultChords: [mod("w", { shift: true })],
   },
   {
     id: "tab.close",
@@ -595,21 +552,6 @@ export const COMMANDS: Command[] = [
         ? mod("z", { alt: true })
         : { ctrl: false, meta: false, alt: true, shift: false, key: "z" },
     ],
-  },
-  {
-    // Mod+Shift+E sits next to Mod+E (new browser tab) and is otherwise free.
-    // The focused browser tab, or the one docked in the focused cell, reacts.
-    id: "browser.pickElement",
-    label: "Point at an element to send to an agent",
-    group: "View",
-    defaultChords: [mod("e", { shift: true })],
-  },
-  {
-    // Mod+Shift+X ("mark"): Alt chords are dead keys on macOS layouts.
-    id: "browser.comment",
-    label: "Comment on the browser page",
-    group: "View",
-    defaultChords: [mod("x", { shift: true })],
   },
   {
     // F11 and F12 as in a browser. Bare keys, so they only act while a

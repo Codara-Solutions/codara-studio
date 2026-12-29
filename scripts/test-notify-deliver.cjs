@@ -89,7 +89,7 @@ async function buildReveal() {
         setup(build) {
           build.onResolve({ filter: /^electron$/ }, () => ({ path: "electron", namespace: "stub" }));
           build.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
-            contents: "export const app = { commandLine: { appendSwitch() {} } };\n",
+            contents: "export const app = { commandLine: { appendSwitch() {} } };\nexport const dialog = {};\nexport const shell = {};\n",
             loader: "js",
           }));
         },

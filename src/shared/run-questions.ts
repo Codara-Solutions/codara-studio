@@ -54,15 +54,6 @@ export function isBackendFailurePark(run: RunState): boolean {
   return question ? isBackendFailureQuestion(question) : false;
 }
 
-/** Stable identity for local answer drafts. Removing a resolved question changes
- * the key too, so another surface answering it clears stale text immediately. */
-export function runQuestionDraftScopeKey(
-  runId: string | undefined,
-  questionMessageId: string | undefined,
-): string {
-  return `${runId ?? ""}::${questionMessageId ?? ""}`;
-}
-
 function isQuestion(message: HumanRunMessage): boolean {
   return message.author === "spark" && message.kind === "question";
 }
@@ -108,66 +99,6 @@ export function inferLegacyRunAnswerLinks(
   return changed ? normalized : [...messages];
 }
 
-/** Narrow migration for the two old direct-Loom answer boxes that persisted a
- * user note instead of a linked answer. The caller enables this only for a
- * blocked, automation-owned direct run with no durable RPC blocker. Within that
- * state, one note is converted only when exactly one unresolved node question
- * exists in that question segment; ambiguous/general notes stay untouched. */
-export function inferLegacyDirectLoomNoteAnswerLinks(
-  messages: readonly HumanRunMessage[],
-): HumanRunMessage[] {
-  const normalized = [...messages];
-  const unresolved = new Map<string, HumanRunMessage>();
-  let segmentNoteIndexes: number[] = [];
-  let changed = false;
-
-  const flushSegment = (): void => {
-    if (segmentNoteIndexes.length !== 1 || unresolved.size !== 1) {
-      segmentNoteIndexes = [];
-      return;
-    }
-    const question = unresolved.values().next().value as HumanRunMessage | undefined;
-    const noteIndex = segmentNoteIndexes[0];
-    const note = normalized[noteIndex];
-    if (
-      !question?.loomNodeId ||
-      question.clientMessageId ||
-      !note ||
-      note.author !== "user" ||
-      note.kind !== "note"
-    ) {
-      segmentNoteIndexes = [];
-      return;
-    }
-    normalized[noteIndex] = {
-      ...note,
-      kind: "answer",
-      answersMessageId: question.id,
-    };
-    unresolved.delete(question.id);
-    segmentNoteIndexes = [];
-    changed = true;
-  };
-
-  for (let index = 0; index < normalized.length; index += 1) {
-    const message = normalized[index];
-    if (isQuestion(message)) {
-      flushSegment();
-      unresolved.set(message.id, message);
-      continue;
-    }
-    if (isLinkedAnswer(message)) {
-      unresolved.delete(message.answersMessageId!.trim());
-      continue;
-    }
-    if (message.author === "user" && message.kind === "note") {
-      segmentNoteIndexes.push(index);
-    }
-  }
-  flushSegment();
-  return changed ? normalized : [...messages];
-}
-
 /**
  * Persisted-message normalization. Message text remains part of the signature,
  * but an answer's linked question id does too: two identical "Allow" answers
@@ -195,7 +126,7 @@ export function dedupeHumanRunMessages(
         ? message.answersMessageId?.trim() ?? ""
         : message.kind === "question"
           // Questions are identities, not prose. Distinct ids must survive even
-          // when two Loom nodes ask byte-identical text at the same time.
+          // when two direct nodes ask byte-identical text at the same time.
           ? clientMessageId ?? message.id
           : "";
     const signature = [
@@ -234,18 +165,10 @@ export function dedupeHumanRunMessages(
 
 export function normalizeHumanRunQuestionMessages(
   messages: readonly HumanRunMessage[],
-  options?: { migrateLegacyDirectLoomNotes?: boolean },
 ): HumanRunMessage[] {
-  // Migrate the narrowly-scoped direct-Loom note sequence BEFORE prose-based
-  // dedupe. Two successive legacy answers can both be "Allow"; until they gain
-  // distinct answersMessageId values they look like duplicate notes and the
-  // second answer is lost. General-chat/consent callers never enable this pass.
-  const noteMigrated = options?.migrateLegacyDirectLoomNotes
-    ? inferLegacyDirectLoomNoteAnswerLinks(messages)
-    : [...messages];
   // Pre-dedupe legacy unlinked answer records before inference; otherwise a
   // duplicate unlinked answer can survive as a second, differently-linked row.
-  const deduped = dedupeHumanRunMessages(noteMigrated);
+  const deduped = dedupeHumanRunMessages(messages);
   const linked = inferLegacyRunAnswerLinks(deduped);
   // Re-run identity-aware dedupe after links change the answer signature.
   return dedupeHumanRunMessages(linked);
@@ -303,42 +226,20 @@ export function resolveOpenRunQuestion(run: RunState): HumanRunMessage | null {
 /**
  * The open question that owns a blocked run's continuation, if any. While this
  * is set, answering IS the resume: the answer releases the blocker and the
- * answer path (schedulePendingManagerResume, or the automation loop's linked-
- * answer seam for a direct run) schedules the next driver. A plain resume in
+ * answer path (schedulePendingManagerResume, or the direct lane's linked-
+ * answer path) schedules the next driver. A plain resume in
  * this state drops the blocker, flips the run to "running" with nothing
  * scheduled to drive it, and leaves the question permanently unanswerable —
  * so resumeRun refuses it and the composer hides its Resume button, both off
  * this one predicate.
  *
  * Deliberately null for a blocked run with NO open question left: a direct
- * Loom run stays "blocked" after its answer is consumed, and a plain resume is
+ * run stays "blocked" after its answer is consumed, and a plain resume is
  * the legitimate escape hatch there.
  */
 export function resumeBlockingRunQuestion(run: RunState): HumanRunMessage | null {
   if (run.status !== "blocked") return null;
   return resolveOpenRunQuestion(run);
-}
-
-/** Resolve the exact still-open question owned by one direct-Loom node. Durable
- * live-RPC blockers may be unstamped, so their exact blocker id wins first. */
-export function resolveOpenRunQuestionForLoomNode(
-  run: RunState,
-  loomNodeId: string | undefined,
-): HumanRunMessage | null {
-  if (run.status !== "blocked") return null;
-  const unresolved = unresolvedRunQuestions(run.humanMessages);
-  if (run.blockedOn) {
-    const owned = unresolved.find((message) => message.id === run.blockedOn?.questionMessageId);
-    if (owned && (!owned.loomNodeId || !loomNodeId || owned.loomNodeId === loomNodeId)) {
-      return owned;
-    }
-    return null;
-  }
-  for (let index = unresolved.length - 1; index >= 0; index -= 1) {
-    const message = unresolved[index];
-    if (loomNodeId ? message.loomNodeId === loomNodeId : !message.loomNodeId) return message;
-  }
-  return loomNodeId ? null : unresolved.at(-1) ?? null;
 }
 
 /** Compatibility helper for old addRunMessage(kind="answer") callers. */

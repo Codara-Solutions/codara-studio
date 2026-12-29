@@ -313,13 +313,9 @@ export function rehomeSettledStepFeedbackRetry(
     councilGroupId: target.councilGroupId,
     candidateIndex: target.candidateIndex,
     councilRole: target.councilRole,
-    // Loom identity and the node-derived launch fences survive re-homing for
-    // the same reason they survive a runtime fallback: the follow-up is that
-    // node's newest work and must run under its fence.
+    // The direct run's node identity survives re-homing for the same reason it
+    // survives a runtime fallback: the follow-up is that node's newest work.
     loomNodeId: target.loomNodeId,
-    accessHint: target.accessHint,
-    blockedToolsHint: target.blockedToolsHint,
-    collabMailDirHint: target.collabMailDirHint,
     // Warm-session linkage. followUpOfTaskId is the provenance link back to the
     // original, and resumeSessionId keeps a session-continuing worker on the
     // same session: the reuse gate is run-scoped, never step-scoped, so

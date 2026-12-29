@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { LaunchView } from "./launch-view";
 import type { SessionSearchAgent, SessionSearchHit, SessionSearchScope } from "@shared/session-search";
 
 // What App hands the session picker (the active workspace and how to open a
@@ -9,14 +10,15 @@ export interface SessionSearchHost {
   /** The active workspace's folder; null with no workspace or a remote one. */
   workspaceCwd: string | null;
   /** Goes to the session's tab, or else resumes it in a new tab of its workspace. */
-  openSession: ((hit: SessionSearchHit) => void) | null;
-  startTransfer: ((agent: SessionSearchAgent, draft: string) => void) | null;
+  openSession: ((hit: SessionSearchHit, view?: LaunchView) => void) | null;
   /** A new session from this one's history, in a new tab. */
   forkSession: ((hit: SessionSearchHit) => void) | null;
   /** Resumes it in a new pane beside the focused one. */
   splitSession: ((hit: SessionSearchHit) => void) | null;
   /** The session's folder belongs to the workspace on screen, in a terminal tab. */
   canSplitSession: ((hit: SessionSearchHit) => boolean) | null;
+  /** What the rail calls the workspace of this folder. */
+  workspaceName: ((cwd: string) => string | undefined) | null;
   isSessionOpen: ((hit: SessionSearchHit) => boolean) | null;
   /** Shows the picker for a worker being opened, or starts it when there is no history to offer. */
   offerWorkerSessions: ((offer: WorkerSessionsOffer) => void) | null;
@@ -34,15 +36,17 @@ export interface WorkerSessionsOffer {
 export interface SessionSearchRequest {
   query: string;
   scope: SessionSearchScope;
+  /** Home's list, where a click opens (SessionPicker). */
+  quick?: boolean;
 }
 
 const EMPTY_HOST: SessionSearchHost = {
   workspaceCwd: null,
   openSession: null,
   forkSession: null,
-  startTransfer: null,
   splitSession: null,
   canSplitSession: null,
+  workspaceName: null,
   isSessionOpen: null,
   offerWorkerSessions: null,
 };
@@ -76,8 +80,8 @@ export function useSessionSearchHost(): SessionSearchHost {
 }
 
 /** Asks App to open the session picker on this query and scope. */
-export function requestSessionSearch(query: string, scope: SessionSearchScope = "all"): void {
-  for (const listener of requestListeners) listener({ query, scope });
+export function requestSessionSearch(query: string, scope: SessionSearchScope = "all", quick = false): void {
+  for (const listener of requestListeners) listener({ query, scope, quick });
 }
 
 export function onSessionSearchRequest(listener: (request: SessionSearchRequest) => void): () => void {

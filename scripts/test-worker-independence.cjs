@@ -232,11 +232,6 @@ check("the isolated prompt replaces the coordination block rather than softening
   assert.match(isolatedBranch, /manager/, "the manager channel must still be advertised");
 });
 
-check("the graph never threads a peer wire through an isolated worker", () => {
-  const layout = read("src/renderer/src/components/runs/graph-layout.ts");
-  assert.match(layout, /peerComms: row\.task\?\.peerComms === true && row\.task\?\.isolated !== true/);
-});
-
 check("isolation is reachable from the spawn tool, not just from prose", () => {
   const server = read("resources/codara-studio-mcp/server.js");
   assert.match(server, /isolated: \{\s*type: "boolean"/);

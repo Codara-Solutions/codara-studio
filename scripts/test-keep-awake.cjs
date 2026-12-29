@@ -24,9 +24,11 @@
 //      sleep and the lid switch, released on stop, backs off when refused,
 //      gives up for good when the binary is missing, and dies with its parent
 //      even when the parent is SIGKILLed (a real process check on POSIX).
-//   5. The lid option is offered only on a Linux laptop booted with systemd.
+//      The Mac helper is never signalled: it has a setting to put back.
+//   5. The lid option is offered on a Mac laptop and on a Linux laptop booted
+//      with systemd.
 //   6. What counts as work: a terminal agent "working" with recent output, Cora
-//      chats, automations, workers; a workflow is not counted twice.
+//      chats, workers.
 //   7. The preferences: defaults, normalization, and the change listener the
 //      controller reacts to.
 //   8. The wiring: the blocker types, the quit and exit release, the gated
@@ -172,7 +174,7 @@ function harness(KeepAwakeController, overrides = {}) {
     mode: "agents",
     screenEnabled: false,
     lidEnabled: false,
-    activity: { terminalAgents: 0, chats: 0, automations: 0, workers: 0 },
+    activity: { agents: 0, waking: 0, chats: 0, workers: 0 },
     activityReads: 0,
     battery: null,
     batteryReads: 0,
@@ -211,12 +213,13 @@ function harness(KeepAwakeController, overrides = {}) {
   return { controller, blocker, screen, lid, timers, state };
 }
 
-const ZERO = { terminalAgents: 0, chats: 0, automations: 0, workers: 0 };
+const ZERO = { agents: 0, waking: 0, chats: 0, workers: 0 };
 
 async function main() {
   const { mod: shared } = await load("src/shared/keep-awake.ts", "shared");
   const { mod: controllerMod } = await load("src/main/keep-awake/controller.ts", "controller");
   const { mod: lidMod, outfile: lidBundle } = await load("src/main/keep-awake/linux-lid-inhibitor.ts", "lid");
+  const { mod: macMod } = await load("src/main/keep-awake/mac-lid.ts", "mac-lid");
   const { mod: supportMod } = await load("src/main/keep-awake/lid-support.ts", "support");
   const { mod: activityMod } = await load("src/main/keep-awake/activity.ts", "activity");
   const { mod: batteryMod } = await load("src/main/keep-awake/battery.ts", "battery");
@@ -242,7 +245,7 @@ async function main() {
       assert.equal(shared.shouldHoldAwake("agents", { ...ZERO, [key]: 1 }), true, key);
     }
     assert.equal(shared.shouldHoldAwake("always", ZERO), true);
-    assert.equal(shared.shouldHoldAwake("off", { ...ZERO, terminalAgents: 3 }), false);
+    assert.equal(shared.shouldHoldAwake("off", { ...ZERO, agents: 3 }), false);
   });
 
   await check("the summary names what works, with the right verb", () => {
@@ -256,13 +259,22 @@ async function main() {
       ...over,
     });
     assert.equal(
-      shared.keepAwakeSummary(status({ activity: { ...ZERO, terminalAgents: 1 } })),
-      "Keeping this computer awake: 1 terminal agent is working.",
+      shared.keepAwakeSummary(status({ activity: { ...ZERO, agents: 1 } })),
+      "Keeping this computer awake: 1 agent is working.",
     );
     assert.equal(
-      shared.keepAwakeSummary(status({ activity: { terminalAgents: 2, chats: 1, automations: 0, workers: 3 } })),
-      "Keeping this computer awake: 2 terminal agents, 1 plan and 3 workers are working.",
+      shared.keepAwakeSummary(status({ activity: { agents: 2, waking: 1, chats: 1, workers: 3 } })),
+      "Keeping this computer awake: 2 agents, 1 plan and 3 workers are working.",
     );
+    assert.equal(
+      shared.keepAwakeSummary(status({ activity: { ...ZERO, waking: 1 } })),
+      "Keeping this computer awake: 1 agent wakes up by itself soon.",
+    );
+    assert.equal(
+      shared.keepAwakeSummary(status({ activity: { ...ZERO, agents: 1, waking: 1 } })),
+      "Keeping this computer awake: 1 agent is working.",
+    );
+    assert.equal(shared.shouldHoldAwake("agents", { ...ZERO, waking: 1 }), true);
     assert.equal(shared.keepAwakeSummary(status({ holding: false })), "Nothing is working, so this computer can sleep.");
     assert.equal(shared.keepAwakeSummary(status({ mode: "off", holding: false })), "Off. This computer sleeps as usual.");
     assert.equal(shared.keepAwakeSummary(status({ mode: "always" })), "Keeping this computer awake while Codara is open.");
@@ -330,6 +342,7 @@ async function main() {
       ["src", "renderer", "src", "components", "keep-awake", "KeepAwakeControl.tsx"],
       ["src", "renderer", "src", "components", "keep-awake", "KeepAwakeSettings.tsx"],
       ["src", "main", "keep-awake", "linux-lid-inhibitor.ts"],
+      ["src", "main", "keep-awake", "mac-lid.ts"],
       ["src", "main", "keep-awake", "controller.ts"],
       ["src", "main", "keep-awake", "battery.ts"],
     ]) {
@@ -347,13 +360,13 @@ async function main() {
     assert.equal(timers.intervals.size, 1, "agents mode polls");
     assert.equal([...timers.intervals.values()][0].ms, 3000);
 
-    state.activity = { ...ZERO, terminalAgents: 1 };
+    state.activity = { ...ZERO, agents: 1 };
     timers.tick();
     timers.tick();
     status = controller.status();
     assert.equal(status.holding, true);
     assert.equal(blocker.starts, 1, "one blocker, however many ticks");
-    assert.deepEqual(status.activity, { ...ZERO, terminalAgents: 1 });
+    assert.deepEqual(status.activity, { ...ZERO, agents: 1 });
 
     state.activity = ZERO;
     timers.tick();
@@ -449,7 +462,7 @@ async function main() {
 
   await check("the screen is held only when opted in and while the computer is held", () => {
     const { controller, blocker, screen, timers, state } = harness(KeepAwakeController);
-    state.activity = { ...ZERO, terminalAgents: 1 };
+    state.activity = { ...ZERO, agents: 1 };
     let status = controller.start();
     assert.equal(status.holding, true);
     assert.equal(screen.starts, 0, "off by default: the screen may turn off");
@@ -469,7 +482,7 @@ async function main() {
     assert.equal(screen.held.size, 0);
 
     state.mode = "off";
-    state.activity = { ...ZERO, terminalAgents: 1 };
+    state.activity = { ...ZERO, agents: 1 };
     status = controller.refresh("setting");
     assert.equal(status.screen.active, false, "it holds nothing by itself in Off");
     assert.equal(screen.starts, 1);
@@ -1054,6 +1067,32 @@ async function main() {
     assert.deepEqual(reading({ BAT0: { type: "Battery", status: "Discharging" } }), { onBattery: true, level: null });
   });
 
+  await check("the Mac helper is asked again on each refresh and let go through its pipe alone", () => {
+    const spawn = fakeSpawner();
+    const inhibitor = new lidMod.LinuxLidInhibitor({
+      command: macMod.MAC_LID_COMMAND, helper: { args: macMod.macLidArgs(), unavailable: "No." },
+      onChange: () => {}, spawn, setTimeout: () => null, clearTimeout: () => {},
+    });
+    inhibitor.start();
+    const { args, child } = spawn.spawned[0];
+    assert.deepEqual(args, macMod.macLidArgs());
+    const written = [];
+    child.stdin.write = (text) => written.push(text);
+    inhibitor.start();
+    assert.equal(spawn.spawned.length, 1);
+    assert.deepEqual(written, ["\n"]);
+    inhibitor.stop();
+    assert.equal(child.stdinDestroyed, true);
+    assert.deepEqual(child.killed, [], "a signal could end it before the lid setting is back");
+  });
+
+  await check("the Mac's battery is read from pmset", () => {
+    const read = (source, state) => macMod.parseMacBattery(`Now drawing from '${source}'\n -InternalBattery-0 (id=1)\t68%; ${state}; 1:12 remaining present: true\n`);
+    assert.deepEqual(read("AC Power", "charging"), { onBattery: false, level: 68 });
+    assert.deepEqual(read("Battery Power", "discharging"), { onBattery: true, level: 68 });
+    assert.equal(macMod.parseMacBattery("Now drawing from 'AC Power'\n"), null);
+  });
+
   // ── 5. Where the lid option is offered ─────────────────────────────────
 
   function probe(over = {}) {
@@ -1063,17 +1102,19 @@ async function main() {
       exists: (p) => files.has(p),
       readDir: (p) => (over.dirs ?? {})[p] ?? [],
       readFile: (p) => (over.text ?? {})[p] ?? "",
+      macLid: () => over.macLid ?? false,
       pathDirs: over.pathDirs ?? ["/usr/local/sbin", "/usr/bin", "relative/bin"],
     };
   }
   const LAPTOP_INPUT = 'I: Bus=0019 Vendor=0000 Product=0005\nN: Name="Lid Switch"\nP: Phys=PNP0C0D/button/input0\n';
   const DESKTOP_INPUT = 'N: Name="Power Button"\nN: Name="Sleep Button"\nN: Name="Logitech PRO X 2"\n';
 
-  await check("the lid option is hidden on macOS and Windows", () => {
+  await check("the lid option is offered on a Mac laptop, hidden on a desktop Mac and Windows", () => {
     for (const platform of ["darwin", "win32"]) {
       const support = supportMod.detectLidSupport(probe({ platform, dirs: { "/proc/acpi/button/lid": ["LID0"] } }));
       assert.equal(support.supported, false, platform);
     }
+    assert.equal(supportMod.detectLidSupport(probe({ platform: "darwin", macLid: true })).supported, true);
   });
 
   await check("the lid option needs systemd, systemd-inhibit and a lid", () => {
@@ -1135,14 +1176,14 @@ async function main() {
     assert.equal(activityMod.countWorkingTerminalAgents(states, (id) => last[id] ?? null, now), 1);
   });
 
-  await check("a workflow with a live agent is one automation, not two", () => {
+  await check("terminal agents, chats and workers are counted apart", () => {
     assert.deepEqual(
-      activityMod.combineKeepAwakeActivity({ terminalAgents: 1, live: { chats: 2, automations: 1, workers: 3 }, activeWorkflows: 1 }),
-      { terminalAgents: 1, chats: 2, automations: 1, workers: 3 },
+      activityMod.combineKeepAwakeActivity({ agents: 1, waking: 1, live: { chats: 2, workers: 3 } }),
+      { agents: 1, waking: 1, chats: 2, workers: 3 },
     );
     assert.deepEqual(
-      activityMod.combineKeepAwakeActivity({ terminalAgents: 0, live: null, activeWorkflows: 2 }),
-      { terminalAgents: 0, chats: 0, automations: 2, workers: 0 },
+      activityMod.combineKeepAwakeActivity({ agents: 0, waking: 0, live: null }),
+      ZERO,
     );
   });
 

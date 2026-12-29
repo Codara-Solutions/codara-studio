@@ -4,12 +4,11 @@ import { userCommandOf } from "../../shared/user-commands";
 const MANAGED_REQUEST =
   /\b(?:all (?:failures|lint errors|tests|type errors|typecheck errors)|architecture|architectural|audit (?:the )?(?:entire|whole)|background task|deep research|everything|investigate (?:the )?(?:entire|whole)|long[- ]running|migration|multi[- ]agent|parallel(?:ize|ise| work| agents?)|plan mode|refactor (?:the )?(?:app|application|codebase|project|repository)|repository[- ]wide|research the web|search the web|whole (?:app|application|codebase|project|repository)|work across (?:the )?(?:app|codebase|project|repository))\b/i;
 
-// The direct lane's worker cannot write the whiteboard or board, author
-// automations, or ask a blocking question (worker-policy.ts keeps those
-// surfaces read-only for every worker), so requests for them go to the
-// manager, which has those tools.
+// The direct lane's worker cannot write the board or ask a blocking question
+// (worker-policy.ts keeps those surfaces read-only for every worker), so
+// requests for them go to the manager, which has those tools.
 const STUDIO_SURFACE_REQUEST =
-  /\b(?:whiteboard|kanban|board|automations?|loom|schedul(?:e|ed|ing)|cron(?:tab|job)?|recurring|nightly|hourly|every (?:day|night|hour|morning|evening|week|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+\s*(?:min(?:ute)?s?|hours?|days?)))\b/i;
+  /\b(?:kanban|board)\b/i;
 
 // The direct lane is one worker on one model that cannot start helpers, so a
 // request that hands parts of the work to other agents or to several named
@@ -136,7 +135,6 @@ export async function shouldUseDirectExecution(
     !input.prompt?.trim() ||
     input.chatMode === "talk" ||
     input.chatMode === "plan" ||
-    input.chatMode === "automation" ||
     input.hasPlan ||
     input.hasAttachments ||
     input.hasFanOut ||
@@ -154,18 +152,10 @@ export async function shouldUseDirectExecution(
   return true;
 }
 
-/**
- * The `directTask` launch option for one Pi worker of a run: set for a direct
- * run that is not an automation, and marked `workflow` for a workflow agent.
- * The launcher (isDirectChatLaunch) gives a direct chat the manager's rules
- * and MCP servers; a workflow agent dropped from this mark would get them
- * too, so the mark lives here, next to the test that pins it.
- */
+/** The `directTask` launch option for one Pi worker of a run: set for a direct run. */
 export function piWorkerDirectTaskOption(
-  run: { executionMode?: string; automationId?: string | null },
-  task: { workflowCall?: unknown },
+  run: { executionMode?: string },
   finalReportPath: string,
-): { finalReportPath: string; workflow?: true } | undefined {
-  if (run.executionMode !== "direct" || run.automationId) return undefined;
-  return task.workflowCall ? { finalReportPath, workflow: true } : { finalReportPath };
+): { finalReportPath: string } | undefined {
+  return run.executionMode === "direct" ? { finalReportPath } : undefined;
 }

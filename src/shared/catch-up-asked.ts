@@ -9,7 +9,7 @@
 //   keyboard in that pane (Studio's own lines, another agent's session
 //   message, a brief on the command line and a mailbox wake are not). A
 //   slash command or a shell line ("/", "!") is none. Its headline is its
-//   first question, else its first sentence.
+//   main ask: the message from its start, past a greeting or a bare "yes".
 // - One answer per exchange: a prompt that comes before the answer (typed
 //   during the turn, or after Esc or Ctrl+C stopped it) joins that exchange,
 //   and the next final message answers both. Claude Code reports nothing for
@@ -33,14 +33,13 @@ import {
   catchUpAnswerMarkdown,
   catchUpHeadline,
   catchUpLeadSentence,
-  catchUpPlainText,
   catchUpRoutine,
   parseCatchUpReport,
   type CatchUpAsked,
   type CatchUpAskedUpdate,
   type CatchUpPane,
 } from "./catch-up";
-import { studioTypedMessage } from "./studio-message";
+import { catchUpCutAtWord, catchUpOwnText, catchUpRequest } from "./catch-up-brief";
 
 /** At most this many exchanges per session; the oldest go first. */
 export const CATCH_UP_ASKED_MAX = 20;
@@ -72,71 +71,26 @@ function prose(text: string): string {
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, " ");
 }
 
-/** The prompt without the lines Studio typed into it (a queued line rides along). */
-function ownText(prompt: string): string {
-  return prompt
-    .split(/\r?\n/)
-    .filter((line) => studioTypedMessage(line) === null)
-    .join("\n")
-    .trim();
-}
-
 /** Whether a prompt the user sent is a question: a "?" that ends a sentence, outside code and addresses. */
 export function catchUpIsQuestion(prompt: string): boolean {
-  const text = ownText(prompt);
+  const text = catchUpOwnText(prompt);
   if (!catchUpIsOwnPrompt(text)) return false;
   return QUESTION_MARK_RE.test(prose(text));
 }
 
 /** Whether a prompt the user sent opens an exchange: words of his, no slash command or shell line. */
 export function catchUpIsOwnPrompt(prompt: string): boolean {
-  const text = ownText(prompt);
+  const text = catchUpOwnText(prompt);
   return Boolean(text) && !/^[/!]/.test(text);
-}
-
-function cutAtWord(text: string, max: number): string {
-  const chars = Array.from(text);
-  if (chars.length <= max) return text;
-  const head = chars.slice(0, max - 1).join("");
-  const space = head.lastIndexOf(" ");
-  return `${(space >= head.length / 2 ? head.slice(0, space) : head).replace(/[\s,;:]+$/u, "")}…`;
 }
 
 function bounded(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }
 
-// A short word that ends with a full stop but not a sentence.
-const ABBREVIATION_RE = /(?:^|\s)(?:e\.g|i\.e|etc|vs|cf|approx|no|Mr|Ms|Mrs|Dr|St)\.$/i;
-
-/** The prompt's sentences: a stop ends one only before a space or the end, so paths, versions and addresses stay whole. */
-function sentencesOf(flat: string): string[] {
-  const out: string[] = [];
-  for (const piece of flat.split(/(?<=[.!?？])\s+/)) {
-    const last = out.length - 1;
-    if (last >= 0 && ABBREVIATION_RE.test(out[last])) out[last] = `${out[last]} ${piece}`;
-    else out.push(piece);
-  }
-  return out;
-}
-
-/** The row's headline: the prompt's first sentence with a question mark, one plain line, its code and addresses kept as words. */
+/** A short label for the prompt: its main ask, from the start of the message, one plain line. */
 export function catchUpAskedHeadline(prompt: string): string {
-  // Inline code is held aside as a token while sentences are found, so a "?"
-  // or ". " inside it neither ends a sentence nor makes one a question.
-  const codes: string[] = [];
-  const masked = ownText(prompt)
-    .replace(/```[\s\S]*?(?:```|$)/g, " ")
-    .replace(/`([^`\n]*)`/g, (_, code: string) => `${codes.push(code) - 1}`);
-  const flat = catchUpPlainText(masked)
-    .replace(/\*\*|__/g, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim();
-  const sentences = sentencesOf(flat);
-  const question = sentences.find((sentence) => QUESTION_MARK_RE.test(prose(sentence))) ?? sentences[0] ?? flat;
-  const words = (question.trim() || flat).replace(/(\d+)/g, (_, index: string) => codes[Number(index)] ?? "");
-  return cutAtWord(words, HEADLINE_MAX_CHARS);
+  return catchUpCutAtWord(catchUpRequest(prompt).text, HEADLINE_MAX_CHARS);
 }
 
 function withAsked(pane: CatchUpPane, asked: CatchUpAsked[]): CatchUpPane {
@@ -176,7 +130,7 @@ export function applyCatchUpAsk(pane: CatchUpPane, event: CatchUpPromptEvent): C
     asked = swap(asked, waiting, { ...waiting, state: "ended", doneAt: event.at });
     waiting = null;
   }
-  const text = event.typed ? ownText(event.prompt) : "";
+  const text = event.typed ? catchUpOwnText(event.prompt) : "";
   if (waiting && text) {
     asked = swap(asked, waiting, { ...waiting, text: bounded(`${waiting.text}\n\n${text}`, QUESTION_MAX_CHARS), lastAt: event.at, prompts: waiting.prompts + 1 });
   } else if (!waiting && text && catchUpIsOwnPrompt(text)) {
@@ -287,22 +241,6 @@ export function applyCatchUpAnswer(
 export function applyCatchUpAskEnded(pane: CatchUpPane, at: number): CatchUpPane {
   const waiting = catchUpWaitingAsk(pane);
   return waiting ? withAsked(pane, swap(pane.asked ?? [], waiting, { ...waiting, state: "ended", doneAt: at })) : pane;
-}
-
-/** The quiet line a closed row shows under the question. */
-export function catchUpAskedLine(entry: CatchUpAsked): string {
-  switch (entry.state) {
-    case "answered":
-      return entry.answerLine ?? "";
-    case "stopped":
-      return "Stopped before it answered";
-    case "ended":
-      return "The session ended before it answered";
-    case "silent":
-      return "The turn ended with no written answer";
-    default:
-      return "";
-  }
 }
 
 const STATES = new Set<CatchUpAsked["state"]>(["waiting", "answered", "stopped", "ended", "silent"]);

@@ -45,9 +45,11 @@ import {
   type PullRequestWatchPhase,
 } from "@shared/pull-request-watch";
 import { isRemotePath } from "@shared/remote";
+import { studioTypedLine } from "@shared/studio-message";
 import { existsSync, watch, type FSWatcher } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { AppState, Workspace } from "@shared/types";
+import { chatInPane, chatIsFree, sendToChat } from "./chat-engine/studio-panes";
 import type { CiAgentNudger, CiAgentPane, CiFailure } from "./ci-agent-nudge";
 
 export const CI_WATCH_FIRST_DELAY_MS = 45_000;
@@ -1044,11 +1046,11 @@ async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; stop: () => 
   });
   const nudger = nudge.createCiAgentNudger({
     panesFor(workspace) {
-      const agentPanes = agents.terminalAgentStateSnapshot().filter((entry) => entry.runtime && pty.hasSession(entry.paneId));
+      const agentPanes = agents.terminalAgentStateSnapshot().filter((entry) => entry.runtime && (pty.hasSession(entry.paneId) || chatInPane(entry.paneId)));
       const creator = workspace.copyBranch?.createdBy?.paneId;
       const nested = roots.filter((root) => root !== workspace.cwd && inside(workspace.cwd, root));
       const inFolder = (paneId: string): boolean => {
-        const cwd = pty.sessionCwd(paneId);
+        const cwd = chatInPane(paneId)?.current.cwd ?? pty.sessionCwd(paneId);
         return inside(workspace.cwd, cwd) && !nested.some((root) => inside(root, cwd));
       };
       const rankOf = (entry: (typeof agentPanes)[number]): number | null => {
@@ -1079,7 +1081,9 @@ async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; stop: () => 
     // A Claude session reads it from its mailbox. Typed, Claude parks a draft
     // older than the quiet window (Ctrl+S) and brings it back after the line
     // is sent, so the two are never submitted together.
-    type: (paneId, line, wanted) => {
+    type: async (paneId, line, wanted) => {
+      const chat = chatInPane(paneId);
+      if (chat) return chatIsFree(chat) && wanted?.() !== false && await sendToChat(chat, studioTypedLine(line), "studio") === null;
       const claude = runtimes.get(paneId) === "claude";
       return deliver(paneId, line, { claude, stashDraft: claude, wanted });
     },

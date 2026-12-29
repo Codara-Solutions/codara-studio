@@ -1,85 +1,93 @@
-import { zoomPercent } from "./zoom-math";
+import { useEffect, useRef, useState } from "react";
+import AnchoredMenu from "../chat/composer/AnchoredMenu";
+import { CheckIcon } from "../Preview/toolbar/icons";
+import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
+import { zoomChoices, zoomPercent, zoomText } from "./zoom-math";
+import "./zoom-control.css";
 
-// Minus, percent and plus: the zoom row every viewer's toolbar carries. The
-// percent is also the reset to 100%. A Fit button follows only where fitting
-// is something else than 100% (a PDF page's width, an image's pane). Docked,
-// the toolbar lives in the pane chrome's pointer-none slot, so each control
-// re-enables the pointer for itself.
+// Minus, the level and plus: the one zoom control of every viewer and of a
+// browser tab. The level opens the list of fits and levels. Docked, it sits in
+// the pane chrome's pointer-none slot, so its CSS re-enables the pointer.
 
 export default function ZoomControl({
   zoom,
-  onZoomOut,
-  onZoomIn,
-  onReset,
-  onFit,
-  fitLabel = "Fit",
-  fitTitle = "Fit to view",
+  shown = true,
+  menuZIndex,
 }: {
-  zoom: number;
-  onZoomOut: () => void;
-  onZoomIn: () => void;
-  onReset: () => void;
-  /** Leave out where fit and 100% are the same level. */
-  onFit?: () => void;
-  fitLabel?: string;
-  fitTitle?: string;
+  zoom: ViewerZoomHandle;
+  /** Whether its tab is on screen: the list, drawn on the page body, closes as the tab hides. */
+  shown?: boolean;
+  menuZIndex?: number;
 }) {
+  const levelRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!shown) setOpen(false);
+  }, [shown]);
+  const text = zoomText(zoom);
+  const percent = zoomPercent(zoom.level);
+  const fit = zoom.fits?.find((it) => it.on);
+  // A mouse press hands focus to the document, so the zoom keys reach it and
+  // not the window; from the keyboard the button keeps it, to press again.
+  const step = (action: "in" | "out") => (event: React.MouseEvent) => {
+    zoom.apply(action);
+    if (event.detail > 0) zoom.focus();
+  };
   return (
-    <>
-      <button type="button" className="spark-btn" style={buttonStyle} onClick={onZoomOut} title="Zoom out" aria-label="Zoom out">
+    <span className="zoom-control" role="group" aria-label="Zoom">
+      <button type="button" className="bp-tool zoom-control__step" title="Zoom out" aria-label="Zoom out" onClick={step("out")}>
         −
       </button>
       <button
+        ref={levelRef}
         type="button"
+        className="bp-tool zoom-control__level"
         data-testid="viewer-zoom-level"
-        onClick={onReset}
-        title="Reset zoom to 100%"
-        aria-label={`Zoom level ${zoomPercent(zoom)}, reset to 100%`}
-        className="spark-zoom-level"
-        style={levelStyle}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Zoom ${fit ? `${fit.label}, ` : ""}${percent}`}
+        title={fit ? `${fit.label}, ${percent}` : "Zoom level"}
+        onClick={() => setOpen(!open)}
       >
-        {zoomPercent(zoom)}
+        {text}
       </button>
-      <button type="button" className="spark-btn" style={buttonStyle} onClick={onZoomIn} title="Zoom in" aria-label="Zoom in">
+      <button type="button" className="bp-tool zoom-control__step" title="Zoom in" aria-label="Zoom in" onClick={step("in")}>
         +
       </button>
-      {onFit && (
-        <button
-          type="button"
-          className="spark-btn"
-          style={{ ...buttonStyle, width: "auto", padding: "0 8px" }}
-          onClick={onFit}
-          title={fitTitle}
-        >
-          {fitLabel}
-        </button>
-      )}
-    </>
+      <AnchoredMenu
+        anchorRef={levelRef}
+        open={open && shown}
+        onClose={(reason) => {
+          setOpen(false);
+          if (reason === "escape") levelRef.current?.focus();
+        }}
+        className="spark-menu bp-menu zoom-control__menu"
+        role="menu"
+        ariaLabel="Zoom level"
+        placement="below"
+        align="end"
+        zIndex={menuZIndex}
+        menuItems
+      >
+        {zoomChoices(zoom).map((choice) => (
+          <button
+            key={choice.id}
+            type="button"
+            role="menuitemradio"
+            aria-checked={choice.selected}
+            data-menu-autofocus={choice.selected || undefined}
+            className={`spark-menu-item${choice.startsLevels ? " zoom-control__first-level" : ""}`}
+            onClick={() => {
+              setOpen(false);
+              choice.run();
+              zoom.focus();
+            }}
+          >
+            <span className="bp-menu__label">{choice.label}</span>
+            <span className="bp-menu__icon">{choice.selected ? <CheckIcon size={12} /> : null}</span>
+          </button>
+        ))}
+      </AnchoredMenu>
+    </span>
   );
 }
-
-const buttonStyle: React.CSSProperties = {
-  width: 24,
-  height: 22,
-  padding: 0,
-  fontSize: 13,
-  lineHeight: 1,
-  flex: "0 0 auto",
-  pointerEvents: "auto",
-};
-
-// Reads as the label it was; a button only to the pointer and keyboard.
-const levelStyle: React.CSSProperties = {
-  fontFamily: "var(--font-mono)",
-  fontSize: "inherit",
-  fontVariantNumeric: "tabular-nums",
-  minWidth: 42,
-  height: 22,
-  padding: "0 2px",
-  textAlign: "center",
-  color: "inherit",
-  border: "none",
-  borderRadius: 4,
-  cursor: "default",
-  pointerEvents: "auto",
-};

@@ -41,12 +41,6 @@ function NavIcon({ tab }: { tab: SettingsTab }) {
           <path d="M10 20.5a2 2 0 0 0 4 0" />
         </svg>
       );
-    case "quick-commands":
-      return (
-        <svg {...common}>
-          <path d="M13 3.5 5.5 13.5H12l-1 7 7.5-10H12z" />
-        </svg>
-      );
     case "git":
       return (
         <svg {...common}>
@@ -114,13 +108,6 @@ function NavIcon({ tab }: { tab: SettingsTab }) {
           <path d="M18.5 6.5a9 9 0 0 1 0 11" />
         </svg>
       );
-    case "shared-pages":
-      return (
-        <svg {...common}>
-          <path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1" />
-          <path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1" />
-        </svg>
-      );
     case "keybindings":
       return (
         <svg {...common}>
@@ -130,12 +117,6 @@ function NavIcon({ tab }: { tab: SettingsTab }) {
           <line x1="13.5" y1="10" x2="14" y2="10" />
           <line x1="17" y1="10" x2="17.5" y2="10" />
           <line x1="8" y1="14" x2="16" y2="14" />
-        </svg>
-      );
-    case "runs":
-      return (
-        <svg {...common}>
-          <path d="M3 12h4l2.5-6 4 13 2.5-7H21" />
         </svg>
       );
     case "privacy":

@@ -1,17 +1,16 @@
 // What the Catch-up panel draws for one tab (DESIGN.md, "Catch-up panel"):
 // the asks waiting on the user ("Your move"), then the thread, oldest first:
 // what he typed on the right, the agent's one answer per exchange on the
-// left with a state label and its first sentence as the verdict, and what
-// still runs. Read from the stored exchanges (src/shared/catch-up-asked.ts),
+// left with a state label and its first sentence as the verdict. Read from the stored exchanges (src/shared/catch-up-asked.ts),
 // the open asks and the rail's live line; no model, no Markdown parsed here.
 // Kept apart from React so scripts/test-catch-up-thread.cjs runs it without
 // the app.
 
-import { catchUpIsTitle, catchUpListedQuestions, catchUpPlainText, catchUpRoutine, catchUpRoutineRunning, type CatchUpAsked, type CatchUpAskedUpdate, type CatchUpLive, type CatchUpPane } from "@shared/catch-up";
+import { catchUpIsTitle, catchUpListedQuestions, catchUpPlainText, catchUpRoutine, type CatchUpAsked, type CatchUpAskedUpdate, type CatchUpLive, type CatchUpPane } from "@shared/catch-up";
 import { catchUpSubjectState } from "@shared/catch-up-summary";
 import { splitCatchUpMarkdown } from "@shared/catch-up-body";
 import { formatAgentSpan } from "@shared/agent-board";
-import { catchUpAskLines } from "./catch-up-rows";
+import { catchUpAskLines } from "./catch-up-ask";
 
 export type CatchUpAnswerState = "done" | "answered" | "working" | "asked" | "failed";
 
@@ -58,26 +57,22 @@ export interface CatchUpMove {
   /** The rest of the ask's own words, its options and the agent's pick, a line each. */
   lines: string[];
   pick: string | null;
-  meta: string;
 }
 
 export interface CatchUpThread {
   moves: CatchUpMove[];
   items: CatchUpThreadItem[];
-  /** What still runs in this tab: one thing by its words, or how many. */
-  running: { text: string; since: number | null; count: number } | null;
-  /** Wake-ups that said nothing new. */
-  quiet: number;
 }
 
 // Finished work in the newest sentence: "Done", "Merged #41", "It's live".
 const DONE_RE =
-  /\b(?:done|fixed|merged|shipped|deployed|released|landed|live|ready|finished|passed|passes|pass|green|added|removed|renamed|updated|changed|created|wrote|written|built|moved|switched|installed|opened|closed|sorted|cleaned|set up|works|working again)\b/i;
+  /\b(?:done|fixed|merged|shipped|deployed|released|landed|live|ready|finished|passed|passes|pass|green|added|removed|renamed|updated|changed|created|wrote|written|built|moved|switched|installed|opened|closed|sorted|cleaned|set up|works|working again|deleted|improved|restored|replaced|published|hech[oa]s?|list[oa]s?|arreglad[oa]s?|corregid[oa]s?|fusionad[oa]s?|publicad[oa]s?|cread[oa]s?|a\u00f1adid[oa]s?|eliminad[oa]s?|borrad[oa]s?|quitad[oa]s?|cambiad[oa]s?|actualizad[oa]s?|terminad[oa]s?|funcionan?|pasan)\b/i;
+const FALLO_RE = /(?<!\b(?:no|ningun[oa]?|nada|nunca)\s(?:\p{L}+\s)?)(?<!\p{L})(?:fall\u00f3|fallan?|fallaron|fallado)(?!\p{L})(?!.*\b(?:arreglad|corregid))/iu;
 
 /** A message's newest line says how the exchange stands. */
 export function catchUpAnswerState(line: string, asks: boolean): Exclude<CatchUpAnswerState, "working"> {
   if (asks) return "asked";
-  if (catchUpSubjectState(catchUpPlainText(line)) === "failed") return "failed";
+  if (catchUpSubjectState(catchUpPlainText(line)) === "failed" || FALLO_RE.test(line)) return "failed";
   return DONE_RE.test(line) && !/\?\s*$/.test(line.trim()) ? "done" : "answered";
 }
 
@@ -108,11 +103,6 @@ export function catchUpBareText(markdown: string): string {
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-function ago(at: number, now: number): string {
-  const span = formatAgentSpan(now - at);
-  return span === "<1m" ? "just now" : `${span} ago`;
 }
 
 const LIST_MARK_RE = /^\s*(?:[-*+]|\d+[.)])\s+/;
@@ -185,26 +175,24 @@ function workingNow(live: readonly CatchUpLive[], exchanges: readonly CatchUpAsk
   return working.since > settledAt(newest) ? working : null;
 }
 
-/** The tab's thread: its asks, its exchanges oldest first, what still runs and the quiet updates. */
+/** The tab's thread: its asks, and its exchanges oldest first. */
 export function catchUpThread(pane: CatchUpPane | null, live: readonly CatchUpLive[], now: number): CatchUpThread {
   const exchanges = pane?.asked ?? [];
   const working = workingNow(live, exchanges);
   const moves: CatchUpMove[] = [];
   for (const entry of live) {
     if (entry.kind !== "asking") continue;
-    moves.push({ key: `live:${entry.key}`, title: entry.text, lines: [], pick: null, meta: "waiting now" });
+    moves.push({ key: `live:${entry.key}`, title: entry.text, lines: [], pick: null });
   }
   if (pane) {
     for (const question of catchUpListedQuestions(pane)) {
       const ask = catchUpAskLines(question);
       const { verdict, more } = catchUpVerdict(ask.head);
-      const asked = question.asked > 1 ? `asked ${question.asked} times since ${ago(question.firstAt, now)}` : `asked ${ago(question.lastAt, now)}`;
       moves.push({
         key: `q:${question.key}`,
         title: catchUpPlainText(verdict),
         lines: [...(more ? [catchUpPlainText(more)] : []), ...ask.options, ...(ask.more > 0 ? [`+${ask.more} more`] : [])],
         pick: ask.pick,
-        meta: asked,
       });
     }
   }
@@ -214,14 +202,29 @@ export function catchUpThread(pane: CatchUpPane | null, live: readonly CatchUpLi
     at: entry.at,
     answer: answerOf(entry, index === exchanges.length - 1, moves.length > 0, working, now),
   }));
-  const quiet = exchanges.reduce((sum, entry) => sum + (entry.quiet ?? 0), 0);
-  const listed = (pane?.running ?? []).filter((item) => !catchUpRoutineRunning(item.text));
-  const running = working
-    ? { text: working.text, since: working.since > 0 ? working.since : null, count: 1 }
-    : listed.length === 1
-      ? { text: catchUpPlainText(listed[0].text), since: null, count: 1 }
-      : listed.length > 1
-        ? { text: `${listed.length} things running in this tab`, since: null, count: listed.length }
-        : null;
-  return { moves, items, running, quiet };
+  return { moves, items };
+}
+
+/** Where "New since you looked" goes: before an exchange, or before one of its "+ New" lines. */
+export interface CatchUpNewMark {
+  key: string;
+  /** The index of the first new "+ New" line when the answer itself is older; null: before the exchange. */
+  update: number | null;
+}
+
+/**
+ * The first thing in the thread that arrived after he last looked at the
+ * tab: an answer, or a "+ New" line on an older answer. His own prompts are
+ * not news. Null when nothing did, or when he never looked yet.
+ */
+export function catchUpNewMark(thread: CatchUpThread, since: number | null): CatchUpNewMark | null {
+  if (since === null) return null;
+  for (const item of thread.items) {
+    const answer = item.answer;
+    if (!answer) continue;
+    if (answer.answeredAt !== null && answer.answeredAt > since) return { key: item.key, update: null };
+    const first = answer.updates.findIndex((update) => update.at > since);
+    if (first >= 0) return { key: item.key, update: first };
+  }
+  return null;
 }

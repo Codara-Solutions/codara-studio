@@ -6,7 +6,7 @@ import type {
   Workspace,
 } from "@shared/types";
 import type { WorktreeRailState } from "@shared/worktree-cleanup";
-import type { Tab } from "../../tabs/types";
+import type { Tab, TerminalAgentSession, TerminalLeafHibernation } from "../../tabs/types";
 
 // What App knows that the Agents view needs: the workspaces, every run, the
 // tab layouts it holds, the alerts not seen yet and how to navigate. App
@@ -37,7 +37,12 @@ export interface AgentBoardSources {
   branches: Readonly<Record<string, string | null>>;
   /** Closes one terminal pane wherever its workspace is, ending its agent. */
   closePane: ((workspaceId: string, tabId: string, paneId: string) => void) | null;
+  /** What a sleep asked for outside the pane reports back (System activity). */
+  markPaneAsleep?: (paneId: string, hibernation: TerminalLeafHibernation) => void;
+  adoptPaneSession?: (paneId: string, session: TerminalAgentSession) => void;
   openMachineTab?: (cwd: string, command?: string, session?: import("@shared/machines").MachineAttachment) => void;
+  /** Opens a chat as a tab. With `paneId` the tab takes over the chat that runs under that id. */
+  openChatTab?: (chat: import("@shared/chat-engine").ChatOpenRequest, title: string, paneId?: string) => void;
   /** Each copy-branch workspace's merge state and last commit, as the rail reads them. */
   worktreeStates: Readonly<Record<string, WorktreeRailState>>;
 }
@@ -59,7 +64,7 @@ const EMPTY: AgentBoardSources = {
 let sources: AgentBoardSources = EMPTY;
 const listeners = new Set<() => void>();
 
-function subscribe(listener: () => void): () => void {
+export function subscribeAgentBoardSources(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
@@ -79,7 +84,7 @@ export function publishAgentBoardSources(next: AgentBoardSources | null): void {
 }
 
 export function useAgentBoardSources(): AgentBoardSources {
-  return useSyncExternalStore(subscribe, snapshot);
+  return useSyncExternalStore(subscribeAgentBoardSources, snapshot);
 }
 
 /**
@@ -87,10 +92,10 @@ export function useAgentBoardSources(): AgentBoardSources {
  * null. Only a change of that pane re-renders the caller (the Catch-up panel).
  */
 export function useActivePaneOf(workspaceId: string): string | null {
-  return useSyncExternalStore(subscribe, () => (sources.activeWorkspaceId === workspaceId ? sources.activePaneId : null));
+  return useSyncExternalStore(subscribeAgentBoardSources, () => (sources.activeWorkspaceId === workspaceId ? sources.activePaneId : null));
 }
 
 /** Catch-up follows a pane's current session even when the pane ID stays the same. */
 export function useAgentTabs(workspaceId: string): readonly Tab[] | undefined {
-  return useSyncExternalStore(subscribe, () => sources.layouts.find((layout) => layout.workspaceId === workspaceId)?.tabs);
+  return useSyncExternalStore(subscribeAgentBoardSources, () => sources.layouts.find((layout) => layout.workspaceId === workspaceId)?.tabs);
 }

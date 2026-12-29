@@ -40,8 +40,8 @@ export function asksForTopTier(text: string): boolean {
 /**
  * Whether the user asked for the top tier in this chat: a note they typed in
  * the chat box or on the phone (typedByUser) that asks for it, or the chat's
- * own model picked in the UI. A plan copied in, automation and workflow text,
- * pause notes, chat.send from an agent, memory and Cora's replies never count.
+ * own model picked in the UI. A plan copied in, pause notes,
+ * chat.send from an agent, memory and Cora's replies never count.
  */
 export function userNamedTopTier(messages: readonly HumanRunMessage[], chatModel?: string | null): boolean {
   if (chatModel && isTopTierModel(chatModel)) return true;

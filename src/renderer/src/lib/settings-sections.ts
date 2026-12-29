@@ -32,10 +32,8 @@ export const SETTINGS_PAGE_GROUPS = [
     pages: [
       { id: "editor", title: "Editor", description: "How files open, and how the editor edits, saves and suggests." },
       { id: "terminal", title: "Terminal", description: "The shell new terminals open with, and how much output they keep." },
-      { id: "quick-commands", title: "Quick commands", description: "Shell commands and agent prompts you run in one click." },
       { id: "git", title: "Git", description: "Commit messages, background fetch, pull request alerts and worktrees." },
       { id: "browser", title: "Browser", description: "Links, idle tabs, zoom and agents in your own Chrome or Firefox." },
-      { id: "shared-pages", title: "Shared pages", description: "Pages you shared from the editor as links, and when they expire." },
     ],
   },
   {
@@ -43,7 +41,6 @@ export const SETTINGS_PAGE_GROUPS = [
     pages: [
       { id: "agents", title: "Accounts", description: "Agent sign-ins and usage limits." },
       { id: "sessions", title: "Sessions", description: "Search, resume and clean up your past agent sessions, and choose what comes back after a restart." },
-      { id: "runs", title: "Runs", description: "Every saved run on this computer, across all workspaces." },
     ],
   },
   {

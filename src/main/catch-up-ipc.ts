@@ -7,8 +7,9 @@
 
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { catchUpOpenQuestions, type CatchUpPane } from "@shared/catch-up";
+import { catchUpOpenQuestions, type CatchUpAgentRun, type CatchUpPane } from "@shared/catch-up";
 import { catchUpExplainRefusal, catchUpExplainUndelivered } from "@shared/catch-up-notes";
+import { studioTypedLine } from "@shared/studio-message";
 import { codaraHome } from "./codara-home";
 import { CATCH_UP_FILE, CatchUpStore, parseCatchUpNoteRefs, parseCatchUpSeen, type CatchUpExplainResult, type CatchUpStoreDeps } from "./catch-up";
 import { logMain } from "./file-log";
@@ -16,6 +17,7 @@ import type { IpcHandle } from "./ipc";
 import { AGENT_SESSION_QUIET_INPUT_MS } from "./agent-sessions";
 import { subscribeSessionBinds } from "./agent-session-registry";
 import { antigravityPaneConversation } from "./antigravity-cli";
+import { chatInPane, sendToChat } from "./chat-engine/studio-panes";
 import { leaveInPaneMailbox } from "./pane-mailbox-live";
 import { createAgentPaneDelivery, createAgentPaneTyper } from "./ci-agent-nudge";
 import { activeWindow } from "./notify/deliver";
@@ -25,6 +27,7 @@ import { loadPreferences, onPreferenceChange } from "./preferences-store";
 import { noteTerminalUserInput, onTerminalAgentReport, onTerminalAgentTurnEnded, onTerminalPaneRemoved, terminalAgentHibernationEvidence, type TerminalNotifyPaneEntry } from "./terminal-agent-notify";
 import { foregroundProcessGroup } from "./terminal-foreground";
 import { workspaceDataDir, workspaceDataRoot } from "./workspace-data";
+import { workspaceStatusService } from "./workspace-status/service";
 
 let store: CatchUpStore | null = null;
 let messages: CatchUpStoreDeps["messages"];
@@ -36,6 +39,12 @@ export function provideCatchUpMessages(reader: NonNullable<CatchUpStoreDeps["mes
 
 export function syncCatchUpPanes(workspaceId: string, entries: readonly TerminalNotifyPaneEntry[]): void {
   store?.sync(workspaceId, entries);
+}
+
+/** The subagents of a conversation that ended, as Catch-up read them. */
+export function catchUpAgentRuns(paneId: string, sessionId: string): CatchUpAgentRun[] {
+  const pane = store?.list().find((entry) => entry.paneId === paneId);
+  return pane?.sessionId === sessionId ? pane.agents ?? [] : [];
 }
 
 export function catchUpInboxCollected(...args: Parameters<CatchUpStore["inboxCollected"]>): void {
@@ -64,6 +73,11 @@ const deliver = createAgentPaneDelivery({
  * otherwise one paste and Enter, never a key that interrupts.
  */
 async function explainInPane(paneId: string, line: string): Promise<string | null> {
+  const chat = chatInPane(paneId);
+  if (chat) {
+    if (chat.current.state === "waiting") return "It is waiting on a question in its tab.";
+    return sendToChat(chat, studioTypedLine(line), "studio");
+  }
   if (pty.hibernationSessionInfo(paneId)?.remote) return "Ask the agent in Terminal on its machine.";
   const refusalNow = (): string | null =>
     catchUpExplainRefusal(terminalAgentHibernationEvidence(paneId), pty.hasSession(paneId), Date.now(), AGENT_SESSION_QUIET_INPUT_MS);
@@ -105,7 +119,10 @@ export function registerCatchUpIpc(handle: IpcHandle): void {
       // Cold restore can publish the layout before the CLI binds its transcript.
       const binds = subscribeSessionBinds(({ paneId, active }) => { if (active) void store?.refresh(paneId); });
       const removed = onTerminalPaneRemoved(forgetCatchUpPane);
-      return () => { reports(); turns(); binds(); removed(); };
+      const notes = workspaceStatusService().notes().onChange((key, note) => {
+        if (key.startsWith("pane:") && note?.entry.note) store?.note(key.slice("pane:".length), note.workspaceId, note.entry.note, note.entry.updatedAt);
+      });
+      return () => { reports(); turns(); binds(); removed(); notes(); };
     },
     changed: (workspaceId) => {
       const win = activeWindow();

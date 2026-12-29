@@ -97,6 +97,12 @@ const ALIAS_RC = "alias claude='claude --verbose'\n";
 fs.writeFileSync(path.join(ALIAS_HOME, ".bashrc"), ALIAS_RC);
 fs.writeFileSync(path.join(ALIAS_HOME, ".zshrc"), ALIAS_RC);
 
+// macOS's path_helper moves the system's folders to the front of PATH, so a
+// real CLI in one of them would run, and `grok login` would ask to sign in.
+for (const home of [HOME, USER_HOME, ALIAS_HOME]) {
+  for (const file of [".profile", ".zprofile"]) fs.writeFileSync(path.join(home, file), `export PATH="${BIN}:$PATH"\n`);
+}
+
 let passes = 0;
 function pass(name) {
   passes += 1;
@@ -412,8 +418,9 @@ function sourcePins() {
     assert.ok(!/\beval\b|Invoke-Expression|\biex\b/.test(text), `${name} never evaluates the args file`);
   }
   const pty = fs.readFileSync(path.join(ROOT, "src", "main", "pty-manager.ts"), "utf8");
-  assert.ok(pty.includes("env.SPARK_AGENT_ARGS_DIR = agentArgsDir();"), "pty-manager exports the args folder to every local pane");
-  assert.ok(!/if \(argsDir\)/.test(pty), "the args folder must not wait on the boot pass");
+  const pane = fs.readFileSync(path.join(ROOT, "src", "main", "pane-environment.ts"), "utf8");
+  assert.ok(pty.includes("applyPaneIdentity(env, opts.id, opts.env);") && pane.includes("env.SPARK_AGENT_ARGS_DIR = agentArgsDir();"), "pty-manager exports the args folder to every local pane");
+  assert.ok(!/if \(argsDir\)/.test(pane), "the args folder must not wait on the boot pass");
   pass("source pins: the args folder is data and reaches every local pane");
 }
 

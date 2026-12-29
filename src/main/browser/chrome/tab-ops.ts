@@ -22,13 +22,14 @@ import {
   pageAnsweredFine,
   PAGE_LOAD_CHECK_EXPRESSION,
   sameUrl,
+  shortUrl,
   type PageState,
 } from "../../../shared/browser-change";
 import { createPreviewDOM } from "../../../shared/preview-dom";
 import { FIREFOX_PAGE_MOVED_ERROR } from "./protocol";
 import { createPreviewNames } from "../../../shared/preview-names";
 import { snapshotProbe } from "../../../renderer/src/components/Preview/domSnapshot";
-import { clickProbe, fingerProbe, typeProbe } from "../../../renderer/src/components/Preview/domActions";
+import { clickProbe, fingerProbe, locateProbe, typeProbe } from "../../../renderer/src/components/Preview/domActions";
 import { parseKeyChord, previewKeyEvents } from "../../preview-keyboard";
 import { applyEmulation, emulationOwnerOf } from "../emulation";
 import { playAsTouch, touchEmulated } from "../touch-input";
@@ -90,6 +91,19 @@ function rememberNavigate(ref: string, title: string, failed = false): void {
   if (lastNavigates.size > LAST_NAVIGATES_MAX) lastNavigates.delete(lastNavigates.keys().next().value as string);
 }
 
+/**
+ * Resolves once the page that began loading after `started` can be read. A
+ * browser that reports only the finished load (Firefox) would otherwise hold
+ * a navigation to a page that never finishes for the whole timeout.
+ */
+async function readable(target: BrowserTarget, started: number): Promise<void> {
+  const until = Date.now() + NAVIGATE_TIMEOUT_MS;
+  while (Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (await target.evaluate<boolean>(`document.readyState !== "loading" && performance.timeOrigin >= ${started}`).catch(() => false)) return;
+  }
+}
+
 export async function navigate(target: BrowserTarget, params: Params): Promise<unknown> {
   const url = str(params, "url");
   if (!url) throw new Error("navigate requires 'url'");
@@ -124,13 +138,14 @@ export async function navigate(target: BrowserTarget, params: Params): Promise<u
         resolve();
       }
     });
+    const started = Date.now();
     const result = await session.send<{ errorText?: string; loaderId?: string }>("Page.navigate", { url });
     if (result.errorText) {
       rememberNavigate(target.ref, "", true);
       throw new Error(`The browser could not load ${url}: ${result.errorText}`);
     }
     // A same-document navigation (a #hash change) fires no load event.
-    if (result.loaderId) await loaded;
+    if (result.loaderId) await Promise.race([loaded, readable(target, started)]);
   } finally {
     void releasePage().catch(() => {});
   }
@@ -187,9 +202,9 @@ export async function evaluate(target: BrowserTarget, params: Params): Promise<u
   return { value: await run(target, expression) };
 }
 
-/** Point the agent's cursor on the page at the element it acts on; never fails the action. */
+/** Point the agent's cursor on the page at the element it acts on: one look, the action itself waits; never fails the action. */
 async function pointAt(target: BrowserTarget, selector: string, action: string): Promise<void> {
-  const spot = await point(target, { selector }).catch(() => null);
+  const spot = await run<{ x: number; y: number } | null>(target, probe(locateProbe, { selector })).catch(() => null);
   if (spot) await target.showActivity(action, spot).catch(() => {});
 }
 
@@ -202,20 +217,57 @@ async function pageState(target: BrowserTarget): Promise<PageState | null> {
   return target.info().then((info) => ({ url: info.url, title: info.title }), () => null);
 }
 
+// How long the browser gets to list a tab a click opened.
+const OPENED_TAB_MS = 1_200;
+
+/**
+ * Runs a press and says which tab it opened, if any: without that the agent
+ * sees a page that did not change and clicks again. A tab the user has not
+ * shared stays out of reach; the answer says what can be done.
+ */
+async function withOpenedTab(target: BrowserTarget, press: () => Promise<Record<string, unknown>>): Promise<Record<string, unknown>> {
+  if (!target.tabs || target.session.refuses("Input.dispatchMouseEvent") !== null) return press();
+  const releasePage = await target.session.enable("Page").catch(() => null);
+  const before = new Set(target.tabs());
+  let opened: string | null = null;
+  const off = target.session.on("Page.windowOpen", (params) => {
+    opened ??= typeof params.url === "string" ? params.url : "";
+  });
+  try {
+    const result = await press();
+    if (opened === null) return result;
+    const deadline = Date.now() + OPENED_TAB_MS;
+    let tabId: string | undefined;
+    while (!(tabId = target.tabs().find((id) => !before.has(id))) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    const openedTab = tabId
+      ? { tabId, note: "The page opened this tab: use its tabId from here on if the task goes on there." }
+      : { url: shortUrl(opened), note: "The page opened a tab that is not shared with agents. If the task needs it, open the address with codara_preview_chrome open, or ask the user to share the tab." };
+    return { ...result, ...("change" in result ? { change: "The page opened a new tab." } : {}), openedTab };
+  } finally {
+    off();
+    void releasePage?.().catch(() => {});
+  }
+}
+
 export async function click(target: BrowserTarget, params: Params): Promise<unknown> {
   const selector = str(params, "selector");
   if (!selector) throw new Error("click requires 'selector'");
-  await pointAt(target, selector, "click");
-  const before = await pageState(target);
+  const [before] = await Promise.all([pageState(target), pointAt(target, selector, "click")]);
+  return withOpenedTab(target, () => clickOn(target, selector, before));
+}
+
+async function clickOn(target: BrowserTarget, selector: string, before: PageState | null): Promise<Record<string, unknown>> {
   const clicking = { selector, watch: true, touch: touchEmulated(target.session) };
   const result = checked(await run<{ ok?: boolean; error?: string }>(target, `(${clickProbe.toString()})(${JSON.stringify(clicking)}, ${createPreviewDOM.toString()}, ${fingerProbe.toString()})`));
   if (!before) return result;
   await new Promise((resolve) => setTimeout(resolve, CLICK_SETTLE_MS));
-  const read = await Promise.race([
-    target.evaluate<{ changes?: unknown }>(CHANGES_STOP_EXPRESSION).catch(() => null),
-    new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), CLICK_READ_MS)),
+  const [read, after] = await Promise.all([
+    Promise.race([
+      target.evaluate<{ changes?: unknown }>(CHANGES_STOP_EXPRESSION).catch(() => null),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), CLICK_READ_MS)),
+    ]),
+    Promise.race([pageState(target), new Promise<null>((resolve) => setTimeout(() => resolve(null), CLICK_READ_MS))]),
   ]);
-  const after = await Promise.race([pageState(target), new Promise<null>((resolve) => setTimeout(() => resolve(null), CLICK_READ_MS))]);
   if (!after) return { ...result, change: "The page is still loading after the click." };
   const changes = read && typeof read.changes === "number" ? read.changes : null;
   return { ...result, change: describeChange(before, { ...after, loading: read === undefined }, changes) };
@@ -227,7 +279,15 @@ export async function type(target: BrowserTarget, params: Params): Promise<unkno
   if (!selector) throw new Error("type requires 'selector'");
   if (text === null) throw new Error("type requires 'text'");
   await pointAt(target, selector, "type");
-  const result = checked(await run<{ ok?: boolean; error?: string }>(target, probe(typeProbe, { selector, text, clearFirst: params.clearFirst === true })));
+  // The browser's own text input where it has one: an editor that keeps its
+  // own model ignores text scripted into its element.
+  const typing = { selector, text, clearFirst: params.clearFirst === true, keys: !scriptsInput(target, "Input.insertText") };
+  let result = checked(await run<{ ok?: boolean; error?: string; insert?: boolean; value?: string }>(target, probe(typeProbe, typing)));
+  if (result.insert) {
+    await withFocusEmulated(target, () => target.session.send("Input.insertText", { text }));
+    const { insert: _insert, ...typed } = result;
+    result = { ...typed, value: (await run<string | null>(target, `(${createPreviewDOM.toString()})().find(${JSON.stringify(selector)}, true)?.textContent?.slice(0, 200) ?? null`)) ?? text };
+  }
   return { ...result, change: describeTyped(result) };
 }
 
@@ -337,7 +397,7 @@ export async function mouse(target: BrowserTarget, params: Params): Promise<unkn
     default:
       throw new Error(`unknown mouse action '${action}' (expected down|up|click|dblclick|rightclick)`);
   }
-  return { ok: true, action, x, y, button, ...(await pressEvents(target, steps, at)) };
+  return withOpenedTab(target, async () => ({ ok: true, action, x, y, button, ...(await pressEvents(target, steps, at)) }));
 }
 
 export async function hover(target: BrowserTarget, params: Params): Promise<unknown> {

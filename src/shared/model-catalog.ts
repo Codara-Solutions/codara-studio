@@ -1,9 +1,8 @@
 import { familyForModelId } from "./agent-families";
 import type { AgentModelTier, AgentRuntimeKind, AgentRuntimeModel } from "./types";
 
-// Canonical Codex model catalog shared by the main process, Cora's chat
-// composer, and the automation editor. Keeping this in @shared prevents the
-// three surfaces from drifting back to the old "Codex has one model" world.
+// Canonical Codex model catalog shared by the main process and Cora's
+// chat composer. Keeping this in @shared prevents the two from drifting back to the old "Codex has one model" world.
 //
 // OpenAI's current Codex catalog exposes the GPT-5.6 family as:
 //   Sol   — flagship quality for complex/open-ended work
@@ -68,7 +67,7 @@ export const CODEX_MODEL_BY_TIER: Record<AgentModelTier, CodexModelId> = {
   cheap: "gpt-5.6-luna",
 };
 
-// Long-lived Cora sessions and persisted looms can retain model ids from the
+// Long-lived Cora sessions can retain model ids from the
 // prompt/catalog they were created with. Normalize known OpenAI predecessors at
 // launch/edit boundaries so an old session cannot keep pinning a deprecated
 // model after the app upgrades. Unknown ids pass through for forward
@@ -88,18 +87,9 @@ export function normalizeCodexModelId(modelId: string): string {
   return replacement ? `${replacement}${suffix}` : modelId;
 }
 
-// ── Looms on Pi ─────────────────────────────────────────────────────────────
-// Automation workers run exclusively on the bundled Pi runtime; the model id
-// alone selects the subscription provider, so the old per-worker engine choice
-// is gone. These helpers keep the model→provider mapping in one place for the
-// scheduler migration, the loop driver, and the automation editor.
+// The model id alone selects the subscription provider of a Pi worker.
 
-/** Default automation worker model when nothing usable was configured. */
-export const DEFAULT_LOOM_WORKER_MODEL = "claude-opus-5";
-/** Backfill for a legacy codex-engine loom that never pinned a model. */
-export const DEFAULT_LOOM_CODEX_WORKER_MODEL: CodexModelId = "gpt-5.6-sol";
-
-/** Which worker runtime family a loom model id belongs to. */
+/** Which worker runtime family a direct run's model id belongs to. */
 export function loomRuntimeForModel(model: string | undefined): AgentRuntimeKind {
   return familyForModelId(model) ?? "claude";
 }

@@ -113,7 +113,7 @@ export async function prepareDraftDiff(cwd: string, status: GitStatus, base?: st
   }
 
   // An unstaged edit after a staged rename can show just the new name.
-  // Withhold both sides everywhere, including the later per-group HEAD diff.
+  // Withhold both sides everywhere, whichever diff is asked for.
   const hidden = new Set<string>();
   const renames = [...branch, ...staged, ...status.staged, ...unstaged].filter((f) => f.oldPath);
   // Until nothing changes: a file can be renamed on the branch and again since.
@@ -187,14 +187,11 @@ export async function prepareDraftDiff(cwd: string, status: GitStatus, base?: st
     return !secretLines || (secretLines.size > 0 && telltaleLines(patch).some((line) => secretLines.has(line)));
   }
 
-  async function tracked(revisions: string[], entries: Change[], files?: Set<string>): Promise<string> {
+  async function tracked(revisions: string[], entries: Change[]): Promise<string> {
     const paths = new Set<string>();
     for (const { path, oldPath } of entries) {
-      // Only the old side is in this group: show it as a deletion.
-      const oldOnly = files && !files.has(path);
-      if (oldOnly && !(oldPath && files.has(oldPath))) continue;
       if (hidden.has(path) || (oldPath && hidden.has(oldPath)) || (await sensitive(path))) continue;
-      if (!oldOnly) paths.add(path);
+      paths.add(path);
       if (oldPath) paths.add(oldPath);
     }
     // An empty pathspec means the entire repository. Literal file-only
@@ -207,15 +204,15 @@ export async function prepareDraftDiff(cwd: string, status: GitStatus, base?: st
     return patches.filter(Boolean).join("\n");
   }
 
-  async function preview(files?: Set<string>): Promise<string> {
+  async function preview(): Promise<string> {
     if (!root) return "";
     const parts: string[] = [];
     for (const [index, { path }] of untracked.entries()) {
-      if (!files && parts.length >= MAX_UNTRACKED_PREVIEW) {
+      if (parts.length >= MAX_UNTRACKED_PREVIEW) {
         parts.push(`[${untracked.length - index} more untracked files omitted]`);
         break;
       }
-      if ((files && !files.has(path)) || hidden.has(path)) continue;
+      if (hidden.has(path)) continue;
       if (await sensitive(path)) continue;
       // A missing or unreadable file stays in the change list only.
       const patch = await newFilePatch(path);
@@ -229,10 +226,5 @@ export async function prepareDraftDiff(cwd: string, status: GitStatus, base?: st
     unstaged: () => tracked([], unstaged),
     branch: () => tracked([range], branch),
     preview,
-    async group(paths: string[]) {
-      const files = new Set(paths);
-      const parts = await Promise.all([tracked(["HEAD"], [...staged, ...unstaged], files), preview(files)]);
-      return parts.filter(Boolean).join("\n\n");
-    },
   };
 }

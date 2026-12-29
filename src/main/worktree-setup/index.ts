@@ -1,7 +1,7 @@
 // Electron side of worktree setup: the one service instance, the renderer's
 // channels (window.spark.worktreeSetup, src/preload/areas/worktree-setup.ts)
-// and the helpers the other creation paths (agents, issues, Cora workers,
-// workflows) call. ipc.ts registers the channels with one line.
+// and the helpers the other creation paths (agents, issues, Cora
+// workers) call. ipc.ts registers the channels with one line.
 
 import { app, BrowserWindow } from "electron";
 import { promises as fsp } from "node:fs";

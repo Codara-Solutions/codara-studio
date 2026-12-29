@@ -72,7 +72,8 @@ export function closingAgents(
       ? [findLeaf(tab.root, target.paneId)].filter((leaf): leaf is TerminalLeaf => leaf !== null)
       : collectLeaves(tab.root);
     for (const leaf of leaves) {
-      const state = closingAgentState(leaf, workingPaneIds);
+      // Closing a tmux pane only detaches: the agent goes on in its session.
+      const state = leaf.tmux ? null : closingAgentState(leaf, workingPaneIds);
       if (!state) continue;
       out.push({
         paneId: leaf.paneId,

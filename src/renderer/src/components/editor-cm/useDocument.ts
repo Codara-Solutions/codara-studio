@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FsReadResult } from "@shared/types";
+import type { FsReadResult, TextEncoding } from "@shared/types";
 
 // Document state mirrors the discriminated read result: text/binary/toolarge
 // are first-class so the editor can render a banner instead of opening with
 // garbage. `error` covers IPC + filesystem failures.
 export type DocumentState =
   | { status: "loading" }
-  | { status: "ready"; content: string; size: number }
+  // readOnly: the text cannot be written back as it was (TextEncoding "damaged").
+  | { status: "ready"; content: string; size: number; readOnly?: boolean }
   | { status: "binary"; size: number }
   | { status: "toolarge"; size: number; limit: number }
   | { status: "error"; message: string };
@@ -28,18 +29,24 @@ interface Options {
   syncContent?: boolean;
 }
 
+export type DiskConflictKind = "modified" | "deleted";
+
 export interface UseDocumentResult {
   doc: DocumentState;
   dirty: boolean;
-  // True when the last autosave attempt found the file changed (or deleted)
-  // on disk since load — autosave is paused until the user reloads or
-  // force-saves. Manual save is never blocked.
-  conflict: boolean;
+  // The file changed (or went away) on disk since load. Nothing is written
+  // until the user reloads or force-saves.
+  conflict: DiskConflictKind | null;
   onChange: (next: string) => void;
-  save: () => Promise<void>;
+  // True once the text is on disk. False: another version is there, and
+  // `conflict` asks which to keep; only `force` writes over it.
+  save: (force?: boolean) => Promise<boolean>;
   reload: (force?: boolean) => boolean;
   // Fire a pending autosave debounce immediately (window blur / tab switch).
   flush: () => void;
+  // Take what is on disk if it changed there, in place; with unsaved edits,
+  // raise `conflict` instead.
+  checkDisk: () => Promise<void>;
 }
 
 // useDocument — reads `path` once on mount (and on path change), tracks the
@@ -52,7 +59,7 @@ export interface UseDocumentResult {
 // that passes the mtime captured at load/last-save. The main process refuses
 // the write if the disk copy changed underneath us (agent edit, git op,
 // checkpoint restore) — that flips `conflict` on and autosave stays paused
-// for this document until reload(force) or a manual save() resolves it.
+// for this document until reload(force) or save(force) resolves it.
 export function useDocument({
   path,
   onDirtyChange,
@@ -63,17 +70,22 @@ export function useDocument({
 }: Options): UseDocumentResult {
   const [doc, setDoc] = useState<DocumentState>({ status: "loading" });
   const [dirty, setDirty] = useState(false);
-  const [conflict, setConflict] = useState(false);
+  const [conflict, setConflict] = useState<DiskConflictKind | null>(null);
   const [reloadCounter, setReloadCounter] = useState(0);
 
   const savedRef = useRef<string>("");
   const bufferRef = useRef<string>("");
   const dirtyRef = useRef(false);
-  const conflictRef = useRef(false);
+  const conflictRef = useRef<DiskConflictKind | null>(null);
   const docStatusRef = useRef<DocumentState["status"]>("loading");
   // mtime of the disk copy the buffer was loaded from / last written to.
   // This is what autosave sends as expectedMtimeMs.
   const mtimeRef = useRef<number | null>(null);
+  const encodingRef = useRef<TextEncoding | undefined>(undefined);
+  const savingRef = useRef(false);
+  const inFlightRef = useRef<Promise<unknown> | null>(null);
+  const pathRef = useRef(path);
+  pathRef.current = path;
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     dirtyRef.current = dirty;
@@ -107,7 +119,7 @@ export function useDocument({
     }
   }, []);
 
-  const setConflictState = useCallback((value: boolean) => {
+  const setConflictState = useCallback((value: DiskConflictKind | null) => {
     conflictRef.current = value;
     setConflict(value);
   }, []);
@@ -117,10 +129,11 @@ export function useDocument({
     let cancelled = false;
     setDoc({ status: "loading" });
     setDirty(false);
-    setConflictState(false);
+    setConflictState(null);
     savedRef.current = "";
     bufferRef.current = "";
     mtimeRef.current = null;
+    encodingRef.current = undefined;
     if (skip) return;
 
     void window.spark.fs
@@ -131,7 +144,8 @@ export function useDocument({
           savedRef.current = res.content;
           bufferRef.current = res.content;
           mtimeRef.current = res.mtimeMs;
-          setDoc({ status: "ready", content: res.content, size: res.size });
+          encodingRef.current = res.encoding;
+          setDoc({ status: "ready", content: res.content, size: res.size, readOnly: res.encoding === "damaged" });
         } else if (res.kind === "binary") {
           setDoc({ status: "binary", size: res.size });
         } else if (res.kind === "toolarge") {
@@ -158,37 +172,89 @@ export function useDocument({
     (force = false): boolean => {
       if (dirtyRef.current && !force) return false;
       clearAutosaveTimer();
-      setConflictState(false);
+      setConflictState(null);
       setReloadCounter((n) => n + 1);
       return true;
     },
     [clearAutosaveTimer, setConflictState],
   );
 
-  const attemptAutosave = useCallback(async () => {
-    autosaveTimerRef.current = null;
-    if (!dirtyRef.current || docStatusRef.current !== "ready" || conflictRef.current) return;
-    const content = bufferRef.current;
-    const expected = mtimeRef.current;
+  const checkDisk = useCallback(async () => {
+    const seen = mtimeRef.current;
+    if (seen === null || savingRef.current || conflictRef.current) return;
     try {
-      const result = await window.spark.fs.writeText(
-        path,
-        content,
-        expected != null ? { expectedMtimeMs: expected } : undefined,
-      );
-      if (result.kind === "conflict") {
-        setConflictState(true);
-        return;
+      if ((await window.spark.fs.statFile(path)).mtimeMs === seen) return;
+      const res = await window.spark.fs.readEx(path);
+      // A save, an edit or another file may have come in between.
+      if (res.kind !== "text" || mtimeRef.current !== seen || savingRef.current) return;
+      if (res.content === savedRef.current) {
+        mtimeRef.current = res.mtimeMs;
+      } else if (dirtyRef.current) {
+        clearAutosaveTimer();
+        setConflictState("modified");
+      } else {
+        savedRef.current = res.content;
+        bufferRef.current = res.content;
+        mtimeRef.current = res.mtimeMs;
+        encodingRef.current = res.encoding;
+        setDoc({ status: "ready", content: res.content, size: res.size, readOnly: res.encoding === "damaged" });
       }
+    } catch {
+      // Deleted or out of reach: the text stays, and a save says what is wrong.
+    }
+  }, [path, clearAutosaveTimer, setConflictState]);
+
+  // Every write of this document: one at a time, against the disk copy the
+  // text came from.
+  const write = useCallback(async (force: boolean): Promise<DiskConflictKind | null> => {
+    const content = bufferRef.current;
+    const put = (expected: number | null) => window.spark.fs.writeText(path, content, {
+      ...(expected !== null ? { expectedMtimeMs: expected } : {}),
+      encoding: encodingRef.current,
+    });
+    savingRef.current = true;
+    const work = (async () => {
+      const result = await put(force ? null : mtimeRef.current);
+      if (result.kind === "ok" || result.reason === "deleted") return result;
+      // Touched, with the same text in it: nothing to ask about.
+      const disk = await window.spark.fs.readEx(path);
+      const same = disk.kind === "text" && pathRef.current === path && disk.content === savedRef.current;
+      return same ? put(disk.mtimeMs) : result;
+    })();
+    inFlightRef.current = work;
+    try {
+      const result = await work;
+      if (result.kind === "conflict") return result.reason;
+      // The tab may show another file by now.
+      if (pathRef.current !== path) return null;
       savedRef.current = content;
       mtimeRef.current = result.mtimeMs;
-      setDirty(bufferRef.current !== content);
-      onAutosavedRef.current?.(path);
+      encodingRef.current = result.encoding;
+      dirtyRef.current = bufferRef.current !== content;
+      setDirty(dirtyRef.current);
+      return null;
+    } finally {
+      if (inFlightRef.current === work) {
+        inFlightRef.current = null;
+        savingRef.current = false;
+      }
+    }
+  }, [path]);
+
+  const attemptAutosave = useCallback(async () => {
+    autosaveTimerRef.current = null;
+    while (inFlightRef.current) await inFlightRef.current.catch(() => undefined);
+    if (pathRef.current !== path || !dirtyRef.current || docStatusRef.current !== "ready" || conflictRef.current) return;
+    try {
+      const found = await write(false);
+      if (pathRef.current !== path) return;
+      if (found) setConflictState(found);
+      else onAutosavedRef.current?.(path);
     } catch {
       // Transient IO/IPC failure — stay dirty; the next keystroke reschedules
       // and a manual save can always force the issue.
     }
-  }, [path, setConflictState]);
+  }, [path, write, setConflictState]);
 
   const scheduleAutosave = useCallback(() => {
     const prefs = getAutosavePrefsRef.current?.();
@@ -208,6 +274,7 @@ export function useDocument({
 
   const onChange = useCallback(
     (next: string) => {
+      if (encodingRef.current === "damaged") return;
       bufferRef.current = next;
       if (syncContent) {
         setDoc((current) => current.status === "ready" ? { ...current, content: next } : current);
@@ -225,19 +292,18 @@ export function useDocument({
     [scheduleAutosave, clearAutosaveTimer, syncContent],
   );
 
-  // Manual save: unconditional (no expectedMtimeMs) — explicit user intent
-  // always wins over whatever is on disk. Also the conflict strip's
-  // "Keep my edits" action.
-  const save = useCallback(async () => {
-    if (!dirtyRef.current && !conflictRef.current) return;
+  const save = useCallback(async (force = false): Promise<boolean> => {
     clearAutosaveTimer();
-    const content = bufferRef.current;
-    const result = await window.spark.fs.writeText(path, content);
-    savedRef.current = content;
-    if (result.kind === "ok") mtimeRef.current = result.mtimeMs;
-    setConflictState(false);
-    setDirty(bufferRef.current !== content);
-  }, [path, clearAutosaveTimer, setConflictState]);
+    while (inFlightRef.current) await inFlightRef.current.catch(() => undefined);
+    if (pathRef.current !== path) return false;
+    if (!dirtyRef.current && !conflictRef.current) return true;
+    if (conflictRef.current && !force) return false;
+    let found = await write(force);
+    // Saving a file that went away puts it back: there is nothing to write over.
+    if (found === "deleted" && pathRef.current === path) found = await write(true);
+    if (pathRef.current === path) setConflictState(found);
+    return found === null;
+  }, [path, write, clearAutosaveTimer, setConflictState]);
 
-  return { doc, dirty, conflict, onChange, save, reload, flush };
+  return { doc, dirty, conflict, onChange, save, reload, flush, checkDisk };
 }

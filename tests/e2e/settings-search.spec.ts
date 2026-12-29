@@ -53,16 +53,16 @@ test("Settings search finds, opens and flips settings from the keyboard", async 
     await glassSwitch.click();
     await expect(glassSwitch).toHaveAttribute("aria-checked", "true");
 
-    // Enter opens the active result: the folded glass sliders unfold, the
-    // row scrolls into view and flashes, and focus moves into its slider.
-    await search.fill("fringe");
-    await expect(results.getByRole("option").first()).toHaveAttribute("data-search-result", "Fringe");
+    // Enter opens the active result: the fold holding it opens, the row
+    // scrolls into view and flashes, and focus moves into its field.
+    await search.fill("webhook receiver");
+    await expect(results.getByRole("option").first()).toHaveAttribute("data-search-result", "Custom webhook receiver");
     await search.press("Enter");
-    await expect(settings.locator(".st-topbar__title")).toHaveText("Appearance");
-    const fringe = settings.locator('[data-setting-anchor="Fringe"]');
-    await expect(fringe).toBeInViewport();
-    await expect(fringe).toHaveAttribute("data-setting-flash", "");
-    await expect(fringe.getByRole("slider")).toBeFocused();
+    await expect(settings.locator(".st-topbar__title")).toHaveText("Git");
+    const receiver = settings.locator('[data-setting-anchor="Custom webhook receiver"]');
+    await expect(receiver).toBeInViewport();
+    await expect(receiver).toHaveAttribute("data-setting-flash", "");
+    await expect(receiver.getByRole("textbox")).toBeFocused();
 
     // "/" outside a text field focuses the search too; the arrow keys move
     // the active result and Enter opens the one they landed on.

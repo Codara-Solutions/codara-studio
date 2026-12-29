@@ -67,7 +67,7 @@ export function resolvePiCompactAtTokens(
 
 export type { PiSubscriptionProvider };
 export type PiProvider = PiSubscriptionProvider | "openrouter";
-export type PiManagerMode = "talk" | "execute" | "automation";
+export type PiManagerMode = "talk" | "execute";
 export type PiThinkingLevel =
   | "off"
   | "minimal"

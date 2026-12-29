@@ -60,16 +60,18 @@ export const PREFERENCE_TOGGLES = {
   watchPullRequests: defaultOn("watchPullRequests"),
   vimMode: defaultOff("vimMode"),
   autosaveEnabled: defaultOff("autosaveEnabled"),
-  inlineAutocompleteEnabled: defaultOff("inlineAutocompleteEnabled"),
   quickOpenAnywhere: defaultOn("quickOpenAnywhere"),
   rememberFileViews: defaultOn("rememberFileViews"),
-  restoreAgentSessions: defaultOff("restoreAgentSessions"),
   restoreTerminalOutput: defaultOn("restoreTerminalOutput"),
   catchUpPanel: defaultOn("catchUpPanel"),
   agentHibernationSoonerWhenLow: defaultOn("agentHibernationSoonerWhenLow"),
   machinesEnabled: defaultOn("machinesEnabled"),
   keepAgentsInYourChrome: defaultOn("keepAgentsInYourChrome"),
-  usageForecast: defaultOn("usageForecast"),
+  agentVisuals: defaultOn("agentVisuals"),
+  chatVisualsNetwork: {
+    read: (preferences) => preferences.chatVisualsNetwork !== "block",
+    write: (_preferences, next) => ["chatVisualsNetwork", next ? "allow" : "block"],
+  },
   agentCliAutoUpdate: defaultOn("agentCliAutoUpdate"),
 } satisfies Record<string, PreferenceToggle>;
 

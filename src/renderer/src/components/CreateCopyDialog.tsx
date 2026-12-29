@@ -11,6 +11,7 @@ import {
   shortenRelative,
 } from "./git/git-ui";
 import { InlineInput } from "./file-icons/InlineInput";
+import { recordFeatureUse } from "./feature-tips/feature-usage";
 import WorktreeSetupSummary from "./worktree-setup/WorktreeSetupSummary";
 
 export interface CreateCopySetupOptions {
@@ -54,6 +55,8 @@ export default function CreateCopyDialog({
   const [shownFingerprint, setShownFingerprint] = useState<string | null>(null);
   const setupOptions: CreateCopySetupOptions = { runSetupCommands, approveFingerprint: shownFingerprint };
   const openBranch = (branch: GitBranch): void => onOpenBranch(branch, setupOptions);
+
+  useEffect(() => recordFeatureUse("isolated-worktree"), []);
 
   useEffect(() => {
     let cancelled = false;

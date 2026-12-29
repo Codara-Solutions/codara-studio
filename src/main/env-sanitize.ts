@@ -224,8 +224,8 @@ export function sanitizeAppImageChildEnv(env: Record<string, string | undefined>
 
 /**
  * A copy of process.env without electron-vite's dev wiring, for a child that
- * runs the user's own commands outside pty-manager (automation steps and
- * checks). Those must behave as they would from a plain terminal.
+ * runs the user's own commands outside pty-manager. Those must behave as they
+ * would from a plain terminal.
  */
 export function processEnvWithoutElectronViteDev(): NodeJS.ProcessEnv {
   const env = { ...process.env };

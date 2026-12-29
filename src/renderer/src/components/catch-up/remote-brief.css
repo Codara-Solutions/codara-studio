@@ -1,0 +1,26 @@
+.remote-brief-status {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font: 12px/1.5 var(--font-sans);
+  color: var(--ink-dim);
+}
+.remote-brief-host {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  color: var(--ink);
+}
+.remote-brief-status time { font-variant-numeric: tabular-nums; }
+.remote-brief p {
+  margin: 8px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.remote-brief small { display: block; color: var(--ink-dim); font-size: 11px; }

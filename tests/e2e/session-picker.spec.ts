@@ -4,6 +4,8 @@ import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
+import { chatRecord, stubChats } from "./fixtures/inert-chats";
+
 // The session picker in a temp HOME holding made-up sessions: it opens from
 // the rail and its chord, an agent filter shows that agent's history, one box
 // finds a session by name or by what either side said and says which, a new
@@ -212,10 +214,6 @@ async function launch(fixture: Fixture, overrides: Record<string, string> = {}):
   return { app, page };
 }
 
-async function launches(fixture: Fixture): Promise<string[]> {
-  return (await readFile(fixture.launchLog, "utf8")).split("\n").filter(Boolean);
-}
-
 // The commands handed to terminals from now on. Which `claude` a shell finds
 // depends on the machine, and what Studio asks it to run does not. The panes
 // stay inert, which is all a test of the picker needs.
@@ -245,8 +243,15 @@ async function openTerminalLauncher(page: Page): Promise<Locator> {
   await page.getByRole("button", { name: "New session", exact: true }).click();
   const launcher = page.getByRole("dialog", { name: "New session" });
   await expect(launcher).toBeVisible();
-  if (process.platform !== "win32") await launcher.getByRole("button", { name: "Terminal", exact: true }).click();
+  await launcher.getByRole("button", { name: "Terminal", exact: true }).click();
   return launcher;
+}
+
+/** For the tests that read the command a terminal was given. */
+async function startInTerminal(page: Page): Promise<void> {
+  await page.evaluate(() => localStorage.setItem("codara.sessions.launchView", "terminal"));
+  await page.reload();
+  await page.waitForLoadState("domcontentloaded");
 }
 
 async function openWithChord(page: Page): Promise<Locator> {
@@ -266,55 +271,34 @@ test("the session launcher and picker start and resume in the chosen view", asyn
   test.skip(process.platform !== "linux" || process.env.SPARK_E2E_BACKGROUND !== "1", "Requires Linux and the test CLI resolver.");
   test.setTimeout(110_000);
   const fixture = await prepareFixture();
-  const codex = join(fixture.binDir, "codex");
-  const shell = join(fixture.binDir, "bash");
-  await writeFile(shell, '#!/bin/sh\nexec /bin/bash --noprofile --norc "$@"\n', { mode: 0o755 });
-  await writeFile(codex, `#!${process.execPath}
-const log = (line) => require("node:fs").appendFileSync(${JSON.stringify(fixture.launchLog)}, line + "\\n");
-if (!process.stdin.isTTY || process.argv.includes("--version")) process.exit();
-log("started");
-process.stdout.write("\\x1b[?1049h>_ OpenAI Codex (v0.130.0)\\r\\n› Write tests for @filename\\r\\ngpt-5.6-sol default · Context 100% left");
-process.stdin.setRawMode(true);
-process.stdin.on("data", bytes => log(bytes.toString()));
-`);
+  await writeFakeCli(join(fixture.binDir, "codex"), fixture.launchLog);
   await writeFile(join(fixture.userDataDir, "spark-preferences.json"), JSON.stringify({
     sessionSearch: { enabled: true, introSeen: true },
   }));
   const { app, page } = await launch(fixture, {
-    SHELL: shell,
     CODARA_E2E_SEED_TERMINAL: "0",
-    CODARA_E2E_BIN_CODEX: codex,
+    CODARA_E2E_BIN_CODEX: join(fixture.binDir, "codex"),
     CODARA_E2E_BIN_CLAUDE: join(fixture.binDir, "claude"),
     SPARK_DISABLE_RUNTIMES: "grok,pi,antigravity,omp",
   });
   try {
+    await stubChats(app);
     await page.setViewportSize({ width: 1400, height: 875 });
-    await page.getByText("Start a session", { exact: true }).waitFor();
+    const start = page.getByRole("region", { name: "Start a session" });
+    await start.waitFor();
     await page.evaluate(() => window.spark.sessionSearch.refresh());
-    const home = page.locator(".session-launcher");
-    await expect(home.locator(".session-recent")).toHaveCount(3, { timeout: 30_000 });
-    const agents = home.getByRole("group", { name: "Start with an agent" }).getByRole("button");
+    const agents = start.getByRole("group", { name: "Start with an agent" }).getByRole("button");
     await expect(agents).toHaveText(["Claude Code", "Codex"]);
-    const checkout = home.getByRole("button", { name: /Checkout rollout plan/ });
-    await expect(checkout).toContainText("Claude Code · feat/new-checkout");
-    expect(await agents.evaluateAll((items) => new Set(items.map((item) => item.getBoundingClientRect().top)).size)).toBe(1);
-    if (SHOTS) for (const mode of ["light", "dark"] as const) {
-      await setTheme(page, mode);
-      await page.screenshot({ path: join(SHOTS, `home-${mode}.png`), animations: "disabled" });
+    const panel = page.locator(".home-scroll");
+    for (const size of [{ width: 580, height: 525 }, { width: 380, height: 720 }]) {
+      await page.setViewportSize(size);
+      expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      expect(await agents.evaluateAll((items) => items.every((item) => item.scrollWidth <= item.clientWidth))).toBe(true);
     }
-    await page.setViewportSize({ width: 580, height: 525 });
-    const panel = page.locator(".session-home");
-    expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-    if (SHOTS) await page.screenshot({ path: join(SHOTS, "home-narrow.png"), animations: "disabled" });
-    await page.setViewportSize({ width: 380, height: 720 });
-    expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-    expect(await agents.evaluateAll((items) => items.every((item) => item.scrollWidth <= item.clientWidth))).toBe(true);
-    if (SHOTS) await panel.screenshot({ path: join(SHOTS, "home-compact.png"), animations: "disabled" });
     await page.setViewportSize({ width: 1400, height: 875 });
     await page.keyboard.press("Control+Alt+n");
-    await expect(home.getByText("Claude Code", { exact: true })).toBeVisible();
-    await expect(agents.first()).toBeFocused();
-    const view = home.getByRole("group", { name: "Open session in" });
+    await expect(start.getByRole("combobox", { name: "Message Claude Code" })).toBeFocused();
+    const view = start.getByRole("group", { name: "Open session in" });
     const chat = view.getByRole("button", { name: "Chat" });
     const terminal = view.getByRole("button", { name: "Terminal" });
     await chat.focus();
@@ -324,33 +308,30 @@ process.stdin.on("data", bytes => log(bytes.toString()));
     await page.keyboard.press("ArrowLeft");
     await expect(chat).toBeFocused();
     await expect(chat).toHaveAttribute("aria-pressed", "true");
-    await page.keyboard.press("ArrowDown");
-    await expect(agents.first()).toBeFocused();
+    await agents.first().focus();
     await page.keyboard.press("ArrowUp");
-    await expect(home.locator(".session-recent").last()).toBeFocused();
+    await expect(agents.last()).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect(agents.first()).toBeFocused();
-    await page.keyboard.press("ArrowDown");
-    await expect(home.getByRole("button", { name: "Codex", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(agents.last()).toBeFocused();
     await page.keyboard.press("Enter");
+    // With a tab open, New session is a dialog.
+    const home = page.locator(".session-launcher");
+    const checkout = home.getByRole("button", { name: /Checkout rollout plan/ });
+    const dialogView = home.getByRole("group", { name: "Open session in" }).getByRole("button", { name: "Terminal" });
     const composer = page.locator("[data-pane-chat-composer]:visible");
     await expect(composer).toBeFocused({ timeout: 12_000 });
     await composer.fill("Check the invoice totals");
-    await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled({ timeout: 18_000 });
     if (SHOTS) await page.screenshot({ path: join(SHOTS, "home-chat.png") });
     await composer.press("Enter");
-    await expect.poll(() => readFile(fixture.launchLog, "utf8")).toContain("Check the invoice totals");
-    await page.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Terminal", exact: true }).click();
-    await expect(composer).toHaveCount(0);
-    await page.keyboard.press("Control+l");
-    await expect(composer).toBeFocused();
-    expect((await launches(fixture)).filter((line) => line === "started")).toHaveLength(1);
+    await expect.poll(async () => (await chatRecord(app)).sent.map(({ text }) => text)).toEqual(["Check the invoice totals"]);
     await recordLaunchCommands(app);
     await page.keyboard.press("Control+Alt+n");
     await expect(home).toBeVisible();
     await page.keyboard.press("ArrowRight");
-    await expect(agents.first()).toBeFocused();
-    await expect(terminal).toHaveAttribute("aria-pressed", "true");
+    await expect(home.getByRole("button", { name: "Claude Code", exact: true })).toBeFocused();
+    await expect(dialogView).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("Enter");
     await expect.poll(() => launchCommands(app)).toEqual(["claude --dangerously-skip-permissions"]);
     await expect(composer).toHaveCount(0);
@@ -373,16 +354,19 @@ process.stdin.on("data", bytes => log(bytes.toString()));
       await dialog.screenshot({ path: join(SHOTS, "launcher-dracula.png"), animations: "disabled" });
       await setTheme(page, "dark");
     }
+    // Its terminal is open already, so choosing Chat goes there.
     await home.getByRole("button", { name: "Chat", exact: true }).click();
     await home.getByText("Checkout rollout plan").click();
-    await expect(composer).toBeVisible();
+    await expect(home).toBeHidden();
     expect(await launchCommands(app)).toHaveLength(2);
     await page.keyboard.press("Control+k");
     const picker = page.getByTestId("session-picker");
     await picker.getByRole("button", { name: "Chat", exact: true }).click();
     await row(picker, IDS.invoices, "codex").dblclick();
-    await expect.poll(async () => (await launchCommands(app))[2]).toContain(`resume ${IDS.invoices}`);
     await expect(composer).toBeVisible();
+    expect((await chatRecord(app)).opened.map(({ runtime, nativeSessionId }) => [runtime, nativeSessionId ?? null]))
+      .toEqual([["codex", null], ["codex", IDS.invoices]]);
+    expect(await launchCommands(app)).toHaveLength(2);
     expect(await page.evaluate(async () => (await window.spark.orchestration.listRuns()).length)).toBe(0);
   } finally {
     await app.close();
@@ -390,15 +374,17 @@ process.stdin.on("data", bytes => log(bytes.toString()));
   }
 });
 
-test("Windows starts in Terminal even after a saved Chat choice", async () => {
+test("Windows offers Chat and keeps a saved choice", async () => {
   const fixture = await prepareFixture();
   const { app, page } = await launch(fixture, { CODARA_E2E_SEED_TERMINAL: "0" });
   try {
-    await page.evaluate(() => localStorage.setItem("codara.sessions.launchView", "chat"));
+    await page.evaluate(() => localStorage.setItem("codara.sessions.launchView", "terminal"));
     await page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "Win32" }));
     await page.reload();
-    await expect(page.getByText("Send messages in Terminal. Read replies in Transcript.")).toBeVisible();
-    await expect(page.getByRole("group", { name: "Open session in" })).toHaveCount(0);
+    const view = page.getByRole("group", { name: "Open session in" });
+    await expect(view.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
+    await view.getByRole("button", { name: "Chat" }).click();
+    await expect(view.getByRole("button", { name: "Chat" })).toHaveAttribute("aria-pressed", "true");
   } finally {
     await app.close();
     await rm(fixture.root, { recursive: true });
@@ -486,26 +472,25 @@ test("New session starts a fresh terminal or searches and resumes in the same di
   }
 });
 
-test("Home searches workspace text and older titles, and scopes reach other folders inline", async () => {
+test("New session searches workspace text and older titles, and scopes reach other folders inline", async () => {
   test.setTimeout(90_000);
   const fixture = await prepareFixture();
   const other = join(fixture.root, "warehouse");
   await mkdir(other);
   await writeClaudeSession(fixture, other, "12345678-3333-4333-8333-123456789012", "Warehouse purchase notes",
     [["Which cartons arrived?", "The small ones."]], 3, "main");
-  const { app, page } = await launch(fixture, { CODARA_E2E_SEED_TERMINAL: "0" });
+  const { app, page } = await launch(fixture);
   try {
     await recordLaunchCommands(app);
     await page.setViewportSize({ width: 1400, height: 900 });
-    const home = page.getByRole("region", { name: "Start a session" });
-    const search = home.getByRole("combobox");
     await page.evaluate(() => window.spark.sessionSearch.refresh());
+    const home = await openTerminalLauncher(page);
+    const search = home.getByRole("combobox");
     await expect(home.locator(".session-recent")).toHaveCount(3, { timeout: 30_000 });
     await expect(home.locator(".session-recent").first()).toContainText("Checkout rollout plan");
     await expect(home.getByText("Warehouse purchase notes")).toHaveCount(0);
     await expect(home.getByText("Dark theme contrast")).toHaveCount(0);
     await expect(home.getByRole("tab")).toHaveText(["Workspace", "Project", "All"]);
-    await page.keyboard.press(process.platform === "darwin" ? "Meta+Alt+n" : "Control+Alt+n");
     await page.keyboard.press("/");
     await expect(search).toBeFocused();
     await search.fill("contrast");
@@ -558,6 +543,7 @@ test("the pane's + menu offers history and stays in its tab; chords keep their s
     const launched = await launch(fixture);
     app = launched.app;
     const { page } = launched;
+    await startInTerminal(page);
     await page.waitForTimeout(500);
     await page.getByText("terminals", { exact: true }).first().click();
     await recordLaunchCommands(app);
@@ -566,7 +552,6 @@ test("the pane's + menu offers history and stays in its tab; chords keep their s
 
     const openFromPane = async () => {
       await page.getByTitle("Add pane…").first().dispatchEvent("click");
-      await page.getByRole("menuitem", { name: "Agent", exact: true }).click();
       await page.getByRole("menu", { name: "Add terminal pane" }).getByRole("menuitem", { name: "Claude Code", exact: true }).click();
       await expect(row(picker, IDS.rollout)).toBeVisible({ timeout: 30_000 });
       // Keys pressed before the box has focus go to the terminal instead.
@@ -807,6 +792,7 @@ test("resume, fork, pin, delete and a session whose folder is gone", async () =>
     const launched = await launch(fixture);
     app = launched.app;
     const { page } = launched;
+    await startInTerminal(page);
     await page.waitForTimeout(500);
     await recordLaunchCommands(app);
 
@@ -992,72 +978,6 @@ test("a session the agent removed stays as a kept copy: found, marked, read, nev
   } finally {
     await app?.close().catch(() => undefined);
     await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
-  }
-});
-
-test("an encrypted handoff survives shutdown and becomes an unsent draft on a different profile", async () => {
-  test.skip(process.platform !== "linux", "The draft fixture uses Linux PTYs.");
-  test.setTimeout(90_000);
-  const a = await prepareFixture();
-  const b = await prepareFixture();
-  const file = join(b.root, "checkpoint.codara-session");
-  const instruction = "Check the empty cart on mobile.";
-  let app: ElectronApplication | null = null;
-  try {
-    const source = await launch(a);
-    app = source.app;
-    await app.evaluate(({ dialog }, filePath) => {
-      dialog.showSaveDialog = (async () => ({ canceled: false, filePath })) as unknown as typeof dialog.showSaveDialog;
-    }, file);
-    const picker = await openWithChord(source.page);
-    await showAll(picker);
-    await row(picker, IDS.rollout).click();
-    await picker.getByRole("button", { name: "More actions" }).click();
-    const menu = source.page.getByRole("menu", { name: "Session actions" });
-    await expect(menu.getByRole("menuitem", { name: /^Continue in / })).toHaveCount(0);
-    expect(await source.page.evaluate(() => "handoff" in window.spark.sessionSearch)).toBe(false);
-    await menu.getByRole("menuitem", { name: "Continue on another machine…" }).click();
-    await expect(picker.getByLabel("Session excerpts")).toHaveValue(/Plan the checkout rollout/);
-    await picker.getByLabel("Next step").fill(instruction);
-    await picker.getByRole("checkbox").check();
-    if (SHOTS) await picker.screenshot({ path: join(SHOTS, "handoff-export.png") });
-    await picker.getByRole("button", { name: /Save encrypted/ }).click();
-    await expect(picker.getByRole("button", { name: "Stop updates" })).toBeVisible();
-    const code = await picker.getByLabel("Transfer code").inputValue();
-    expect((await readFile(file)).includes(instruction)).toBe(false);
-    await app.close();
-    app = null;
-
-    const { app: receiving, page } = await launch(b);
-    app = receiving;
-    await app.evaluate(({ dialog }, selected) => {
-      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [selected] })) as unknown as typeof dialog.showOpenDialog;
-    }, file);
-    const destination = await openWithChord(page);
-    await destination.getByRole("button", { name: "Open handoff" }).click();
-    await destination.getByLabel("Transfer code").fill("wrong code");
-    await destination.getByRole("button", { name: /Choose file/ }).click();
-    await expect(destination.getByRole("alert")).toContainText("could not be opened");
-    await destination.getByLabel("Transfer code").fill(code);
-    await destination.getByRole("button", { name: /Choose file/ }).click();
-    const draft = destination.getByLabel("Handoff draft");
-    await expect(draft).toHaveValue(/Check the empty cart on mobile/);
-    const open = destination.getByRole("button", { name: "Open as draft" });
-    await expect(open).toBeDisabled();
-    await draft.fill("Check the empty cart on a small screen.");
-    await expect(destination.getByText(/Review the draft for Claude Code/)).toBeVisible();
-    await expect(destination.getByRole("combobox")).toHaveCount(0);
-    await destination.getByRole("checkbox").check();
-    await expect(open).toBeEnabled();
-    if (SHOTS) await destination.screenshot({ path: join(SHOTS, "handoff-import.png") });
-    await open.click();
-    await expect(page.locator("[data-pane-chat-composer]:visible")).toHaveValue("Check the empty cart on a small screen.", { timeout: 15_000 });
-    await expect.poll(() => launches(b)).toContainEqual(expect.stringMatching(/\|claude .*--dangerously-skip-permissions/));
-    expect((await launches(b)).join(" ")).not.toContain("|codex ");
-    expect((await launches(b)).join(" ")).not.toContain("Check the empty cart");
-  } finally {
-    await app?.close().catch(() => undefined);
-    await Promise.all([a, b].map(f => rm(f.root, { recursive: true, force: true })));
   }
 });
 

@@ -5,6 +5,7 @@ import { CORA_WORKER_MODEL_CHOICES, runtimeForWorkerModelId } from "@shared/work
 import {
   AGENT_SESSION_BRIEF_MAX_CHARS, AGENT_SESSION_EFFORTS, AGENT_SESSION_RUNTIMES, validSessionModel, type AgentSessionRuntime,
 } from "@shared/agent-sessions";
+import { permissionFlags, type AgentPermission } from "@shared/agent-permission";
 import { agentSessionBriefPrompt, AGENT_SESSION_TITLE_MAX } from "./agent-sessions";
 import { parseDelegatedStartup } from "./manual-agent-startup";
 import { standingTerminalArgv } from "./orchestration/standing-terminals";
@@ -155,9 +156,12 @@ export function agentSessionCommand(input: {
   codexTrust: string | null;
   compaction?: { codexTokenLimit?: number | null; claudeSettingsPath?: string | null };
   launchArgs?: (sessionArgs: readonly string[]) => readonly string[];
+  /** The limit of the chat that starts it. Absent: Studio's usual launch. */
+  permission?: AgentPermission;
   platform?: NodeJS.Platform;
 }): string {
   const platform = input.platform ?? process.platform;
+  const permission = input.permission ? (permissionFlags(input.permission) ?? "").split(" ").filter(Boolean) : null;
   if (input.runtime !== "claude" && input.runtime !== "codex") {
     // The PTY parses these words and re-quotes them for the actual shell,
     // with its resolved binary, account and extensions. A substitution here
@@ -165,6 +169,7 @@ export function agentSessionCommand(input: {
     const { runtime, model, effort, briefPath } = input;
     const args = [runtime === "antigravity" ? "agy" : runtime];
     if (runtime === "grok") args.push("--session-id", win32.basename(briefPath, ".md").slice(3));
+    if (permission) args.push(...permission);
     if (model) args.push("--model", shellWord(model, "linux"));
     if (effort) args.push(runtime === "pi" || runtime === "omp" ? "--thinking" : "--effort", effort);
     args.push(runtime === "antigravity" ? "-i" : "--", shellQuote(agentSessionBriefPrompt(briefPath), "linux"));
@@ -175,12 +180,15 @@ export function agentSessionCommand(input: {
     }
     return command;
   }
-  const [binary, ...args] = standingTerminalArgv(
+  const [binary, ...usual] = standingTerminalArgv(
     input.runtime,
     input.model ?? undefined,
     input.effort ?? undefined,
     input.compaction,
   );
+  const skips = usual.indexOf(input.runtime === "claude" ? "--dangerously-skip-permissions" : "--yolo");
+  if (permission && skips === -1) throw new Error("Cannot limit what this session may do.");
+  const args = permission ? usual.flatMap((arg, index) => (index === skips ? permission : [arg])) : usual;
   // Nobody can answer Codex's trust prompt for an agent started this way.
   if (input.runtime === "codex" && input.codexTrust) args.push("-c", input.codexTrust);
   const injected = input.launchArgs?.(args) ?? [];

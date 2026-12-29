@@ -7,7 +7,6 @@ import {
   Tray,
   Menu,
   dialog,
-  globalShortcut,
   nativeImage,
   ipcMain,
   net,
@@ -21,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { chatsMidTurn, closeAllChats } from "./chat-engine/ipc";
 import { broadcastGitRemoteUpdated, registerIpc, setTrayHook } from "./ipc";
 import { isTrustedOnSender, registerTrustedMainWindow } from "./main-window-trust";
 import { onMainWebContentsDestroyed } from "./main-window-teardown";
@@ -53,6 +53,7 @@ import { registerPreviewBridge } from "./preview-bridge";
 import { routeGuestPopups } from "./guest-popups";
 import { isFreshPartition } from "../shared/browser-partition";
 import { openLinkFromApp } from "./open-link";
+import { registerVisualScheme, visualNavigation } from "./chat-visuals/html-frame";
 import { onHeldTerminalOp, registerTerminalBridge } from "./terminal-bridge";
 import {
   registerDesktopCommandBridge,
@@ -71,6 +72,7 @@ import { startEmulationRelease } from "./browser/emulation-release";
 import { subscribeToEvents } from "./orchestration/event-log";
 import { registerPreviewTargets } from "./browser/preview-target";
 import { forwardGuestChords } from "./browser/guest-chords";
+import { resolveHistorySrc } from "./browser/tab-lifecycle";
 import { registerAgentDelivery } from "./agent-delivery-live";
 import { startChromeLink } from "./browser/chrome";
 import { startKeepAwake } from "./keep-awake";
@@ -85,7 +87,7 @@ import { agentProcessForPane, createCodexSessionTracker } from "./codex-session-
 import { createPiSessionTracker } from "./pi-session-tracker";
 import { createOmpSessionTracker } from "./omp-session-tracker";
 import { setInboxPiRefresh } from "./session-inbox-live";
-import { listProcessesWithCommands } from "./owned-process-tree";
+import { listProcessesWithCommands, setPaneActivityReader } from "./owned-process-tree";
 import { defaultPersonalCodexHomeDir } from "./orchestration/codex-cli-account-profiles";
 import {
   activeTerminalAgentPaneIds,
@@ -95,7 +97,9 @@ import {
   noteHostResume,
   onTerminalAgentReport,
   onTerminalPaneRemoved,
+  setTmuxPaneSink,
   terminalAgentsMidTurn,
+  terminalPanePlacement,
 } from "./terminal-agent-notify";
 import { flushAgentTurns, persistAgentTurns } from "./agent-turn-ledger";
 import { collectLiveWork, hasLiveWork, quitPromptText, type LiveWork } from "./quit-guard";
@@ -433,6 +437,7 @@ function liveMainWebContents(): WebContents | null {
 }
 
 pty.setShellBusySink((change) => liveMainWebContents()?.send("pty:shell-busy", change));
+setTmuxPaneSink((change) => liveMainWebContents()?.send("tmux:pane", change));
 
 function sendWindowState(win: BrowserWindow): void {
   if (win.webContents.isDestroyed()) return;
@@ -1178,9 +1183,14 @@ function createWindow(): void {
   };
   mainWindow.webContents.on("will-navigate", (details, url) => guardNavigation(details, url));
   mainWindow.webContents.on("will-redirect", (details, url) => guardNavigation(details, url));
-  mainWindow.webContents.on("will-frame-navigate", (details) =>
-    guardNavigation(details, details.url),
-  );
+  mainWindow.webContents.on("will-frame-navigate", (details) => {
+    // A visual loads its own document. Anywhere else it tries to go is refused
+    // here, not opened as a link: it did not ask the user.
+    const visual = visualNavigation(details.url, details.frame, details.isMainFrame);
+    if (visual === "allow") return;
+    if (visual === "refuse") details.preventDefault();
+    else guardNavigation(details, details.url);
+  });
 
   // Deny-by-default hardening for embedded <webview> guests (preview/browser
   // panes). The guest must never inherit Node or the privileged main-window
@@ -1239,6 +1249,7 @@ function createWindow(): void {
         delete params.preload;
       }
     }
+    resolveHistorySrc(params);
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -1365,6 +1376,8 @@ function createWindow(): void {
 
 // Before any account refresh writes the shell pointer.
 setClaudeSkipAccountPromptReader(claudeSkipAccountPrompt);
+
+registerVisualScheme();
 
 app.whenReady().then(async () => {
   // Lost the single-instance lock: another Codara Studio owns it. Unless that
@@ -1762,11 +1775,6 @@ app.whenReady().then(async () => {
       void import("./github-ci-watch")
         .then((m) => m.nudgeGitHubCiWatch())
         .catch(() => undefined);
-      // Scheduled automations whose time passed during the sleep follow
-      // their missed-run policy: one catch-up pass or one skip record.
-      void import("./orchestration/scheduler")
-        .then((m) => m.catchUpScheduledJobs("wake"))
-        .catch(() => undefined);
     }, 1500);
     resumeTimer.unref();
   });
@@ -1798,14 +1806,6 @@ app.whenReady().then(async () => {
   // running — without it the tray is just menu-bar clutter with no escape
   // hatch needed. Best-effort — ensureTray() swallows its own failures.
   if (getPreferenceCached("keepRunningInBackground")) ensureTray();
-
-  // Global accelerator to jump straight to the Automations view, even when
-  // Codara is hidden in the tray. Mirrors the tray menu's "Open Automations".
-  const ok = globalShortcut.register("CommandOrControl+Shift+A", () => {
-    showMainWindow();
-    mainWindow?.webContents.send("window:open-automations");
-  });
-  if (!ok) console.warn("[main] failed to register global automations shortcut");
 
   // Every guest: popups open in Codara's own tabs, chord keys reach the
   // app's shortcuts (browser/guest-chords.ts), and Ctrl+wheel reaches its tab.
@@ -1933,12 +1933,8 @@ app.whenReady().then(async () => {
       logMain("worker-model-catalog", `failed to start: ${String(err)}`);
     });
 
-  // Arm automations (cron / interval / folder-watch triggers) and resume any
-  // queue items left mid-flight by a previous session. This stays fire-and-
-  // forget after window creation: delaying scheduler registration until paint
-  // could miss startup-time cron/folder events. Dynamic imports still keep the
-  // heavy orchestration graph out of the eager main bundle.
-  // NOTE: these fire only while the app is open.
+  // Repair the Cora runs the previous session left mid-flight. Dynamic imports
+  // keep the heavy orchestration graph out of the eager main bundle.
   void (async () => {
     try {
       // Re-arm manager stages whose linked answer was persisted before the
@@ -1956,8 +1952,7 @@ app.whenReady().then(async () => {
       // Managed runs' workers die with this process and nothing re-arms their
       // exit detection, so an attempt left "running" by the previous session
       // would otherwise stay "running" forever AND wedge the run shut (see
-      // startAutopilot's attemptInFlight guard). Must run before the scheduler
-      // and the queue below, so both see a coherent world.
+      // startAutopilot's attemptInFlight guard).
       await runStore.recoverOrphanedManagedWorkerAttempts();
       // ...then close out runs whose work was already finished when the process
       // died. Must sit between the attempt recovery (which settles the dead
@@ -1973,34 +1968,11 @@ app.whenReady().then(async () => {
       console.warn("[main] pending manager-resume recovery failed:", err);
     }
     try {
-      // Looms v2: claim direct-run worker ptys in main (no renderer tab) and
-      // settle any direct runs orphaned by the previous session BEFORE the
-      // scheduler's resumeLoops re-attaches loop drivers to them.
+      // Settle any direct chat turns orphaned by the previous session.
       const dw = await import("./orchestration/direct-worker");
-      dw.installAutomationWorkerSpawnHandler();
       await dw.recoverDirectRuns();
     } catch (err) {
       console.warn("[main] direct-worker recovery failed:", err);
-    }
-    try {
-      // Workflow runs are direct runs that recoverDirectRuns skips: park the
-      // ones the previous session left running. Starts nothing.
-      const wf = await import("./orchestration/workflow-driver");
-      await wf.installWorkflowDriver();
-      await wf.recoverWorkflowRuns();
-    } catch (err) {
-      console.warn("[main] workflow recovery failed:", err);
-    }
-    // The cap messages the scheduler writes are in euros. Not awaited: a slow
-    // ECB must not hold the scheduler back (the built-in rate covers the gap).
-    void import("./fx-rate")
-      .then(({ refreshFxRate }) => refreshFxRate(codaraHome()))
-      .catch((err) => console.warn("[main] euro rate failed to load:", err));
-    try {
-      const { startScheduler } = await import("./orchestration/scheduler");
-      await startScheduler();
-    } catch (err) {
-      console.warn("[main] scheduler failed to start:", err);
     }
   })();
 
@@ -2112,8 +2084,7 @@ app.on("window-all-closed", () => {
   if (isQuitting) return;
   // Close-to-tray: while background running is enabled, the process survives
   // its last window. The window `close` handler hides rather than closes, so
-  // this rarely fires; kept as defense in depth so automation timers survive
-  // even if a close path slips past the hide. macOS needs no tray (the dock
+  // this rarely fires; kept as defense in depth in case a close path slips past the hide. macOS needs no tray (the dock
   // is the way back); elsewhere a missing tray would strand a headless
   // process, so fall through and quit.
   if (
@@ -2128,6 +2099,17 @@ app.on("window-all-closed", () => {
   // hard-exit fallback).
   logMain("lifecycle", "every window closed while not quitting: quitting");
   app.quit();
+});
+
+setPaneActivityReader((rootPids) => {
+  const panes = new Map(pty.resourceSnapshot().sessions.map((session) => [session.pid, session]));
+  let latest = 0;
+  for (const pid of rootPids) {
+    const pane = panes.get(pid);
+    if (!pane) return null;
+    latest = Math.max(latest, pane.lastOutputAt, pane.lastInputAt ?? 0);
+  }
+  return latest;
 });
 
 const codexSessionTracker = createCodexSessionTracker({
@@ -2170,13 +2152,15 @@ let quitWithLiveWorkConfirmed = false;
 function currentLiveWork(): LiveWork {
   return collectLiveWork(
     runStoreMod?.liveWorkForQuit(),
-    terminalAgentsMidTurn(),
+    // A chat in a pane the notifier watches is already in its list, with its tab's name.
+    [...terminalAgentsMidTurn(),
+      ...chatsMidTurn().filter(({ paneId }) => !terminalPanePlacement(paneId))],
     busyTools().map((tool) => AGENT_CLI_LABELS[tool as keyof typeof AGENT_CLI_LABELS] ?? tool),
   );
 }
 
 function describeLiveWork(live: LiveWork): string {
-  return `${live.chats} chat(s), ${live.automations} automation(s), ${live.workers} worker(s), ${live.terminalAgents.length} terminal agent(s)`;
+  return `${live.chats} chat(s), ${live.workers} worker(s), ${live.terminalAgents.length} terminal agent(s)`;
 }
 
 // The live-work prompt, while it is open. Aborting it closes the dialog.
@@ -2214,7 +2198,9 @@ function quitWithoutPrompt(reason: string): void {
 // signal or a second launch still reaches this process while it is open, and
 // a yes quits again.
 function confirmQuitWithLiveWork(): boolean {
-  if (quitWithLiveWorkConfirmed || E2E_BACKGROUND) return true;
+  // A test app quits without asking, except in the suite about this prompt.
+  const asks = !E2E_BACKGROUND || process.env.CODARA_E2E_QUIT_PROMPT === "1";
+  if (quitWithLiveWorkConfirmed || !asks) return true;
   // Restart now on a waiting update restart already answered this.
   if (updaterModCached?.isInstallForced() === true) return true;
   const live = currentLiveWork();
@@ -2228,7 +2214,6 @@ function askToQuitWithLiveWork(live: LiveWork): void {
   const restartingForUpdate = updaterModCached?.isInstallRequested() === true;
   const prompt = quitPromptText(live, {
     restartingForUpdate,
-    resumesTerminalAgents: getPreferenceCached("restoreAgentSessions") === true,
     keepsTerminalOutput: getPreferenceCached("restoreTerminalOutput") !== false,
   });
   const options: Electron.MessageBoxOptions = {
@@ -2335,27 +2320,25 @@ app.on("before-quit", (event) => {
         // sessions too: the relaunch restore must bring them back.
         for (const [paneId, runtime] of sleepingAgentPanes()) live.set(paneId, runtime);
       }
-      snapshotAgentSessionsForQuit(live, getPreferenceCached("restoreAgentSessions") ? inspected : undefined);
+      snapshotAgentSessionsForQuit(live, inspected);
       if (live) signalRendererBeforeQuit([...live.keys()]);
       await flushAgentSessionRegistry();
       // Start saving before the agent drain and PTY teardown. Only wait
       // after both have had their chance to save within the quit budget.
       const scrollback = flushTerminalScrollback().catch(() => undefined);
+      // Beside the drains below, which together leave no room for a third wait.
+      const chats = closeAllChats(2_500).catch(() => undefined);
       // Drain orchestration-owned workers and all provider sessions before the
       // broad PTY sweep. This drain is single-flight and bounded (≤2s), leaving
       // room for graceful PTY teardown inside the 5s hard-exit fallback.
       if (runStoreMod) {
-        // Workflow runs first, so the agents this drain kills are not taken
-        // for their answers.
-        await import("./orchestration/workflow-driver")
-          .then((m) => m.suspendWorkflowRunsForQuit())
-          .catch(() => undefined);
         await runStoreMod.shutdownRunRuntimeResources().catch(() => undefined);
       }
       // Graceful (bounded ≤1.5s) PTY teardown so agent CLIs can flush their
       // session transcripts before any force-kill — fits comfortably inside
       // the 5s hard-exit fallback above. See disposeAllGraceful.
       await pty.disposeAllGraceful();
+      await chats;
       await import("./session-search/service")
         .then((m) => m.stopSessionSearch())
         .catch(() => undefined);
@@ -2371,15 +2354,9 @@ app.on("before-quit", (event) => {
       // loop drains. Without this an in-flight `fs.rename` to processed/ can
       // keep the process alive briefly past quit.
       await stopHookWatcher().catch(() => undefined);
-      // Tear down automation timers/watchers (cached module if it was started).
-      await import("./orchestration/scheduler")
-        .then((m) => m.stopScheduler())
-        .catch(() => undefined);
       await stopAgentSocket().catch(() => undefined);
       await desktopCommandSocket?.close().catch(() => undefined);
-      // Release the global accelerator and tear down the tray icon (best-effort)
-      // so no handles linger past quit.
-      globalShortcut.unregisterAll();
+      // Tear down the tray icon (best-effort) so no handle lingers past quit.
       tray?.destroy();
       tray = null;
       await flushAllStores();

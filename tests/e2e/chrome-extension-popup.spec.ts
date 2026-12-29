@@ -1,10 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
 import { chromium, type BrowserContext, type Worker } from "playwright";
-import { existsSync, readdirSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fullChromium } from "./full-chromium";
 
 // The extension's popup on its own, in a real Chromium without Codara: what
 // it offers on each kind of tab, the "Agents may use" choice against the
@@ -14,18 +14,6 @@ import { join, resolve } from "node:path";
 const EXTENSION = resolve(__dirname, "../../extensions/chrome");
 
 declare const chrome: any;
-
-function fullChromium(): string | null {
-  const expected = chromium.executablePath();
-  if (existsSync(expected) && !expected.includes("headless_shell")) return expected;
-  const cache = join(homedir(), process.platform === "darwin" ? "Library/Caches/ms-playwright" : ".cache/ms-playwright");
-  const found = (existsSync(cache) ? readdirSync(cache) : [])
-    .filter((name) => /^chromium-\d+$/.test(name))
-    .flatMap((name) => ["chrome-linux64/chrome", "chrome-linux/chrome", "chrome-mac/Chromium.app/Contents/MacOS/Chromium", "chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium"].map((binary) => join(cache, name, binary)))
-    .filter((candidate) => existsSync(candidate))
-    .sort();
-  return found.pop() ?? null;
-}
 
 async function tabIdOf(worker: Worker, urlPart: string): Promise<number> {
   return worker.evaluate(async (part) => {

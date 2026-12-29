@@ -5,12 +5,12 @@ import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// The diff, review, Automations and Usage tabs are drawn only while their
+// The diff and Usage tabs are drawn only while their
 // workspace is on screen, so going to another workspace unmounts them, as it
 // does a file tab's viewer. Each comes back as the person left it: a diff
-// scrolled down, a review with a file folded and its list scrolled, a half
-// filled New automation form and a search word, the Usage window, and an HTML
-// file's zoom and scroll in Preview.
+// scrolled down, the Usage window, and an HTML file's zoom and scroll in
+// Preview. Also a layout saved with the removed review tab, which comes back
+// without it.
 
 interface Studio {
   app: ElectronApplication;
@@ -185,70 +185,26 @@ async function scrollerHandle(page: Page): Promise<Locator> {
   return page.locator("[data-e2e-scroller]");
 }
 
-test("a review tab keeps its folded file and its scroll across a workspace switch", async () => {
-  test.skip(process.platform === "win32", "the fixture repository uses POSIX paths");
+test("a layout saved with the removed review tab restores without it", async () => {
   test.setTimeout(120_000);
   const s = await studio();
   try {
     const { page } = s;
-    await page.getByTitle("Review all changes and leave notes for an agent").first().click();
-    const review = page.getByTestId("review-tab");
-    await expect(review.getByTestId("review-file").first()).toBeVisible({ timeout: 20_000 });
-    const foldedPath = await review.getByTestId("review-file").first().getAttribute("data-path");
-    const folded = review.locator(`[data-testid="review-file"][data-path="${foldedPath}"] [aria-expanded]`);
-    await folded.click();
-    await expect(folded).toHaveAttribute("aria-expanded", "false");
-    const scroller = review.locator("[data-virtuoso-scroller]");
-    await scrollTo(scroller, 1500);
-
-    await s.visitBetaAndBack(/Review changes/);
-    await expect(review.getByTestId("review-file").first()).toBeVisible({ timeout: 20_000 });
-    // The list measures its rows as they come into view, so its height is not
-    // the one saved: the restore lands at the same proportion, a few pixels off.
-    await expect.poll(async () => Math.abs((await scrollTopOf(scroller)) - 1500), { timeout: 10_000 }).toBeLessThan(40);
-    // Wheel back to the top, as a person would (a wheel ends the restore).
-    const box = await scroller.boundingBox();
-    expect(box).not.toBeNull();
-    await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
-    await expect
-      .poll(async () => {
-        await page.mouse.wheel(0, -5000);
-        return scrollTopOf(scroller);
-      })
-      .toBe(0);
-    await expect(folded).toHaveAttribute("aria-expanded", "false");
-  } finally {
-    await close(s);
-  }
-});
-
-test("Automations keeps a half-filled New automation form and its search word across a workspace switch", async () => {
-  test.setTimeout(120_000);
-  const s = await studio();
-  try {
-    const { page } = s;
-    await page.getByRole("button", { name: "Open the Automations tab" }).first().click();
-    const search = page.getByLabel("Find an automation");
-    await expect(search).toBeVisible({ timeout: 15_000 });
-    await search.fill("nightly");
-    await page.locator('button[aria-label="New automation"]').click();
-    const builder = page.getByTestId("automation-builder");
-    await expect(builder).toBeVisible({ timeout: 15_000 });
-    await builder.getByLabel("Name").fill("Tidy the changelog");
-    await builder.getByLabel("What it should do").fill("Merge duplicate entries and sort by date.");
-
-    await s.visitBetaAndBack(/^Automations/);
-    await expect(search).toHaveValue("nightly");
-    await expect(builder.getByLabel("Name")).toHaveValue("Tidy the changelog");
-    await expect(builder.getByLabel("What it should do")).toHaveValue("Merge duplicate entries and sort by date.");
-
-    // Cancelled, the form is gone for good.
-    await builder.getByRole("button", { name: "Cancel", exact: true }).click();
-    await builder.getByRole("button", { name: "Discard changes?", exact: true }).click();
-    await expect(builder).toHaveCount(0);
-    await s.visitBetaAndBack(/^Automations/);
-    await expect(search).toHaveValue("nightly");
-    await expect(page.getByTestId("automation-builder")).toHaveCount(0);
+    // Before the app reads it, and once: later loads read what the app saved.
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem("seeded")) return;
+      sessionStorage.setItem("seeded", "1");
+      const review = { id: "review-1", kind: "diff", title: "Review changes", path: "", staged: false, review: true };
+      const readme = { id: "diff-1", kind: "diff", title: "README.md", path: "README.md", staged: false };
+      localStorage.setItem("spark.tabs:ws-alpha", JSON.stringify({ v: 7, activeId: "review-1", tabs: [review, readme] }));
+    });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.reload();
+    await expect(page.getByRole("tab", { name: /README\.md/ })).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
+    await expect(page.getByText("changed line 0", { exact: true }).first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("tab", { name: /Review changes/ })).toHaveCount(0);
+    expect(errors).toEqual([]);
   } finally {
     await close(s);
   }
@@ -259,7 +215,7 @@ test("Usage keeps its window across a workspace switch", async () => {
   const s = await studio();
   try {
     const { page } = s;
-    await page.getByRole("button", { name: "Usage analytics" }).first().click();
+    await page.keyboard.press("ControlOrMeta+Shift+U");
     const windows = page.getByRole("group", { name: "Usage window" });
     await expect(windows).toBeVisible({ timeout: 15_000 });
     await windows.getByRole("button", { name: "1y" }).click();
@@ -291,13 +247,9 @@ test("an HTML file in Preview keeps its zoom and scroll across a workspace switc
     await page.getByRole("tab", { name: "guide.html" }).dblclick();
     await expect(page.getByRole("button", { name: "Preview", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect.poll(() => guest(app, "document.readyState"), { timeout: 15_000 }).toBe("complete");
-    // The page's zoom is stepped from the tab's View menu, which stays open
-    // across steps.
-    await page.getByRole("button", { name: "View", exact: true }).filter({ visible: true }).click();
-    const zoomIn = page.getByRole("menuitem", { name: "Zoom in" });
+    const zoomIn = page.getByRole("button", { name: "Zoom in" }).filter({ visible: true });
     await zoomIn.click();
     await zoomIn.click();
-    await page.keyboard.press("Escape");
     const level = page.getByTestId("viewer-zoom-level").filter({ visible: true });
     await expect(level).toHaveText("125%");
     await expect

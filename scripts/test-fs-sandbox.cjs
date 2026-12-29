@@ -3,12 +3,8 @@
 //   node scripts/test-fs-sandbox.cjs
 //
 // Guards the two properties that matter:
-//   * Run artifacts under <codaraHome>/runs ARE readable. The automations live
-//     feed (LiveRunHero / LiveBoard / WorkersView) and the Runs inspector tail
-//     worker stdout/raw logs and prompts through fs:readTextTail / fs:readText;
-//     when the allowlist misses the runs root, every read throws, the renderer
-//     swallows the error, and the worker pane shows "Worker starting..."
-//     forever (the bug this test pins down).
+//   * Run artifacts under <codaraHome>/runs ARE readable: worker logs, prompts
+//     and reports open through fs:readText.
 //   * The sensitive Codara-home entries STAY unreadable: the home root itself,
 //     pi-agent auth tokens, and the remote-access key material in remote/.
 //     Allowing runs/ must never widen into those.
@@ -153,7 +149,7 @@ async function main() {
   check("sibling of workspace rejected", !allowed(path.join(ws, "..", "elsewhere.txt")));
 
   // A workspace opened through a symlink (every temp folder on macOS) is
-  // also asked about by its real path, which the share offer resolves first.
+  // also asked about by its real path.
   const realWs = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codara-fs-sandbox-real-")));
   const linkedWs = `${realWs}-link`;
   fs.symlinkSync(realWs, linkedWs);
@@ -174,7 +170,7 @@ async function main() {
   check("a folder holding the home folder is refused", sandbox.grantPaneFolder(path.dirname(os.homedir())) === false);
   check("the Codara home is refused", sandbox.grantPaneFolder(home) === false);
   check("a folder holding the Codara home is refused", sandbox.grantPaneFolder(path.dirname(home)) === false);
-  for (const sealed of ["remote", "pi-agent", "share", path.join("memory", "x")]) {
+  for (const sealed of ["remote", "pi-agent", path.join("memory", "x")]) {
     fs.mkdirSync(path.join(home, sealed), { recursive: true });
     check(`a folder inside the Codara home (${sealed}) is refused`, sandbox.grantPaneFolder(path.join(home, sealed)) === false);
   }
