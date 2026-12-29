@@ -518,7 +518,7 @@
   background: transparent;
   border-color: transparent;
 }
-:root .spark-pane-controls :is(.spark-pane-agent-status, .pane-delegates summary, .spark-pane-toolbar) {
+:root .spark-pane-controls :is(.spark-pane-agent-status, .pane-subagents summary, .spark-pane-toolbar) {
   border-radius: var(--radius-control);
   background: var(--pane-badge, var(--panel-2));
   border-color: var(--pane-badge-edge, var(--rule-strong));
@@ -528,7 +528,7 @@
   background: var(--pane-tools, var(--panel-2));
   border-color: var(--pane-tools-edge, var(--rule-strong));
 }
-:root .spark-pane-controls :is(.pane-delegates summary:hover, .pane-delegates[open] summary) {
+:root .spark-pane-controls :is(.pane-subagents summary:hover, .pane-subagents[open] summary) {
   background: var(--pane-badge-hover, var(--panel-3));
 }
 :root[data-theme="graphite"] :is(.settings-dialog-surface, .agent-capabilities-surface, .st-acct-picker, .st-acct-menu) {
@@ -1680,7 +1680,7 @@ a { color: inherit; }
 @container pane-controls (width < 275px) {
   .spark-pane-agent-status { padding-inline: 5px; gap: 4px; }
   .spark-pane-agent-status .spark-pane-state { display: none; }
-  .spark-pane-controls .pane-delegates summary { padding-inline: 4px; }
+  .spark-pane-controls .pane-subagents summary { padding-inline: 4px; }
 }
 @container pane-controls (width < 400px) {
   .spark-pane-agent-status ~ .spark-pane-toolbar .spark-pane-tools {
@@ -1918,7 +1918,7 @@ a { color: inherit; }
     animation: studio-reveal var(--motion-lift) var(--ease-lift) backwards;
   }
 
-  :is(.tab-strip-menu, .spark-tabbar-picker, .nc-panel, .spark-pane-controls .pane-delegates > ul) {
+  :is(.tab-strip-menu, .spark-tabbar-picker, .nc-panel, .spark-pane-controls .pane-subagents > ul) {
     --reveal-from: -2px;
     transform-origin: center top;
   }
@@ -1926,7 +1926,7 @@ a { color: inherit; }
     --reveal-from: 2px;
     transform-origin: center bottom;
   }
-  .tab-strip-menu, .spark-tabbar-picker, .nc-panel[role], .pane-delegates > ul,
+  .tab-strip-menu, .spark-tabbar-picker, .nc-panel[role], .pane-subagents > ul,
   .spark-menu.keep-awake-popover, .usage-pop, .system-activity,
   .result-request-menu {
     animation: studio-reveal var(--motion) var(--ease-out) backwards;
@@ -1947,50 +1947,12 @@ a { color: inherit; }
   }
 }
 
-/* ── Model picker (Delegate) ─────────────────────────────────────────────── */
-
-.automation-quiet {
-  font-size: 11px;
-  color: var(--glass-muted);
-}
-.automation-model-trigger::after {
-  content: ""; position: absolute; right: 9px; top: 10px; height: 5px; width: 5px;
-  border: solid var(--ink-dim); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
-}
-.spark-menu.automation-models {
-  width: min(360px, calc(100vw - 24px)); display: flex; flex-direction: column;
-  max-height: min(420px, var(--anchored-menu-room, 45vh)); padding: 7px; gap: 5px;
-}
-.automation-models input { flex-shrink: 0; width: 100%; height: 32px; }
-.automation-models [role="listbox"] { overflow: auto; overscroll-behavior: contain; }
-.automation-models .automation-provider, .automation-models .automation-quiet { padding: 8px; font-size: 11px; color: var(--ink-dim); }
-.automation-models .automation-provider { font-weight: 600; padding-top: 12px; }
 /* A white page can sit directly below the tab strip even in dark themes. */
 html:not([data-glass="off"]) .spark-menu.tab-search,
 html:not([data-glass="off"]) .spark-tabbar-picker.spark-glass,
-html:not([data-glass="off"]) .spark-menu.automation-models,
 html:not([data-glass="off"]) .spark-menu.st-select-menu {
   background-color: color-mix(in srgb, var(--panel-2) 85%, transparent);
 }
-.automation-google-hint {
-  padding: 8px;
-  display: grid;
-  gap: 8px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--ink-dim);
-  overflow: auto;
-}
-.automation-google-hint button { justify-self: start; color: var(--accent-text); }
-.automation-models [role="option"] {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 6px; width: 100%; padding: 8px;
-  text-align: left; border: 0; font: inherit; font-size: 13px; color: var(--ink); border-radius: 7px;
-  background: transparent; cursor: pointer;
-}
-.automation-models [role="option"]:is(:hover, :focus, [aria-selected="true"]) { background: color-mix(in srgb, var(--ink) 9%, transparent); }
-.automation-models [role="option"]:focus-visible { outline-offset: -2px; }
-.automation-models small { grid-column: 1; color: var(--ink-dim); font-size: 11px; }
-.automation-models :is(small, span, .automation-provider) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /* Read by assistive tech, never painted. !important because the elements
    it hides are inline-styled. */

@@ -167,7 +167,42 @@ const states = {
     window.engine.chat.items = [make.user("Ask Codex to review the router change"), window.engine.chat.items[1], make.say("Codex agrees with the change and found one more gap.")];
     window.click = [/Worked for/, /^Review the session cache/];
   },
-  "sessions-delegate": ({ make }) => { states.conversation({ make, DIFF: "", ANSWER: "Done." }); window.click = [/^Delegate$/]; },
+  "list-none": ({ make }) => { states.conversation({ make, DIFF: "", ANSWER: "Done." }); window.list = true; },
+  "list-running": ({ make }) => {
+    states.sessions({ make });
+    for (const child of window.engine.children) Object.assign(child, { place: undefined, panel: true, promptAt: Date.now() - 95_000 });
+    window.engine.children[1].status = "needs_you";
+    Object.assign(window.engine.children[1], { detail: "Permission for npm test", canStop: false });
+    const own = make.tool("subagent", "Check the session docs", undefined, { status: "running", background: true, took: 1000, agent: { runtime: "claude", model: "claude-haiku-4-5" } });
+    window.engine.chat.items.push(own, { ...make.tool("read", "agent-session-search.md"), parentId: own.id });
+    window.engine.children[2] = { ...window.engine.children[2], status: "finished", canStop: false, endedAt: Date.now() - 4 * 60_000 };
+    window.list = true;
+  },
+  "list-finished": ({ make }) => {
+    states.sessions({ make });
+    const rest = [["finished", 3], ["failed", 26], ["closed", 190]];
+    window.engine.children.forEach((child, at) => Object.assign(child, { place: undefined, panel: true, canStop: false, status: rest[at][0], endedAt: Date.now() - rest[at][1] * 60_000 }));
+    window.engine.chat.items.push(make.tool("subagent", "Check the session docs", undefined, { status: "stopped", took: 1000, agent: { runtime: "claude", model: "claude-haiku-4-5" } }));
+    window.list = true;
+    window.click = [/^Finished/];
+  },
+  "terminal-none": () => { window.terminalRows = []; window.list = true; },
+  "terminal-running": () => {
+    const row = { runtime: "codex", summary: "", panel: true, canStop: true, startedAt: Date.now() - 95_000 };
+    window.terminalRows = [{ ...row, id: "as-1", title: "Review the session cache", model: "gpt-5.5 high", status: "working" },
+      { ...row, id: "native-2", runtime: "claude", title: "Check the session docs", model: "claude-haiku-4-5", status: "working", panel: undefined, canStop: undefined },
+      { ...row, id: "as-3", title: "Look for the same race", status: "finished", endedAt: Date.now() - 240_000 }];
+    window.list = true;
+  },
+  "terminal-finished": () => {
+    const row = { runtime: "codex", summary: "", panel: true };
+    window.terminalRows = [{ ...row, id: "as-1", title: "Review the session cache", model: "gpt-5.5", status: "finished", endedAt: Date.now() - 200_000 },
+      { ...row, id: "as-2", runtime: "grok", title: "Look for the same race elsewhere", model: "grok-code-fast", status: "failed", endedAt: Date.now() - 1_600_000 },
+      { ...row, id: "native-3", runtime: "claude", title: "Check the session docs", status: "finished", panel: undefined, endedAt: Date.now() - 4_000_000 },
+      { ...row, id: "as-4", title: "Check the public docs", status: "finished", stopped: true, endedAt: Date.now() - 90_000_000 }];
+    window.list = true;
+    window.click = [/^Finished/];
+  },
   "subagents-waiting": ({ make }) => {
     const titles = ["Dashboard share button", "Share link API", "Share link tests", "Share link docs"];
     window.engine.set({ state: "working", turnId: "t1", items: [make.user("Add expiring share links to drafts with 4 subagents"), ...titles.map(title => make.tool("subagent", title, undefined, { status: "running" })), make.say("Okay, four agents are on it.")] });
@@ -226,9 +261,9 @@ async function main() {
     const { page, errors, close } = await openPage(browser, built, view);
     const file = `${name}-${view.mode}-${view.width}`;
     try {
-      await page.evaluate(`(() => { ${shared} const make = (${data})(); states[${JSON.stringify(name)}]({ make, DIFF, ANSWER }); window.show(window.engine.chat && window.engine.chat.state === "closed" ? { chatId: "chat-1" } : window.engine.chat ? (window.engine.live = true, {}) : {}); })()`);
-      const plan = await page.evaluate(() => ({ after: window.after, hold: window.hold, pictures: window.pictures, click: (window.click ?? []).map(item => item.source) }));
-      await page.waitForSelector("textarea");
+      await page.evaluate(`(() => { ${shared} const make = (${data})(); states[${JSON.stringify(name)}]({ make, DIFF, ANSWER }); if (window.terminalRows) { window.engine.agents = window.terminalRows; window.terminal(); } else window.show(window.engine.chat && window.engine.chat.state === "closed" ? { chatId: "chat-1" } : window.engine.chat ? (window.engine.live = true, {}) : {}); })()`);
+      const plan = await page.evaluate(() => ({ after: window.after, hold: window.hold, pictures: window.pictures, terminal: !!window.terminalRows, list: window.list, click: (window.click ?? []).map(item => item.source) }));
+      await page.waitForSelector(plan.terminal ? ".pane-subagents" : "textarea");
       await page.waitForTimeout(150);
       if (plan.after) {
         await page.locator("textarea").fill(plan.after);
@@ -241,10 +276,11 @@ async function main() {
         await page.locator("input[type=file]").setInputFiles([{ name: "before.png", mimeType: "image/png", buffer }, { name: "after.png", mimeType: "image/png", buffer }, { name: "notes.pdf", mimeType: "application/pdf", buffer }]);
         await page.locator("textarea").fill("Compare these two screens.\nThe second one loses the header on small windows.");
       }
+      if (plan.list) await page.locator(".pane-subagents summary").click();
       for (const source of plan.click) await page.getByRole("button", { name: new RegExp(source) }).first().click();
       await page.waitForTimeout(350);
       const wide = await page.evaluate(() => {
-        const pane = document.querySelector(".ce-root");
+        const pane = document.querySelector(".ce-root") ?? document;
         return [...pane.querySelectorAll(".ce-content, .ce-dock, .ce-composer, .ce-strip, .ce-request")].filter(node => node.scrollWidth > node.clientWidth + 2).map(node => node.className);
       });
       if (wide.length) problems.push(file + ": overflows sideways in " + wide.join(", "));

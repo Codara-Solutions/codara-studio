@@ -39,8 +39,6 @@ Type `/` in Chat for the agent's commands and Studio's own, `$` for skills
 and `@` for files. The menu lists what the agent supports.
 
 - `/model`, `/permissions`, `/fast` and `/compact` change this session.
-- `/delegate` starts another installed agent on a task in its own
-  [Studio session](./mcp-tools.md#sessions).
 - `/mcp` opens Studio's MCP settings.
 - `/report` asks the agent to report a problem in Studio.
 - `/terminal` moves the session to Terminal, for commands only the CLI has.
@@ -53,9 +51,13 @@ the agent accepts pictures.
 from the conversation, and puts its text back in the composer. Files the agent
 changed stay as they are. It is there for agents that can rewind.
 
-In the terminal of a Claude Code, Codex or Pi session, the subagents button
-shows running tasks and recent results. **Open** shows the child in
-a panel beside the terminal, or goes to its tab if it has one.
+The **Subagents** button, over a terminal and under the Chat composer, lists
+the agents this one started: those running on top, and under **Finished** the
+newest 50 that ended, also after a restart. **Open** shows one in a panel
+beside its parent, or goes to its tab if it has one. An ended one shows its
+saved conversation and starts again only when you send it a message. To start
+one, ask the agent, for example "ask Codex to check this": it runs in its own
+[Studio session](./mcp-tools.md#sessions).
 
 **MCP & skills** in New session and on the home page shows the tools available to each CLI.
 Add a server to a CLI to make it available in new sessions. Pi loads

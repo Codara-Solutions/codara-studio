@@ -507,9 +507,14 @@ export class AgentSessions {
   /** What its chat runs with now, for the process that continues it. */
   noteChat(id: string, now: { nativeSessionId: string | null; settings: AgentSessionChat["settings"]; accountProfileId?: string; userAt?: number }): void {
     const record = this.records.get(id);
-    if (!record?.chat) return;
+    if (!record) return;
+    // The user went on with one whose tab is gone: it runs as a chat from here.
+    if (!record.chat) {
+      if (record.closedAt === null || now.userAt === undefined) return;
+      Object.assign(record, { paneId: id, tabId: "" });
+    }
     const chat = {
-      settings: now.settings, accountProfileId: now.accountProfileId ?? record.chat.accountProfileId, userAt: now.userAt ?? record.chat.userAt,
+      settings: now.settings, accountProfileId: now.accountProfileId ?? record.chat?.accountProfileId, userAt: now.userAt ?? record.chat?.userAt,
     };
     const nativeSessionId = now.nativeSessionId ?? record.nativeSessionId;
     // The user went on with one the agent had closed.
@@ -611,9 +616,9 @@ export class AgentSessions {
       .sort((a, b) => b.startedAt - a.startedAt);
   }
 
-  hasRelations(paneId: string): boolean {
+  hasRelations(paneId: string, closed = false): boolean {
     for (const record of this.records.values()) {
-      if (record.closedAt === null && record.parent && (record.parent.paneId === paneId || record.paneId === paneId)) return true;
+      if ((closed || record.closedAt === null) && record.parent && (record.parent.paneId === paneId || record.paneId === paneId)) return true;
     }
     return false;
   }
@@ -670,7 +675,7 @@ export class AgentSessions {
         summary: summaries ? preview(status === "working" ? live?.tool : answer ?? detail, 180) : "",
         startedAt: record.promptAt,
         ...((status === "finished" || status === "failed") && record.turnEndedAt ? { endedAt: record.turnEndedAt } : {}),
-        model: preview([record.model || "CLI default", record.effort].filter(Boolean).join(" "), 140),
+        model: preview([record.model, record.effort].filter(Boolean).join(" "), 140),
         ...(ancestors.size > 1 ? { depth: ancestors.size - 1 } : {}),
         ...(record.chat && !placed ? { panel: true } : {}),
         ...(place && placed ? { tabId: place.tabId, workspaceId: place.workspaceId, paneId: record.paneId } : {}),

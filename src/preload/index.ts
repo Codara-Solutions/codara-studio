@@ -51,7 +51,7 @@ import type { BrowserFullScreenRequest, BrowserTabMemory } from "@shared/browser
 import type { NativeCliShellProfileLeftover } from "@shared/native-cli-shell-leftover";
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "@shared/agent-delivery";
-import type { PaneAgentChild, PaneAgentDelegate, PaneAgentTarget, RemoteAgentBrief } from "@shared/pane-agent";
+import type { PaneAgentChild, PaneAgentTarget, RemoteAgentBrief } from "@shared/pane-agent";
 import { agentBoardApi } from "./areas/agent-board";
 import type { SavedNotebook, SavedNotesCopy } from "@shared/saved-notes";
 import type { NotebookRunRequest, NotebookRunResult, NotebookSessionRequest } from "@shared/notebook-execution";
@@ -222,6 +222,7 @@ import type {
   UndoToCheckpointResult,
   WorkerTaskEnvelope,
   AgentWorktreeEvent,
+  AgentEffortLevel,
 } from "@shared/types";
 
 type PtyDataHandler = (data: Uint8Array | string) => void;
@@ -1040,10 +1041,8 @@ const api = {
     onAnswer: subscribe<import("@shared/inline-answer").PaneAnswer>("paneAgent:answer"),
     children: (target: PaneAgentTarget): Promise<PaneAgentChild[]> => ipcRenderer.invoke("paneAgent:children", target),
     inspectChild: (target: PaneAgentTarget, id: string): Promise<string[]> => ipcRenderer.invoke("paneAgent:inspectChild", target, id),
-    delegateDefaults: (runtime: PaneAgentDelegate["runtime"]): Promise<Pick<PaneAgentDelegate, "model" | "effort"> & { permissionMode?: string }> =>
+    delegateDefaults: (runtime: import("@shared/agent-sessions").AgentSessionRuntime): Promise<{ model?: string; effort?: AgentEffortLevel; permissionMode?: string }> =>
       ipcRenderer.invoke("paneAgent:delegateDefaults", runtime),
-    delegateIdentity: (target: PaneAgentTarget): Promise<string | null> => ipcRenderer.invoke("paneAgent:delegateIdentity", target),
-    delegate: (input: PaneAgentDelegate): Promise<string | null> => ipcRenderer.invoke("paneAgent:delegate", input),
     reply: (target: PaneAgentTarget, text: string): Promise<string | null> => ipcRenderer.invoke("paneAgent:reply", target, text),
     remoteBrief: (target: Pick<PaneAgentTarget, "paneId" | "runtime">): Promise<RemoteAgentBrief | null> =>
       ipcRenderer.invoke("paneAgent:remoteBrief", target),

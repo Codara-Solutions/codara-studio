@@ -1207,6 +1207,53 @@ test("an open chat stays small however long it runs, and can be read back to its
   assert.ok(ids().length <= 400);
 });
 
+const agentRow = (id, rest = {}) => ({ id, turnId: "t1", at: 1, type: "tool", kind: "subagent", title: id, status: "running", background: true, ...rest });
+const stepOf = (parentId, id, rest = {}) => ({ id, turnId: "t2", at: 1, type: "tool", kind: "command", title: id, status: "done", parentId, ...rest });
+
+test("a subagent with more steps than the chat holds stays in the list, and nothing of it shows as the parent's", async () => {
+  const world = setup({ auto: ["open", "close", "configure", "rewind"] });
+  const { client, view, frame, ids } = await viewer(world);
+  const emit = (item) => world.fake.last.emit({ type: "item", item });
+  const parent = [user("u1", "go"), agentRow("docs"), said("a1", "It runs.")];
+  parent.forEach(emit);
+  for (let i = 0; i < 900; i++) emit(stepOf("docs", `s${i}`, i === 899 ? { status: "error" } : {}));
+  emit({ ...said("late", "The subagent's words."), parentId: "docs" });
+  await frame();
+  const rows = { runtime: "claude", asking: new Set(), canStopBackground: true };
+  const looks = (snapshot) => {
+    const turns = mod.createTimeline()({ items: snapshot.items, active: false, turns: snapshot.turns });
+    assert.deepEqual(turns.map((turn) => [turn.key, turn.failures, turn.blocks.map((block) => block.type)]), [["u1", 0, ["agents", "item"]]]);
+    const [row] = mod.chatAgentRows(snapshot.items, null, rows);
+    assert.deepEqual([row.id, row.status, row.activity], ["native-docs", "working", "s899"]);
+    assert.ok(snapshot.items.length <= 505, `held ${snapshot.items.length} items`);
+    assert.equal(snapshot.earlier, false, "steps that went are no earlier turns");
+  };
+  looks(view());
+  looks(await world.snap(view().id));
+  // It ends, its row leaves the window, and a message sets it to work again.
+  emit(agentRow("docs", { status: "done", endedAt: 2 }));
+  for (const item of asked(450)) emit(item);
+  await frame();
+  assert.ok(!ids().includes("docs"));
+  emit(agentRow("docs", { resumedAt: 9 }));
+  await frame();
+  await frame();
+  assert.equal(mod.chatAgentRows(view().items, null, rows)[0]?.status, "working");
+  assert.deepEqual(ids().filter((id) => parent.some((item) => item.id === id)), ["docs", "a1"], "with all that came after it, in order");
+  await client.loadEarlier();
+  assert.deepEqual([ids()[0], view().earlier], ["u1", false]);
+  ok(await world.registry.rewind(view().id, "u1"));
+  await frame();
+  assert.deepEqual([ids(), (await world.snap(view().id)).items], [[], []], "going back takes the steps that had left too");
+});
+
+test("a reopened chat shows the parent's turns, not the end of its subagent", async () => {
+  const world = setup({ history: [user("u1", "go"), agentRow("docs", { status: "stopped" }), ...Array.from({ length: 700 }, (_, i) => stepOf("docs", `s${i}`)), said("a1", "It runs.")] });
+  const { items, earlier } = await world.open();
+  assert.deepEqual(items.filter((item) => !item.parentId).map((item) => item.id), ["u1", "docs", "a1"]);
+  assert.deepEqual([items.length, earlier], [303, false]);
+});
+
 test("output still arriving for work that left the window is kept", async () => {
   const world = await working();
   const tool = { id: "x", turnId: "t1", at: 1, type: "tool", kind: "command", title: "serve", status: "running", output: "a" };
@@ -1358,6 +1405,8 @@ async function main() {
       export * from ${file("main", "chat-engine", "registry.ts")};
       export * from ${file("main", "chat-engine", "driver.ts")};
       export * from ${file("renderer", "src", "components", "chat-engine", "chatClient.ts")};
+      export { createTimeline } from ${file("renderer", "src", "components", "chat-engine", "turns.ts")};
+      export { chatAgentRows } from ${file("renderer", "src", "components", "chat-engine", "sessions.ts")};
       export { emptyStoredChat } from ${file("main", "chat-engine", "store.ts")};
       export { applyChatEvent } from ${file("shared", "chat-engine.ts")};`, resolveDir: ROOT },
     bundle: true, platform: "node", format: "cjs", target: "node20", outfile, logLevel: "silent",

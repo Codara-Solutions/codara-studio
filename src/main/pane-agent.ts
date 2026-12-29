@@ -3,13 +3,14 @@ import { readFileSync } from "node:fs";
 import { judgeAgentEvidence, unsentInputBelieved, type AgentHibernationEvidence } from "@shared/agent-hibernation";
 import type { InboxPane, SessionInbox } from "./session-inbox";
 import { KNOWN_PUBLIC_RUNTIMES, runtimeFromProcessCommand } from "@shared/agent-patterns";
-import type { PaneAgentChild, PaneAgentTarget } from "@shared/pane-agent";
+import { endedAgents, sessionRow, type PaneAgentChild, type PaneAgentTarget } from "@shared/pane-agent";
 import { isSafeSessionId } from "@shared/session-search";
 import { bracketedPaste, plainTerminalText } from "@shared/terminal-text";
 import type { RuntimeState } from "@shared/types";
 import { agentStepLine } from "@shared/agent-step";
 import { redactCredentials } from "./diagnostics/redact";
 import { latestSessionStart, recordSessionStart, type SessionStartRecord } from "./agent-session-registry";
+import { readChatChildren } from "./agent-session-actions";
 import { agentSessions } from "./agent-session-store";
 import { antigravityActivityVerdict, antigravityOpenConversations } from "./antigravity-presence";
 import { chatInPane, chatIsFree, sendToChat, sessionChatPlace } from "./chat-engine/studio-panes";
@@ -194,7 +195,7 @@ export async function readPaneChildren(target: PaneAgentTarget): Promise<PaneAge
   const probe = process.platform !== "win32" && live?.runtime === runtime &&
     (live.turnActive || live.state === "working" || live.state === "background" || live.state === "stalled");
   if (direct) {
-    if (!probe && !sessions.hasRelations(paneId)) return [];
+    if (!probe && !sessions.hasRelations(paneId, target.summaries)) return [];
     const { inboxPanes } = await import("./session-inbox-live");
     const [pane] = await inboxPanes([paneId]);
     if (!pane?.conversationId || pane.runtime !== runtime || pane.workspaceId !== place.workspaceId ||
@@ -206,6 +207,11 @@ export async function readPaneChildren(target: PaneAgentTarget): Promise<PaneAge
   if (!sessionId) return [];
   const conversation = { paneId, runtime, sessionId };
   const children = sessions.childrenFor(conversation, place.workspaceId, terminalPanePlacement, target.summaries);
+  const known = new Map((await readChatChildren(conversation)).map(child => [child.id, sessionRow(child)]));
+  for (const row of children) {
+    const { canStop, stopped } = known.get(row.id) ?? {};
+    Object.assign(row, canStop && { canStop }, stopped && { stopped });
+  }
   // These two CLIs can switch conversations without a registry event.
   const probes = children.filter(row => row.paneId && (row.runtime === "grok" || row.runtime === "antigravity"));
   if (probes.length) {
@@ -256,7 +262,13 @@ export async function readPaneChildren(target: PaneAgentTarget): Promise<PaneAge
         depth: agent.name.split("/").length - 1 });
     }
   }
-  if (!children.length && !probe) return [];
+  const ended = endedAgents([
+    ...[...known.values()].filter(row => !children.some(child => child.id === row.id)),
+    ...(target.summaries && runtime === "claude" ? (await import("./catch-up-ipc")).catchUpAgentRuns(paneId, sessionId)
+      .filter(run => !children.some(child => child.id === "native-" + run.id))
+      .map((run): PaneAgentChild => ({ id: "native-" + run.id, runtime, title: run.title, summary: "", status: run.state === "failed" ? "failed" : "finished", endedAt: run.at })) : []),
+  ]);
+  if (!children.length && !probe) return ended;
   let pid = 0;
   const verified = process.platform === "win32" ? terminalAgentSessionLive(paneId)?.runtime === runtime
     : (await inspect({ ...target, sessionId }, (_s, _e, _r, foreground) => { pid = foreground; },
@@ -274,7 +286,7 @@ export async function readPaneChildren(target: PaneAgentTarget): Promise<PaneAge
   const latest = latestSessionStart(paneId);
   return verified && (direct || latest?.sessionId === sessionId && latest.runtime === runtime && !latest.restoreOnBoot &&
     latest.active !== false && latest.transcriptPath === current?.transcriptPath) &&
-    (terminalPanePlacement(paneId) ?? sessionChatPlace(paneId))?.workspaceId === place.workspaceId ? children : [];
+    (terminalPanePlacement(paneId) ?? sessionChatPlace(paneId))?.workspaceId === place.workspaceId ? [...children, ...ended] : [];
 }
 
 const pending = new Set<string>();

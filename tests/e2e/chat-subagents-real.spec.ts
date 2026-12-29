@@ -226,7 +226,6 @@ test("a Claude chat starts Codex and gets its answer, next to a subagent of its 
       return say("Hello");
     },
     async codex(input) {
-      if (input.includes("Check the docs")) return message("The docs are current");
       if (!input.includes("Review the parser")) return message("Hello");
       await held;
       return message("The parser drops comments");
@@ -234,6 +233,10 @@ test("a Claude chat starts Codex and gets its answer, next to a subagent of its 
   }, async (lab) => {
     const chat = lab.chat("claude");
     await expect(chat.root).toHaveAttribute("data-chat-state", "idle", { timeout: 60_000 });
+    // Nobody chose a mode, and this model has Auto.
+    await expect(chat.root.getByRole("button", { name: /^Permissions:/ })).toContainText("Auto");
+    // The stand-in model cannot play Auto's own safety check.
+    await lab.mode("claude", "default");
     await chat.say("ask codex");
     const row = chat.root.locator(".ce-agent", { hasText: "Review the parser" });
     await chat.allow(async () => expect(await lab.children("claude")).toMatchObject([{ runtime: "codex", status: "working" }]));
@@ -286,36 +289,39 @@ test("a Claude chat starts Codex and gets its answer, next to a subagent of its 
     await again.root.locator(".ce-agent", { hasText: "Review the parser" }).locator(".ce-agent-head").click();
     await expect(again.root.locator(".ce-agent-result").first()).toContainText("The parser drops comments");
 
-    // The user starts one from the composer, and it stays when the chat closes.
-    const form = again.root.getByRole("region", { name: "Delegate a task" });
-    // Just after a restart Studio may not know the conversation yet, and says to reopen the form.
-    await expect(async () => {
-      if (await form.count()) await form.getByRole("button", { name: "Cancel" }).click({ timeout: 1_000 });
-      await again.root.getByRole("button", { name: "Delegate", exact: true }).click({ timeout: 1_000 });
-      await form.locator("select").first().selectOption("codex", { timeout: 1_000 });
-      await form.getByLabel("Task for the agent").fill("Check the docs");
-      await expect(form.getByRole("button", { name: "Start Codex" })).toBeEnabled({ timeout: 2_000 });
-    }).toPass({ timeout: 45_000 });
-    await form.getByRole("button", { name: "Start Codex" }).click();
-    await expect(again.root.locator('.ce-agent[data-status="done"]', { hasText: "Check the docs" })).toBeVisible({ timeout: 60_000 });
-    expect(await lab.children("claude")).toMatchObject([{ status: "finished", answer: "The parser drops comments" }, { status: "finished", answer: "The docs are current" }]);
-    await expect(again.root).toContainText("Studio told the agent", { timeout: 30_000 });
-    expect(await lab.tabs()).toBe(2);
+    // One of its own opens with its steps, also from the history.
+    const list = again.root.locator(".pane-subagents");
+    await list.locator("summary").click();
+    await expect(list).toContainText("None are running.");
+    await list.getByRole("button", { name: /^Finished · / }).click();
+    await lab.shot("claude-list-finished");
+    await lab.light("claude-list-finished-light");
+    await list.getByRole("button", { name: "Open Look around" }).click();
+    await expect(lab.panel).toContainText("SUBWORK", { timeout: 30_000 });
+    await expect(lab.panel).toContainText("Native report");
+    await expect(lab.panel).toContainText("Read only.");
+    await lab.shot("claude-own-finished");
 
-    // A finished one goes on in its panel, and moves to a tab with its conversation.
-    await again.root.getByRole("button", { name: "Delegate", exact: true }).click();
-    await lab.shot("claude-delegate-list");
-    await form.getByRole("button", { name: "Open Check the docs" }).click();
-    await expect(lab.panel.locator(".ce-root")).toHaveAttribute("data-chat-state", "idle", { timeout: 60_000 });
-    await lab.panel.locator("textarea").last().fill("Check the docs again");
+    // A finished session shows what was said without its process, goes on in its panel, and moves to a tab.
+    await lab.panel.press("Escape");
+    await expect(lab.panel).toHaveCount(0);
+    const starts = lab.started("codex").length;
+    await list.locator("summary").click();
+    await list.getByRole("button", { name: /^Finished · / }).click();
+    await list.getByRole("button", { name: "Open Review the parser" }).click();
+    await expect(lab.panel.getByText("The parser drops comments")).toBeVisible({ timeout: 30_000 });
+    await expect(lab.panel).toContainText("Not running. Send a message to continue.");
+    await lab.shot("claude-codex-saved");
+    expect(lab.started("codex")).toHaveLength(starts);
+    await lab.panel.locator("textarea").last().fill("Review the parser again");
     await lab.panel.locator("textarea").last().press("Enter");
-    await expect(lab.panel.getByText("The docs are current")).toHaveCount(2, { timeout: 60_000 });
+    await expect(lab.panel.getByText("The parser drops comments")).toHaveCount(2, { timeout: 60_000 });
     await lab.shot("claude-codex-finished");
     await lab.panel.getByRole("button", { name: "Open as tab" }).click();
     await expect(lab.panel).toHaveCount(0);
     await expect.poll(() => lab.tabs()).toBe(3);
-    await expect(lab.page.locator('[data-terminal-pane-id^="as-"] .ce-root')).toContainText("The docs are current", { timeout: 60_000 });
-    expect((await lab.children("claude"))[1].place).toBeTruthy();
+    await expect(lab.page.locator('[data-terminal-pane-id^="as-"] .ce-root')).toContainText("The parser drops comments", { timeout: 60_000 });
+    expect((await lab.children("claude"))[0].place).toBeTruthy();
     await lab.page.locator('[data-tab-id="tab-claude"]').click();
     await expect(again.root).toHaveAttribute("data-chat-state", "idle", { timeout: 30_000 });
   });
@@ -418,7 +424,18 @@ test("a Codex chat starts Claude, hears that it asks, and is woken with the answ
     await chat.root.locator(".ce-agents").last().getByRole("button").first().click();
     await lab.shot("codex-claude-parallel");
     await chat.root.getByRole("button", { name: "Stop Slow review 1" }).click();
-    await expect.poll(async () => (await lab.children("codex")).filter((entry) => entry.status === "working").length, { timeout: 30_000 }).toBe(1);
+    const working = async () => (await lab.children("codex")).filter((entry) => entry.status === "working").length;
+    await expect.poll(working, { timeout: 30_000 }).toBe(1);
+    await chat.root.getByRole("button", { name: "Continue Slow review 1" }).click();
+    await expect.poll(working, { timeout: 60_000 }).toBe(2);
+    const list = chat.root.locator(".pane-subagents");
+    await expect(list.locator("summary")).toHaveAccessibleName("2 subagents");
+    await list.locator("summary").click();
+    await lab.shot("codex-list-running");
+    await lab.light("codex-list-running-light");
+    await list.getByRole("button", { name: "Stop Slow review 1" }).click();
+    await expect.poll(working, { timeout: 30_000 }).toBe(1);
+    await list.locator("summary").click();
 
     // Children outlive the chat that asked for them.
     const before = await lab.children("codex");
@@ -468,6 +485,7 @@ test("what an ask-first Claude chat starts asks too, and never on the chat's own
   }, async (lab) => {
     outside = join(lab.root, "outside");
     const chat = lab.chat("claude");
+    await lab.mode("claude", "default");
     const did = (name: string) => chat.allow(async () => expect(chat.root).toContainText(`Did ${name}`, { timeout: 500 }));
     const card = lab.page.locator("[data-cross-workspace-approval]");
     const toChat = () => lab.page.locator('[data-tab-id="tab-claude"]').click();
@@ -519,13 +537,14 @@ test("what an ask-first Claude chat starts asks too, and never on the chat's own
 
     // The terminal lists it, and it opens beside the terminal.
     const tabs = await lab.tabs();
-    const delegates = lab.page.locator(".pane-delegates:visible");
-    await delegates.locator("summary").click();
-    const recent = delegates.getByRole("button", { name: "Recent tasks" });
-    const open = delegates.getByRole("button", { name: "Open Passed job", exact: true });
-    await expect(recent.or(open).first()).toBeVisible({ timeout: 30_000 });
-    if (await recent.count()) await recent.click();
-    await open.click();
+    const list = lab.page.locator(".pane-subagents:visible");
+    await list.locator("summary").click();
+    const ended = list.getByRole("button", { name: /^Finished · / });
+    await expect(ended).toBeVisible({ timeout: 60_000 });
+    await ended.click();
+    await lab.shot("terminal-list-finished");
+    await lab.light("terminal-list-finished-light");
+    await list.getByRole("button", { name: "Open Passed job", exact: true }).click();
     await expect(lab.panel).toContainText("Finished", { timeout: 60_000 });
     await lab.page.getByRole("button", { name: "Toggle right sidebar" }).click();
     await wait(500);

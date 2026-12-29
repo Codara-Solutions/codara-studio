@@ -1,4 +1,4 @@
-import { chatLimit, exceedsLimit, permissionUnder, type PermissionLimit } from "@shared/agent-permission";
+import { chatLimit, exceedsLimit, permissionLimit, permissionUnder, type PermissionLimit } from "@shared/agent-permission";
 import {
   isSessionPane, type AgentSessionChat, type AgentSessionLive, type AgentSessionRecord, type AgentSessionRuntime,
 } from "@shared/agent-sessions";
@@ -38,6 +38,12 @@ export function sessionChatMode(runtime: AgentSessionRuntime, limit: PermissionL
   if (limit === "asks") return ASKS[runtime];
   if (limit === "reads") return runtime === "pi" ? null : permissionUnder(limit, runtime).mode;
   return MODES[runtime]?.find((mode) => mode.dangerous)?.id;
+}
+
+/** For one that ran in a tab, which is gone: what it was started with, and no more access. */
+function tabSettings({ runtime, model, effort, permission }: AgentSessionRecord): ChatSettings {
+  const permissionMode = sessionChatMode(runtime, permissionLimit(permission)) ?? (permission && ASKS[runtime]);
+  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(permissionMode ? { permissionMode } : {}) };
 }
 
 /** Why the chat did not take the session. `terminal`: a tab may still manage. */
@@ -133,9 +139,9 @@ export class SessionChats {
 
   /** What the window opens to show the session, or why there is nothing to show. */
   opening(record: AgentSessionRecord): ChatOpenRequest | string {
-    if (!record.chat) return "This session runs in its own tab.";
+    if (!record.chat && record.closedAt === null) return "This session runs in its own tab.";
     if (!record.nativeSessionId && !chatInPane(record.id)) return "It stopped before its conversation began. Start a new one.";
-    const { settings, accountProfileId } = record.chat;
+    const { settings, accountProfileId } = record.chat ?? { settings: tabSettings(record) };
     return {
       runtime: record.runtime, cwd: record.cwd, paneId: record.id, workspaceId: record.workspaceId, settings,
       ...(record.nativeSessionId ? { nativeSessionId: record.nativeSessionId } : {}), ...(accountProfileId ? { accountProfileId } : {}),
@@ -221,7 +227,7 @@ export class SessionChats {
 
   /** What a session at rest shows without its process, or null while that runs. */
   async saved(record: AgentSessionRecord): Promise<ChatSnapshot | null> {
-    if (!record.chat || chatInPane(record.id)) return null;
+    if (chatInPane(record.id)) return null;
     const kept = this.ended.get(record.id);
     const messages = kept ? [] : await this.deps.transcript?.(record).catch(() => []) ?? [];
     if (chatInPane(record.id)) return null;
@@ -241,7 +247,7 @@ export class SessionChats {
     }
     return {
       id: `saved:${record.id}`, runtime: record.runtime, paneId: record.id, cwd: record.cwd, nativeSessionId: record.nativeSessionId ?? null,
-      title: record.title, state: "closed", turnId: null, settings: record.chat.settings, models: kept?.models ?? [], usage: kept?.usage ?? {},
+      title: record.title, state: "closed", turnId: null, settings: record.chat?.settings ?? tabSettings(record), models: kept?.models ?? [], usage: kept?.usage ?? {},
       ...(kept?.turns ? { turns: kept.turns } : {}), ...(kept?.commands ? { commands: kept.commands } : {}),
       // Everything else a chat can do needs its process.
       capabilities: { ...NO_CHAT_CAPABILITIES, files: true, images: kept?.capabilities.images ?? true },

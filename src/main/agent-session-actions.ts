@@ -60,12 +60,6 @@ export async function continueSessionForUser(parent: ChatParent, sessionId: stri
   }
 }
 
-/** The user takes it off the list. */
-export async function closeSessionForUser(sessionId: string): Promise<string | null> {
-  const record = agentSessions().get(sessionId);
-  return record?.chat ? sessionChats().close(record) : "This session runs in its own tab.";
-}
-
 // A CLI that asks something before its first turn reports nothing to Studio.
 const SLOW_START_MS = 20_000;
 
@@ -86,7 +80,7 @@ export async function readChatChildren(parent: ChatParent): Promise<ChatChild[]>
       ...(finalMessage ? { answer: finalMessage } : {}),
       ...(record.workspaceId !== record.callerWorkspaceId && record.workspaceName ? { workspace: record.workspaceName } : {}),
       ...(place && (record.chat || place.workspaceId === record.workspaceId && place.tabId === record.tabId)
-        ? { place: { workspaceId: place.workspaceId, tabId: place.tabId, paneId: record.paneId } } : record.chat ? { panel: true as const } : {}),
+        ? { place: { workspaceId: place.workspaceId, tabId: place.tabId, paneId: record.paneId } } : record.chat || record.closedAt !== null && record.nativeSessionId ? { panel: true as const } : {}),
       ...(record.stopped && (status === "finished" || status === "closed") ? { stopped: true as const } : {}),
       canStop: record.chat ? status === "working" || status === "needs_you" : !!place && sessionControlRefusal("interrupt", record, status, terminalAgentHibernationEvidence(record.paneId)) === null,
     };

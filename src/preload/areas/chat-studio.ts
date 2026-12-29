@@ -20,7 +20,6 @@ export const chatStudioApi = {
   /** What shows a session that has no tab, or why it cannot be shown. */
   openSession: (sessionId: string): Promise<SessionChatOpening | string> => ipcRenderer.invoke("chatStudio:openSession", sessionId),
   /** Ends such a session and takes it off the list. Resolves to why not, or null. */
-  closeSession: (sessionId: string): Promise<string | null> => ipcRenderer.invoke("chatStudio:closeSession", sessionId),
   /** Text for the composer that the user has not sent yet. */
   onDraft: subscribe<ChatDraftDelivery>("chatEngine:draft"),
 };

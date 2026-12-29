@@ -224,6 +224,27 @@ test("at rest it shows what it did without a process, whole while Studio runs an
   assert.equal(bare.items[0].text, "One", "the answer is always there");
 });
 
+test("one whose tab is gone shows its conversation, and goes on as a chat once the user writes", async () => {
+  const it = await child();
+  await it.turn("t1", "One");
+  await clock.advance(IDLE_MS + 100);
+  const { chat: _chat, ...rest } = it.record;
+  const tab = { ...rest, id: "as-tab", paneId: "gone-pane", tabId: "gone-tab", permission: { runtime: "codex", asksFirst: true } };
+  assert.match(chats.opening(tab), /its own tab/);
+  await settle(sessions.add(tab));
+  sessions.notePaneClosed("gone-pane");
+  const record = sessions.get("as-tab");
+  chats.deps.transcript = async () => [{ role: "assistant", text: "One", at: 2 }];
+  assert.equal((await settle(chats.saved(record))).items[0].text, "One");
+  delete chats.deps.transcript;
+  const opening = chats.opening(record);
+  assert.deepEqual([opening.paneId, opening.nativeSessionId, opening.settings.permissionMode], ["as-tab", rest.nativeSessionId, "auto"]);
+  sessions.noteChat("as-tab", { nativeSessionId: null, settings: opening.settings });
+  assert.equal(record.chat, undefined, "looking changes nothing");
+  sessions.noteChat("as-tab", { nativeSessionId: null, settings: opening.settings, userAt: Date.now() });
+  assert.deepEqual([record.paneId, record.tabId, record.closedAt, !!record.chat], ["as-tab", "", null, true]);
+});
+
 test("two at once keep their answers apart", async () => {
   const one = await child();
   const first = world;

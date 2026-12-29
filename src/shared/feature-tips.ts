@@ -75,8 +75,8 @@ export const FEATURE_TIPS: readonly FeatureTip[] = [
   },
   {
     id: "delegate",
-    title: "Hand a side job to another agent",
-    body: "Delegate starts a second agent on a task you write. This one gets the answer when it is done.",
+    title: "Get a second agent on it",
+    body: "Tell the agent in your own words, for example “ask Codex to review this”. Subagents shows who is at work and who has finished.",
     when: "working",
     target: control("delegate"),
     placement: "top",

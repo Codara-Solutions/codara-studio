@@ -14,6 +14,7 @@ const PAGE = `
   import { createRoot } from "react-dom/client";
   import { applyChatEvent } from "@shared/chat-engine";
   import EngineChat from "${chatDir}/EngineChat";
+  import PaneAgents from "${root}/src/renderer/src/components/Terminal/PaneAgents";
   import SubagentPanel from "${root}/src/renderer/src/tabs/SubagentPanel";
   import { subagentPanel, subagentPanelsVersion, subscribeSubagentPanels } from "${root}/src/renderer/src/lib/subagentPanels";
 
@@ -106,11 +107,12 @@ const PAGE = `
     },
     chatStudio: {
       children: async parent => { engine.parent = parent; return structuredClone(engine.children ?? []); },
-      stopChild: call("stopChild", async () => null), continueChild: call("continueChild", async () => null), closeSession: call("closeSession", async () => null),
+      stopChild: call("stopChild", async () => null), continueChild: call("continueChild", async () => null),
       openSession: call("openSession", async id => ({ title: "Session", opening: { runtime: "codex", cwd, paneId: id, nativeSessionId: "s" } })),
     },
     paneAgent: {
-      delegateIdentity: async () => "identity", delegateDefaults: async () => ({}), delegate: call("delegate", async () => null),
+      delegateDefaults: async () => ({}), children: async target => { engine.target = target; return structuredClone(engine.agents ?? []); },
+      inspectChild: call("inspectChild", async () => ["Read the first page."]),
     },
     servers: { launchArgs: { get: async () => ({ args: {} }), check: async () => ({ ok: true, argv: [] }) } },
     workerModels: { catalog: async () => ({ models: [] }) },
@@ -137,6 +139,11 @@ const PAGE = `
     props = { chatId: null, opening: { runtime: "claude", cwd, paneId: "pane-1" }, visible: true, active: true, draftKey: "pane-1",
       onOpened: snapshot => window.opened.push(snapshot.id), onOpenInTerminal: () => engine.calls.push(["terminal"]), onForked: id => engine.calls.push(["forked", id]), ...patch };
     render();
+  };
+  // The same list over a terminal, in the controls TerminalStack draws there.
+  window.terminal = () => {
+    mount = createRoot(document.getElementById("pane"));
+    mount.render(<><div className="spark-pane-controls" style={{ position: "absolute", top: 8, left: 8, right: 8 }}><PaneAgents paneId="pane-1" runtime="claude" sessionId="session-1" /></div><Side /></>);
   };
   window.update = patch => { props = { ...props, ...patch }; render(); };
   window.hide = () => { mount?.unmount(); mount = null; };

@@ -4,6 +4,9 @@ import type { ChatInput, ChatItem, ChatOpenRequest, ChatRequest, ChatQueued, Cha
 import { MarkdownWorkspaceContext } from "../chat/Markdown";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import { openSubagent } from "../../lib/subagentPanels";
+import type { PaneAgentChild } from "@shared/pane-agent";
+import { openAgentRow, publishPaneAgents, sameChildren } from "../Terminal/paneAgentsStore";
+import SubagentMenu from "../Terminal/SubagentMenu";
 import { ChatClient, chatEngineApi, type ChatView } from "./chatClient";
 import { ChatRows, type ChatActions } from "./chatContext";
 import { askedToContinue, continueText } from "./continueAgents";
@@ -17,7 +20,7 @@ import { Icon, Spinner } from "./icons";
 import { publishChat } from "./openChats";
 import { inTimeline, RequestPanel, requestTitle } from "./Requests";
 import { PendingMessage, QueuedImages, TaskList, Time, type TodoItem } from "./rows";
-import { createSessionRows, useChatChildren } from "./sessions";
+import { chatAgentRows, createSessionRows, useChatChildren } from "./sessions";
 import { Timeline } from "./Timeline";
 import { createTimeline, type Turn, type UserItem } from "./turns";
 import { useReveal } from "./useReveal";
@@ -140,7 +143,6 @@ function activeTasks(turns: Turn[]): TodoItem | null {
   return null;
 }
 
-const NO_CHILDREN: ChatChild[] = [];
 const NOBODY: ReadonlySet<string> = new Set();
 
 /** The subagents behind the open requests: the row that asks sits below them. */
@@ -393,6 +395,19 @@ export default function EngineChat(props: EngineChatProps) {
   useEffect(() => { if (paneId) publishChat(paneId, { items, earlier, ready, rows }); }, [paneId, items, earlier, ready, rows]);
   useEffect(() => () => { if (paneId) publishChat(paneId, null); }, [paneId]);
 
+  const listed = useMemo(() => chatAgentRows(snapshot?.items ?? [], children, { runtime: opening.runtime, asking, canStopBackground }),
+    [snapshot?.items, children, opening.runtime, asking, canStopBackground]);
+  const kept = useRef(listed);
+  // Most changes of a chat are text: the list and Catch-up then keep their rows.
+  const agentRows = kept.current = sameChildren(kept.current, listed) ? kept.current : listed;
+  useEffect(() => { if (parent) publishPaneAgents(parent, agentRows); }, [parent, agentRows]);
+  useEffect(() => () => { if (parent) publishPaneAgents(parent, []); }, [parent]);
+  const stopRow = async ({ id: row }: PaneAgentChild) => {
+    const own = snapshot?.items.find(entry => "native-" + entry.id === row);
+    if (own?.type === "tool") await actions.stopAgents([own]);
+    else if (parent) return window.spark.chatStudio.stopChild(parent, row).finally(refresh);
+  };
+
   const takeQueued = async (queuedId: string, then: (input: ChatInput) => void) => {
     const result = await client.run((api, chat) => api.unqueue(chat, queuedId));
     if (result) then(result.value);
@@ -498,8 +513,8 @@ export default function EngineChat(props: EngineChatProps) {
         <Composer ref={composer} draftKey={draftKey} cwd={opening.cwd} label={label} runtime={opening.runtime} history={history} decline={decline} snapshot={snapshot} settings={settings}
           working={working} stopping={stopping} compacting={compacting} visible={visible} paneControls={props.paneControls}
           submit={submit} stop={stop} configure={configure} compact={compact} openInTerminal={props.onOpenInTerminal} report={setError}
-          delegate={parent && sessionId && !ended ? parent : null} delegated={refresh}
-          agents={children ?? NO_CHILDREN} openAgent={openChild} />
+          subagents={parent && <SubagentMenu rows={agentRows} className="ce-strip-btn" icon={<Icon name="subagent" size={14} />}
+            open={row => openAgentRow(parent, row)} stop={stopRow} />} />
       </div>
       {dragging && <div className="ce-drop" aria-hidden="true"><Icon name="attach" />Drop files to attach</div>}
       <p className="spark-sr-only" role="status" aria-live="polite">{announcement}</p>

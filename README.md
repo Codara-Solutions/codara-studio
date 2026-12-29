@@ -46,10 +46,10 @@ continues where it was.
   shared documents and an existing memory provider.
 - **Chat** offers `/` commands, `@` file references and up to 12 images per
   message. Expand tool steps to see what ran or inspect a failure.
-- **Delegate** gives a task to another agent in its own session. For example,
-  ask Codex to review a change while Claude Code works on the next file.
-  Follow the child session from its parent or copy a tab link to message an
-  existing agent through Studio's MCP server.
+- **Subagents** shows the agents your agent started, running and finished.
+  Ask for one in your own words: have Codex review a change while Claude Code
+  works on the next file. Open one to read along, or copy a tab link to
+  message an existing agent through Studio's MCP server.
 - **MCP & skills** shows which tools and skills are available to each agent.
   Connected agents can show interactive comparisons alongside their answers.
 - **Models** and reasoning levels can be changed from Chat where the agent

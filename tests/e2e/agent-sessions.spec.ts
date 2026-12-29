@@ -343,9 +343,9 @@ test("a terminal follows the session its agent delegates to while its own transc
       await page.keyboard.type(text);
       await page.keyboard.press("Enter");
     };
-    const group = page.locator(".pane-delegates:visible");
+    const group = page.locator(".pane-subagents:visible");
     const summary = group.locator("summary");
-    await expect(summary).toHaveAccessibleName("Delegate", { timeout: 15_000 });
+    await expect(summary).toHaveAccessibleName("Subagents", { timeout: 15_000 });
     await writeFile(join(logs, "codex"), `
       const fs = require("node:fs");
       const stop = require("node:path").join(process.env.FAKE_LOG_DIR, "finish-task");
@@ -355,13 +355,12 @@ test("a terminal follows the session its agent delegates to while its own transc
     await say("Background review");
     await expect(summary).toHaveAccessibleName("1 subagent", { timeout: 12_000 });
     await summary.click();
-    await expect(group).toContainText("Codex · Working");
-    await expect(group).toContainText("gpt-6.3-astra");
+    await expect(group).toContainText("Codex gpt-6.3-astra · Working");
     await expect(group).not.toContainText("hidden prompt");
     await shot(page, "process-review.png");
     await summary.click();
     await writeFile(join(logs, "finish-task"), "done");
-    await expect(summary).toHaveAccessibleName("Delegate", { timeout: 8_000 });
+    await expect(summary).toHaveAccessibleName("Subagents", { timeout: 8_000 });
     await say("Delegate");
     const childLog = join(logs, "child.json");
     await expect.poll(() => readFile(childLog, "utf8").catch(() => ""), { timeout: 20_000 }).toContain("paneId");
@@ -375,39 +374,29 @@ test("a terminal follows the session its agent delegates to while its own transc
     await expect(group).toContainText("Check release notes");
     await expect(group).toContainText("Claude · Working");
     await shot(page, "agents-working.png");
-    await group.getByRole("button", { name: "Delegate" }).click();
-    await expect(group.getByLabel("Task for the agent")).toBeVisible();
-    await expect(group.getByLabel("Task for the agent")).toBeInViewport();
-    await shot(page, "chat-delegate.png");
     await page.keyboard.press("Escape");
     await expect(group.locator("ul")).toBeHidden();
-    await summary.click();
-    await expect(group.locator('[data-agent-state="working"]')).toContainText("Check release notes");
-    await expect(group.getByLabel("Task for the agent")).toBeHidden();
-    await summary.click();
     await page.setViewportSize({ width: 1280, height: 800 });
     await summary.click();
     await expect(group.locator("ul")).toBeVisible();
     await expect(group).toContainText("Check release notes");
     await writeFile(join(logs, "release"), "ok");
-    await expect(summary).toHaveAccessibleName("Delegate", { timeout: 15_000 });
-    await expect(group.locator("ul")).toBeHidden();
-    await summary.click();
+    await expect(summary).toHaveAccessibleName("Subagents", { timeout: 15_000 });
+    await expect(group).toContainText("None are running.");
     await expect(group).not.toContainText("Claude · Finished");
-    await group.getByRole("button", { name: "Recent tasks" }).click();
-    await expect(group).toContainText("All three links work.");
+    await group.getByRole("button", { name: /^Finished · / }).click();
     await expect(group).toContainText("Claude · Finished");
     await shot(page, "chat-delegation.png");
     await group.getByRole("button", { name: "Open Check release notes in its tab" }).click();
     await expect(page.locator(`[data-terminal-pane-id="${child.paneId}"]:visible`)).toBeVisible();
-    await summary.filter({ hasText: "Parent agent" }).click({ timeout: 15_000 });
+    await summary.click();
     await group.getByRole("button", { name: "Return to parent agent" }).click();
     await expect(page.locator(`[data-terminal-pane-id="${parent.paneId}"]:visible`)).toBeVisible();
     await say("Collect");
     await expect.poll(() => readFile(join(logs, "inbox.json"), "utf8").catch(() => ""), { timeout: 15_000 })
       .toContain("All three links work.");
     await summary.click();
-    await group.getByRole("button", { name: "Recent tasks" }).click();
+    await group.getByRole("button", { name: /^Finished · / }).click();
     await group.getByRole("button", { name: "Open Check release notes in its tab" }).click();
     const childTab = page.locator(`[data-tab-id="${child.tabId}"]`);
     await expect(childTab).toHaveAttribute("aria-selected", "true");
@@ -416,95 +405,12 @@ test("a terminal follows the session its agent delegates to while its own transc
     await childTab.getByRole("button", { name: "Close tab" }).click({ timeout: 5000 });
     await tab.click();
     await expect(page.locator(`[data-terminal-pane-id="${parent.paneId}"]:visible`)).toBeVisible();
-    await expect(summary).toHaveAccessibleName("Delegate", { timeout: 10_000 });
+    await expect(summary).toHaveAccessibleName("Subagents", { timeout: 10_000 });
     await summary.click();
-    await app.evaluate(({ ipcMain }) => {
-      ipcMain.removeHandler("antigravity:models");
-      ipcMain.removeHandler("worker-models:catalog");
-      ipcMain.handle("worker-models:catalog", () => ({ models: [{
-        provider: "openai-codex", id: "gpt-6.3-astra", label: "GPT-6.3-Astra",
-        reasoning: true, thinkingLevels: ["low", "medium", "high", "xhigh"],
-      }] }));
-      ipcMain.removeHandler("servers:launchArgs:get");
-      ipcMain.handle("servers:launchArgs:get", () => ({
-        args: { antigravity: "--model=gemini-4-neon-xhigh --effort=high" }, claudeChrome: false,
-      }));
-      ipcMain.handle("antigravity:models", () => [
-        { id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)" },
-      ]);
-      ipcMain.removeHandler("pi-providers:automation-models");
-      ipcMain.handle("pi-providers:automation-models", () => [
-        { provider: "anthropic", id: "anthropic/Example", name: "Example", efforts: ["minimal", "high"] },
-        { provider: "openai-codex", id: "openai-codex/Example", name: "Example", efforts: [] },
-      ]);
-    });
-    const agent = group.getByRole("combobox", { name: "Agent" });
-    const model = group.getByRole("button", { name: "Model", exact: true });
-    const effort = group.getByRole("combobox", { name: "Effort" });
-    const search = page.getByRole("textbox", { name: "Search models" });
-    await agent.selectOption("pi");
-    await model.click();
-    await expect(page.getByText("Claude Code", { exact: true }).filter({ visible: true }).first()).toBeVisible();
-    await shot(page, "delegate-pi.png");
-    await search.fill("antigravity");
-    await expect(page.getByRole("button", { name: "Open Accounts" })).toBeVisible();
-    await shot(page, "delegate-google.png");
-    await search.fill("Claude Code example");
-    await page.getByRole("option", { name: /Claude Code · Example/ }).click();
-    await expect(model).toHaveAttribute("title", "anthropic/Example");
-    await effort.selectOption("minimal");
-    await model.click();
-    await search.press("Escape");
-    await expect(search).toBeHidden();
-    await expect(model).toBeFocused();
-    await model.click();
-    await page.getByRole("option", { name: /Codex · Example/ }).click();
-    await expect(effort).toHaveCount(0);
-    await agent.selectOption("antigravity");
-    await expect(model).toHaveText("Gemini 4 Neon (XHigh)");
-    await expect(effort.locator("option:checked")).toHaveText("High");
-    await model.click();
-    await expect(page.getByRole("option", { name: /^Gemini 4 Neon/ })).toBeVisible();
-    await shot(page, "delegate-antigravity.png");
-    await search.fill("neon");
-    await page.getByRole("option", { name: /^Gemini 4 Neon/ }).click();
-    await expect(model).toHaveAttribute("title", "gemini-4-neon-xhigh");
-    await agent.selectOption("codex");
-    await expect(model).toHaveText("GPT-6.3-Astra");
-    await expect(effort.locator("option:checked")).toHaveText("Medium");
-    await expect(group).not.toContainText("Automatic");
-    await shot(page, "delegate-defaults.png");
-    await model.click();
-    const models = page.getByRole("listbox", { name: "Models" });
-    await expect(models.getByRole("option", { selected: true })).toContainText("GPT-6.3-Astra");
-    await expect(models.getByRole("option")).toHaveCount(1);
-    await search.press("Escape");
-    await expect(group.locator("ul")).toHaveClass(/spark-glass/);
-    const refused = await page.evaluate(paneId => window.spark.paneAgent.delegate({
-      target: { paneId, runtime: "claude", sessionId: null },
-      identity: "stale", runtime: "codex", brief: "Do not send",
-    }), parent.paneId);
-    expect(refused).toContain("conversation changed");
-    await group.getByLabel("Task for the agent").fill("Check types");
-    await model.click();
-    await search.fill("stand-in-codex");
-    await search.press("Enter");
-    await effort.selectOption("high");
-    const codexLog = () => readFile(join(logs, "codex.jsonl"), "utf8").catch(() => "");
-    expect(await codexLog()).toBe("");
-    await shot(page, "delegate-form.png");
-    await group.getByRole("button", { name: "Start Codex" }).click({ timeout: 10_000 });
-    await expect.poll(codexLog, { timeout: 15_000 }).toContain("Check types");
-    expect(await codexLog()).toContain("model_reasoning_effort=high");
-    await expect(summary).toHaveAccessibleName("1 subagent", { timeout: 10_000 });
-    await summary.click();
-    await expect(group).toContainText("stand-in-codex");
-    await writeFile(join(logs, "finish-codex"), "ok");
-    await expect(summary).toHaveAccessibleName("Delegate", { timeout: 10_000 });
-    await expect(group.locator("ul")).toBeHidden();
-    await summary.click();
-    await group.getByRole("button", { name: "Recent tasks" }).click();
-    await expect(group).toContainText("stand-in-codex");
+    // Its tab is gone, and it is still listed.
+    await expect(group).toContainText("None are running.");
+    await group.getByRole("button", { name: /^Finished · / }).click();
+    await expect(group).toContainText("Check release notes");
   } finally {
     await app.close().catch(() => undefined);
     await rm(root, { recursive: true, force: true }).catch(() => undefined);
