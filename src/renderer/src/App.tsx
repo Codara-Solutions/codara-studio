@@ -101,16 +101,16 @@ import {
   type ShareableStudioTerminal,
 } from "./components/Terminal/terminalRegistry";
 import { setPaneOverlayHostLocator } from "./components/Terminal/paneOverlays";
-import { setTabFilesProbe, setWorkspaceHeldProbe, setWorkspaceActionHandler } from "./components/Terminal/terminalRpc";
+import { setAgentWaker, setTabFilesProbe, setWorkspaceHeldProbe, setWorkspaceActionHandler } from "./components/Terminal/terminalRpc";
 import { normalizedWorkspaceRailOrder } from "./components/rail/workspaceAction";
 import { useWorkspaceReview } from "./components/rail/WorkspaceReview";
 import { flushSync } from "react-dom";
 import { pathIsInside, tabFilePaths } from "./tabs/tabsShowingPath";
 import { deliverablePanes } from "./routing/agent-destinations";
-import { forgetTerminalSessionMemory } from "./components/Terminal/useTerminalSession";
+import { forgetTerminalSessionMemory, wakePaneInBackground } from "./components/Terminal/useTerminalSession";
 import { closeEngineChat, engineChatPanes } from "./lib/engineChatPanes";
 import { useEngineChatPanes } from "./lib/useEngineChatPanes";
-import { engineChatLaunch, mayOpenInChat, showsEngineChat } from "./tabs/engineChatLeaf";
+import { engineChatLaunch, mayOpenInChat, restingAgent, showsEngineChat } from "./tabs/engineChatLeaf";
 import type { AgentSessionRuntime } from "@shared/agent-sessions";
 import {
   alternateScreenPanesRevision,
@@ -3825,6 +3825,17 @@ export default function App() {
     return [...loaded, ...saved];
   };
   publishAntigravityLayouts(everyLayout);
+  useEffect(() => {
+    setAgentWaker(async (paneId) => {
+      const { tabs: open, inactiveWorkspaceLayouts } = tabsRef.current;
+      const leaf = [{ tabs: open }, ...inactiveWorkspaceLayouts].flatMap(({ tabs }) => tabs)
+        .map((tab) => tab.kind === "terminal" ? findLeafByPaneId(tab.root, paneId) : null).find(Boolean);
+      if (!leaf || !restingAgent(leaf)) return "It ended in its tab.";
+      if (!leaf.engineChat) return wakePaneInBackground(paneId, Boolean(leaf.hibernation));
+      return engineChatPanes()?.wake(paneId) ?? "Its chat is not ready.";
+    });
+    return () => setAgentWaker(null);
+  }, []);
   railWorkspaceHeldRef.current = (workspaceId, folders = []) => {
     if (!booted || workspaceId === activeId) return true;
     const layout =
@@ -5220,6 +5231,7 @@ export default function App() {
           if (tab.kind !== "terminal") continue;
           forEachTerminalLeaf(tab.root, (leaf) => {
             if (!isListedStudioTerminal(leaf)) return;
+            const resting = restingAgent(leaf);
             shared.push({
               paneId: leaf.paneId,
               tabId: tab.id,
@@ -5229,6 +5241,7 @@ export default function App() {
               ...(tab.group ? { group: tab.group.name, groupId: tab.group.id } : {}),
               ...(leaf.agentOwner ? { agentOwner: leaf.agentOwner } : {}),
               ...(leaf.agentPermission ? { agentPermission: leaf.agentPermission } : {}),
+              ...(resting ? { resting } : {}),
               ...(leaf.worker ? { agentPane: true as const } : {}),
               // An active agent session wins over a stale worker chip.
               profile:
@@ -7476,9 +7489,9 @@ const Workspace = React.memo(function Workspace({
     },
     [setLeafBootResumeConsumed],
   );
-  // Agent hibernation. A pane wakes only while on screen and after the user
-  // asked, but the clear is workspace-agnostic so a wake that finishes after
-  // a switch still lands.
+  // Agent hibernation. A pane wakes on screen after the user asked, or out of
+  // sight for a message. The clear is workspace-agnostic so a wake that
+  // finishes after a switch still lands.
   const handlePaneWoke = useCallback(
     (_tabId: string, paneId: string) => setPaneHibernation(paneId, null),
     [setPaneHibernation],

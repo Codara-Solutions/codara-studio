@@ -32,6 +32,21 @@ export interface InboxNews {
   count: number;
 }
 
+/** An agent that does not run now, and the conversation it has when it does. */
+export interface RestingAgent {
+  paneId: string;
+  runtime: string;
+  conversationId: string;
+}
+
+/** What waits for a conversation while its agent does not run, and what it was woken for before. */
+interface Rested extends Omit<RestingAgent, "paneId"> {
+  notes: Note[];
+  wakes: number;
+  answered: Set<string>;
+  lastInput: number;
+}
+
 interface InboxReceipts {
   catchUpInboxSent(senderPaneId: string, recipient: InboxPane["runtime"]): void;
   catchUpInboxCollected(sender: InboxPane, recipient: InboxPane["runtime"], sentAt: number, consumedAt: number): void;
@@ -62,8 +77,8 @@ export class SessionInbox {
   private queue: Note[] = [];
   /** Notes no notice has gone out for yet. */
   private readonly untold = new Set<Note>();
-  /** Notes for a conversation whose agent does not run now, by pane. */
-  private readonly asleep = new Map<string, { runtime: string; conversationId: string; notes: Note[] }>();
+  /** By pane, for a conversation whose agent does not run now. */
+  private readonly asleep = new Map<string, Rested>();
   /** Who wrote to an address: they may be answered, also from another workspace. */
   private readonly writers = new Map<string, Set<string>>();
   private readonly live = new Map<string, { pane: InboxPane; address: string; wakes: number; answered: Set<string> }>();
@@ -93,7 +108,7 @@ export class SessionInbox {
     this.drop((note) => note.at <= cutoff);
     for (const [paneId, held] of this.asleep) {
       held.notes = held.notes.filter((note) => note.at > cutoff);
-      if (!held.notes.length) this.asleep.delete(paneId);
+      if (!held.notes.length && !held.wakes) this.asleep.delete(paneId);
     }
   }
 
@@ -102,6 +117,38 @@ export class SessionInbox {
     this.untold.add(note);
     const writers = this.writers.get(note.target) ?? new Set();
     this.writers.set(note.target, writers.add(note.from));
+  }
+
+  /** The process ended. A sleep is no way around the limit, so the count stays with the conversation. */
+  private rest(paneId: string): void {
+    const entry = this.live.get(paneId);
+    if (entry?.pane.conversationId) {
+      const { pane: { runtime, conversationId, lastInput }, wakes, answered } = entry;
+      const held = this.held({ paneId, runtime, conversationId });
+      Object.assign(held, { wakes, answered, lastInput });
+      if (wakes) this.asleep.set(paneId, held);
+    }
+    this.forget(paneId);
+  }
+
+  private held({ paneId, runtime, conversationId }: RestingAgent): Rested {
+    const held = this.asleep.get(paneId);
+    return held?.runtime === runtime && held.conversationId === conversationId ? held
+      : { runtime, conversationId, notes: [], wakes: 0, answered: new Set(), lastInput: 0 };
+  }
+
+  /** The conversation notes wait for in this pane while no agent there is known to have it. */
+  waitsFor(paneId: string): RestingAgent | undefined {
+    const held = this.asleep.get(paneId);
+    return held?.notes.length ? { paneId, runtime: held.runtime, conversationId: held.conversationId } : undefined;
+  }
+
+  /** It had its share of notices since its user last wrote to it, so a note does not start it. */
+  spent({ paneId, runtime, conversationId }: RestingAgent): boolean {
+    const entry = this.live.get(paneId);
+    const { wakes, answered } = entry?.pane.runtime === runtime && entry.pane.conversationId === conversationId
+      ? entry : this.held({ paneId, runtime, conversationId });
+    return wakes >= MAX_WAKES + answered.size;
   }
 
   recipient(target: unknown): string | undefined {
@@ -144,14 +191,17 @@ export class SessionInbox {
         old.wakes = 0;
         old.answered.clear();
       }
-    } else this.forget(pane.paneId);
+    } else this.rest(pane.paneId);
     const entry = this.live.get(pane.paneId);
     const address = entry?.address ?? "in-" + randomBytes(12).toString("hex");
     this.live.set(pane.paneId, { pane: { ...pane }, address, wakes: entry?.wakes ?? 0, answered: entry?.answered ?? new Set() });
     const held = pane.conversationId ? this.asleep.get(pane.paneId) : undefined;
     if (held) {
       this.asleep.delete(pane.paneId);
-      if (held.runtime === pane.runtime && held.conversationId === pane.conversationId) kept.push(...held.notes);
+      if (held.runtime === pane.runtime && held.conversationId === pane.conversationId) {
+        kept.push(...held.notes);
+        if (pane.lastInput <= held.lastInput) Object.assign(this.live.get(pane.paneId)!, { wakes: held.wakes, answered: held.answered });
+      }
     }
     for (const note of kept) this.add({ ...note, target: address });
     if (use === "inbox" || pane.conversationId || (use === "create" && delayed)) return address;
@@ -167,7 +217,7 @@ export class SessionInbox {
     if (!this.untold.size && !this.asleep.size) return [];
     this.expire();
     const targets = new Set([...this.untold].map((note) => note.target));
-    return [...new Set([...this.asleep.keys(), ...[...this.live].flatMap(([paneId, { address, wakes, answered }]) =>
+    return [...new Set([...[...this.asleep].flatMap(([paneId, { notes }]) => notes.length ? [paneId] : []), ...[...this.live].flatMap(([paneId, { address, wakes, answered }]) =>
       targets.has(address) && wakes < MAX_WAKES + answered.size ? [paneId] : [])])];
   }
 
@@ -314,7 +364,7 @@ export class SessionInbox {
 
   /** For an agent that does not run now: its conversation gets the note when it does. */
   hold(
-    caller: { paneId: string; workspaceId: string }, to: { paneId: string; runtime: string; conversationId: string },
+    caller: { paneId: string; workspaceId: string }, to: RestingAgent,
     text: unknown, panes: readonly InboxPane[], receipts?: InboxReceipts,
   ): Record<string, unknown> | string {
     const from = this.directory(caller, panes).get(caller.paneId);
@@ -322,13 +372,18 @@ export class SessionInbox {
     const checked = inboxText(text);
     if (typeof checked === "string") return checked;
     this.expire();
-    const held = this.asleep.get(to.paneId);
-    const notes = held?.runtime === to.runtime && held.conversationId === to.conversationId ? held.notes : [];
+    const held = this.held(to);
+    const { notes } = held;
     if (notes.length >= MAX_INBOX || notes.filter((note) => note.from === from).length >= MAX_FROM_ONE) {
       return "inbox full. Wait for the agent to read its messages";
     }
     notes.push(this.note(caller.paneId, "", checked.text, receipts));
-    this.asleep.set(to.paneId, { runtime: to.runtime, conversationId: to.conversationId, notes });
+    this.asleep.set(to.paneId, held);
+    if (this.live.get(caller.paneId)!.wakes === 0) {
+      held.wakes = 0;
+      const entry = this.live.get(to.paneId);
+      if (entry) entry.wakes = 0;
+    }
     return { queued: true, from };
   }
 

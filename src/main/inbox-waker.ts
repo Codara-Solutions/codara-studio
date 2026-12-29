@@ -73,8 +73,8 @@ export function createInboxWaker(deps: InboxWakerDeps) {
       again(paneId, state, INBOX_WAKE_RETRY_MS);
     },
     /** For an agent whose state the board does not follow. */
-    turnEnded(paneId: string): void {
-      void attempt(paneId);
+    async turnEnded(paneId: string): Promise<void> {
+      await attempt(paneId);
     },
   };
 }

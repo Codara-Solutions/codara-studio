@@ -1754,6 +1754,11 @@ tab, which costs little to wake. An agent costs a 200 to 500 MB process and
 seconds of start-up, and opening a workspace with ten sleeping agents started
 ten at once: the memory spike the feature exists to avoid.
 
+**A message wakes one agent (2026-12):** the user: "the agents should auto
+wakeup when they get a message from another agent". A note is for one agent, so
+only that one starts, out of sight: no tab switch, no focus, no alert. Its moon
+leaves the tab and the rail, and it sleeps again under the usual rules.
+
 **References:** Chrome's memory saver, macOS App Nap, and the browser pane's
 own sleeping tab card (`bp-asleep`).
 
@@ -1824,7 +1829,7 @@ show then?"
 "needs you" on a sleeper whose last report asked something, so the rail read
 "1 needs you" and the agent's line "needs you · 2h 41m" in red while its pane
 said "asleep 5 h". The owner: "when a terminal si sleeping I dont want to see
-needs you...". A sleeping agent cannot answer or act until the user wakes it,
+needs you...". A sleeping agent cannot answer or act until it wakes,
 so red on the rail for it is a call to act on something that is not running;
 the question itself is not lost, the Catch-up panel lists it.
 

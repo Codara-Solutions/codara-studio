@@ -36,7 +36,8 @@ process.stdin.setRawMode(true);
 process.stdin.resume();
 const coordinator = process.env.FAKE_CHAT_SERVER && brief === "coordinate";
 if (process.env.FAKE_CHAT_HOOKS) {
-  const session_id = require("node:crypto").randomUUID();
+  const resumed = process.argv.indexOf("--resume") + 1;
+  const session_id = resumed ? process.argv[resumed] : require("node:crypto").randomUUID();
   const transcript_path = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", "-project", session_id + ".jsonl");
   fs.mkdirSync(path.dirname(transcript_path), { recursive: true });
   fs.writeFileSync(transcript_path, JSON.stringify({
@@ -46,7 +47,7 @@ if (process.env.FAKE_CHAT_HOOKS) {
   fs.mkdirSync(hooks, { recursive: true });
   fs.writeFileSync(path.join(hooks, session_id + ".json"), JSON.stringify({
     hookName: "SessionStart", timestamp: new Date().toISOString(), paneId: process.env.SPARK_PANE_ID,
-    payload: { session_id, transcript_path, cwd: process.cwd(), source: "startup" },
+    payload: { session_id, transcript_path, cwd: process.cwd(), source: resumed ? "resume" : "startup" },
   }));
 }
 function delegate(collect) {
@@ -100,7 +101,7 @@ function turn(text) {
   const delay = /slow/.test(text) ? 4000 : 800;
   setTimeout(() => status("state=done:msg=" + b64("Answer " + n + " to: " + text.slice(0, 40).replace(/\s+/g, " "))), delay);
 }
-if (!coordinator) setTimeout(() => turn(brief), 600);
+if (!coordinator && !process.argv.includes("--resume")) setTimeout(() => turn(brief), 600);
 let line = "";
 process.stdin.on("data", (data) => {
   const text = data.toString();
@@ -618,6 +619,32 @@ test("an agent starts a session in another workspace, gets its answer back, and 
       expect((await call("session.close", { ...later, id: started.id })).error?.message).toMatch(/only the agent that started/);
     });
 
+    await test.step("a follow-up starts a session that sleeps, and the user stays where they are", async () => {
+      const saved = JSON.parse(await readFile(join(home, "agent-sessions.json"), "utf8"));
+      const sessionId = saved.sessions.find((item: { id: string }) => item.id === started.id).nativeSessionId;
+      expect(sessionId).toBeTruthy();
+      const folder = join(env.CLAUDE_CONFIG_DIR!, "projects", repo.replace(/[^a-zA-Z0-9]/g, "-"));
+      await mkdir(folder, { recursive: true });
+      await writeFile(join(folder, `${sessionId}.jsonl`), JSON.stringify({
+        type: "user", sessionId, cwd: repo, message: { role: "user", content: "Check the release notes." } }) + "\n");
+      await page.locator('[data-workspace-id="ws-notes"]').click();
+      const count = (await briefs()).length;
+      await expect(async () => {
+        const slept = await page.evaluate((paneId) => window.spark.agentHibernation.hibernate({
+          paneId, runtime: "claude", placement: "background-workspace", manual: true }), started.paneId);
+        expect(slept).toMatchObject({ ok: true });
+      }).toPass({ timeout: 40_000 });
+      const sent = await request("session.message", { ...caller, id: started.id, text: "after the sleep" });
+      expect(sent.id).toBe(started.id);
+      const done = await request("session.wait", { ...caller, ids: [started.id], timeoutSeconds: 30 });
+      expect(done.sessions[0].finalMessage).toContain("to: after the sleep");
+      const again = (await briefs()).slice(count);
+      expect(again).toHaveLength(1);
+      expect(again[0]!.argv).toEqual(expect.arrayContaining(["--resume", sessionId]));
+      await expect(page.locator(`[data-terminal-pane-id="${coordinator.paneId}"]:visible`)).toBeVisible();
+      await expect(page.locator(`[data-terminal-pane-id="${started.paneId}"]:visible`)).toHaveCount(0);
+    });
+
     await test.step("a different conversation in the same tab cannot receive a follow-up", async () => {
       const session_id = crypto.randomUUID();
       await writeFile(join(home, "hooks", session_id + ".json"), JSON.stringify({
@@ -630,7 +657,7 @@ test("an agent starts a session in another workspace, gets its answer back, and 
       }).toBeGreaterThan(0);
       const refused = await call("session.message", { ...caller, id: started.id, text: "private follow up" });
       expect(refused.error?.message).toContain("left its tab");
-      expect((await request("session.status", { ...caller, id: started.id })).finalMessage).toContain("Answer 2");
+      expect((await request("session.status", { ...caller, id: started.id })).finalMessage).toContain("to: after the sleep");
       expect((await call("session.close", { ...caller, id: started.id })).error?.message).toContain("left its tab");
     });
 

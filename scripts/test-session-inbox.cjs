@@ -250,6 +250,34 @@ assert.deepEqual(inbox.call(reader, {}).messages, []);
   assert.match(hold({ ...asleep, paneId: "far" }), /full/);
   sessions.remove("far");
 }
+// A sleep between them is no way around the limit on notices.
+{
+  const pane = panes.at(-1);
+  const rests = { paneId: pane.paneId, runtime: pane.runtime, conversationId: pane.conversationId };
+  const wake = () => sessions.notifyIdle(pane, address(pane), () => ++pane.lastInput);
+  const typed = pane.lastInput;
+  third.lastInput++;
+  assert.equal(send(third, address(pane)).queued, true);
+  assert.equal(wake(), true);
+  assert.equal(send(pane, address(third)).queued, true);
+  assert.equal(sessions.notifyIdle(third, address(third), () => ++third.lastInput), true);
+  for (let n = 2; n <= 3; n++) {
+    inbox.call(pane, {});
+    assert.equal(sessions.spent(rests), false);
+    assert.equal(sessions.hold(third, rests, "again", live).queued, true);
+    assert.deepEqual(sessions.waitsFor(pane.paneId), rests);
+    Object.assign(pane, { process: "88@" + n, sessionSince: now + n, lastInput: typed });
+    assert.equal(wake(), true, "it slept and was started");
+    assert.equal(sessions.waitsFor(pane.paneId), undefined);
+  }
+  assert.equal(sessions.spent(rests), true);
+  assert.equal(sessions.hold(third, rests, "again", live).queued, true);
+  assert.equal(sessions.spent(rests), true, "another agent alone does not start it again");
+  third.lastInput++;
+  assert.equal(sessions.hold(third, rests, "my user asks", live).queued, true);
+  assert.equal(sessions.spent(rests), false, "the sender's user does");
+  sessions.remove(pane.paneId);
+}
 // The user can point an agent at one in another workspace, which may answer.
 {
   const far = sessions.key(elsewhere);

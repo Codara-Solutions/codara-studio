@@ -1072,9 +1072,19 @@ the other agent one short turn.
 | `draft` | You have unsent text in its prompt. Studio leaves that alone. |
 | `waiting` | Studio could not confirm an empty prompt yet and tries again within the minute, then at the agent's next turn end. |
 | `limit` | Agents have woken it three times without any input from you. The note waits, so two agents cannot keep each other going forever. |
-| `asleep` | It sleeps or was not started since Studio opened. Studio does not start it; it is told when it next runs. |
+| `waking` | It slept. Studio started it and hands the note over once it is ready. |
+| `needs_user` | It slept. Studio started it, but it waits for you in its tab, such as a sign-in or a trust question. It gets the note afterwards. |
+| `asleep` | It sleeps and Studio could not start it. `note` says why. It gets the note when it next runs. |
 
 None of these confirms that the recipient read the note.
+
+An agent that sleeps, or that came back asleep when Studio opened, is started
+for the note in its own tab, in Terminal and in Chat. It resumes the same
+conversation, out of sight: no tab opens and the focus stays. The call answers
+once the notice is out, or after 20 seconds. Several notes start it once, and
+one that reached its `limit` stays asleep. An agent whose tab is closed, or
+that ended in its tab, is not started. `codara_session_message` starts a
+sleeping session the same way, and sends nothing when that fails.
 
 Catch-up clears a matching request to nudge the recipient when that agent
 collects the note. A peek, an ambiguous recipient or a separate question

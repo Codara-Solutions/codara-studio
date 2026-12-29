@@ -61,9 +61,10 @@ import { buildLiveSessions, resolveInboxTab, resolveSessionTarget, type SessionT
 import { agentBoardActivity } from "./agent-board";
 import { subscribeAgentBoardChanged } from "./agent-board-signal";
 import { unsentInputBelieved } from "@shared/agent-hibernation";
-import type { InboxPane, SessionInbox } from "./session-inbox";
+import type { InboxPane, RestingAgent, SessionInbox } from "./session-inbox";
 import type { PaneAgentDelegate, PaneAgentTarget } from "@shared/pane-agent";
 import { inboxPanes } from "./session-inbox-live";
+import { createAgentResumer } from "./agent-resume";
 import { createInboxWaker } from "./inbox-waker";
 import { forgetPointedAgents, pointedAt } from "./pointed-agents";
 import { isOwnFolder } from "./chat-engine/launch-trust";
@@ -1176,6 +1177,7 @@ interface StudioTerminalListing {
   groupId?: string;
   agentOwner?: TerminalAgentOwner;
   agentPermission?: AgentPermission;
+  resting?: { runtime: AgentSessionRecord["runtime"]; sessionId: string };
 }
 
 // The agent CLI session the caller runs (shared/agent-terminal-owner.ts):
@@ -1444,6 +1446,12 @@ function paneRuns(paneId: string): boolean {
   return pty.hasSession(paneId) || chatInPane(paneId) !== null;
 }
 
+/** As paneRuns, without a chat that is on its way to sleep. */
+function agentRuns(paneId: string): boolean {
+  const phase = chatInPane(paneId)?.phase;
+  return pty.hasSession(paneId) || phase === "live" || phase === "starting";
+}
+
 function paneOfProcesses(chain: readonly number[]): string | null {
   return agentPaneOfProcesses(chain, pty.sessionForProcessChain);
 }
@@ -1540,14 +1548,25 @@ async function adoptRestoredAgentTerminal(paneId: string, params: Record<string,
   });
   if (!registration || agentTerminals.knows(paneId)) return;
   if (!registerAgentTerminal(registration)) return;
-  const offExit = pty.onExit(paneId, () => {
-    offExit();
-    agentTerminals.markExited(registration);
-  });
-  if (!pty.exists(paneId)) {
+  const offExit = keepUntilExit(registration);
+  if (!pty.exists(paneId) && !entry.resting) {
     offExit();
     agentTerminals.markExited(registration);
   }
+}
+
+/** Marks the terminal exited once its process ends. A sleep ends it too, but the agent comes back in the same pane. */
+function keepUntilExit(registration: { paneId: string; tabId: string }): () => void {
+  let off = () => {};
+  const watch = () => {
+    off = pty.onExit(registration.paneId, ({ hibernated }) => {
+      off();
+      if (hibernated) watch();
+      else agentTerminals.markExited(registration);
+    });
+  };
+  watch();
+  return () => off();
 }
 
 // What terminal.create's worktree option made, for handleTerminalCreate to
@@ -2012,13 +2031,10 @@ async function createTerminal(
         "terminal owner run settled while the terminal was starting",
       );
     }
-    const offExit = pty.onExit(result.paneId, () => {
-      offExit();
-      // A naturally completed one-shot command should no longer count as a
-      // writable/live agent terminal. Retain only bounded ownership metadata
-      // so terminal.close can still remove its dead renderer tab later.
-      agentTerminals.markExited(registration);
-    });
+    // A naturally completed one-shot command should no longer count as a
+    // writable/live agent terminal. Retain only bounded ownership metadata
+    // so terminal.close can still remove its dead renderer tab later.
+    const offExit = keepUntilExit(registration);
     // onExit only observes future exits. Cover the narrow gap between the
     // alive settle check above and listener registration without closing the
     // renderer tab or otherwise changing the existing dead-pane UI.
@@ -2793,6 +2809,15 @@ async function handleSessionAction(
     if (failed) return errorResponse(id, ERR_INVALID_PARAMS, failed);
     return successResponse(id, { id: record.id, interruptRequested: true, next: "Use codara_session_wait to confirm the turn ended." });
   }
+  if (!agentRuns(paneId) && record.nativeSessionId && record.closedAt === null && (status === "finished" || status === "failed")) {
+    const { runtime, nativeSessionId: conversationId } = record;
+    const { agentAtPrompt } = await import("./pane-agent");
+    const woken = await resumeAgent(paneId, () => agentAtPrompt({ paneId, runtime, conversationId }));
+    // Checked again from the start: this can take seconds.
+    if (woken === "ready") return handleSessionAction(method, params, id, res, autoClose);
+    return errorResponse(id, ERR_INVALID_PARAMS, "Not sent. " + (woken === "asks" ? RESUME_ASKS
+      : woken === "starting" ? "It was asleep and is still starting. Send this again in a moment." : `It is asleep and Studio could not start it: ${sentence(woken.failed)} Tell your user.`));
+  }
   const refusal = agentSessionMessageRefusal({
     status,
     runtime: evidence?.runtime ?? null,
@@ -2856,6 +2881,33 @@ async function wakeOrRetry(pane: InboxPane, address: string): Promise<string | n
   return refused;
 }
 
+const resumeAgent = createAgentResumer({
+  runs: agentRuns,
+  start: async (paneId) => (await requestTerminalOp<{ refused: string | null }>("wakeAgent", { paneId }, { timeoutMs: 60_000 })).refused,
+  asks: (paneId) => {
+    const evidence = terminalAgentHibernationEvidence(paneId);
+    return chatInPane(paneId)?.current.state === "waiting" || evidence?.state === "blocked" || !!evidence?.screenDialog;
+  },
+  there: (paneId) => chatInPane(paneId) !== null || !!terminalAgentHibernationEvidence(paneId)?.runtime,
+});
+const RESUME_ASKS = "Studio started it, but it waits for the user in its tab, such as a sign-in or a trust question. Tell your user.";
+
+/** Starts a resting agent for the notes that wait for it, and says how that went. */
+async function resumeForInbox({ paneId, runtime, conversationId }: RestingAgent): Promise<ReturnType<typeof deliveryNote>> {
+  const { agentAtPrompt } = await import("./pane-agent");
+  let looks = 0;
+  const outcome = await resumeAgent(paneId, async () => {
+    const told = () => !inbox?.owed().includes(paneId);
+    // The waker follows its state. This look is for one that settles without a change.
+    if (!told() && looks++ % 4 === 3 && await agentAtPrompt({ paneId, runtime: runtime as AgentSessionRecord["runtime"], conversationId })) {
+      await inboxWaker.turnEnded(paneId);
+    }
+    return told();
+  });
+  if (typeof outcome === "object") return deliveryNote("asleep", outcome.failed);
+  return deliveryNote(outcome === "ready" ? "woken" : outcome === "asks" ? "needs_user" : "waking");
+}
+
 const inboxWaker = createInboxWaker({
   inbox: () => inbox ?? null,
   activity: terminalAgentActivitySnapshot,
@@ -2875,7 +2927,7 @@ subscribeAgentBoardChanged(() => {
 onChatChanged(() => childResults.changed());
 // A chat without a tab has no line on the board.
 onSessionChat((event) => {
-  if (event.type === "turn-end" && event.status === "done" && event.chat.paneId) inboxWaker.turnEnded(event.chat.paneId);
+  if (event.type === "turn-end" && event.status === "done" && event.chat.paneId) void inboxWaker.turnEnded(event.chat.paneId);
 });
 
 const childResults = createChildResults({
@@ -2953,7 +3005,7 @@ async function handleSessionInbox(params: Record<string, unknown>, id: JsonRpcId
   if (resting) {
     const held = sessionInbox.hold({ paneId, workspaceId }, resting, params.text, panes, receipts);
     if (typeof held === "string") return errorResponse(id, ERR_INVALID_PARAMS, held);
-    return successResponse(id, { ...held, ...deliveryNote("asleep") });
+    return successResponse(id, { ...held, ...(sessionInbox.spent(resting) ? deliveryNote("limit") : await resumeForInbox(resting)) });
   }
   if (tab && !target) {
     return errorResponse(id, ERR_INVALID_PARAMS, "That link names no single agent: its tab is closed, has none, or holds several. codara_session_list_all lists them with their inbox addresses.");
@@ -2983,13 +3035,17 @@ const DELIVERY = {
   asks: "It waits for the user's answer. Studio hands it over once its turn ends.",
   draft: "The user has a draft at its prompt. Studio hands it over after they send it.",
   limit: "Woken several times without its user since. It gets this when someone writes to it.",
-  asleep: "Its agent is asleep. It gets this when the user opens it.",
+  waking: "It was asleep. Studio started it and hands this over once it is ready.",
+  needs_user: `${RESUME_ASKS} It gets this afterwards.`,
+  asleep: "It is asleep and Studio could not start it. It gets this when it next runs. Tell your user.",
   waiting: "It cannot take a message now. Studio hands it over as soon as it can.",
 };
 
-function deliveryNote(delivery: keyof typeof DELIVERY) {
+const sentence = (text: string) => /[.!?]$/.test(text) ? text : `${text}.`;
+
+function deliveryNote(delivery: keyof typeof DELIVERY, why = "") {
   const later = delivery === "woken" ? "" : " Do not send it again.";
-  return { delivery, wakeSent: delivery === "woken", note: `${DELIVERY[delivery]}${later} An answer wakes you, so do not wait or check for one.` };
+  return { delivery, wakeSent: delivery === "woken", note: `${DELIVERY[delivery]}${why && ` The reason: ${sentence(why)}`}${later} An answer wakes you, so do not wait or check for one.` };
 }
 
 function heldBy(paneId: string, address: string): keyof typeof DELIVERY {
@@ -3002,14 +3058,23 @@ function heldBy(paneId: string, address: string): keyof typeof DELIVERY {
 }
 
 /** The conversation of an agent that is asleep, or not started again since Studio did. */
-async function restingAgent(tab: string | null, target: string | undefined) {
-  const saved = (paneId: string) => {
-    const record = paneRuns(paneId) ? null : latestSessionStart(paneId);
-    return record?.sessionId && (record.active !== false || agentPaneAsleep(paneId))
-      ? [{ paneId, runtime: record.runtime, conversationId: record.sessionId }] : [];
+async function restingAgent(tab: string | null, target: string | undefined): Promise<RestingAgent | undefined> {
+  const ref = parseTabLink(tab);
+  if (!target && ref?.kind !== "tab") return undefined;
+  // One that is starting for an earlier note has no verified conversation yet.
+  if (target && agentRuns(target)) return inbox?.waitsFor(target);
+  const listed = await listStudioTerminals().catch(() => [] as StudioTerminalListing[]);
+  const saved = (paneId: string): RestingAgent[] => {
+    if (agentRuns(paneId)) return [inbox?.waitsFor(paneId)].filter((agent) => agent !== undefined);
+    const resting = listed.find((entry) => entry.paneId === paneId)?.resting;
+    const record = latestSessionStart(paneId);
+    // The hooks' word is newer than the layout's.
+    if (record?.sessionId && (!resting || record.runtime === resting.runtime) && (record.active !== false || agentPaneAsleep(paneId))) {
+      return [{ paneId, runtime: record.runtime, conversationId: record.sessionId }];
+    }
+    return resting ? [{ paneId, runtime: resting.runtime, conversationId: resting.sessionId }] : [];
   };
   if (target) return saved(target)[0];
-  const ref = parseTabLink(tab);
   if (ref?.kind !== "tab") return undefined;
   const found = (await sessionTabPanes()).filter((pane) => pane.workspaceId === ref.workspaceId && pane.tabId === ref.id &&
     (!ref.paneId || pane.paneId === ref.paneId)).flatMap((pane) => saved(pane.paneId));

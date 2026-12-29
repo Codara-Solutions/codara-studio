@@ -765,7 +765,9 @@ figure is what the pane's processes held when they were stopped (on Linux
 their own memory, not files the system keeps cached); the log line has the
 same figure.
 
-Nothing comes back by itself, not even when you open its workspace: press
+A message from another agent starts the agent it is for, in the background:
+your tab and focus stay where they are, and it may sleep again afterwards.
+Otherwise nothing comes back by itself, not even when you open its workspace: press
 **Resume**, or Enter or any letter in the pane, and the agent resumes its
 exact session in place (the key is not typed into the agent). Shift+click or
 Shift+Enter on **Resume** does the same and pins the pane **Keep running**.
@@ -829,7 +831,7 @@ default) to keep your setting's time whatever the memory.
 
 Cora's worker panes and phone panes never sleep. A pane that is still asleep
 when you quit comes back asleep, with its card: nothing is launched for it
-until you press Resume, while the agents that were running at quit resume on
+until you press Resume or another agent writes to it, while the agents that were running at quit resume on
 their own. If the window reloads while an agent sleeps, its pane stays asleep,
 still shows what the agent last printed, and resumes when you ask. Sending a selection or a
 screenshot to a sleeping agent is refused with a note to open its pane and

@@ -99,6 +99,8 @@ interface Pane {
   startError: string | null;
   /** EngineChat has this chat's conversation. */
   drawn: string | null;
+  /** The last open: resolves to why it failed, or null. */
+  opening: Promise<string | null>;
 }
 
 function tracked(snapshot: ChatSnapshot): Tracked {
@@ -155,6 +157,23 @@ export class EngineChatPanes {
       this.show(paneId, { mounted: false, chatId: null });
     }
     void this.mount(paneId);
+  }
+
+  /**
+   * Opens a sleeping chat for a message, on screen or not. It sleeps again
+   * under the usual rules. Resolves to why it did not open, or null.
+   */
+  async wake(paneId: string): Promise<string | null> {
+    const pane = this.pane(paneId);
+    if (pane.switching) return "Its session is moving between Chat and Terminal.";
+    pane.lastUsedAt = this.host.now();
+    await this.mount(paneId, true);
+    const error = pane.view.mounted ? await pane.opening : "Its terminal still has the session.";
+    if (error && !pane.visible && !pane.live && this.panes.get(paneId) === pane) {
+      this.detach(paneId, pane);
+      this.show(paneId, { mounted: false, chatId: null });
+    }
+    return error;
   }
 
   /** EngineChat opened the chat itself. */
@@ -241,7 +260,7 @@ export class EngineChatPanes {
     if (!pane) {
       pane = {
         view: IDLE_VIEW, live: null, switching: false, visible: false,
-        lastUsedAt: this.host.now(), work: Promise.resolve(), answer: null, startError: null, drawn: null,
+        lastUsedAt: this.host.now(), work: Promise.resolve(), answer: null, startError: null, drawn: null, opening: Promise.resolve(null),
       };
       this.panes.set(paneId, pane);
     }
@@ -373,11 +392,11 @@ export class EngineChatPanes {
 
   // After a window reload the layout may say Chat while main still runs the
   // pane's terminal (a switch the reload cut short), or already runs its chat.
-  private mount(paneId: string): Promise<void> {
+  private mount(paneId: string, hidden = false): Promise<void> {
     const pane = this.pane(paneId);
     return this.enqueue(pane, async () => {
       const chat = this.host.leaf(paneId)?.engineChat;
-      if (!chat || chat.handoff || pane.view.mounted || pane.switching || !pane.visible || this.panes.get(paneId) !== pane) return;
+      if (!chat || chat.handoff || pane.view.mounted || pane.switching || !(pane.visible || hidden) || this.panes.get(paneId) !== pane) return;
       const owner = await this.host.terminal()?.terminalOwner(paneId, chat.runtime).catch(() => ({ pty: true, agent: null }));
       if (this.panes.get(paneId) !== pane || pane.switching) return;
       if (owner?.pty && owner.agent) {
@@ -401,23 +420,24 @@ export class EngineChatPanes {
         return;
       }
       this.show(paneId, { mounted: true, chatId: null });
-      void this.openMounted(paneId, pane, chat);
+      pane.opening = this.openMounted(paneId, pane, chat);
     });
   }
 
   // EngineChat opens the same chat and shows its own errors; the engine gives
   // both callers one chat. This call is how the tab's chip learns the outcome.
-  private async openMounted(paneId: string, pane: Pane, chat: TerminalLeafEngineChat): Promise<void> {
+  private async openMounted(paneId: string, pane: Pane, chat: TerminalLeafEngineChat): Promise<string | null> {
     const api = this.host.chat();
     const result = await api?.open(chatOpenRequest(chat, paneId, this.host.workspaceId(paneId))).catch(() => null);
     const leaf = this.panes.get(paneId) === pane ? this.host.leaf(paneId) : null;
     if (!leaf) {
       if (result?.ok) await this.closeChat(paneId, result.value.id);
-      return;
+      return "Its tab closed.";
     }
-    if (pane.switching || !pane.view.mounted || !showsEngineChat(leaf)) return;
+    if (pane.switching || !pane.view.mounted || !showsEngineChat(leaf)) return "Its session is moving between Chat and Terminal.";
     if (result?.ok) this.attach(paneId, result.value);
     else if (!pane.live) this.host.update(paneId, (current) => ({ ...current, worker: chatWorker(chat.runtime, paneId, "failed") }));
+    return result?.ok ? null : result?.error ?? "The chat did not open.";
   }
 
   private async runSwitch(paneId: string, to: SwitchView["to"], run: () => Promise<void>): Promise<void> {

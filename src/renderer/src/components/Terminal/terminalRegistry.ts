@@ -6,6 +6,7 @@
 // here at mount and terminalRpc calls it. Mirrors Preview/registry.ts'
 // setOpenPreviewTabFn. Lives for the renderer process lifetime.
 
+import type { AgentSessionRuntime } from "@shared/agent-sessions";
 import type { AgentPermission } from "@shared/agent-permission";
 import type { TerminalAgentOwner } from "@shared/agent-terminal-owner";
 import type { TerminalLeafOrigin } from "../../tabs/types";
@@ -81,6 +82,8 @@ export interface ShareableStudioTerminal {
   agentOwner?: TerminalAgentOwner;
   // For main: what an agent started from the pane may do at most.
   agentPermission?: AgentPermission;
+  // What the pane's agent resumes when it does not run (restingAgent).
+  resting?: { runtime: AgentSessionRuntime; sessionId: string };
   // The pane carries a worker chip (the user runs an agent in it).
   agentPane?: true;
 }

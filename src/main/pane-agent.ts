@@ -355,6 +355,18 @@ export async function wakeInboxRecipient(inbox: SessionInbox, pane: InboxPane, a
   return reason;
 }
 
+/** The agent has this conversation and waits at an empty prompt: what a wake needs, too. */
+export async function agentAtPrompt({ paneId, runtime, conversationId }: { paneId: string; runtime: PaneAgentTarget["runtime"]; conversationId: string }): Promise<boolean> {
+  const chat = chatInPane(paneId);
+  if (chat) return chat.nativeSessionId === conversationId && chatIsFree(chat);
+  let ready = false;
+  await prepareTerminalAgentComposer(paneId, "send").catch(() => undefined);
+  await inspect({ paneId, runtime, sessionId: conversationId }, (check, evidence) => {
+    ready = !check.refusal && (check.state === "idle" || check.state === "background") && atPrompt(evidence, runtime);
+  }, true).catch(() => undefined);
+  return ready;
+}
+
 /**
  * Submit one line the user chose in Studio, such as an answer on a card
  * beside the terminal. Returns why it was not sent, or null.
