@@ -8,6 +8,8 @@ const { chromium, expect } = require("@playwright/test");
 const { bundle, openPage } = require("./chat-engine-harness.cjs");
 
 const expectSoon = expect.configure({ timeout: 4000 });
+// Deletes the word before the caret, on the system the tests run on.
+const WORD_BACK = process.platform === "darwin" ? "Alt+Backspace" : "Control+Backspace";
 
 async function main() {
   const built = await bundle();
@@ -124,7 +126,7 @@ async function main() {
     await page.keyboard.type("ok");
     const full = "Use [Image 1] not [Image 2] ok";
     await shows(page, full, ["a", "b"]);
-    for (const [key, at] of [["Backspace", 13], ["Delete", 4], ["Alt+Backspace", 13]]) {
+    for (const [key, at] of [["Backspace", 13], ["Delete", 4], [WORD_BACK, 13]]) {
       await caret(page, at);
       await page.keyboard.press(key);
       await shows(page, "Use not [Image 1] ok", ["b"]);
@@ -251,7 +253,7 @@ async function main() {
     await page.keyboard.press("ArrowRight");
     await expect.poll(() => box(page).evaluate(node => node.selectionStart)).toBe(17);
     const gone = "Ask to make [Image 1] like [Image 2] now";
-    for (const [key, at] of [["Backspace", 17], ["Delete", 4], ["Alt+Backspace", 17]]) {
+    for (const [key, at] of [["Backspace", 17], ["Delete", 4], [WORD_BACK, 17]]) {
       await caret(page, at);
       await page.keyboard.press(key);
       await shows(page, gone, ["a", "b"]);
