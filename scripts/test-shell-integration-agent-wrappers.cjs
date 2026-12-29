@@ -97,6 +97,12 @@ const ALIAS_RC = "alias claude='claude --verbose'\n";
 fs.writeFileSync(path.join(ALIAS_HOME, ".bashrc"), ALIAS_RC);
 fs.writeFileSync(path.join(ALIAS_HOME, ".zshrc"), ALIAS_RC);
 
+// macOS's path_helper moves the system's folders to the front of PATH, so a
+// real CLI in one of them would run, and `grok login` would ask to sign in.
+for (const home of [HOME, USER_HOME, ALIAS_HOME]) {
+  for (const file of [".profile", ".zprofile"]) fs.writeFileSync(path.join(home, file), `export PATH="${BIN}:$PATH"\n`);
+}
+
 let passes = 0;
 function pass(name) {
   passes += 1;
