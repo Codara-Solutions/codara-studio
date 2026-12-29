@@ -240,7 +240,7 @@ export class ClaudeSession implements ChatDriverSession {
     }
     if (fastMode) await this.query.applyFlagSettings({ fastMode: true });
     const own = await this.readSettings();
-    if (!resume && !permissionMode && !args.includes("--permission-mode")) await this.startInAuto(own);
+    if (own !== null && !resume && !permissionMode && !args.includes("--permission-mode")) await this.startInAuto(own);
     if (running.gone) throw this.startError(null);
     this.running = true;
   }
@@ -315,8 +315,8 @@ export class ClaudeSession implements ChatDriverSession {
 
   // ---- Settings ----------------------------------------------------------
 
-  /** Resolves to the permission mode the user's own settings start with, if they name one. */
-  private async readSettings(): Promise<string | undefined> {
+  /** Resolves to the permission mode the user's own settings start with, if they name one, or null when they could not be read. */
+  private async readSettings(): Promise<string | undefined | null> {
     const answer = await this.control({ subtype: "get_settings" }).catch(() => null);
     const applied = isRecord(answer) && isRecord(answer.applied) ? answer.applied : {};
     if (typeof applied.model === "string") this.settings.model = modelId(this.models, applied.model, this.settings.model);
@@ -324,7 +324,8 @@ export class ClaudeSession implements ChatDriverSession {
     else if (applied.effort === null) delete this.settings.effort;
     const effective = isRecord(answer) && isRecord(answer.effective) ? answer.effective : {};
     const mode = isRecord(effective.permissions) ? effective.permissions.defaultMode : undefined;
-    return typeof mode === "string" ? mode : undefined;
+    if (typeof mode === "string") return mode;
+    return isRecord(answer) ? undefined : null;
   }
 
   async configure(wanted: ChatSettings): Promise<void> {

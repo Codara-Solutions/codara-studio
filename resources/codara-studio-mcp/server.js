@@ -1627,7 +1627,6 @@ if (IS_UNTRUSTED_PULL_REQUEST) {
 const READ_ONLY_TOOL_NAMES = new Set([
   ...TOOL_REGISTRY.annotations.readOnly,
   "codara_feedback_list",
-  "codara_html_preview",
   "codara_project_context",
   "codara_terminal_read",
   "codara_terminal_list",

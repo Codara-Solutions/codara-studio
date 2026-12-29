@@ -303,6 +303,11 @@ export default function SpreadsheetPreview({ path, mtimeMs, sqlite = false, onDi
     await new Promise((resolve) => setTimeout(resolve));
     const { edits, history, saving } = latest.current;
     if (!book || saving || (history.at === history.saved && !force)) return;
+    // Without the loaded time the write could not notice a newer file.
+    if (!force && loadedMtime.current === null) {
+      setNotice("The file is being read again. Save once that is done.");
+      return;
+    }
     setSaving(true);
     setNotice(null);
     try {
