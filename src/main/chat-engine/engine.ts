@@ -202,6 +202,10 @@ export class OpenChat {
     const state = this.view.state;
     return state === "working" || state === "waiting" ? state : null;
   }
+  /** Idle, and due to go on by itself at a time it set. */
+  wakesSoon(now: number): boolean {
+    return this.phase === "live" && this.session?.wakesSoon?.(now) === true;
+  }
   private get agent(): string { return AGENT_NAMES[this.runtime]; }
 
   // ---- Opening -----------------------------------------------------------

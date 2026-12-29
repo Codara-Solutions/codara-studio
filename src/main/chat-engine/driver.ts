@@ -62,6 +62,8 @@ export interface ChatDriverSession {
   close(): Promise<Pick<ChatHandoff, "nativeSessionId" | "settings">>;
   /** Work the agent left running, such as a dev server; named before a close. */
   background?(): { id: string; title: string }[];
+  /** The agent is due to wake by itself soon, at a time it set. */
+  wakesSoon?(now: number): boolean;
   /** Present only when capabilities.stopBackground is true. Without ids: all of it. */
   stopBackground?(itemIds?: string[]): Promise<void>;
 }

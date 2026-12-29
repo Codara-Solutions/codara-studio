@@ -1082,6 +1082,22 @@ async function main() {
     check("a keyword alone is no id", scheduledWork.cronId("Created cron job") === null);
 
     const fire = scheduledWork.nextCronFire;
+    {
+      const at = (h, m) => new Date(2026, 5, 10, h, m).getTime();
+      const soon = scheduledWork.cronFiresSoon;
+      const daily = { recurring: true, fireAt: null, expression: "0 9 * * *" };
+      check("a daily job is close only within the hour before it", !soon(daily, at(7, 30)) && soon(daily, at(8, 30)) && !soon(daily, at(9, 5)));
+      check("a job every few minutes is always close", soon({ ...daily, expression: "*/5 * * * *" }, at(3, 2)));
+      const once = { recurring: false, fireAt: at(8, 0) };
+      check("a one-shot is close until just after its time", !soon(once, at(6, 0)) && soon(once, at(7, 30)) && soon(once, at(8, 1)) && !soon(once, at(8, 5)));
+      check("a job without a readable time holds nothing", !soon({ recurring: true, fireAt: null }, at(8, 0)) && !soon({ recurring: false, fireAt: null }, at(8, 0)));
+      const held = new scheduledWork.ScheduledWork();
+      held.toolStarted("CronCreate", { cron: "*/5 * * * *" }, at(3, 0));
+      held.toolFinished("CronCreate", { cron: "*/5 * * * *" }, { id: "j1" }, false, at(3, 0));
+      const again = new scheduledWork.ScheduledWork();
+      again.restore(held.savedCrons(at(3, 1)), at(3, 1));
+      check("a restart keeps when a recurring job runs", held.wakesSoon(at(3, 1)) && again.wakesSoon(at(3, 1)));
+    }
     check("cron: later today", fire("30 14 * * *", T0) === new Date(2026, 10, 23, 14, 30).getTime());
     check("cron: tomorrow", fire("0 9 * * *", T0) === new Date(2026, 10, 24, 9, 0).getTime());
     check("cron: a step", fire("*/15 * * * *", T0) === new Date(2026, 10, 23, 10, 15).getTime());
@@ -1123,10 +1139,10 @@ async function main() {
     cron({ cron: "whenever", recurring: false }, { id: "vague" });
     const saved = s.savedCrons(T0);
     check(
-      "the held crons are saved with their id, creation time, kind and fire time",
+      "the held crons are saved with their id, creation time, kind and next time",
       JSON.stringify(saved) ===
         JSON.stringify([
-          { id: "rec", createdAt: T0, recurring: true, fireAt: null },
+          { id: "rec", createdAt: T0, recurring: true, fireAt: null, expression: "*/5 * * * *" },
           { id: "one", createdAt: T0, recurring: false, fireAt: T0 + 30 * MIN },
           { id: "vague", createdAt: T0, recurring: false, fireAt: null },
         ]),

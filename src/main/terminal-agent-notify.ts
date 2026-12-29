@@ -36,6 +36,7 @@ import { nextWorkingSince, type TerminalAgentActivity } from "@shared/agent-boar
 import { agentStepText } from "@shared/agent-step";
 import { STUDIO_MAILBOX_LABEL } from "@shared/studio-message";
 import type { RuntimeState, TerminalAgentStatePayload } from "@shared/types";
+import { runtimeStateIsBusy } from "@shared/types";
 import { judgeAgentEvidence, type AgentHibernationEvidence } from "@shared/agent-hibernation";
 import type { AgentSessionLive } from "@shared/agent-sessions";
 import type { RelayAnswerEvidence } from "@shared/session-relay";
@@ -2252,7 +2253,7 @@ export function noteEngineAgent(paneId: string, event: EngineAgentEvent): void {
       noteActivity(w, event.step ? { tool: event.tool, step: event.step } : { tool: event.tool });
       return;
     case "background":
-      w.background.applyHookList(event.tasks, now);
+      w.background.applyHookList(event.tasks, now, undefined, true);
       syncBackground(w, now);
   }
 }
@@ -2567,6 +2568,21 @@ export function terminalAgentsMidTurn(): TerminalAgentMidTurn[] {
       runtime: w.runtime,
       state,
     });
+  }
+  return out;
+}
+
+/**
+ * What each terminal agent does, for keep-awake. Not the chip alone: an agent
+ * that waits for the user can still have subagents at work. Agents in Chat
+ * are not here: they answer for themselves (chat-engine/studio-events.ts).
+ */
+export function terminalAgentWork(now = Date.now()): { paneId: string; state: RuntimeState; wakesSoon: boolean }[] {
+  const out: { paneId: string; state: RuntimeState; wakesSoon: boolean }[] = [];
+  for (const w of watchers.values()) {
+    if (w.excluded || w.disposing || !w.runtime || w.lastEmittedState === null || engineAgents.has(w.paneId)) continue;
+    const state = !runtimeStateIsBusy(w.lastEmittedState) && backgroundActive(w, now) ? "background" : w.lastEmittedState;
+    out.push({ paneId: w.paneId, state, wakesSoon: w.scheduled.wakesSoon(now) });
   }
   return out;
 }

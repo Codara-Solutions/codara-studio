@@ -46,12 +46,14 @@ export interface CoraLiveWork {
 
 /** Combine the counts. */
 export function combineKeepAwakeActivity(input: {
-  terminalAgents: number;
+  agents: number;
+  waking: number;
   live: CoraLiveWork | null;
 }): KeepAwakeActivity {
   const live = input.live ?? { chats: 0, workers: 0 };
   return {
-    terminalAgents: Math.max(0, input.terminalAgents),
+    agents: Math.max(0, input.agents),
+    waking: Math.max(0, input.waking),
     chats: Math.max(0, live.chats),
     workers: Math.max(0, live.workers),
   };

@@ -172,7 +172,7 @@ function harness(KeepAwakeController, overrides = {}) {
     mode: "agents",
     screenEnabled: false,
     lidEnabled: false,
-    activity: { terminalAgents: 0, chats: 0, workers: 0 },
+    activity: { agents: 0, waking: 0, chats: 0, workers: 0 },
     activityReads: 0,
     battery: null,
     batteryReads: 0,
@@ -211,7 +211,7 @@ function harness(KeepAwakeController, overrides = {}) {
   return { controller, blocker, screen, lid, timers, state };
 }
 
-const ZERO = { terminalAgents: 0, chats: 0, workers: 0 };
+const ZERO = { agents: 0, waking: 0, chats: 0, workers: 0 };
 
 async function main() {
   const { mod: shared } = await load("src/shared/keep-awake.ts", "shared");
@@ -242,7 +242,7 @@ async function main() {
       assert.equal(shared.shouldHoldAwake("agents", { ...ZERO, [key]: 1 }), true, key);
     }
     assert.equal(shared.shouldHoldAwake("always", ZERO), true);
-    assert.equal(shared.shouldHoldAwake("off", { ...ZERO, terminalAgents: 3 }), false);
+    assert.equal(shared.shouldHoldAwake("off", { ...ZERO, agents: 3 }), false);
   });
 
   await check("the summary names what works, with the right verb", () => {
@@ -256,13 +256,22 @@ async function main() {
       ...over,
     });
     assert.equal(
-      shared.keepAwakeSummary(status({ activity: { ...ZERO, terminalAgents: 1 } })),
-      "Keeping this computer awake: 1 terminal agent is working.",
+      shared.keepAwakeSummary(status({ activity: { ...ZERO, agents: 1 } })),
+      "Keeping this computer awake: 1 agent is working.",
     );
     assert.equal(
-      shared.keepAwakeSummary(status({ activity: { terminalAgents: 2, chats: 1, workers: 3 } })),
-      "Keeping this computer awake: 2 terminal agents, 1 plan and 3 workers are working.",
+      shared.keepAwakeSummary(status({ activity: { agents: 2, waking: 1, chats: 1, workers: 3 } })),
+      "Keeping this computer awake: 2 agents, 1 plan and 3 workers are working.",
     );
+    assert.equal(
+      shared.keepAwakeSummary(status({ activity: { ...ZERO, waking: 1 } })),
+      "Keeping this computer awake: 1 agent wakes up by itself soon.",
+    );
+    assert.equal(
+      shared.keepAwakeSummary(status({ activity: { ...ZERO, agents: 1, waking: 1 } })),
+      "Keeping this computer awake: 1 agent is working.",
+    );
+    assert.equal(shared.shouldHoldAwake("agents", { ...ZERO, waking: 1 }), true);
     assert.equal(shared.keepAwakeSummary(status({ holding: false })), "Nothing is working, so this computer can sleep.");
     assert.equal(shared.keepAwakeSummary(status({ mode: "off", holding: false })), "Off. This computer sleeps as usual.");
     assert.equal(shared.keepAwakeSummary(status({ mode: "always" })), "Keeping this computer awake while Codara is open.");
@@ -347,13 +356,13 @@ async function main() {
     assert.equal(timers.intervals.size, 1, "agents mode polls");
     assert.equal([...timers.intervals.values()][0].ms, 3000);
 
-    state.activity = { ...ZERO, terminalAgents: 1 };
+    state.activity = { ...ZERO, agents: 1 };
     timers.tick();
     timers.tick();
     status = controller.status();
     assert.equal(status.holding, true);
     assert.equal(blocker.starts, 1, "one blocker, however many ticks");
-    assert.deepEqual(status.activity, { ...ZERO, terminalAgents: 1 });
+    assert.deepEqual(status.activity, { ...ZERO, agents: 1 });
 
     state.activity = ZERO;
     timers.tick();
@@ -449,7 +458,7 @@ async function main() {
 
   await check("the screen is held only when opted in and while the computer is held", () => {
     const { controller, blocker, screen, timers, state } = harness(KeepAwakeController);
-    state.activity = { ...ZERO, terminalAgents: 1 };
+    state.activity = { ...ZERO, agents: 1 };
     let status = controller.start();
     assert.equal(status.holding, true);
     assert.equal(screen.starts, 0, "off by default: the screen may turn off");
@@ -469,7 +478,7 @@ async function main() {
     assert.equal(screen.held.size, 0);
 
     state.mode = "off";
-    state.activity = { ...ZERO, terminalAgents: 1 };
+    state.activity = { ...ZERO, agents: 1 };
     status = controller.refresh("setting");
     assert.equal(status.screen.active, false, "it holds nothing by itself in Off");
     assert.equal(screen.starts, 1);
@@ -1137,11 +1146,11 @@ async function main() {
 
   await check("terminal agents, chats and workers are counted apart", () => {
     assert.deepEqual(
-      activityMod.combineKeepAwakeActivity({ terminalAgents: 1, live: { chats: 2, workers: 3 } }),
-      { terminalAgents: 1, chats: 2, workers: 3 },
+      activityMod.combineKeepAwakeActivity({ agents: 1, waking: 1, live: { chats: 2, workers: 3 } }),
+      { agents: 1, waking: 1, chats: 2, workers: 3 },
     );
     assert.deepEqual(
-      activityMod.combineKeepAwakeActivity({ terminalAgents: 0, live: null }),
+      activityMod.combineKeepAwakeActivity({ agents: 0, waking: 0, live: null }),
       ZERO,
     );
   });

@@ -113,7 +113,8 @@ function validCron(cron: unknown): cron is SavedCronHold {
     typeof c.createdAt === "number" &&
     Number.isFinite(c.createdAt) &&
     typeof c.recurring === "boolean" &&
-    (c.fireAt === null || (typeof c.fireAt === "number" && Number.isFinite(c.fireAt)))
+    (c.fireAt === null || (typeof c.fireAt === "number" && Number.isFinite(c.fireAt))) &&
+    (c.expression === undefined || typeof c.expression === "string")
   );
 }
 

@@ -77,6 +77,7 @@ function createFakeDriver({ runtime = "codex", capabilities = {}, auto = ["open"
           close: () => call("close", () => ({ nativeSessionId: context.request.nativeSessionId ?? process.sessionId ?? null, settings: {} }))()
             .then((result) => { process.alive = false; return result; }),
           background: () => process.background,
+          wakesSoon: () => process.wakesSoon === true,
           ...extra,
         };
         process.session = session;

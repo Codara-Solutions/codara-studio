@@ -4,6 +4,7 @@ import { agentStepText } from "@shared/agent-step";
 import { isSessionPane } from "@shared/agent-sessions";
 import type { ChatEvent, ChatEventEnvelope, ChatItem, ChatRequest } from "@shared/chat-engine";
 import { withoutImageMarks } from "@shared/image-marks";
+import { isServiceCommand, reportedTaskRuns } from "../agent-background-work";
 import { signalAgentBoardChanged } from "../agent-board-signal";
 import { latestSessionStart, recordSessionStart } from "../agent-session-registry";
 import {
@@ -67,6 +68,19 @@ export class StudioChats implements PaneChats {
 
   all(): OpenChat[] {
     return [...this.chats.values()].map(({ chat }) => chat);
+  }
+
+  work(now: number): { working: number; waking: number } {
+    const count = { working: 0, waking: 0 };
+    for (const { chat, background } of this.chats.values()) {
+      if (chat.phase !== "live") continue;
+      const running = chat.working === "working" || [...background.values()].some((item) => reportedTaskRuns({
+        shell: item.kind !== "subagent", service: isServiceCommand(item.title, item.detail), since: item.at,
+      }, now));
+      if (running) count.working += 1;
+      else if (chat.working === null && chat.wakesSoon(now)) count.waking += 1;
+    }
+    return count;
   }
 
   async send(chat: OpenChat, text: string, author: MessageAuthor): Promise<string | null> {

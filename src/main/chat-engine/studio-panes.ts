@@ -21,6 +21,8 @@ export interface ChatSession {
 export interface PaneChats {
   inPane(paneId: string): OpenChat | null;
   all(): OpenChat[];
+  /** Agents at work, their subagents and commands included, and idle ones about to wake by themselves. */
+  work(now: number): { working: number; waking: number };
   session(chat: OpenChat): ChatSession | null;
   /** Resolves to why the agent did not get the message, or null. */
   send(chat: OpenChat, text: string, author: MessageAuthor): Promise<string | null>;
@@ -30,6 +32,11 @@ let chats: PaneChats | null = null;
 
 export function providePaneChats(provided: PaneChats | null): void {
   chats = provided;
+}
+
+/** What agents in Chat do, those without a tab included. */
+export function chatWork(now: number): { working: number; waking: number } {
+  return chats?.work(now) ?? { working: 0, waking: 0 };
 }
 
 const listeners = new Set<(chatId: string) => void>();

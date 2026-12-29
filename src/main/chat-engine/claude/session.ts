@@ -10,6 +10,7 @@ import type {
 import { claudeStartMode } from "@shared/chat-permission-modes";
 import type { ChatCapabilities, ChatInput, ChatItem, ChatResponse, ChatSettings, ChatUsage } from "@shared/chat-engine";
 import { imageParts } from "@shared/image-marks";
+import { cronFiresSoon, nextCronFire } from "../../agent-scheduled-work";
 import { DeliveryUncertainError, type ChatDriverContext, type ChatDriverSession, type ChatMcpHost } from "../driver";
 import { mcpHost, mcpServers, supportsMcpApps } from "./mcp";
 import { ClaudeProcess, claudeExecutable, type SpawnClaude } from "./process";
@@ -104,7 +105,7 @@ export class ClaudeSession implements ChatDriverSession {
   /** The tool call that started a task, by the task's id, which is how Claude names it when it asks or is asked to stop. */
   private readonly taskCalls = new Map<string, string>();
   private usualMode: string | undefined;
-  private wakeups: { id: string; title: string }[] = [];
+  private wakeups: { id: string; title: string; recurring: boolean; fireAt: number | null; expression: string }[] = [];
   private turnWaiters: (() => void)[] = [];
   private compactError: string | null = null;
   private compactId: string | null = null;
@@ -204,7 +205,11 @@ export class ClaudeSession implements ChatDriverSession {
       onElicitation: this.onElicitation,
       hooks: { Stop: [{ hooks: [async (input) => {
         const crons = "session_crons" in input ? input.session_crons ?? [] : [];
-        this.wakeups = crons.map(({ id, prompt }) => ({ id, title: `Scheduled: ${prompt.slice(0, 80)}` }));
+        this.wakeups = crons.map(({ id, prompt, schedule, recurring }) => ({
+          id, title: `Scheduled: ${prompt.slice(0, 80)}`, recurring, expression: schedule,
+          // Read once: a one-shot's time that has passed matches again a year later.
+          fireAt: recurring ? null : nextCronFire(schedule, Date.now()),
+        }));
         return {};
       }] }] },
       spawnClaudeCodeProcess: ({ command, args: given, env }) => {
@@ -906,7 +911,11 @@ export class ClaudeSession implements ChatDriverSession {
 
   /** Claude reports the end of each task itself, and with it the state of its row. */
   background(): { id: string; title: string }[] {
-    return [...[...this.tasks].map(([id, title]) => ({ id, title })), ...this.wakeups];
+    return [...[...this.tasks].map(([id, title]) => ({ id, title })), ...this.wakeups.map(({ id, title }) => ({ id, title }))];
+  }
+
+  wakesSoon(now: number): boolean {
+    return this.wakeups.some((wakeup) => cronFiresSoon(wakeup, now));
   }
 
   /** Scheduled wake-ups are not work that runs, and Claude offers no way to cancel one from outside. */

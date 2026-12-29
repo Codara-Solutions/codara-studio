@@ -31,7 +31,9 @@ import type { AgentBackgroundSummary } from "@shared/agent-board";
 // Nothing may keep a pane busy forever. A task stops counting once nothing
 // has shown it alive (its output, its hooks, its status record, the pane
 // repainting an agent's live timer) for BACKGROUND_QUIET_MS, and the notifier
-// clears the tracker when the agent exits or its session changes.
+// clears the tracker when the agent exits or its session changes. Chat has no
+// such signs, but there the agent itself reports every end: see
+// reportedTaskRuns.
 
 export type BackgroundTaskKind = "agent" | "shell" | "workflow" | "monitor" | "other";
 
@@ -47,6 +49,8 @@ export interface BackgroundTask {
   reported: boolean;
   // A shell running a service that never ends by itself (see the header).
   service: boolean;
+  // The agent itself reports when this one ends (an agent in Chat).
+  endReported?: boolean;
 }
 
 /** A shell still needs proof of a live process before Chat can act on it. */
@@ -59,6 +63,17 @@ export type BackgroundTaskHint = Pick<BackgroundTask, "id" | "kind" | "label" | 
  * somewhere Codara cannot see and long-running services such as a dev server.
  */
 export const BACKGROUND_QUIET_MS = 30 * 60_000;
+
+/**
+ * The same bound for a shell whose end the agent reports. A long build counts
+ * to its end, and a server isServiceCommand does not know stops counting.
+ */
+export const REPORTED_SHELL_MS = 3 * 60 * 60_000;
+
+/** Whether work whose end the agent reports still counts as running. */
+export function reportedTaskRuns(task: { shell: boolean; service: boolean; since: number }, now: number): boolean {
+  return !task.shell || (!task.service && now - task.since < REPORTED_SHELL_MS);
+}
 
 // A task that ended stays ended this long even if a list written a moment
 // before its end arrives after it (hook files and the pty are separate
@@ -216,7 +231,7 @@ export class BackgroundWork {
    * sign of life: a dev server is listed after every turn while doing
    * nothing. Returns false when the input carries no list at all.
    */
-  applyHookList(list: unknown, now: number, paths?: BackgroundSessionPaths): boolean {
+  applyHookList(list: unknown, now: number, paths?: BackgroundSessionPaths, endReported = false): boolean {
     if (!Array.isArray(list)) return false;
     this.pruneEnded(now);
     if (paths && (paths.subagentsDir || paths.tasksDir)) this.paths = paths;
@@ -238,7 +253,7 @@ export class BackgroundWork {
         existing.listed = true;
         existing.service = existing.kind === "shell" && (service || existing.service);
       } else if (this.tasks.size < MAX_TASKS) {
-        this.tasks.set(id, { id, kind, label, since: launch?.since ?? now, lastSignAt: now, listed: true, reported: false, service });
+        this.tasks.set(id, { id, kind, label, since: launch?.since ?? now, lastSignAt: now, listed: true, reported: false, service, ...(endReported ? { endReported } : {}) });
       }
     }
     this.launched.clear();
@@ -327,6 +342,7 @@ export class BackgroundWork {
 }
 
 function counts(task: BackgroundTask, now: number, quietMs: number): boolean {
+  if (task.endReported) return reportedTaskRuns({ shell: task.kind === "shell", service: task.service, since: task.since }, now);
   return !task.service && now - task.lastSignAt < quietMs;
 }
 

@@ -66,7 +66,7 @@ async function chatIn(options = {}) {
     alerts: () => T.alerts.filter(({ target }) => target?.paneId === pane),
     kinds: () => world.alerts().map(({ kind }) => kind.replace("terminal.agent.", "")),
     state: () => notifier.terminalAgentStateSnapshot().find(({ paneId }) => paneId === pane)?.state ?? null,
-    hook: (name, payload = {}) => notifier.noteTerminalHookEvent(pane, name, null, payload),
+    hook: (name, payload = {}) => notifier.noteTerminalHookEvent(pane, name, payload),
   });
   if (options.watch !== false) world.watch();
   await world.open(options.request);
@@ -388,6 +388,87 @@ test("the phone lists, reads, sends once, stops and answers", async () => {
   await assert.rejects(phone.read({ chatId }), /no longer open/);
 });
 
+const HOUR = 3_600_000;
+const work = () => panes.chatWork(Date.now());
+
+test("an agent counts as at work until its last subagent ends, however long that takes", async () => {
+  for (const runtime of ["claude", "codex"]) {
+    const world = await chatIn({ runtime });
+    assert.deepEqual(work(), { working: 0, waking: 0 });
+    await world.say("Send a helper");
+    assert.equal(work().working, 1);
+    world.agent.emit({ type: "item", item: tool("helper", "Review the code", { kind: "subagent", background: true }) });
+    world.agent.emit({ type: "turn-ended", turnId: world.chat.current.turnId, status: "done", at: Date.now() });
+    await tick(5 * HOUR);
+    assert.equal(work().working, 1, runtime);
+    if (runtime === "claude") assert.equal(world.state(), "background", "the rail says so too");
+    world.agent.emit({ type: "request", request: { ...approval("ask").request, turnId: null } });
+    await tick(10);
+    assert.equal(work().working, 1, "one that asks the user still has a helper at work");
+    world.agent.emit({ type: "request-closed", id: "ask" });
+    world.agent.emit({ type: "item", item: tool("helper", "Review the code", { kind: "subagent", status: "done", endedAt: Date.now() }) });
+    await tick(60_000);
+    assert.deepEqual(work(), { working: 0, waking: 0 }, runtime);
+    assert.notEqual(world.state(), "background");
+    await world.close();
+  }
+});
+
+test("a build left running counts, a server does not, and an unknown one not forever", async () => {
+  const world = await chatIn({ runtime: "claude" });
+  const shell = (id, title) => world.agent.emit({ type: "item", item: tool(id, title, { background: true }) });
+  shell("server", "npm run dev");
+  await tick(10);
+  assert.equal(work().working, 0);
+  shell("build", "make everything");
+  await tick(2 * HOUR);
+  assert.equal(work().working, 1);
+  assert.equal(world.state(), "background");
+  await tick(2 * HOUR);
+  assert.equal(work().working, 0);
+  assert.equal(world.state(), "idle");
+  await world.close();
+});
+
+test("agents without a tab count, those that wait for the user do not, and a planned wake-up is told apart", async () => {
+  const world = await chatIn({ watch: false });
+  await world.say("Go");
+  assert.equal(world.state(), null);
+  assert.equal(work().working, 1);
+  world.agent.emit(approval("ask"));
+  await tick(10);
+  assert.deepEqual(work(), { working: 0, waking: 0 });
+  world.agent.emit({ type: "request-closed", id: "ask" });
+  world.agent.emit({ type: "turn-ended", turnId: world.chat.current.turnId, status: "done", at: Date.now() });
+  await tick(10);
+  world.agent.wakesSoon = true;
+  assert.deepEqual(work(), { working: 0, waking: 1 });
+  await world.close();
+  assert.deepEqual(work(), { working: 0, waking: 0 });
+});
+
+test("a terminal agent that asks the user still counts while its subagent works", async () => {
+  notifier.syncTerminalNotifyPanes({ workspaceId: "term", workspaceName: "Work", panes: [{ paneId: "term", tabId: "tab", tabTitle: "Tab", excluded: false, runtimeHint: "claude" }] });
+  T.terminals.set("term", 1);
+  const hook = (name, payload) => notifier.noteTerminalHookEvent("term", name, { session_id: "s", ...payload });
+  const row = () => notifier.terminalAgentWork().find(({ paneId }) => paneId === "term");
+  hook("UserPromptSubmit", { prompt: "Go" });
+  hook("Stop", { last_assistant_message: "Started.", background_tasks: [{ id: "a1", type: "local_agent", status: "running" }] });
+  await tick(2_000);
+  assert.equal(row().state, "background");
+  hook("Notification", { notification_type: "permission_prompt", message: "May I?" });
+  assert.equal(notifier.terminalAgentStateSnapshot().find(({ paneId }) => paneId === "term").state, "blocked");
+  assert.equal(row().state, "background");
+  hook("Stop", { last_assistant_message: "Done.", background_tasks: [] });
+  await tick(60_000);
+  assert.equal(row().state, "idle");
+  assert.equal(row().wakesSoon, false);
+  hook("PreToolUse", { tool_name: "ScheduleWakeup", tool_input: { delaySeconds: 600 } });
+  assert.equal(row().wakesSoon, true);
+  await tick(15 * 60_000);
+  assert.equal(row().wakesSoon, false);
+});
+
 test("without a chat nothing here answers, and terminals keep their own source", async () => {
   panes.providePaneChats(null);
   assert.equal(panes.chatInPane("pane"), null);
@@ -395,8 +476,8 @@ test("without a chat nothing here answers, and terminals keep their own source",
   assert.equal(panes.chatPaneOfProcesses([AGENT_PID]), null);
   notifier.syncTerminalNotifyPanes({ workspaceId: "plain", workspaceName: "Work", panes: [{ paneId: "plain", tabId: "tab", tabTitle: "Tab", excluded: false, runtimeHint: "claude" }] });
   T.terminals.set("plain", 1);
-  notifier.noteTerminalHookEvent("plain", "UserPromptSubmit", null, { session_id: "s", prompt: "Go" });
-  notifier.noteTerminalHookEvent("plain", "Stop", null, { session_id: "s", last_assistant_message: "Done." });
+  notifier.noteTerminalHookEvent("plain", "UserPromptSubmit", { session_id: "s", prompt: "Go" });
+  notifier.noteTerminalHookEvent("plain", "Stop", { session_id: "s", last_assistant_message: "Done." });
   await tick(60_000);
   assert.equal(T.alerts.filter(({ target }) => target?.paneId === "plain").length, 1);
 });

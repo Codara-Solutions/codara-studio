@@ -10,10 +10,10 @@ import { E2E_BACKGROUND } from "../e2e-background";
 import { logMain } from "../file-log";
 import type { IpcHandle } from "../ipc";
 import { getPreferenceCached, loadPreferences, onPreferenceChange } from "../preferences-store";
-import { chatInPane } from "../chat-engine/studio-panes";
+import { chatWork } from "../chat-engine/studio-panes";
 import * as pty from "../pty-manager";
 import { subscribeAgentBoardChanged } from "../agent-board-signal";
-import { terminalAgentStateSnapshot } from "../terminal-agent-notify";
+import { terminalAgentWork } from "../terminal-agent-notify";
 import { runtimeStateIsBusy } from "@shared/types";
 import { combineKeepAwakeActivity, countWorkingTerminalAgents } from "./activity";
 import { batteryFrom, readLinuxPower, systemPowerSupplyProbe } from "./battery";
@@ -64,21 +64,19 @@ function broadcast(status: KeepAwakeStatus): void {
 }
 
 function readActivity(): KeepAwakeActivity {
-  const working = terminalAgentStateSnapshot().filter((entry) => runtimeStateIsBusy(entry.state));
-  let terminalAgents = 0;
-  if (working.length > 0) {
+  const now = Date.now();
+  let { working: agents, waking } = chatWork(now);
+  const terminals = terminalAgentWork(now).filter(({ state, wakesSoon }) => wakesSoon || runtimeStateIsBusy(state));
+  if (terminals.length > 0) {
     const lastOutput = new Map(pty.resourceSnapshot().sessions.map((session) => [session.id, session.lastOutputAt]));
-    const now = Date.now();
-    // Chat hears from the agent itself, so its silence hides no missed turn end.
-    terminalAgents = countWorkingTerminalAgents(working, (paneId) => chatInPane(paneId) ? now : lastOutput.get(paneId) ?? null, now);
+    agents += countWorkingTerminalAgents(terminals, (paneId) => lastOutput.get(paneId) ?? null, now);
+    waking += terminals.filter(({ paneId, state, wakesSoon }) => wakesSoon && !runtimeStateIsBusy(state) && lastOutput.has(paneId)).length;
   }
-  const real = combineKeepAwakeActivity({
-    terminalAgents,
-    live: runStore?.liveWorkForQuit() ?? null,
-  });
+  const real = combineKeepAwakeActivity({ agents, waking, live: runStore?.liveWorkForQuit() ?? null });
   if (!E2E_BACKGROUND) return real;
   return {
-    terminalAgents: real.terminalAgents + simulated.terminalAgents,
+    agents: real.agents + simulated.agents,
+    waking: real.waking + simulated.waking,
     chats: real.chats + simulated.chats,
     workers: real.workers + simulated.workers,
   };
