@@ -24,7 +24,9 @@
 //      sleep and the lid switch, released on stop, backs off when refused,
 //      gives up for good when the binary is missing, and dies with its parent
 //      even when the parent is SIGKILLed (a real process check on POSIX).
-//   5. The lid option is offered only on a Linux laptop booted with systemd.
+//      The Mac helper is never signalled: it has a setting to put back.
+//   5. The lid option is offered on a Mac laptop and on a Linux laptop booted
+//      with systemd.
 //   6. What counts as work: a terminal agent "working" with recent output, Cora
 //      chats, workers.
 //   7. The preferences: defaults, normalization, and the change listener the
@@ -217,6 +219,7 @@ async function main() {
   const { mod: shared } = await load("src/shared/keep-awake.ts", "shared");
   const { mod: controllerMod } = await load("src/main/keep-awake/controller.ts", "controller");
   const { mod: lidMod, outfile: lidBundle } = await load("src/main/keep-awake/linux-lid-inhibitor.ts", "lid");
+  const { mod: macMod } = await load("src/main/keep-awake/mac-lid.ts", "mac-lid");
   const { mod: supportMod } = await load("src/main/keep-awake/lid-support.ts", "support");
   const { mod: activityMod } = await load("src/main/keep-awake/activity.ts", "activity");
   const { mod: batteryMod } = await load("src/main/keep-awake/battery.ts", "battery");
@@ -339,6 +342,7 @@ async function main() {
       ["src", "renderer", "src", "components", "keep-awake", "KeepAwakeControl.tsx"],
       ["src", "renderer", "src", "components", "keep-awake", "KeepAwakeSettings.tsx"],
       ["src", "main", "keep-awake", "linux-lid-inhibitor.ts"],
+      ["src", "main", "keep-awake", "mac-lid.ts"],
       ["src", "main", "keep-awake", "controller.ts"],
       ["src", "main", "keep-awake", "battery.ts"],
     ]) {
@@ -1063,6 +1067,32 @@ async function main() {
     assert.deepEqual(reading({ BAT0: { type: "Battery", status: "Discharging" } }), { onBattery: true, level: null });
   });
 
+  await check("the Mac helper is asked again on each refresh and let go through its pipe alone", () => {
+    const spawn = fakeSpawner();
+    const inhibitor = new lidMod.LinuxLidInhibitor({
+      command: macMod.MAC_LID_COMMAND, helper: { args: macMod.macLidArgs(), unavailable: "No." },
+      onChange: () => {}, spawn, setTimeout: () => null, clearTimeout: () => {},
+    });
+    inhibitor.start();
+    const { args, child } = spawn.spawned[0];
+    assert.deepEqual(args, macMod.macLidArgs());
+    const written = [];
+    child.stdin.write = (text) => written.push(text);
+    inhibitor.start();
+    assert.equal(spawn.spawned.length, 1);
+    assert.deepEqual(written, ["\n"]);
+    inhibitor.stop();
+    assert.equal(child.stdinDestroyed, true);
+    assert.deepEqual(child.killed, [], "a signal could end it before the lid setting is back");
+  });
+
+  await check("the Mac's battery is read from pmset", () => {
+    const read = (source, state) => macMod.parseMacBattery(`Now drawing from '${source}'\n -InternalBattery-0 (id=1)\t68%; ${state}; 1:12 remaining present: true\n`);
+    assert.deepEqual(read("AC Power", "charging"), { onBattery: false, level: 68 });
+    assert.deepEqual(read("Battery Power", "discharging"), { onBattery: true, level: 68 });
+    assert.equal(macMod.parseMacBattery("Now drawing from 'AC Power'\n"), null);
+  });
+
   // ── 5. Where the lid option is offered ─────────────────────────────────
 
   function probe(over = {}) {
@@ -1072,17 +1102,19 @@ async function main() {
       exists: (p) => files.has(p),
       readDir: (p) => (over.dirs ?? {})[p] ?? [],
       readFile: (p) => (over.text ?? {})[p] ?? "",
+      macLid: () => over.macLid ?? false,
       pathDirs: over.pathDirs ?? ["/usr/local/sbin", "/usr/bin", "relative/bin"],
     };
   }
   const LAPTOP_INPUT = 'I: Bus=0019 Vendor=0000 Product=0005\nN: Name="Lid Switch"\nP: Phys=PNP0C0D/button/input0\n';
   const DESKTOP_INPUT = 'N: Name="Power Button"\nN: Name="Sleep Button"\nN: Name="Logitech PRO X 2"\n';
 
-  await check("the lid option is hidden on macOS and Windows", () => {
+  await check("the lid option is offered on a Mac laptop, hidden on a desktop Mac and Windows", () => {
     for (const platform of ["darwin", "win32"]) {
       const support = supportMod.detectLidSupport(probe({ platform, dirs: { "/proc/acpi/button/lid": ["LID0"] } }));
       assert.equal(support.supported, false, platform);
     }
+    assert.equal(supportMod.detectLidSupport(probe({ platform: "darwin", macLid: true })).supported, true);
   });
 
   await check("the lid option needs systemd, systemd-inhibit and a lid", () => {

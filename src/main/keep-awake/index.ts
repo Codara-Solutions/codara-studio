@@ -20,6 +20,7 @@ import { batteryFrom, readLinuxPower, systemPowerSupplyProbe } from "./battery";
 import { KeepAwakeController, type LidHold, type SleepBlocker } from "./controller";
 import { detectLidSupport, systemLidSupportProbe } from "./lid-support";
 import { LinuxLidInhibitor } from "./linux-lid-inhibitor";
+import { macBatteryReader, macLidArgs } from "./mac-lid";
 
 // Keep the computer awake while agents work: the Electron side. The decision
 // is controller.ts; this file gives it the OS holds, reads what is working,
@@ -82,11 +83,13 @@ function readActivity(): KeepAwakeActivity {
   };
 }
 
-// Only read while the user wants the lid held (controller.ts), and only on
-// Linux, the one platform with a lid hold. Under the e2e suite the battery
+const readMacBattery = macBatteryReader(() => controller?.refresh("battery"));
+
+// Only read while the user wants the lid held (controller.ts). Under the e2e suite the battery
 // is whatever the spec simulates: the runner's own battery must not decide.
 function readBattery(): KeepAwakeBattery | null {
   if (E2E_BACKGROUND) return simulatedBattery ? { ...simulatedBattery } : null;
+  if (process.platform === "darwin") return readMacBattery();
   return batteryFrom(readLinuxPower(systemPowerSupplyProbe()), powerMonitor.isOnBatteryPower());
 }
 
@@ -227,6 +230,7 @@ export function startKeepAwake(): void {
   } else if (support.supported && support.command) {
     lid = new LinuxLidInhibitor({
       command: support.command,
+      helper: process.platform === "darwin" ? { args: macLidArgs(), unavailable: "The lid hold could not be started on this Mac." } : undefined,
       onChange: () => controller?.refresh("lid"),
       log,
     });

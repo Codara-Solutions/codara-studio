@@ -339,7 +339,7 @@ The pages:
 
 | Tab | What lives there |
 |---|---|
-| General | Getting started (reopens the setup guide, turns feature tips on or off, and lists every tip), Window (keep running in the background when the window is closed, middle-click to close tabs, the workspace switch badge, and drawing with the graphics card; see [Draw with the graphics card](#draw-with-the-graphics-card)), Sleep (keep the computer awake while agents work, always or never, and on a Linux laptop with the lid closed; see [Keep the computer awake](#keep-the-computer-awake)). |
+| General | Getting started (reopens the setup guide, turns feature tips on or off, and lists every tip), Window (keep running in the background when the window is closed, middle-click to close tabs, the workspace switch badge, and drawing with the graphics card; see [Draw with the graphics card](#draw-with-the-graphics-card)), Sleep (keep the computer awake while agents work, always or never, and on a Mac or Linux laptop with the lid closed; see [Keep the computer awake](#keep-the-computer-awake)). |
 | Appearance | Theme, and Glass (liquid glass for menus, popovers, toasts and dialogs, on or off). |
 | Notifications | In the app (toast and how long it stays), On your computer (native OS notification, sound, dock badge and taskbar flash). |
 | Editor | Code editor (Vim mode, word wrap, autosave), and how files open: whether a file comes back with the view it was left with, and whether Markdown and HTML open in Preview or Edit. |
@@ -471,10 +471,9 @@ gives `prevent-display-sleep` priority while it is active. The original
 Electron rejects the display request. Power and lock policies still depend
 on the operating system.
 
-**Keep awake with the lid closed** (off by default) appears only on a Linux
-laptop running systemd, the one place a closed lid can be held without admin
-rights or a change to a system setting. While Codara holds the computer
-awake, it also runs `systemd-inhibit --what=sleep:handle-lid-switch
+**Keep awake with the lid closed** (off by default) appears on Mac laptops
+and on Linux laptops running systemd, where a closed lid can be held without
+admin rights. On Linux, while Codara holds the computer awake, it also runs `systemd-inhibit --what=sleep:handle-lid-switch
 --mode=block cat`, so closing the lid does not suspend the laptop
 (`systemd-inhibit --list` shows it as Codara Studio). The helper waits on a
 pipe from Codara and exits the moment Codara goes away, even if Codara is
@@ -489,8 +488,13 @@ popover and Settings say why it is off, and the lock comes back once the
 laptop charges or reaches 15%. Codara reads the battery from
 `/sys/class/power_supply` (a mouse's or headset's battery does not count)
 when it is plugged in or out and every 30 seconds while the lock is wanted.
-On macOS and Windows a closed
-laptop sleeps unless an administrator changes a power setting, so the option
+
+On a Mac, Codara tells the kernel not to sleep on a closed lid, through a small
+`osascript` helper that undoes it the moment Codara lets go or ends. No
+password is asked and nothing in System Settings changes. The same battery
+limits apply. Do not put a working laptop in a closed bag: it gets warm.
+
+On Windows a closed laptop sleeps unless its power plan changes, so the option
 is hidden there.
 
 ### Draw with the graphics card

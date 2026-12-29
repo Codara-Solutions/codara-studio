@@ -243,6 +243,8 @@ while Codara holds the computer awake. It is listed by `systemd-inhibit
 --list` as Codara Studio and exits with Codara. While it runs, a suspend
 you start yourself is held off too. See
 [shortcuts-and-settings.md](./shortcuts-and-settings.md#keep-the-computer-awake).
+On a Mac laptop the child is `osascript`. It tells the kernel not to sleep on
+a closed lid, and puts that back when Codara lets go or ends.
 
 ## Network
 

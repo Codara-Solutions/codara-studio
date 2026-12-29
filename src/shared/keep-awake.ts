@@ -52,8 +52,8 @@ export interface KeepAwakeScreenStatus {
 export interface KeepAwakeLidStatus {
   /**
    * This computer can stay awake with its lid closed without admin rights or
-   * a change to its power settings. Only Linux laptops with systemd-logind
-   * qualify; elsewhere the option is hidden.
+   * a change to its power settings: Mac laptops, and Linux laptops with
+   * systemd-logind. Elsewhere the option is hidden.
    */
   supported: boolean;
   /** The user's choice (keepAwakeLidClosed). */

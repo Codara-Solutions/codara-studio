@@ -28,6 +28,7 @@ export const LID_ENDED = "The lid hold ended unexpectedly. Codara will try again
 export const LID_UNAVAILABLE = "systemd-inhibit could not be started on this computer.";
 
 interface ChildPipe {
+  write?(text: string): unknown;
   on(event: "error", listener: (error: Error) => void): unknown;
   destroy(): void;
 }
@@ -61,6 +62,12 @@ export type LidHelperSpawn = (
 export interface LinuxLidInhibitorOptions {
   /** Absolute path of systemd-inhibit. */
   command: string;
+  /** Another helper that holds until its stdin ends, such as mac-lid.ts. */
+  helper?: {
+    args: string[];
+    /** Said when it cannot be started. */
+    unavailable: string;
+  };
   /** Called when the hold changes on its own: it failed, or a retry is due. */
   onChange: () => void;
   spawn?: LidHelperSpawn;
@@ -126,12 +133,17 @@ export class LinuxLidInhibitor implements LidHold {
   }
 
   start(): void {
-    if (this.disposed || this.unavailable || this.child) return;
+    if (this.disposed || this.unavailable) return;
+    if (this.child) {
+      // Something else on the Mac may have changed the setting since.
+      if (this.options.helper) this.child.stdin?.write?.("\n");
+      return;
+    }
     if (this.retryAt !== null && this.now() < this.retryAt) return;
     this.retryAt = null;
     let child: LidHelperProcess;
     try {
-      child = this.spawnHelper(this.options.command, linuxLidInhibitArgs(), {
+      child = this.spawnHelper(this.options.command, this.options.helper?.args ?? linuxLidInhibitArgs(), {
         stdio: ["pipe", "ignore", "pipe"],
         windowsHide: true,
         detached: false,
@@ -170,7 +182,7 @@ export class LinuxLidInhibitor implements LidHold {
     this.failures = 0;
     // A missing or unrunnable systemd-inhibit stays missing: keep saying so,
     // or an enabled lid option would look fine while it never holds.
-    this.lastError = this.unavailable ? LID_UNAVAILABLE : null;
+    this.lastError = this.unavailable ? this.unavailableText : null;
     this.releaseChild();
   }
 
@@ -178,6 +190,10 @@ export class LinuxLidInhibitor implements LidHold {
     if (this.disposed) return;
     this.disposed = true;
     this.stop();
+  }
+
+  private get unavailableText(): string {
+    return this.options.helper?.unavailable ?? LID_UNAVAILABLE;
   }
 
   private releaseChild(): void {
@@ -192,10 +208,13 @@ export class LinuxLidInhibitor implements LidHold {
     } catch {
       /* already closed */
     }
-    try {
-      child.kill("SIGTERM");
-    } catch {
-      /* already gone */
+    // The Mac's helper still has a setting to put back, so it is not signalled.
+    if (!this.options.helper) {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        /* already gone */
+      }
     }
     this.log("lid hold released");
   }
@@ -230,7 +249,7 @@ export class LinuxLidInhibitor implements LidHold {
     this.log(`lid hold failed: ${String(err?.message ?? err)}${detail ? ` (${detail})` : ""}`);
     if (err?.code === "ENOENT" || err?.code === "EACCES") {
       this.unavailable = true;
-      this.lastError = LID_UNAVAILABLE;
+      this.lastError = this.unavailableText;
       this.clearRetry();
     } else {
       this.lastError = LID_REFUSED;

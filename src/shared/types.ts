@@ -1413,8 +1413,8 @@ export interface AppPreferences {
   // Opt-in: while Codara holds the computer awake, the screen stays on too.
   // It adds to the mode and never holds anything by itself.
   keepAwakeScreenOn?: boolean;
-  // Opt-in, Linux laptops only: while Codara holds the computer awake, a
-  // closed lid does not suspend it either (a systemd-inhibit lock, no power
+  // Opt-in, Mac and Linux laptops: while Codara holds the computer awake, a
+  // closed lid does not suspend it either (keep-awake/lid-support.ts, no power
   // settings change). Ignored where it cannot work; the UI hides it there.
   keepAwakeLidClosed?: boolean;
   // When true (default), the Claude Code and Codex sessions Codara starts
