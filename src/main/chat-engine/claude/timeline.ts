@@ -84,6 +84,10 @@ export class Timeline {
   /** Ends of background work that came before the result saying it was in the background. */
   private readonly early = new Map<string, { status: string; report: string; at: number }>();
   private tasks: (TodoStep & { id: string })[] = [];
+  /** The row of each subagent, also once it ended: a message from the agent sets it to work again. */
+  private readonly agents = new Map<string, ToolItem>();
+  /** The call that first started an agent, by the agent's id. Its steps always name that call. */
+  private readonly agentCalls = new Map<string, string>();
   /** The user pressed stop, so what Claude calls rejected was not declined. */
   stopping = false;
 
@@ -99,12 +103,15 @@ export class Timeline {
   /** Goes on from where the saved rows end. */
   continueFrom(history: Timeline): void {
     this.tasks = history.tasks;
+    for (const [id, item] of history.agents) this.agents.set(id, item);
+    for (const [id, callId] of history.agentCalls) this.agentCalls.set(id, callId);
     this.contextTokens = history.contextTokens;
   }
 
   put(item: ChatItem): void {
     this.items.set(item.id, item);
     this.given.add(item.id);
+    if (item.type === "tool" && item.kind === "subagent") this.agents.set(item.id, item);
     this.emit({ type: "item", item });
   }
 
@@ -112,6 +119,7 @@ export class Timeline {
     for (const id of ids) {
       this.items.delete(id);
       this.given.delete(id);
+      this.agents.delete(id);
     }
     if (ids.length) this.emit({ type: "remove-items", ids });
   }
@@ -121,6 +129,7 @@ export class Timeline {
     this.calls.clear();
     this.early.clear();
     this.drafts.clear();
+    this.agentCalls.clear();
     this.tasks = [];
     this.contextTokens = undefined;
   }
@@ -259,6 +268,11 @@ export class Timeline {
     const call = this.calls.get(id);
     if (!call) return;
     const isError = block.is_error === true;
+    // Live, Claude says itself when an agent starts, and by now it may have ended.
+    if (!this.live && isRecord(structured)) {
+      const agent = text(structured.resumedAgentId) || (isSubagentTool(call.name) ? text(structured.agentId) : "");
+      if (agent) this.taskStarted(agent, id, at);
+    }
     if (isTodoTool(call.name)) {
       if (!isError) this.todo(call, structured, at);
       return;
@@ -277,7 +291,7 @@ export class Timeline {
       this.put({ ...item, ...outcome, background: true });
       const early = this.early.get(id);
       this.early.delete(id);
-      if (early) this.taskEnded(id, early.status, early.report, early.at);
+      if (early) this.callEnded(id, early.status, early.report, early.at);
       return;
     }
     const failed = isError ? (this.stopping ? "stopped" : failureStatus(block.content)) : null;
@@ -301,8 +315,24 @@ export class Timeline {
     }
   }
 
+  /** Returns the call whose row shows the task. A subagent that is told to go on names the call that told it, but its row is the one it began with. */
+  taskStarted(taskId: string, callId: string, at: number): string {
+    const first = this.agentCalls.get(taskId);
+    if (!first) this.agentCalls.set(taskId, callId);
+    const row = first && first !== callId ? this.agents.get(first) : undefined;
+    if (!row || row.status === "running") return first ?? callId;
+    const { output: _output, endedAt: _endedAt, ...rest } = row;
+    this.calls.set(row.id, { name: "Agent", input: {}, background: true });
+    this.put({ ...rest, status: "running", background: true, resumedAt: at });
+    return row.id;
+  }
+
   /** The end of work that outlived its call: a background command or subagent. */
-  taskEnded(callId: string, status: string, report: string, at: number): void {
+  taskEnded(taskId: string, startedBy: string, status: string, report: string, at: number): void {
+    this.callEnded(this.agentCalls.get(taskId) ?? startedBy, status, report, at);
+  }
+
+  private callEnded(callId: string, status: string, report: string, at: number): void {
     const item = this.items.get(callId);
     const call = this.calls.get(callId);
     if (item?.type !== "tool" || !call || item.status !== "running") return;
@@ -339,7 +369,7 @@ export class Timeline {
 
   // ---- Ends --------------------------------------------------------------
 
-  notice(id: string, level: "info" | "warning" | "error", words: string, at: number, extra: { canRetry?: boolean; limit?: { label: string; resetsAt?: number } } = {}): void {
+  notice(id: string, level: "info" | "warning" | "error", words: string, at: number, extra: { parentId?: string; canRetry?: boolean; limit?: { label: string; resetsAt?: number } } = {}): void {
     this.put({ ...this.base(id, at), type: "notice", level, text: words, ...extra });
   }
 
@@ -359,11 +389,12 @@ export class Timeline {
         this.put({ ...item, status, ...(this.live ? { endedAt: Date.now() } : {}) });
       } else if (item.type === "compact" && item.status === "running") this.put({ ...item, status: status === "done" ? "done" : "error" });
     }
-    this.drafts.clear();
-    if (!this.live) return;
+    if (!this.live) return this.drafts.clear();
     // Finished rows are the engine's now; only work that can still change is kept.
     for (const [id, item] of this.items) if (item.type !== "tool" || item.status !== "running") this.items.delete(id);
     for (const id of this.calls.keys()) if (!this.items.has(id)) this.calls.delete(id);
+    // A subagent that goes on may be in the middle of a message.
+    for (const id of this.drafts.keys()) if (!this.items.has(id)) this.drafts.delete(id);
     for (const id of this.early.keys()) if (!this.items.has(id)) this.early.delete(id);
   }
 
@@ -390,7 +421,7 @@ export class Timeline {
       return;
     }
     if (entry.type === "assistant") {
-      if (entry.isApiErrorMessage) this.notice(entry.uuid, "error", contentText(content), at);
+      if (entry.isApiErrorMessage) this.notice(entry.uuid, "error", contentText(content), at, parentId ? { parentId } : {});
       else if (entry.message) this.assistant(entry.message, at, parentId);
       return;
     }
@@ -423,7 +454,7 @@ export class Timeline {
 
   private taskNote(words: string, at: number): void {
     const id = tag(words, "tool-use-id");
-    if (id) this.taskEnded(id, tag(words, "status") ?? "completed", tag(words, "result") ?? tag(words, "summary") ?? "", at);
+    if (id) this.taskEnded(tag(words, "task-id") ?? "", id, tag(words, "status") ?? "completed", tag(words, "result") ?? tag(words, "summary") ?? "", at);
   }
 
   // Saved the same way as a tool the user declined; only this note tells them apart.

@@ -16,7 +16,7 @@ import { AgentMark, Icon, Spinner, type IconName } from "./icons";
 import { MoreMenu } from "./MoreMenu";
 import { Lightbox, useBytesUrl } from "./pictures";
 import {
-  compactNumber, deriveBlocks, duration, outputSpans, plainOutput, recordedFiles, reuseBlocks, summarizeWork, waitingLabel,
+  agentSince, compactNumber, deriveBlocks, duration, outputSpans, plainOutput, recordedFiles, reuseBlocks, summarizeWork, waitingLabel,
   type Block, type ToolItem, type UserItem, type WorkItem,
 } from "./turns";
 
@@ -409,7 +409,7 @@ const Agent = React.memo(function Agent({ item, nested }: { item: ToolItem; nest
   const running = item.status === "running";
   const needs = needsYou(item, asking);
   const previous = useRef<Block[]>();
-  const blocks = useMemo(() => previous.current = reuseBlocks(previous.current, deriveBlocks(nested, running)), [nested, running]);
+  const blocks = useMemo(() => previous.current = reuseBlocks(previous.current, deriveBlocks(nested, running, item.id)), [nested, running, item.id]);
   let now: string | null = null;
   if (running) for (const child of nested) if (child.type === "tool") now = [child.title, child.detail].filter(Boolean).join(" ");
   // Another agent's row says whose it is before anything else.
@@ -424,7 +424,7 @@ const Agent = React.memo(function Agent({ item, nested }: { item: ToolItem; nest
     void action.finally(() => setBusy(false));
   };
   const canStop = running && (session ? session.canStop : canStopBackground && !!item.background);
-  const since = session && session.promptAt > session.startedAt ? session.promptAt : item.at;
+  const since = agentSince(item);
   return <div className="ce-agent" data-status={item.status} data-needs-you={needs || undefined}>
     <div className="ce-agent-line">
       <button type="button" className="ce-agent-head" aria-expanded={expandable ? open : undefined} aria-controls={expandable ? id : undefined}
@@ -470,7 +470,7 @@ function Agents({ agents }: { agents: AgentsBlock["agents"] }) {
   const working = count("running") - needing.length;
   const failed = count("error");
   const finished = count("done");
-  const start = Math.min(...agents.map(agent => agent.item.at));
+  const start = Math.min(...agents.map(agent => agentSince(agent.item)));
   const end = Math.max(...agents.map(agent => agent.item.endedAt ?? 0));
   const live = working + needing.length > 0;
   const stopped = agents.map(agent => agent.item).filter(canContinue);

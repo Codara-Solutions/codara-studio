@@ -24,7 +24,7 @@ const one = (chat, type, test) => {
 const allow = (chat, optionId = "allow") => chat.request("approval").then((request) => chat.answer(request, { type: "approval", optionId }));
 const streaming = (chat) => chat.until("streamed text", (view) => view.items.some((item) => item.type === "assistant" && item.streaming));
 
-module.exports = [
+const scenarios = [
   {
     name: "tools",
     reply(prompt, { cwd, results }) {
@@ -201,6 +201,38 @@ module.exports = [
     },
   },
   {
+    name: "resumed",
+    reply(prompt, { results, opening, request }) {
+      if (opening.includes("SUBWORK")) {
+        const again = prompt.includes("AGAIN");
+        return results ? blocks(text(again ? "Second report." : "First report."))
+          : blocks(tool("Bash", { command: again ? "sleep 1; echo again" : "echo first", description: "Look" }));
+      }
+      if (prompt === "an agent") return results ? blocks(text("Sent.")) : blocks(tool("Agent", { description: "Look around", prompt: "SUBWORK", subagent_type: "general-purpose" }));
+      if (prompt === "more") {
+        const [, to] = /agentId: (\w+)/.exec(JSON.stringify(request.messages));
+        return results ? blocks(text("Asked again.")) : blocks(tool("SendMessage", { to, summary: "Look again", message: "AGAIN" }));
+      }
+      return blocks(text("It is done."));
+    },
+    async run(chat) {
+      const agent = () => one(chat, "tool", (item) => item.kind === "subagent");
+      const steps = () => chat.view.items.filter((item) => item.parentId === agent().id).map((item) => item.type === "tool" ? [item.title, item.status, item.output] : item.text);
+      const settled = (report) => chat.until(`"${report}" and the answer to it`, (view) => !view.turnId && agent().output === report && chat.turns.length % 2 === 0);
+      await chat.say("an agent");
+      await settled("First report.");
+      await chat.say("more");
+      // The turn is over and the same agent works again.
+      assert.deepEqual([agent().status, agent().background, agent().output, agent().endedAt], ["running", true, undefined, undefined]);
+      assert.ok(agent().resumedAt >= agent().at);
+      assert.deepEqual(chat.session.background().map(({ title }) => title), ["Look around"]);
+      await settled("Second report.");
+      assert.equal(agent().status, "done");
+      assert.deepEqual(steps(), [["echo first", "done", "first"], "First report.", ["sleep 1; echo again", "done", "again"], "Second report."]);
+      assert.deepEqual(by(chat, "tool", (item) => !item.parentId).map(({ title }) => title), ["Look around", "SendMessage"]);
+    },
+  },
+  {
     name: "mcp",
     mcp: true,
     deny: ["mcp__demo__echo"],
@@ -301,3 +333,6 @@ module.exports = [
     },
   },
 ];
+
+// A new chat otherwise starts in Auto, whose safety check the made-up model cannot answer.
+module.exports = scenarios.map((scenario) => ({ ...scenario, settings: { permissionMode: "default", ...scenario.settings } }));

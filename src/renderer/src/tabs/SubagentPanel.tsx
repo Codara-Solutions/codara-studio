@@ -9,7 +9,7 @@ import { AgentMark, Icon } from "../components/chat-engine/icons";
 import { useOpenChat } from "../components/chat-engine/openChats";
 import { AGENT_STATE, Elapsed } from "../components/chat-engine/rows";
 import { CHILD_LABEL, isLive, useChatChildren } from "../components/chat-engine/sessions";
-import { duration, type ToolItem } from "../components/chat-engine/turns";
+import { agentSince, duration, type ToolItem } from "../components/chat-engine/turns";
 import { openSubagent, panelSession, showSubagent, type SubagentView } from "../lib/subagentPanels";
 import { ResizeHandle } from "../panels/ResizeHandle";
 import "./subagent-panel.css";
@@ -92,7 +92,7 @@ export default function SubagentPanel({ paneId, view, visible, width, min, max, 
   const shown: Shown = native ? {
     title: item?.title ?? "Subagent", runtime: item?.agent?.runtime ?? parent.runtime, model: item?.agent?.model,
     ...(item ? {
-      state: AGENT_STATE[item.status], running: item.status === "running", since: item.at, endedAt: item.endedAt,
+      state: AGENT_STATE[item.status], running: item.status === "running", since: agentSince(item), endedAt: item.endedAt,
       ...(actions && item.status === "running" && item.background && chat.rows.canStopBackground ? { stop: () => actions.stopAgents([item]) } : {}),
       ...(actions && canContinue(item) ? chat.rows.asked.has(id) ? { asked: true } : { resume: () => actions.continueAgents([item]) } : {}),
       ...(item.status === "running" && chat?.rows.asking.has(id) ? { state: CHILD_LABEL.needs_you, needsYou: true } : {}),

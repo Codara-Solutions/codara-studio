@@ -592,13 +592,18 @@ export class ClaudeSession implements ChatDriverSession {
   private assistant(frame: Frame, parent: string | null): void {
     if (!parent) this.ensureTurn();
     const message = frame.message as Parameters<Timeline["assistant"]>[0];
-    if (frame.error) return this.apiError(text(frame.error), message, frame);
+    if (frame.error) return this.apiError(text(frame.error), message, frame, parent);
     this.timeline.assistant(message, Date.now(), parent);
     const blocks = Array.isArray(message.content) ? message.content : [];
     if (blocks.some((block) => isRecord(block) && text(block.name).startsWith("mcp__")) && !this.timeline.servers.some((server) => server.tools)) void this.listServers();
   }
 
-  private apiError(kind: string, message: { id?: string; content?: unknown }, frame: Frame): void {
+  private apiError(kind: string, message: { id?: string; content?: unknown }, frame: Frame, parent: string | null): void {
+    // Its agent hears of it and goes on: the turn did not fail, and there is nothing to retry.
+    if (parent) {
+      this.timeline.notice(text(frame.uuid) || message.id || randomUUID(), "error", contentText(message.content) || "Claude could not answer.", Date.now(), { parentId: parent });
+      return;
+    }
     this.turnFailed = true;
     const params = isRecord(frame.api_error_params) && isRecord(frame.api_error_params.rate_limit_info) ? frame.api_error_params.rate_limit_info : undefined;
     const limit = kind === "rate_limit" ? reachedLimit(params ?? this.blockedBy) : null;
@@ -683,6 +688,8 @@ export class ClaudeSession implements ChatDriverSession {
         return;
       }
       case "api_retry": {
+        // It does not say whose request it was. Between turns only a subagent makes any.
+        if (!this.timeline.turnId) return;
         const [attempt, most] = [Number(frame.attempt), Number(frame.max_retries)];
         this.timeline.notice(this.retryId ??= `retry:${randomUUID()}`, "warning",
           `Claude did not answer. Trying again${attempt && most ? ` (${attempt} of ${most})` : ""}.`, Date.now());
@@ -695,11 +702,13 @@ export class ClaudeSession implements ChatDriverSession {
         return;
       }
       case "task_started":
-        if (text(frame.task_id) && text(frame.tool_use_id)) this.taskCalls.set(text(frame.task_id), text(frame.tool_use_id));
+        if (text(frame.task_id) && text(frame.tool_use_id)) {
+          this.taskCalls.set(text(frame.task_id), this.timeline.taskStarted(text(frame.task_id), text(frame.tool_use_id), Date.now()));
+        }
         return;
       case "task_notification":
         this.taskCalls.delete(text(frame.task_id));
-        return this.timeline.taskEnded(text(frame.tool_use_id), text(frame.status), text(frame.summary), Date.now());
+        return this.timeline.taskEnded(text(frame.task_id), text(frame.tool_use_id), text(frame.status), text(frame.summary), Date.now());
       case "local_command_output":
         return this.timeline.commandOutput(text(frame.uuid), `<local-command-stdout>${text(frame.content)}</local-command-stdout>`, Date.now());
       case "session_title_changed":

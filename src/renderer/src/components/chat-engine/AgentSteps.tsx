@@ -38,7 +38,7 @@ export default function AgentSteps({ chat, item, visible, open }: {
   const running = item.status === "running";
   const steps = useMemo(() => stepsOf(chat.items, item.id), [chat.items, item.id]);
   const previous = useRef<Block[]>();
-  const blocks = useMemo(() => previous.current = reuseBlocks(previous.current, deriveBlocks(steps, running)), [steps, running]);
+  const blocks = useMemo(() => previous.current = reuseBlocks(previous.current, deriveBlocks(steps, running, item.id)), [steps, running, item.id]);
   const { away, unseen, jump } = useStickToBottom(scroller, content, visible, steps);
   const rows = useMemo(() => ({
     ...chat.rows, canRewind: false, canFork: false, actions: { ...chat.rows.actions, openSession: open },

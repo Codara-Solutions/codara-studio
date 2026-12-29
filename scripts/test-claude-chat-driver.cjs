@@ -406,12 +406,56 @@ async function unreadMessage(built) {
   pass("a message Claude had not read when it was stopped stays whole, as not delivered");
 }
 
+async function resumedAgents(built) {
+  const start = { isAsync: true, status: "async_launched", agentId: "agent1", resolvedModel: "claude-opus-5-6" };
+  const note = (n, parent, callId, words) => user(n, parent, `<task-notification>\n<task-id>agent1</task-id>\n<tool-use-id>${callId}</tool-use-id>\n<status>completed</status>\n<result>${words}</result>\n</task-notification>`);
+  const rows = [
+    user(1, null, "go"), answer(2, 1, "m1", call("job", "Agent", { description: "Docs", prompt: "Write" })),
+    { ...user(3, 2, [{ type: "tool_result", tool_use_id: "job", content: "launched" }]), toolUseResult: start },
+    note(4, 3, "job", "First."), answer(5, 4, "m2", { type: "text", text: "Read it." }),
+    user(6, 5, "more"), answer(7, 6, "m3", call("told", "SendMessage", { to: "agent1", message: "Go on" })),
+    { ...user(8, 7, [{ type: "tool_result", tool_use_id: "told", content: "ok" }]), toolUseResult: { success: true, resumedAgentId: "agent1" } },
+    answer(9, 8, "m4", { type: "text", text: "It goes on." }),
+  ];
+  const agent = async (saved) => {
+    save(saved);
+    const { entries } = await built.readTranscript(path.join(PROJECT, `${SESSION}.jsonl`));
+    return built.readHistory(entries, CWD).items.find((item) => item.kind === "subagent");
+  };
+  const cut = await agent(rows);
+  assert.deepEqual([cut.status, cut.output], ["stopped", undefined], "its process is gone, so it no longer works");
+  const ended = await agent([...rows, note(10, 9, "told", "Second.")]);
+  assert.deepEqual([ended.status, ended.output, ended.agent.model], ["done", "Second.", "claude-opus-5-6"]);
+  pass("a subagent told to go on after it had ended keeps its one row, also in a reopened chat");
+
+  const events = [];
+  const timeline = new built.Timeline(CWD, (event) => events.push(event), true);
+  timeline.turnId = "t";
+  timeline.assistant({ id: "m", content: [call("job", "Agent", { description: "Docs" })] }, 1, null);
+  assert.equal(timeline.taskStarted("agent1", "job", 1), "job");
+  timeline.toolResult({ type: "tool_result", tool_use_id: "job", content: "launched" }, start, 2);
+  timeline.assistant({ id: "s", content: [{ type: "text", text: "One." }] }, 3, "job");
+  timeline.settle("done");
+  timeline.turnId = null;
+  timeline.assistant({ id: "s", content: [{ type: "text", text: "Two." }] }, 4, "job");
+  assert.deepEqual(events.flatMap(({ item }) => item?.parentId === "job" ? item.id : []), ["s:text0", "s:text1"], "the end of the turn does not cut its message");
+  timeline.taskEnded("agent1", "job", "completed", "First.", 5);
+  timeline.settle("done");
+  assert.equal(timeline.taskStarted("agent1", "told", 6), "job");
+  timeline.taskEnded("agent1", "told", "completed", "Second.", 7);
+  timeline.assistant({ id: "m2", content: [call("told", "SendMessage", {})] }, 8, null);
+  timeline.toolResult({ type: "tool_result", tool_use_id: "told", content: "ok" }, { resumedAgentId: "agent1" }, 8);
+  const { status, output, resumedAt, endedAt } = timeline.agents.get("job");
+  assert.deepEqual([status, output, resumedAt, endedAt], ["done", "Second.", 6, 7], "an end before the answer of the call stands");
+  pass("a live subagent that goes on is back at work until it says it ended");
+}
+
 async function endsAndTimes(built) {
   const events = [];
   const timeline = new built.Timeline(CWD, (event) => events.push(event), true);
   timeline.turnId = "t";
   timeline.assistant({ id: "m", content: [call("b", "Bash", { command: "true", run_in_background: true })] }, 1, null);
-  timeline.taskEnded("b", "completed", "done (exit code 0)", 2);
+  timeline.taskEnded("x", "b", "completed", "done (exit code 0)", 2);
   assert.equal(events.at(-1).item.status, "running", "the call has not returned yet");
   timeline.toolResult({ type: "tool_result", tool_use_id: "b", content: "Command running in background with ID: x" }, { backgroundTaskId: "x", stdout: "", stderr: "" }, 3);
   assert.deepEqual([events.at(-1).item.status, events.at(-1).item.endedAt], ["done", 2]);
@@ -529,6 +573,8 @@ function onlyTheUsersOwnClaude() {
 }
 
 async function main() {
+  // A recording the driver no longer follows waits for ever, and Node then ends without an error.
+  process.exitCode = 1;
   const built = await buildDriver(TMP);
   await replays(built);
   await launchArguments(built);
@@ -539,11 +585,13 @@ async function main() {
   await unreadMessage(built);
   await startsInAuto(built);
   await endsAndTimes(built);
+  await resumedAgents(built);
   await emptyAnswers(built);
   approvals(built);
   await oldOrMissing(built);
   onlyTheUsersOwnClaude();
   console.log(`\nPASS claude chat driver (${passes} checks)`);
+  process.exitCode = 0;
 }
 
 main().catch((error) => {
