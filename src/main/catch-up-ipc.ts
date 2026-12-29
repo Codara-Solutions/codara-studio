@@ -7,7 +7,7 @@
 
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { catchUpOpenQuestions, type CatchUpPane } from "@shared/catch-up";
+import { catchUpOpenQuestions, type CatchUpAgentRun, type CatchUpPane } from "@shared/catch-up";
 import { catchUpExplainRefusal, catchUpExplainUndelivered } from "@shared/catch-up-notes";
 import { studioTypedLine } from "@shared/studio-message";
 import { codaraHome } from "./codara-home";
@@ -39,6 +39,12 @@ export function provideCatchUpMessages(reader: NonNullable<CatchUpStoreDeps["mes
 
 export function syncCatchUpPanes(workspaceId: string, entries: readonly TerminalNotifyPaneEntry[]): void {
   store?.sync(workspaceId, entries);
+}
+
+/** The subagents of a conversation that ended, as Catch-up read them. */
+export function catchUpAgentRuns(paneId: string, sessionId: string): CatchUpAgentRun[] {
+  const pane = store?.list().find((entry) => entry.paneId === paneId);
+  return pane?.sessionId === sessionId ? pane.agents ?? [] : [];
 }
 
 export function catchUpInboxCollected(...args: Parameters<CatchUpStore["inboxCollected"]>): void {

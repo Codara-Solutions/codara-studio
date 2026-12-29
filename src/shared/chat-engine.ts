@@ -54,6 +54,8 @@ export interface ChatModel {
   fastMode?: boolean;
   images?: boolean;
   isDefault?: boolean;
+  /** Claude only: whether this model can run in the Auto permission mode. */
+  autoMode?: boolean;
 }
 
 export interface ChatCommand {
@@ -142,8 +144,10 @@ export type ChatItem = ItemBase & (
       /** For `mcp`: which server and tool, so an MCP App can be matched. */
       mcp?: { server: string; tool: string; arguments?: unknown; result?: unknown; resourceUri?: string };
       background?: boolean;
+      /** For `subagent`: when it was last told to go on after it had ended. */
+      resumedAt?: number;
       /** For `subagent`: who does the work, when the agent says so. */
-      agent?: { runtime?: ChatEngineRuntime; model?: string };
+      agent?: { runtime?: ChatEngineRuntime; model?: string; /** What it was told to do, when `detail` is something else. */ task?: string };
       /** `output` is not all the tool printed. */
       outputTruncated?: boolean;
     }
@@ -339,6 +343,35 @@ export function indexOfItem(items: ChatItem[], id: string): number {
   let index = items.length - 1;
   while (index >= 0 && items[index].id !== id) index--;
   return index;
+}
+
+/**
+ * The newest part of a chat. Its size counts what the agent itself said and
+ * did: one busy subagent has more steps than the whole conversation, and would
+ * push out the messages around it, and its own row with them. Of the steps the
+ * newest stay. Returns `items` when all of it does.
+ */
+export function newestItems(items: ChatItem[], limit: {
+  own: number; steps: number; slack?: number;
+  /** Goes back to the oldest of these, unless that makes it longer than `most`. */
+  keep(item: ChatItem): boolean; most: number;
+  starts?(item: ChatItem): boolean;
+}): ChatItem[] {
+  const { slack = 0, starts } = limit;
+  const own = items.flatMap((item, index) => item.parentId ? [] : [index]);
+  let cut = 0;
+  if (own.length > limit.own + slack) {
+    const end = own.length - limit.own;
+    const kept = own.findIndex(index => limit.keep(items[index]));
+    let at = kept < 0 ? end : Math.min(end, kept);
+    while (at > 0 && starts && !starts(items[own[at]])) at--;
+    cut = own[own.length - at > limit.most ? end : at];
+  }
+  const isStep = (item: ChatItem) => !!item.parentId && !(item.type === "tool" && item.kind === "subagent");
+  const steps = items.reduce((sum, item, index) => sum + (index >= cut && isStep(item) ? 1 : 0), 0);
+  let surplus = steps > limit.steps + slack ? steps - limit.steps : 0;
+  if (!cut && !surplus) return items;
+  return items.filter((item, index) => index >= cut && !(isStep(item) && surplus-- > 0));
 }
 
 function replaceItem(items: ChatItem[], index: number, item: ChatItem): ChatItem[] {

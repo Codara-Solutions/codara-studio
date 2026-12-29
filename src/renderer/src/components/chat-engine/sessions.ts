@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatChild, ChatParent, AgentSessionStatus } from "@shared/agent-sessions";
 import type { ChatItem } from "@shared/chat-engine";
+import type { PaneAgentChild } from "@shared/pane-agent";
+import { sessionRow } from "@shared/pane-agent";
 import type { ToolItem } from "./turns";
 
 // Sessions this chat started with other agents (codara_session_start and
@@ -43,8 +45,8 @@ const STATUS: Record<AgentSessionStatus, ToolItem["status"]> = {
 };
 
 function childRow(base: Omit<ToolItem, "kind" | "title" | "status" | "session">, child: ChatChild): ToolItem {
-  const status = STATUS[child.status];
-  const detail = child.status === "working" ? child.activity : child.answer ? undefined : child.detail;
+  const status = child.stopped ? "stopped" : STATUS[child.status];
+  const detail = child.status === "working" ? child.activity : child.answer || child.stopped ? undefined : child.detail;
   const { output: _output, exitCode: _exitCode, detail: _detail, endedAt: _endedAt, ...rest } = base;
   return {
     ...rest, kind: "subagent", title: child.title, status, background: true, session: child,
@@ -131,7 +133,7 @@ export function createSessionRows(): (items: ChatItem[], children: readonly Chat
       next.set(item.id, { item, child: null, row });
       return row;
     });
-    // Started by the user from the composer, or by a command line. One older
+    // Started by a command line. One older
     // than what is loaded shows once its place in the history is.
     const first = items.find(item => item.at > 0)?.at ?? 0;
     for (const child of children ?? []) {
@@ -152,6 +154,32 @@ export const CHILD_LABEL: Record<AgentSessionStatus, string> = {
 };
 
 export const isLive = (child: ChatChild): boolean => STATUS[child.status] === "running";
+
+const OWN_STATUS: Record<ToolItem["status"], AgentSessionStatus> = {
+  running: "working", done: "finished", error: "failed", stopped: "finished", declined: "closed",
+};
+
+const DOING: Partial<Record<ToolItem["kind"], string>> = { read: "Reading ", edit: "Editing ", search: "Searching ", web: "Looking up " };
+
+function activityOf(step: ToolItem): string {
+  const words = step.kind === "command" && step.detail || (DOING[step.kind] ?? "") + step.title;
+  return words.trim().split("\n")[0];
+}
+
+/** The chat's subagents for its list, newest first: its agent's own, as far as the conversation is loaded, and the sessions it started. */
+export function chatAgentRows(items: readonly ChatItem[], children: readonly ChatChild[] | null, chat: {
+  runtime: ChatChild["runtime"]; asking: ReadonlySet<string>; canStopBackground: boolean;
+}): PaneAgentChild[] {
+  const doing = new Map<string, ToolItem>();
+  for (const item of items) if (item.parentId && item.type === "tool") doing.set(item.parentId, item);
+  const own = items.flatMap((item): PaneAgentChild[] => item.type !== "tool" || item.kind !== "subagent" || item.parentId || item.mcp ? [] : [{
+    id: "native-" + item.id, runtime: item.agent?.runtime ?? chat.runtime, title: item.title, summary: "", panel: true,
+    status: item.status === "running" && chat.asking.has(item.id) ? "needs_you" : OWN_STATUS[item.status],
+    ...(item.at ? { startedAt: item.resumedAt ?? item.at } : {}), ...(item.status === "running" && doing.has(item.id) ? { activity: activityOf(doing.get(item.id)!) } : {}), ...(item.endedAt ? { endedAt: item.endedAt } : {}), ...(item.agent?.model ? { model: item.agent.model } : {}),
+    ...(item.status === "running" && item.background && chat.canStopBackground ? { canStop: true } : {}), ...(item.status === "stopped" ? { stopped: true } : {}),
+  }]);
+  return [...own, ...(children ?? []).map(sessionRow)].sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0));
+}
 
 const LIVE_MS = 1_200;
 const REST_MS = 4_000;

@@ -143,10 +143,11 @@ class GrokSession extends AcpSession {
     const failed = raw.error !== undefined ? filled(raw.message) : undefined;
     const output = agent?.end?.output ?? text(raw.output) ?? failed;
     const type = filled(tool.input.subagent_type);
+    const task = filled(tool.input.prompt);
     return {
       kind: "subagent", title: filled(tool.input.description) ?? "Subagent",
       ...(type ? { detail: type } : {}), ...(output ? { output } : {}),
-      agent: { runtime: "grok", ...(agent?.model ? { model: agent.model } : {}) },
+      agent: { runtime: "grok", ...(agent?.model ? { model: agent.model } : {}), ...(task ? { task } : {}) },
       ...(raw.type === "Text" && id && !agent?.end ? { background: true } : {}),
     };
   }

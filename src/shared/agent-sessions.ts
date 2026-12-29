@@ -6,7 +6,7 @@
 
 import type { AgentPermission } from "./agent-permission";
 import type { PublicAgentRuntime } from "./agent-patterns";
-import type { ChatOpenRequest, ChatSettings } from "./chat-engine";
+import type { ChatOpenRequest, ChatSettings, ChatSnapshot } from "./chat-engine";
 import type { RuntimeState } from "./types";
 
 export const AGENT_SESSION_RUNTIMES = ["claude", "codex", "grok", "pi", "omp", "antigravity"] as const;
@@ -104,6 +104,8 @@ export interface AgentSessionRecord {
   /** The last turn ended with an error rather than an answer. */
   failure: string | null;
   finalMessage: string | null;
+  /** The last turn was stopped, and nobody wrote to it since. */
+  stopped?: boolean;
   /** The tab closed or switched conversations. */
   closedAt: number | null;
 }
@@ -132,12 +134,16 @@ export interface ChatChild {
   /** It has no tab: a panel beside its parent shows it. */
   panel?: true;
   canStop: boolean;
+  /** Stopped before it answered. A message sets it to work again. */
+  stopped?: true;
 }
 
 /** What the panel needs to show a session that runs as a chat. */
 export interface SessionChatOpening {
   title: string;
   opening: ChatOpenRequest;
+  /** What it did, while no process runs for it. Showing that starts none. */
+  saved?: ChatSnapshot;
 }
 
 /** The chat whose children are meant. No session id: the agent has not reported one yet. */

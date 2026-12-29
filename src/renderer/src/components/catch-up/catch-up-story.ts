@@ -240,14 +240,16 @@ function childLine(row: PaneAgentChild): CatchUpStoryLine {
     ...(row.panel ? { panel: row.id } : row.workspaceId && row.tabId && row.paneId ? { target: { type: "terminal" as const, workspaceId: row.workspaceId, tabId: row.tabId, paneId: row.paneId } } : {}) };
 }
 
-/** One line per thing: the first says it, a later one only adds the detail it lacks. */
+/** One line per thing: the first says it, a later one only adds the detail it lacks, or the panel that shows it. */
 function once(lines: CatchUpStoryLine[]): CatchUpStoryLine[] {
   const seen = new Map<string, CatchUpStoryLine>();
   for (const line of lines) {
     const key = questionKey(line.text);
     const before = seen.get(key);
     if (!before) seen.set(key, line);
-    else if (!before.detail && line.detail) seen.set(key, { ...before, detail: line.detail, ...(line.failed ? { failed: true } : {}) });
+    else if (!before.detail && line.detail || !before.panel && line.panel) {
+      seen.set(key, { ...before, ...(line.panel ? { panel: line.panel } : {}), ...(!before.detail && line.detail ? { detail: line.detail, ...(line.failed ? { failed: true } : {}) } : {}) });
+    }
   }
   return [...seen.values()];
 }

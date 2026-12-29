@@ -380,9 +380,6 @@ function tempDir() {
     { model: "test", effort: "high" });
   assert.deepEqual(sessions.delegateStartupDefaults("grok", ["--effort=max", "--", "--model", "brief"]),
     { model: undefined, effort: undefined });
-  const piMatches = sessions.delegateMatches("pi", [piModel], "Claude Code example");
-  assert.deepEqual(piMatches.matches, [piModel]);
-  assert.equal(sessions.delegateMatches("pi", [piModel], "unknown-id").custom, false);
   const piRequest = sessions.parseAgentSessionStart({ brief: "x", runtime: "pi", model: piModel.id, effort: "minimal" });
   assert.equal(piRequest.model, piModel.id);
   const piLine = sessions.agentSessionCommand({ ...piRequest, briefPath: privatePath, codexTrust: null });
@@ -400,10 +397,6 @@ function tempDir() {
     { id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)" },
     { id: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)" },
   ]);
-  assert.equal(sessions.delegateMatches("antigravity", agyRows, "4 neon").matches[0].id, "gemini-4-neon-xhigh");
-  assert.equal(sessions.delegateMatches("antigravity", agyRows, "sonnet 5.5").matches[0].id, "claude-sonnet-5-5-high");
-  assert.equal(sessions.delegateMatches("codex", codexRows, "stand-in-codex").custom, true);
-  assert.equal(sessions.delegateMatches("codex", codexRows, "--flag").custom, false);
   assert.match(sessions.parseAgentSessionStart({ brief: "x", runtime: "claude", effort: "huge" }), /effort must be/);
   for (const model of ["--dangerously-skip-permissions", "a b", "a;b", "$(x)", "a'b", ""]) {
     assert.equal(typeof sessions.parseAgentSessionStart({ brief: "x", runtime: "claude", model }), "string", model);
@@ -640,7 +633,7 @@ function tempDir() {
     { id: "as-local", runtime: "claude", title: "Task", status: "working", summary: "Running tests", tabId: "tab-local",
       workspaceId: "ws-caller", paneId: "local", startedAt: T0 + 2, model: "sample high" },
     { id: "as-remote", runtime: "claude", title: "Task", status: "needs_you", summary: "Approve?", workspace: "Target",
-      startedAt: T0 + 1, model: "CLI default" },
+      startedAt: T0 + 1, model: "" },
   ]);
   assert.equal(lookup("ws-target")[1].tabId, "tab-remote", "a verified child also opens across workspaces");
   // A structured chat follows its conversation: resumed in another pane it

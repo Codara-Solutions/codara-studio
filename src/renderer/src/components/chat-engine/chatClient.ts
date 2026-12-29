@@ -1,5 +1,5 @@
 import {
-  applyChatEvent, type ChatEngineApi, type ChatEngineId, type ChatEvent, type ChatEventEnvelope,
+  applyChatEvent, newestItems, type ChatEngineApi, type ChatEngineId, type ChatEvent, type ChatEventEnvelope,
   type ChatInput, type ChatItem, type ChatOpenRequest, type ChatSettings, type ChatSnapshot,
 } from "@shared/chat-engine";
 import { beginsTurn } from "./turns";
@@ -55,21 +55,14 @@ const TAKES_MESSAGES = new Set(["idle", "working", "waiting"]);
 const KEPT_INPUTS = 12;
 
 // As many items as a snapshot brings, some slack, and the most one endless turn may hold.
-const WINDOW = 300;
-const SLACK = 100;
-const MOST = 1_000;
+const LIMIT = {
+  own: 300, steps: 300, slack: 100, most: 1_000, starts: beginsTurn,
+  // Running work keeps its row, and with it its Stop button.
+  keep: (item: ChatItem) => item.type === "tool" && item.status === "running",
+};
 
 /** Lets go of the oldest whole turns. "Load earlier turns" reads them again from the engine. */
-export function trimItems(items: ChatItem[]): ChatItem[] {
-  if (items.length <= WINDOW + SLACK) return items;
-  const end = items.length - WINDOW;
-  // Running work keeps its row, and with it its Stop button.
-  const running = items.findIndex(item => item.type === "tool" && item.status === "running");
-  let cut = running < 0 ? end : Math.min(end, running);
-  while (cut > 0 && !beginsTurn(items[cut])) cut--;
-  if (items.length - cut > MOST) cut = end;
-  return cut ? items.slice(cut) : items;
-}
+export const trimItems = (items: ChatItem[]): ChatItem[] => newestItems(items, LIMIT);
 
 /** Adjacent deltas of one item become one, so a burst costs one copy of the list. */
 export function mergeDeltas(envelopes: ChatEventEnvelope[]): ChatEventEnvelope[] {
@@ -144,6 +137,11 @@ export class ChatClient {
     this.attempt++;
     // Nobody else knows a message that never left this view.
     this.returnHeld("");
+  }
+
+  /** Shows what a chat at rest held, without a process for it. */
+  show(snapshot: ChatSnapshot) {
+    this.set({ snapshot, settings: snapshot.settings });
   }
 
   /** `restart` replaces a chat whose agent failed or was closed. */
@@ -267,7 +265,8 @@ export class ChatClient {
 
   private trimmed(snapshot: ChatSnapshot): ChatSnapshot {
     const items = this.following ? trimItems(snapshot.items) : snapshot.items;
-    return items === snapshot.items ? snapshot : { ...snapshot, items, earlier: true };
+    // Steps of a subagent that went are not earlier turns.
+    return items === snapshot.items ? snapshot : { ...snapshot, items, earlier: snapshot.earlier || items[0]?.id !== snapshot.items[0]?.id };
   }
 
   private async resync() {

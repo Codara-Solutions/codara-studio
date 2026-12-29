@@ -93,7 +93,8 @@ supplies a session extension for the MCP servers you choose in **MCP & skills**.
    without a message, pick **Chat** or **Terminal** and choose Claude Code,
    Codex, Grok, Pi or Antigravity. **Open shell** gives you a plain terminal.
 2. In Chat, use Shift+Enter for another line. Type `/` for commands, `@`
-   for files, and use **Delegate** to give a task to another agent. Hover
+   for files. To bring in another agent, ask for it, for example "ask Codex
+   to review this". **Subagents** shows who is at work and who has finished. Hover
    over the pane and use the button beside the drag handle to move the
    session between Chat and Terminal.
 3. Use Terminal to sign in or to use a screen only the CLI has. Remote

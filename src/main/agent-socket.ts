@@ -58,8 +58,7 @@ import { subscriptionForRuntime } from "@shared/agent-families";
 import { disabledWorkerModels, hasQueuedUserInput, managerSessionModelRefusal } from "./session-model-policy";
 import { buildLiveSessions, resolveInboxTab, resolveSessionTarget, type SessionTabPane } from "@shared/live-sessions";
 import { agentBoardActivity } from "./agent-board";
-import type { InboxPane, SessionInbox } from "./session-inbox";
-import type { PaneAgentDelegate, PaneAgentTarget } from "@shared/pane-agent";
+import type { SessionInbox } from "./session-inbox";
 import { inboxPanes } from "./session-inbox-live";
 import { isOwnFolder } from "./chat-engine/launch-trust";
 import { parseRelayRequest, relayAnswerForgery } from "@shared/session-relay";
@@ -2190,34 +2189,6 @@ export async function agentSessionViewForUser(sessionId: string): Promise<AgentS
   return sessions.view(record);
 }
 
-async function delegationParent(target: PaneAgentTarget) {
-  const [pane] = await inboxPanes([target.paneId]);
-  if (!pane?.conversationId || pane.runtime !== target.runtime ||
-      target.sessionId && !(target.runtime === "antigravity" && target.sessionId === "continue") &&
-      target.sessionId !== pane.conversationId) return null;
-  const identity = (await getInbox()).key(pane);
-  return identity ? { pane, identity } : null;
-}
-
-export async function paneDelegateIdentity(target: PaneAgentTarget): Promise<string | null> {
-  return (await delegationParent(target))?.identity ?? null;
-}
-
-/** A click can only start a child of the same live conversation that
- * opened the form, in its own workspace. No renderer-supplied caller. */
-export async function delegateFromPane(input: PaneAgentDelegate): Promise<string | null> {
-  const origin = await delegationParent(input.target);
-  if (!origin || origin.identity !== input.identity) return "The conversation changed. Reopen Delegate.";
-  const { pane } = origin;
-  const params = {
-    runtime: input.runtime, brief: input.brief, model: input.model, effort: input.effort,
-    callerRole: "studio", callerPid: Number(pane.process.split("@")[0]),
-  };
-  scopedCallers.set(params, { paneId: pane.paneId, sessionId: pane.conversationId, process: null });
-  const response = await handleSessionStart(params, 0, "root", new ServerResponse(new IncomingMessage(new Socket())), origin);
-  return response.error?.message ?? null;
-}
-
 async function sessionTranscript(record: AgentSessionRecord) {
   const { runtime, paneId, nativeSessionId: nativeId } = record;
   if (!nativeId) return [];
@@ -2256,10 +2227,9 @@ async function handleSessionStart(
   id: JsonRpcId,
   authKind: AgentSocketAuth["kind"],
   res: ServerResponse,
-  click?: { pane: InboxPane; identity: string },
 ): Promise<JsonRpcResponse> {
   const { agentSessionCommand, agentSessionShellRefusal, parseAgentSessionStart, sessionModelRefusal } = await import("./agent-session-launch");
-  const fromUser = !!click || userSessionStarts.has(params);
+  const fromUser = userSessionStarts.has(params);
   const request = parseAgentSessionStart(params, fromUser);
   if (typeof request === "string") return errorResponse(id, ERR_INVALID_PARAMS, request);
   const role = stringParam(params, "callerRole");
@@ -2272,10 +2242,9 @@ async function handleSessionStart(
   const state = await loadState();
   const refusal = await agentSessionCallerRefusal(params, caller.workspaceId, caller.run, state);
   if (refusal) return errorResponse(id, ERR_FORBIDDEN, refusal);
-  const pane = click?.pane ?? (caller.paneId && caller.workspaceId && await verifiedToolProcess(params, res)
-    ? (await inboxPanes([caller.paneId], { paneId: caller.paneId, pid: params.callerPid }))[0] : undefined);
+  const pane = caller.paneId && caller.workspaceId && await verifiedToolProcess(params, res)
+    ? (await inboxPanes([caller.paneId], { paneId: caller.paneId, pid: params.callerPid }))[0] : undefined;
   const address = pane && pane.workspaceId === caller.workspaceId ? (await getInbox()).key(pane, "create") : undefined;
-  if (click && address !== click.identity) return errorResponse(id, ERR_FORBIDDEN, "Reopen Delegate in the current conversation.");
   // Prefer the foreground session. A client name is only a fallback for
   // sessions without a native id. The flag is the agent's declaration of intent.
   const source = pane?.runtime ?? caller.parent?.runtime ?? stringParam(params, "callerClient")?.toLowerCase().split(/[-_ ]/)[0];
@@ -2327,7 +2296,7 @@ async function handleSessionStart(
     const modelRefusal = piSessionModelRefusal((await loadPreferences()).piSessionProfileId);
     if (modelRefusal) return errorResponse(id, ERR_INVALID_PARAMS, modelRefusal);
   }
-  // The user's own Delegate picker also permits custom CLI aliases.
+  // The user's own start also permits custom CLI aliases.
   if (!fromUser && request.model) {
     const invalid = await sessionModelRefusal(request, discoverSessionModels);
     if (invalid) return errorResponse(id, ERR_INVALID_PARAMS, invalid);
@@ -2392,12 +2361,9 @@ async function handleSessionStart(
       if ((await workspaceProjectPolicyModeForTerminalCwd(cwd, state.workspaces)) === "untrusted-pull-request") {
         throw new Error("a session cannot start in an imported pull request");
       }
-      if (inherited && pane && (await liveAgentKey(pane.paneId, "create", click ? undefined : params) !== address ||
+      if (inherited && pane && (await liveAgentKey(pane.paneId, "create", params) !== address ||
           (await processCwds([inherited.pid]))?.get(inherited.pid) !== inherited.cwd)) {
         throw new Error("The parent conversation or its folder changed. Retry from the current session.");
-      }
-      if (!inherited && click && await liveAgentKey(click.pane.paneId) !== click.identity) {
-        throw new Error("The conversation changed. Reopen Delegate.");
       }
       let noChat: string | null = null;
       if (asChat && workspaceId) {

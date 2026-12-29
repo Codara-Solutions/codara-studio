@@ -216,6 +216,11 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
 .ce-agent-line { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .ce-root .ce-agent-line > .ce-agent-head { flex: 1; min-width: 0; width: auto; }
 .ce-agent-line > :is(.ce-ghost, .ce-btn) { flex: none; }
+.ce-agent-stop { opacity: 0; }
+.ce-agent-line:is(:hover, :focus-within) > .ce-agent-stop, .ce-agent-stop[data-busy] { opacity: 1; }
+@media (hover: none) { .ce-agent-stop { opacity: 1; } }
+.ce-root .ce-agent-line > .ce-agents-head { flex: 1; min-width: 0; width: auto; }
+.ce-root .ce-read-only { flex: none; padding: 9px 24px 11px; text-align: center; color: var(--ink-dim); font-size: 12px; }
 .ce-agent-body > .is-brief { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ce-agent-head > .ce-num { font-size: 12px; }
 .ce-agent-head > .ce-chevron { opacity: 0; }
@@ -313,15 +318,15 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
 .ce-strip-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ce-strip-btn > svg { flex: none; }
 .ce-strip-btn > b { font-weight: 500; }
-.ce-waiting-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 .ce-ring { fill: none; stroke: var(--rule-strong); stroke-width: 2.4; }
 .ce-ring circle + circle { stroke: currentColor; }
 .ce-reconnect { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 6px; color: var(--ink-dim); font-size: 12px; }
 
-.ce-root .ce-delegate { display: block; margin: 0 0 8px; }
-.ce-root .ce-delegate .ce-mark { display: flex; margin-top: 3px; }
-.ce-root .ce-delegate footer { position: sticky; bottom: 0; padding: 8px 0; margin-top: 0; background: var(--panel-2); }
-.ce-root .ce-delegate > ul { position: static; width: auto; max-height: min(420px, 55cqh); background: var(--panel-2); border: 1px solid var(--rule); }
+.ce-dock-inner { position: relative; }
+.ce-strip .pane-subagents { margin: 0; }
+.ce-root .ce-strip .pane-subagents summary { border: 0; background: none; font: inherit; font-size: 12px; }
+.ce-root .ce-strip .pane-subagents summary:hover, .ce-root .ce-strip .pane-subagents[open] summary { background: var(--hover); color: var(--ink); }
+.ce-strip .pane-subagents > ul { top: auto; bottom: calc(100% + 6px); z-index: 6; width: 100%; box-sizing: border-box; max-height: min(420px, 55cqh); background: var(--panel-2); border: 1px solid var(--rule); }
 .ce-command-menu { position: absolute; z-index: 5; left: 21px; right: 21px; bottom: 100%; max-height: min(288px, 50cqh); overflow: auto; overscroll-behavior: contain; padding: 6px; background: var(--panel-2); border: 1px solid var(--rule); border-bottom: 0; border-radius: 16px 16px 0 0; box-sizing: border-box; scroll-padding: 6px; }
 .ce-root .ce-command-menu button { width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 5px 10px; border-radius: 10px; font-size: 12px; }
 .ce-command-menu [aria-selected=true] { background: var(--hover-strong); }
@@ -469,7 +474,7 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
   .ce-dock { padding: 4px 8px 6px; }
   .ce-banner, .ce-request.ce-banner { margin-inline: 12px; }
   .ce-command-menu { left: 11px; right: 11px; }
-  .ce-strip-btn:is([aria-label="Open in Terminal"], [aria-label="Delegate"]) > span { display: none; }
+  .ce-strip-btn:is([aria-label="Open in Terminal"], summary) > span { display: none; }
   .ce-panel, .ce-diffs, .ce-thought { margin-left: 0; }
   .ce-group, .ce-agents-list, .ce-agent-body { margin-left: 0; padding-left: 10px; }
   .ce-row > .ce-num, .ce-row-time { display: none; }
@@ -481,4 +486,7 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
   .ce-changes-head .ce-chevron { display: none; }
   .ce-waiting-names, .ce-agent-name small, .ce-agent[data-needs-you] .ce-agent-head .ce-num { display: none; }
   .ce-agent-name strong { max-width: 100%; flex: 0 1 auto; }
+  .ce-agent[data-status=stopped] .ce-agent-head .ce-num { display: none; }
+  .ce-agent-line:has(> .ce-agents-head) { flex-wrap: wrap; }
+  .ce-root .ce-agent-line > .ce-agents-head { flex-basis: 100%; }
 }

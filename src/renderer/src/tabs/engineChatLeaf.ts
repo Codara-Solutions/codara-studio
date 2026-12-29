@@ -92,13 +92,15 @@ export function sessionPointer(chat: TerminalLeafEngineChat, capturedAt: string)
 }
 
 export function chatOpenRequest(chat: TerminalLeafEngineChat, paneId: string, workspaceId: string | null | undefined): ChatOpenRequest {
+  // A pane that asked first in its terminal must not start in Auto here.
+  const asks = chat.runtime === "claude" && chat.asksFirst && !chat.nativeSessionId && !chat.settings?.permissionMode;
   return {
     runtime: chat.runtime,
     cwd: chat.cwd,
     paneId,
     ...(workspaceId ? { workspaceId } : {}),
     ...(chat.nativeSessionId ? { nativeSessionId: chat.nativeSessionId } : {}),
-    ...(chat.settings ? { settings: chat.settings } : {}),
+    ...(chat.settings || asks ? { settings: { ...chat.settings, ...(asks ? { permissionMode: "default" } : {}) } } : {}),
     ...(chat.accountProfileId ? { accountProfileId: chat.accountProfileId } : {}),
   };
 }

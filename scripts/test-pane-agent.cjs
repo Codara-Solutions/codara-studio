@@ -31,6 +31,8 @@ let grok;
 let agyIdle = true;
 let spawnCwd = dir;
 let children = [];
+let ended = [];
+let runs = [];
 let tasks = [];
 let closed = null;
 let painted = null;
@@ -60,6 +62,7 @@ const mocks = {
   "./session-inbox-live": { inboxPanes: ([paneId]) => [{ paneId, runtime: state.runtime, conversationId: id, workspaceId: "workspace" }] },
   "./agent-session-store": {
     agentSessions: () => ({ hasRelations: () => true, bindAntigravity: () => {}, parentOf: () => null,
+      load: async () => {}, startedBy: () => ended, view: () => ({}), state: row => ({ status: row.status, detail: null }),
       get: () => ({ nativeSessionId: "previous", paneId: "delegated" }), notePaneClosed: pane => { closed = pane; },
       childrenFor: (parent, workspace) => {
       assert.deepEqual(parent, { paneId: "demo", runtime: state.runtime, sessionId: id });
@@ -67,6 +70,7 @@ const mocks = {
       return [...children];
     } }),
   },
+  "./catch-up-ipc": { catchUpAgentRuns: () => runs },
   "./codex-session-tracker": {
     openRollouts: async () => new Map(daemon ? [] : [[20, ["live"]]]),
     sessionFromOpenRollouts: async () => rollout,
@@ -471,6 +475,17 @@ async function check() {
     record = runtime === "antigravity" || runtime === "grok" ? null : { runtime, sessionId: id, active: true, transcriptPath: file };
     children = [{ id: "as-child", runtime: "pi", status: "needs_you" }];
     assert.equal((await readPaneChildren(target))[0].id, "as-child", runtime + " can be a parent");
+    const gone = (id, rest) => ({ id, runtime: "codex", model: "m", title: id, status: "closed", promptAt: 1, closedAt: 5, turnEndedAt: null, chat: {}, ...rest });
+    ended = [gone("as-child", { status: "needs_you", closedAt: null }), gone("as-old"), gone("as-new", { status: "finished", turnEndedAt: 9, stopped: true }), gone("as-lost", { status: "working", closedAt: null })];
+    runs = runtime === "claude" ? [{ id: "x", title: "Docs", state: "done", at: 7 }] : [];
+    assert.deepEqual((await readPaneChildren({ ...target, summaries: true })).map(row => row.id).filter(row => row !== "native-agent-1"),
+      ["as-child", "as-new", ...(runs.length ? ["native-x"] : []), "as-old"], "those that ended follow, newest first");
+    children = [];
+    const past = (await readPaneChildren(target)).filter(row => row.id !== "native-agent-1");
+    assert.deepEqual(past.map(row => [row.id, row.status, !!row.panel, !!row.stopped, row.endedAt]), [["as-new", "finished", true, true, 9], ["as-old", "closed", true, false, 5]]);
+    ended = [];
+    runs = [];
+    children = [{ id: "as-child", runtime: "pi", status: "needs_you" }];
     if (!record) {
       assert.equal((await readPaneChildren({ ...target, sessionId: null }))[0].id, "as-child");
       assert.deepEqual(await readPaneChildren({ ...target, sessionId: "other" }), []);

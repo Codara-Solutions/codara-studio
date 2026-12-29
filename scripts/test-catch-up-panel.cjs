@@ -334,7 +334,7 @@ test("switching tabs follows focus, an editor gets the workspace overview, press
 const outcomes = Array.from({ length: 9 }, (_, i) => ({ kind: "update", text: `Fixed screen ${i + 1}. It fits now.`, at: now - (20 - i) * MIN }));
 
 test("a subagent without a tab shows in Now and Done, and a press opens its panel", async (browser, directory) => {
-  const page = await openPage(browser, directory, [{ ...pane("a", []), runtime: "claude" }]);
+  const page = await openPage(browser, directory, [{ ...pane("a", []), runtime: "claude", agents: [{ id: "run", title: "Read the docs", state: "done", at: now - MIN }] }]);
   page.setDefaultTimeout(5000);
   await page.evaluate(([entry, ended]) => {
     window.__setLines([entry]);
@@ -342,16 +342,17 @@ test("a subagent without a tab shows in Now and Done, and a press opens its pane
     window.__agents("pane-a", [
       { ...row, id: "as-now", title: "Review the styles", status: "working" },
       { ...row, id: "as-done", title: "Check the links", status: "finished", endedAt: ended },
+      { ...row, id: "native-call", title: "Read the docs", status: "finished", endedAt: ended - 1 },
     ]);
   }, [line("a", "working", null, now - 6 * MIN), now - MIN]);
   const parent = { paneId: "pane-a", sessionId: "session-a", runtime: "claude" };
-  for (const [section, title, id] of [["now", "Review the styles", "as-now"], ["done", "Check the links", "as-done"]]) {
+  for (const [section, title, id] of [["now", "Review the styles", "as-now"], ["done", "Check the links", "as-done"], ["done", "Read the docs", "call"]]) {
     await page.evaluate(() => {
       window.__target = null;
       window.__focus("pane-a", [{ kind: "terminal", id: "tab-a", title: "Agent a", root: { kind: "leaf", paneId: "pane-a" } }]);
     });
     await page.getByTestId("catch-up-" + section).getByText(title).click();
-    assert.deepEqual(await page.evaluate(() => window.__panel("pane-a")), { parent, id });
+    assert.deepEqual(await page.evaluate(() => window.__panel("pane-a")), { parent, id, ...(id === "call" ? { native: true } : {}) });
     assert.deepEqual(await page.evaluate(() => window.__target), { type: "terminal", workspaceId: "ws-1", tabId: "tab-a", paneId: "pane-a" },
       "the session it belongs to comes to the front, not a tab of its own");
   }

@@ -77,19 +77,36 @@ its name or logo. When a detail is open, use T3 Code's value.
   it also names commands left running, and offers Stop when the agent can.
 - A session started with another agent is a subagent row too, with that
   agent's logo, its name and model, and what it runs now. Open shows it
-  in the panel, or its tab if it has one. Stop ends its turn. The answer is what the row opens to.
+  in the panel, or its tab if it has one. The answer is what the row opens to.
+- Stop on a subagent is a word that shows on hover and on focus. After it the
+  row says "Stopped" and offers Continue, also under a closed "Worked for".
+  A session takes a message, so Continue sends it one. An agent's own subagent
+  takes none and only the agent can start it again, so Continue sends the agent
+  a plain message that says so, once per stop. The group row continues all that
+  were stopped.
 - The subagent panel sits right of its parent's tab, 460px wide until resized,
-  and covers the tab when both do not fit. Its body is the normal Chat. One
-  header row holds the agent, title or switcher, model, status, Stop, Open as
-  tab and close. Esc closes it.
-- Delegate shows how many subagents run, and an amber dot when one needs the
-  user.
+  and covers the tab when both do not fit. One header row holds the agent,
+  title or switcher, model, status, time, Stop or Continue, Open as tab and
+  close. Esc closes it. A session's body is the normal Chat; at rest it shows
+  what was said and starts its process only for the next message.
+- An agent's own subagent opens in the same panel: its task on top, then its
+  steps and its answer with the rows of the chat, read from that chat. One
+  quiet line says it is read only. One inside it opens in place, with a way
+  back. Where an agent passes on no steps, the panel says so.
+- A new Claude chat starts in Auto when the model has it and nothing else
+  chose a mode: not the user in Chat before, not their own Claude settings.
+  A resumed session, the terminal and other agents keep theirs.
+- The subagents button, over a terminal and under the composer, reads
+  "Subagents", or "3 subagents" for those running now, with an amber mark when
+  one needs the user. It only lists: the user asks the agent in words to start
+  one. Those at work are on top, with Open and Stop. One folded row at the
+  bottom, "Finished · 6", holds those that finished, failed, were stopped or
+  closed, the newest 50, with how long ago. The agent's own subagents are in
+  the same list, without Open where their steps cannot be read.
 - A subagent that waits for the user shows an amber "Needs you" and its
   question, also while its group is closed. The line below says it again.
 - When a chat that asks first wants to start an agent that will not, the
   cross-workspace card asks, with Deny and Allow once only.
-- Delegate, beside "Open in Terminal" and as /delegate, offers only installed
-  agents.
 - Approvals, plans and queued messages sit at the end of the timeline.
   Questions, forms, tasks and errors are drawers behind the composer, 22px in
   from its sides. Two buttons at most; other choices go in the "..." menu.
@@ -1319,10 +1336,7 @@ page. Keep work and its results with the reply. Put reports and links ahead
 of missing paths, which share one disclosure. A draft warning never repeats
 the terminal screen.
 
-Keep Terminal, Delegate and More pane actions in the Chat composer. When
-there are subagents, show a task in place of Delegate, with its status and
-the number of other tasks. Prioritize a request for input over work in
-progress. Open the list to inspect a task or delegate another one. Terminal
+Keep Terminal, Subagents and More pane actions in the Chat composer. Terminal
 keeps its floating controls and visible status at the top of the pane.
 The deeper sidebar variant of Dracula keeps the blue-purple center. Use the
 workspace accent for selections and reserve status colors for information.
@@ -2149,7 +2163,7 @@ no line says that there is nothing.
   prompts, else a blocked note, a blocker, or what the last answer told the
   user to do. Asks can be dismissed; answers are typed in the session.
 - Now is facts first: the active items of its own task list, its running
-  subagents and the sessions it started (the roster Delegate polls, not a
+  subagents and the sessions it started (the rows of the subagents button, not a
   second poll), work in the background. Only without those, its rail note from
   this stretch of work or its live step.
 - Done is outcomes, never talk about the work ("I'll review it once they

@@ -37,6 +37,8 @@ test("Claude in Chat: one alert per event, and Studio's tools know the caller", 
     return { blocks: [{ type: "tool_use", id: "toolu_inbox", name: INBOX, input: {} }] };
   });
   const lab = throwawayClaude(join(root, "agent"), api.url);
+  // The made-up API has no safety check, without which Auto runs nothing.
+  writeFileSync(join(lab.configDir, "settings.json"), JSON.stringify({ permissions: { defaultMode: "default" } }));
   const pids = join(root, "pids");
   writeFileSync(join(bin, "claude"), `#!/bin/sh
 case "$CLAUDE_CONFIG_DIR" in "${root}"/*) ;; *) echo "not a throwaway home" >&2; exit 97;; esac

@@ -25,19 +25,3 @@ export function usePiCatalog(enabled: boolean, runtime: "pi" | "omp" = "pi") {
   }, [enabled, revision, runtime]);
   return { models, error, refresh };
 }
-
-export function PiGoogleHint({ models, query, close }: {
-  models: PiAutomationModel[]; query: string; close(): void;
-}) {
-  if (!/google|gemini|antigravity/i.test(query) ||
-      models.some(row => /^(?:google-ai-ultra|google-antigravity)$/.test(row.provider))) return null;
-  return <div className="automation-google-hint">
-    For Gemini in Pi, choose Follow Studio and connect Google AI Ultra. Antigravity has a separate model list.
-    <button type="button" className="spark-btn" onClick={() => {
-      close();
-      window.dispatchEvent(new CustomEvent("spark:open-settings", { detail: { section: "agents", anchor: "Pi session account" } }));
-    }}>
-      Open Accounts
-    </button>
-  </div>;
-}

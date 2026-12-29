@@ -16,8 +16,8 @@ globalThis.localStorage = {
 async function load() {
   const { outputFiles } = await esbuild.build({
     stdin: { resolveDir: path.join(root, "src/renderer/src/components/chat-engine"), loader: "ts", contents: `
-      export * from "./chatClient"; export * from "./turns"; export * from "./sessions"; export * from "./composerDraft";
-      export * from "./commandMenu"; export * from "./formSchema"; export { nextPinned } from "./useStickToBottom";` },
+      export * from "./chatClient"; export * from "./turns"; export * from "./sessions"; export * from "./continueAgents"; export * from "./composerDraft";
+      export * from "./commandMenu"; export * from "./formSchema"; export { agentAtWork, endedAgents, sessionRow } from "@shared/pane-agent"; export { nextPinned } from "./useStickToBottom";` },
     bundle: true, write: false, platform: "node", format: "cjs", alias: { "@shared": path.join(root, "src/shared") }, external: ["react"],
   });
   const module = { exports: {} };
@@ -39,6 +39,18 @@ async function main() {
   const lib = await load();
   const tests = [];
   const test = (name, run) => tests.push([name, run]);
+
+  test("a stopped subagent is asked for once, and a second stop can be asked for again", () => {
+    const stopped = (id, title, at) => tool(id, "subagent", { title, status: "stopped", endedAt: at });
+    const again = (id, titles, at, rest) => asked(id, { text: lib.continueText(titles), at, ...rest });
+    const items = [stopped("a", "Docs", 10), stopped("b", "Tests", 10), again("u", ["Docs"], 20), stopped("c", "Docs", 30)];
+    assert.deepEqual(lib.askedToContinue(items, []), ["a"]);
+    assert.deepEqual(lib.askedToContinue(items, [lib.continueText(["Docs", "Tests"])]), ["a", "b", "c"], "one still queued counts");
+    assert.deepEqual(lib.askedToContinue([stopped("a", "Docs", 30), again("u", ["Docs"], 20)], []), [], "asked before it was stopped");
+    assert.deepEqual(lib.askedToContinue([stopped("a", "Docs", 30), again("u", ["Docs"], 20, { timeUnknown: true })], []), ["a"], "history without times goes by its order");
+    assert.deepEqual(lib.askedToContinue([stopped("a", "Docs", 10), again("u", ["Docs"], 20, { delivery: "failed" })], []), []);
+    assert.deepEqual([stopped("a", "Docs"), { ...stopped("b", "Docs"), parentId: "a" }, tool("c", "subagent", { status: "error" })].map(lib.canContinue), [true, false, false]);
+  });
 
   function rig(patch = {}) {
     const state = { listener: null, calls: [], returned: [], errors: [], frames: [], live: snapshot() };
@@ -258,6 +270,18 @@ async function main() {
     assert.deepEqual(second.blocks.map(block => block.key), ["a"]);
   });
 
+  test("steps of a subagent that is not loaded show nowhere, and its trouble is not the parent's", () => {
+    const step = (id, rest) => tool(id, "command", { parentId: "agent", ...rest });
+    const items = [step("early"), asked("u"), tool("own", "command", { status: "error" }), said("a", "Hi"), step("x", { status: "error", at: 90_000, endedAt: 95_000 }), { ...said("words", "Its words"), parentId: "agent" }];
+    const [turn, ...rest] = lib.createTimeline()({ ...base, items });
+    assert.deepEqual([rest.length, turn.key, turn.failures, turn.endedAt, turn.outcome], [0, "u", 1, 1, "done"]);
+    assert.deepEqual(turn.blocks.map(block => block.key), ["work:own", "a"]);
+    assert.deepEqual(lib.createTimeline()({ ...base, items: items.slice(4) }), []);
+    const [known] = lib.createTimeline()({ ...base, items: [asked("u"), tool("agent", "subagent", { background: true, endedAt: 99_000 }), said("a", "Hi"), step("x", { status: "error", at: 90_000, endedAt: 95_000 })] });
+    assert.deepEqual([known.failures, known.endedAt, known.blocks.map(block => block.type)], [0, 1, ["agents", "item"]]);
+    assert.deepEqual(lib.deriveBlocks([step("x")], false, "agent").map(block => block.key), ["work:x"], "its own view has them");
+  });
+
   test("a steered message stays inside its turn", () => {
     assert.equal(lib.createTimeline()({ ...base, items: [asked("u"), asked("s", { steered: true }), said("a", "x")] }).length, 1);
   });
@@ -294,6 +318,26 @@ async function main() {
     mcp: { server: "codara-studio", tool: "codara_session_" + name, arguments: args }, ...rest });
   const says = value => ({ status: "done", output: JSON.stringify(value) });
   const shown = item => [item.kind, item.title, item.status, item.agent?.runtime, item.output];
+
+  test("the subagent list holds the agent's own and its sessions, and counts only those at work", () => {
+    const own = (id, rest) => tool(id, "subagent", { title: id, at: 5, ...rest });
+    const items = [own("run", { status: "running", background: true, at: 30 }), own("asks", { status: "running", at: 20 }), own("cut", { status: "stopped", endedAt: 9 }),
+      own("inner", { parentId: "run" }), call("c", "start", {}), asked("u")];
+    const rows = lib.chatAgentRows(items, [child(1, { place: { workspaceId: "w", tabId: "t", paneId: "p" } }), child(2, { status: "closed", panel: true, canStop: false, endedAt: 40 })],
+      { runtime: "claude", asking: new Set(["asks"]), canStopBackground: true });
+    assert.deepEqual(rows.map(row => [row.id, row.status, !!row.canStop, !!row.stopped]), [["native-run", "working", true, false], ["native-asks", "needs_you", false, false],
+      [AS(2), "closed", false, false], [AS(1), "working", true, false], ["native-cut", "finished", false, true]]);
+    assert.deepEqual([rows[3].tabId, rows[3].panel, rows[2].panel], ["t", undefined, true]);
+    assert.equal(rows.filter(lib.agentAtWork).length, 3);
+    assert.deepEqual(lib.endedAgents(rows).map(row => row.id), [AS(2), "native-cut"], "the newest end first");
+    assert.equal(lib.agentAtWork({ status: "working", parent: true }), false);
+    const doing = (kind, rest) => lib.chatAgentRows([own("run", { status: "running", resumedAt: 70 }), tool("s", kind, { parentId: "run", ...rest })], null, { runtime: "claude", asking: new Set(), canStopBackground: true })[0];
+    assert.deepEqual([doing("command", { title: "npm test", detail: "Run the tests" }).activity, doing("read", { title: "a.ts" }).activity], ["Run the tests", "Reading a.ts"]);
+    assert.equal(doing("read").startedAt, 70, "since it was told to go on");
+    assert.equal(lib.chatAgentRows([], [child(1, { activity: "npm test" })], { asking: new Set() })[0].activity, "npm test");
+    const many = Array.from({ length: 70 }, (_, at) => ({ id: "n" + at, status: "finished", endedAt: at }));
+    assert.deepEqual([lib.endedAgents(many).length, lib.endedAgents(many)[0].id], [50, "n69"]);
+  });
 
   test("a session started with another agent is a subagent row that follows the child", () => {
     const join = lib.createSessionRows();

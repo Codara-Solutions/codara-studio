@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from "react";
 import type { PaneAgentChild, PaneAgentTarget } from "@shared/pane-agent";
+import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import { openSubagent } from "../../lib/subagentPanels";
 
-// The subagents each shown pane last listed. Delegate reads them for its own
-// menu; the Catch-up panel shows the same rows without a second poll.
+// The subagents each shown pane last listed. Their
+// menu shows them; the Catch-up panel shows the same rows without a second poll.
 
 const NONE: readonly PaneAgentChild[] = [];
 const rows = new Map<string, readonly PaneAgentChild[]>();
@@ -14,9 +15,10 @@ export function sameChildren(a: readonly PaneAgentChild[], b: readonly PaneAgent
   return a === b || a.length === b.length && a.every((row, i) => {
     const next = b[i];
     return row.id === next.id && row.parent === next.parent && row.status === next.status && row.runtime === next.runtime && row.title === next.title &&
-      row.summary === next.summary && row.tabId === next.tabId && row.workspace === next.workspace &&
+      row.summary === next.summary && row.activity === next.activity && row.tabId === next.tabId && row.workspace === next.workspace &&
       row.paneId === next.paneId && row.workspaceId === next.workspaceId && row.depth === next.depth && row.model === next.model &&
-      row.startedAt === next.startedAt && row.endedAt === next.endedAt && row.panel === next.panel;
+      row.startedAt === next.startedAt && row.endedAt === next.endedAt && row.panel === next.panel &&
+      row.canStop === next.canStop && row.stopped === next.stopped;
   });
 }
 
@@ -40,5 +42,14 @@ export function usePaneAgents(paneId: string | null): readonly PaneAgentChild[] 
 /** Shows a subagent without a tab in the panel beside the pane that listed it. */
 export function openPaneAgent(paneId: string, id: string): void {
   const parent = parents.get(paneId);
-  if (parent) openSubagent(parent, id);
+  if (parent) showPanel(parent, id);
+}
+
+const showPanel = (parent: PaneAgentTarget, id: string): void =>
+  id.startsWith("native-") ? openSubagent(parent, id.slice(7), { native: true }) : openSubagent(parent, id);
+
+/** Opens a listed subagent where it is: in the panel, or in its own tab. */
+export function openAgentRow(parent: PaneAgentTarget, { id, panel, workspaceId, tabId, paneId }: PaneAgentChild): void {
+  if (panel) showPanel(parent, id);
+  else if (workspaceId && tabId && paneId) getAgentBoardSources().navigate?.({ type: "terminal", workspaceId, tabId, paneId });
 }

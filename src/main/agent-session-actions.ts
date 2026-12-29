@@ -36,13 +36,28 @@ export async function openSessionForUser(sessionId: string): Promise<SessionChat
   const record = sessions.get(sessionId);
   if (!record) return "This session is no longer saved.";
   const opening = sessionChats().opening(record);
-  return typeof opening === "string" ? opening : { title: record.title, opening };
+  if (typeof opening === "string") return opening;
+  const saved = await sessionChats().saved(record);
+  return { title: record.title, opening, ...(saved ? { saved } : {}) };
 }
 
-/** The user takes it off the list. */
-export async function closeSessionForUser(sessionId: string): Promise<string | null> {
-  const record = agentSessions().get(sessionId);
-  return record?.chat ? sessionChats().close(record) : "This session runs in its own tab.";
+const CONTINUE = "The user stopped you by accident. Continue your task from the work you already did.";
+
+/** The user sets a stopped session to work again. Its answer still goes to the agent that started it. */
+export async function continueSessionForUser(parent: ChatParent, sessionId: string): Promise<string | null> {
+  const sessions = agentSessions();
+  await sessions.load();
+  const record = sessions.startedBy(parent).find((entry) => entry.id === sessionId);
+  if (!record?.chat) return "This chat did not start that session.";
+  if (!record.stopped || agentSessionLive(sessions.state(record).status)) return "It is not stopped now.";
+  const release = sessions.reserve();
+  if (!release) return sessionCapMessage();
+  try {
+    // The user asks, so the limit of the chat that started it does not apply.
+    return await sessionChats().message(record, CONTINUE, async () => null);
+  } finally {
+    release();
+  }
 }
 
 // A CLI that asks something before its first turn reports nothing to Studio.
@@ -65,7 +80,8 @@ export async function readChatChildren(parent: ChatParent): Promise<ChatChild[]>
       ...(finalMessage ? { answer: finalMessage } : {}),
       ...(record.workspaceId !== record.callerWorkspaceId && record.workspaceName ? { workspace: record.workspaceName } : {}),
       ...(place && (record.chat || place.workspaceId === record.workspaceId && place.tabId === record.tabId)
-        ? { place: { workspaceId: place.workspaceId, tabId: place.tabId, paneId: record.paneId } } : record.chat ? { panel: true as const } : {}),
+        ? { place: { workspaceId: place.workspaceId, tabId: place.tabId, paneId: record.paneId } } : record.chat || record.closedAt !== null && record.nativeSessionId ? { panel: true as const } : {}),
+      ...(record.stopped && (status === "finished" || status === "closed") ? { stopped: true as const } : {}),
       canStop: record.chat ? status === "working" || status === "needs_you" : !!place && sessionControlRefusal("interrupt", record, status, terminalAgentHibernationEvidence(record.paneId)) === null,
     };
   });

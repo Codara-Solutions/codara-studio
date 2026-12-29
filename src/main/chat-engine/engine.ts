@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  applyChatEvent, indexOfItem, NO_CHAT_CAPABILITIES,
+  applyChatEvent, indexOfItem, newestItems, NO_CHAT_CAPABILITIES,
   type ChatEngineRuntime, type ChatEngineState, type ChatEvent, type ChatEventEnvelope, type ChatHandoff, type ChatImage,
   type ChatInput, type ChatItem, type ChatOpenRequest, type ChatQueued, type ChatRequest, type ChatResponse, type ChatResult,
   type ChatSettings, type ChatSnapshot,
@@ -43,9 +43,13 @@ export interface ChatEngineDeps {
 }
 
 export const ENGINE_LIMITS = {
-  /** Items a snapshot carries, and items one `earlier` page adds. */
+  /** Items of the agent itself a snapshot carries, and those one `earlier` page adds. */
   window: 300,
   page: 100,
+  /** The newest steps of subagents that come with them. */
+  steps: 300,
+  /** How far back a snapshot goes for a subagent that still works. */
+  most: 1_000,
   /** How far the window may outgrow itself before its oldest items leave it. */
   slack: 100,
   toolOutput: 256 * 1024,
@@ -100,9 +104,14 @@ export class OpenChat {
   opened: Promise<ChatResult<ChatSnapshot>> = Promise.resolve(refuse("This chat did not start."));
 
   private view: ChatSnapshot;
-  /** Items before view.items[0]. A renderer may still show some, so their changes are published too. */
+  /** Items the window has no room for, in no order. A renderer may still show some, so their changes are published too. */
   private older: ChatItem[] = [];
-  /** The agent has items before `older`. */
+  /** Where each item is in the conversation, and the place of its first. */
+  private readonly order = new Map<string, number>();
+  private front = 0;
+  /** How many items the window held when it was last cut. */
+  private trimmed = 0;
+  /** The agent has items before all of these. */
   private agentEarlier = false;
   /** Non-null while the history arrives: applying it event by event would copy it each time. */
   private history: { items: ChatItem[]; index: Map<string, number> } | null = { items: [], index: new Map() };
@@ -318,23 +327,26 @@ export class OpenChat {
 
   // Views trim by themselves, so what leaves the window here is not announced.
   private trim(): void {
-    const extra = this.view.items.length - ENGINE_LIMITS.window;
-    if (this.history || extra <= 0) return;
-    this.older = [...this.older, ...this.view.items.slice(0, extra).map(clipOlder)];
-    this.view = { ...this.view, items: this.view.items.slice(extra), earlier: true };
-  }
-
-  /** After items went away: a snapshot must not be short, or empty, while there are older ones. */
-  private refill(): void {
-    const room = ENGINE_LIMITS.window - this.view.items.length;
-    const items = room > 0 && this.older.length ? [...this.older.splice(-room), ...this.view.items] : this.view.items;
+    if (this.history) return;
+    const all = this.all();
+    const items = newestItems(all, { own: ENGINE_LIMITS.window, steps: ENGINE_LIMITS.steps, most: ENGINE_LIMITS.most, keep: agentAtWork });
+    this.trimmed = items.length;
+    if (this.view.earlier === this.hasEarlier() && items.length === this.view.items.length && items.every((item, index) => item === this.view.items[index])) return;
+    const kept = new Set(items);
+    const before = new Set(this.older);
+    this.older = all.filter((item) => !kept.has(item)).map((item) => before.has(item) ? item : clipOlder(item));
     this.view = { ...this.view, items, earlier: this.hasEarlier() };
   }
 
-  private all(): ChatItem[] { return [...this.older, ...this.view.items]; }
+  /** Every item in the order of the conversation: steps of a subagent leave the window before what surrounds them. */
+  private all(): ChatItem[] {
+    for (const item of this.view.items) if (!this.order.has(item.id)) this.order.set(item.id, this.order.size);
+    if (!this.older.length) return this.view.items;
+    return [...this.older, ...this.view.items].sort((a, b) => this.order.get(a.id)! - this.order.get(b.id)!);
+  }
 
   private hasEarlier(): boolean {
-    return this.older.length > 0 || this.agentEarlier;
+    return this.older.some((item) => !item.parentId) || this.agentEarlier;
   }
 
   async earlier(beforeItemId: string): Promise<ChatResult<{ items: ChatItem[]; earlier: boolean }>> {
@@ -342,7 +354,8 @@ export class OpenChat {
     const index = all.findIndex((item) => item.id === beforeItemId);
     if (index < 0) return refuse("That message is no longer in this chat.");
     if (index > 0) {
-      const from = Math.max(0, index - ENGINE_LIMITS.page);
+      let from = index;
+      for (let own = 0; from > 0 && own < ENGINE_LIMITS.page;) if (!all[--from].parentId) own++;
       return ok({ items: all.slice(from, index), earlier: from > 0 || this.agentEarlier });
     }
     if (!this.agentEarlier || !this.session?.earlier || this.phase !== "live") return ok({ items: [], earlier: false });
@@ -364,8 +377,10 @@ export class OpenChat {
         page.items.filter((item) => !known.has(item.id)).map((item) => clipOutput(item)), this.unplaced, this.positions, page.earlier,
       );
       this.unplaced = placed.left;
+      this.front -= placed.items.length;
+      for (const [index, item] of placed.items.entries()) this.order.set(item.id, this.front + index);
       this.older = [...placed.items.map(clipOlder), ...this.older];
-      this.refill();
+      this.trim();
       return ok({ items: placed.items, earlier: this.hasEarlier() });
     } catch (error) {
       return refuse(messageOf(error, "Earlier messages could not be loaded."));
@@ -380,9 +395,15 @@ export class OpenChat {
   private put(item: ChatItem): void {
     const shown = indexOfItem(this.view.items, item.id) >= 0;
     const hidden = shown ? -1 : indexOfItem(this.older, item.id);
+    const wakes = hidden >= 0 && agentAtWork(item) && !agentAtWork(this.older[hidden]);
     if (hidden >= 0) this.older[hidden] = clipOlder(item);
+    if (wakes) {
+      // It ended, left the window and works again. The gap in seq makes every view read it.
+      this.trim();
+      this.view = { ...this.view, seq: this.view.seq + 1 };
+    }
     this.commit({ type: "item", item, ...(shown || hidden >= 0 ? { known: true } : {}) });
-    if (this.view.items.length > ENGINE_LIMITS.window + ENGINE_LIMITS.slack) this.trim();
+    if (this.view.items.length > Math.max(ENGINE_LIMITS.window, this.trimmed) + ENGINE_LIMITS.slack) this.trim();
   }
 
   private append(itemId: string, text: string): void {
@@ -493,7 +514,8 @@ export class OpenChat {
     if (!removed.length) return;
     this.older = this.older.filter((item) => !gone.has(item.id));
     this.commit({ type: "remove-items", ids: removed });
-    this.refill();
+    // A snapshot must not be short, or empty, while there are older items.
+    this.trim();
   }
 
   private turnEnded(event: Extract<ChatEvent, { type: "turn-ended" }>): void {
@@ -1286,6 +1308,9 @@ function shownImage({ name, mime, bytes }: NonNullable<ChatInput["images"]>[numb
   if (!shown) return { id, name, mime };
   return { id, name, mime, url: `data:${mime};base64,${Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64")}` };
 }
+
+const agentAtWork = (item: ChatItem): boolean =>
+  item.type === "tool" && item.kind === "subagent" && item.status === "running" && !item.parentId;
 
 function clipOlder(item: ChatItem): ChatItem {
   return item.type === "tool" && item.status === "running" ? item : clipOutput(item, ENGINE_LIMITS.olderOutput);

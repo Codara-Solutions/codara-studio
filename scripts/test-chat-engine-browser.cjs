@@ -474,20 +474,191 @@ async function main() {
     await expectSoon(page.getByRole("button", { name: "Stop Docs" })).toHaveCount(0);
   });
 
-  test("the user delegates from the composer to an installed agent", async page => {
-    await start(page);
-    await box(page).fill("/deleg");
+  const step = (id, parentId, title, rest = {}) => ({ id, type: "tool", kind: "command", turnId: "t", at: 2, title, status: "done", parentId, ...rest });
+  const panel = page => page.getByRole("complementary");
+
+  test("one of the agent's own subagents opens beside the chat with its task and live steps, and so do those inside it", async page => {
+    const docs = agent("a", "Docs", { background: true, agent: { runtime: "claude", model: "small", task: "Read every page of the docs." } });
+    const inner = agent("b", "Links", { parentId: "a", status: "done", endedAt: 3, output: "All links work." });
+    await start(page, { state: "working", turnId: "t", capabilities: { ...await page.evaluate(() => window.engine.base().capabilities), stopBackground: true },
+      items: [user("u"), docs, step("s1", "a", "ls docs"), inner, step("s2", "b", "curl links")] });
+    await page.getByRole("button", { name: "Open Docs" }).click();
+    await expectSoon(panel(page)).toHaveAttribute("aria-label", "Subagent: Docs");
+    await expectSoon(panel(page).getByText("Read every page of the docs.")).toBeVisible();
+    await expectSoon(panel(page).getByText("ls docs")).toBeVisible();
+    await expectSoon(panel(page).locator("header")).toContainText("Claude small · Working");
+    await expectSoon(panel(page).getByText("Read only. This subagent cannot take messages.")).toBeVisible();
+    await expectSoon(panel(page).getByRole("combobox")).toHaveCount(0);
+    await emit(page, { type: "item", item: { id: "m", type: "assistant", turnId: "t", at: 4, text: "Page one is", streaming: true, parentId: "a" } });
+    await emit(page, { type: "delta", itemId: "m", text: " fine." });
+    await expectSoon(panel(page).getByText("Page one is fine.")).toBeVisible();
+    // The process that runs it is the chat's own.
+    assert.equal((await calls(page, "openSession")).length, 0);
+    assert.equal((await calls(page, "open")).length, 1);
+    await panel(page).getByRole("button", { name: "Open Links" }).click();
+    await expectSoon(panel(page)).toHaveAttribute("aria-label", "Subagent: Links");
+    await expectSoon(panel(page).getByText("curl links")).toBeVisible();
+    await expectSoon(panel(page).getByText("All links work.")).toBeVisible();
+    await panel(page).getByRole("button", { name: "Back" }).click();
+    await emit(page, { type: "item", item: { ...docs, status: "done", endedAt: 65_001, output: "Page one is fine." } });
+    await expectSoon(panel(page).locator("header")).toContainText("Finished · 1m 5s");
+    await expectSoon(panel(page).getByText("Page one is fine.")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expectSoon(panel(page)).toHaveCount(0);
+  });
+
+  test("an idle chat lists the subagents that still work, what they do and those that ended", async page => {
+    const at = Date.now() - 65_000;
+    const docs = agent("a", "Docs", { at, background: true });
+    const tests = agent("b", "Tests", { at, background: true });
+    await start(page, { state: "idle", turnId: null, items: [user("u"), docs, tests, say("s", "Two agents are on it."), step("s1", "a", "ls docs", { detail: "List the docs" })] });
+    const button = page.locator(".ce-strip .pane-subagents > summary");
+    await expectSoon(button).toHaveText("2subagents");
+    await emit(page, { type: "item", item: { ...tests, status: "done", endedAt: Date.now() } });
+    await expectSoon(button).toHaveText("1subagent");
+    await emit(page, { type: "item", item: { ...docs, status: "done", endedAt: Date.now() } });
+    await expectSoon(button).toHaveText("Subagents");
+    // Told to go on, it is the same row again.
+    await emit(page, { type: "item", item: { ...docs, resumedAt: Date.now() - 5_000 } });
+    await emit(page, { type: "item", item: step("s2", "a", "npm test", { status: "error", detail: "Run the tests" }) });
+    await expectSoon(button).toHaveText("1subagent");
+    await expectSoon(page.locator(".ce-turn").getByText("Ran 1 command")).toHaveCount(0);
+    await expectSoon(page.getByText(/1 failed/)).toHaveCount(0);
+    await button.click();
+    const row = page.locator(".pane-subagents li").filter({ hasText: "Docs" });
+    await expectSoon(row).toContainText("Run the tests");
+    await expectSoon(row.locator("time")).toHaveText(/ · [5-9]s$/);
+    await page.getByRole("button", { name: "Finished · 1" }).click();
+    await expectSoon(page.locator('.pane-subagents li[data-agent-state="finished"]')).toContainText("Tests");
+    await row.getByRole("button", { name: "Open Docs" }).click();
+    await expectSoon(panel(page)).toHaveAttribute("aria-label", "Subagent: Docs");
+    await expectSoon(panel(page).getByText(/Ran 2 commands|npm test/).first()).toBeVisible();
+  });
+
+  test("a subagent without steps says so, and one the chat let go of too", async page => {
+    await start(page, { items: [user("u"), agent("a", "Docs", { status: "done", output: "Done.", agent: { runtime: "codex" }, detail: "Read the docs please" })] });
+    await page.getByRole("button", { name: /Worked for/ }).click();
+    await page.getByRole("button", { name: "Open Docs" }).click();
+    await expectSoon(panel(page).getByText("Read the docs please")).toBeVisible();
+    await expectSoon(panel(page).getByText("Claude passed on no steps of this subagent, only its answer.")).toBeVisible();
+    await emit(page, { type: "remove-items", ids: ["a"] });
+    await expectSoon(panel(page).getByText("The chat no longer has this subagent.")).toBeVisible();
+  });
+
+  test("Stop becomes Continue, which asks the agent once for each stop", async page => {
+    const caps = await page.evaluate(() => window.engine.base().capabilities);
+    const one = agent("a", "Docs", { background: true });
+    const two = agent("b", "Tests", { background: true });
+    await start(page, { capabilities: { ...caps, stopBackground: true }, items: [user("u"), one, two, say("s", "Two agents are on it.")] });
+    await page.getByRole("button", { name: /2 subagents/ }).click();
+    const stop = page.getByRole("button", { name: "Stop Docs" });
+    await expectSoon(stop).toHaveCSS("opacity", "0");
+    await stop.focus();
+    await expectSoon(stop).toHaveCSS("opacity", "1");
+    await stop.press("Enter");
+    for (const item of [one, two]) await emit(page, { type: "item", item: { ...item, status: "stopped", endedAt: Date.now() } });
+    // Stopped after its turn, it still stands under the closed fold.
+    await expectSoon(page.getByRole("button", { name: /Worked for/ })).toBeVisible();
+    await expectSoon(page.getByRole("button", { name: /2 subagents 2 stopped/ })).toBeVisible();
+    await page.getByRole("button", { name: "Continue Docs" }).click();
+    const [[, , sent]] = await calls(page, "send");
+    assert.equal(sent.text, 'I stopped the subagent "Docs" by accident. Please start it again and let it continue from the work it already did.');
+    await expectSoon(page.getByRole("article", { name: "You" }).last()).toContainText('I stopped the subagent "Docs"');
+    await expectSoon(page.getByRole("button", { name: "Continue Docs" })).toHaveCount(0);
+    await expectSoon(page.getByText("Stopped, asked to continue")).toBeVisible();
+    await page.getByRole("button", { name: "Open Tests" }).click();
+    await panel(page).getByRole("button", { name: "Continue Tests" }).click();
+    await expectSoon(panel(page).locator("header")).toContainText("asked to continue");
+    assert.equal((await calls(page, "send")).length, 2);
+  });
+
+  test("a stopped session goes on with a message of its own", async page => {
+    const rest = { place: undefined, panel: true };
+    await children(page, [child(1, { ...rest, status: "finished", stopped: true, canStop: false, endedAt: Date.now(), detail: "It stopped before it answered. Message it to continue." })]);
+    await start(page, { items: [user("u"), begun(1), say("s", "Codex is on it.")] });
+    await page.getByRole("button", { name: "Continue Task 1" }).click();
+    await expectSoon.poll(async () => (await calls(page, "continueChild")).map(call => call[2])).toEqual([AS(1)]);
+    assert.equal((await calls(page, "send")).length, 0);
+  });
+
+  test("a finished session shows what it did without a process, until the user writes", async page => {
+    await children(page, [child(1, { place: undefined, panel: true, status: "finished", answer: "It drops comments.", canStop: false, endedAt: Date.now() })]);
+    await start(page, { items: [user("u"), begun(1), say("s", "Codex is on it.")] });
+    await page.evaluate(id => {
+      const saved = { ...window.engine.base({ items: [{ id: "x", type: "assistant", turnId: null, at: 1, text: "The parser drops comments.", streaming: false }] }), id: "saved:" + id, runtime: "codex", paneId: id, state: "closed" };
+      window.engine.replies.openSession = async () => ({ title: "Task 1", opening: { runtime: "codex", cwd: "/work/atlas", paneId: id, nativeSessionId: "s" }, saved });
+    }, AS(1));
+    await page.getByRole("button", { name: /Worked for/ }).click();
+    await page.getByRole("button", { name: "Open Task 1" }).click();
+    await expectSoon(panel(page).getByText("The parser drops comments.")).toBeVisible();
+    await expectSoon(panel(page).getByText("Not running. Send a message to continue.")).toBeVisible();
+    assert.equal((await calls(page, "open")).length, 1, "only the chat itself has a process");
+    await panel(page).getByRole("combobox", { name: "Message Codex" }).fill("And strings?");
     await page.keyboard.press("Enter");
-    const form = page.getByRole("region", { name: "Delegate a task" });
-    await expectSoon(form.locator("select").first().locator("option")).toHaveText(["Claude", "Codex"]);
-    await form.locator("select").first().selectOption("codex");
-    await form.getByLabel("Task for the agent").fill("Check the parser");
-    await form.getByRole("button", { name: "Start Codex" }).click();
-    await expectSoon(form).toHaveCount(0);
-    const [[, sent]] = await calls(page, "delegate");
-    assert.deepEqual([sent.runtime, sent.brief, sent.identity, sent.target.paneId, sent.target.sessionId], ["codex", "Check the parser", "identity", "pane-1", "session-1"]);
-    await children(page, [child(1, { title: "Check the parser" })]);
-    await expectSoon(page.getByRole("button", { name: /^Check the parser/ })).toBeVisible({ timeout: 8000 });
+    await expectSoon.poll(async () => (await calls(page, "open")).map(call => call[1].paneId)).toEqual(["pane-1", AS(1)]);
+  });
+
+  const list = page => page.locator(".pane-subagents");
+  const listed = page => list(page).locator("li strong").allTextContents();
+
+  test("Subagents lists those at work and, folded, those that ended, whoever started them", async page => {
+    await start(page, { items: [user("u"), agent("n", "Docs", { status: "done", endedAt: Date.now() - 120_000 })] });
+    const button = list(page).locator("summary");
+    await expectSoon(button).toHaveAccessibleName("Subagents");
+    await button.click();
+    await expectSoon(list(page)).toContainText("None are running.");
+    await list(page).getByRole("button", { name: "Finished · 1" }).click();
+    await expectSoon(list(page).locator("li", { hasText: "Docs" })).toContainText("Claude · Finished · 2m ago");
+    await children(page, [
+      child(1, { place: undefined, panel: true, status: "closed", canStop: false, endedAt: Date.now() - 60_000 }),
+      child(2, { place: undefined, panel: true }), child(3, { status: "needs_you", detail: "May I run rm?", canStop: false, promptAt: Date.now() + 1000 }),
+    ]);
+    await expectSoon(button).toHaveAccessibleName("2 subagents, 1 waiting for you", { timeout: 8000 });
+    assert.deepEqual(await listed(page), ["Task 3", "Task 2", "Task 1", "Docs"]);
+    await expectSoon(list(page)).toContainText("May I run rm?");
+    await list(page).getByRole("button", { name: "Stop Task 2" }).click();
+    assert.deepEqual((await calls(page, "stopChild"))[0][2], AS(2));
+    await expectSoon(list(page).getByRole("button", { name: "Stop Task 3" })).toHaveCount(0);
+    await list(page).getByRole("button", { name: "Open Docs" }).click();
+    await expectSoon(panel(page)).toHaveAttribute("aria-label", "Subagent: Docs");
+    await expectSoon(list(page).locator("ul")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expectSoon(button).toBeFocused();
+    assert.equal((await calls(page, "open")).length, 1, "none of it starts a process");
+  });
+
+  test("with no subagent yet, the list says how to get one, and nothing is left to delegate with", async page => {
+    await start(page);
+    await list(page).locator("summary").click();
+    await expectSoon(list(page)).toContainText("No subagents yet. Ask the agent to start one");
+    await expectSoon(list(page).getByRole("button")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expectSoon(list(page).locator("ul")).toHaveCount(0);
+    await box(page).fill("/deleg");
+    await expectSoon(page.getByText("No matching command.")).toBeVisible();
+  });
+
+  test("over a terminal the same list opens a session beside it and only inspects what has no panel", async page => {
+    await page.evaluate(([one, two]) => {
+      const row = { runtime: "codex", summary: "", startedAt: Date.now() };
+      window.engine.agents = [
+        { ...row, id: one, title: "Review", status: "working", panel: true, canStop: true }, { ...row, id: "native-x", runtime: "claude", title: "Docs", status: "working" },
+        { ...row, id: two, title: "Older", status: "finished", stopped: true, endedAt: Date.now(), panel: true }, { ...row, id: "native-y", runtime: "claude", title: "Tests", status: "finished", endedAt: Date.now() - 5000 },
+      ];
+      window.terminal();
+    }, [AS(1), AS(2)]);
+    await expectSoon(list(page).locator("summary")).toHaveAccessibleName("2 subagents");
+    await list(page).locator("summary").click();
+    await list(page).getByRole("button", { name: "Inspect" }).click();
+    await expectSoon(list(page)).toContainText("Read the first page.");
+    await list(page).getByRole("button", { name: "Finished · 2" }).click();
+    await expectSoon(list(page).locator("li", { hasText: "Older" })).toContainText("Codex · Stopped");
+    await expectSoon(list(page).locator("li", { hasText: "Tests" }).getByRole("button")).toHaveCount(0);
+    await list(page).getByRole("button", { name: "Stop Review" }).click();
+    assert.deepEqual((await calls(page, "stopChild"))[0].slice(1), [{ paneId: "pane-1", runtime: "claude", sessionId: "session-1" }, AS(1)]);
+    await list(page).getByRole("button", { name: "Open Older" }).click();
+    await expectSoon(panel(page)).toBeVisible();
+    assert.deepEqual((await calls(page, "openSession"))[0].slice(1), [AS(2)]);
   });
 
   test("a chat that waits on subagents names them, and offers Stop only while it can stop", async page => {
@@ -495,7 +666,7 @@ async function main() {
     await expectSoon(page.getByText("Waiting on 2 subagents")).toBeVisible();
     await expectSoon(page.getByText("Docs, Tests")).toBeVisible();
     await page.getByRole("button", { name: /2 subagents 2 working/ }).click();
-    await expectSoon(page.getByRole("button", { name: /Docs/ })).toBeVisible();
+    await expectSoon(page.getByRole("button", { name: /^Docs/ })).toBeVisible();
     await page.locator(".ce-waiting").getByRole("button", { name: "Stop" }).click();
     assert.equal((await calls(page, "stop")).length, 1);
     await emit(page, { type: "turn-ended", turnId: "t", status: "done" });

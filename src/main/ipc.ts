@@ -483,8 +483,8 @@ import { isPiSubscriptionProvider } from "../shared/agent-families";
 import { isPiResetCreditId } from "@shared/types";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "../shared/agent-delivery";
 import { agentDelivery } from "./agent-delivery";
-import { AGENT_SESSION_RUNTIMES, type ChatParent } from "@shared/agent-sessions";
-import type { PaneAgentDelegate, PaneAgentTarget } from "@shared/pane-agent";
+import { AGENT_SESSION_RUNTIMES, type AgentSessionRuntime, type ChatParent } from "@shared/agent-sessions";
+import type { PaneAgentTarget } from "@shared/pane-agent";
 import { registerCaptureIpc } from "./browser/capture/ipc";
 import { registerPreviewTabsIpc } from "./browser/preview-tabs";
 import { registerChromeLinkIpc } from "./browser/chrome";
@@ -2829,19 +2829,16 @@ export function registerIpc(): void {
   handle("paneAgent:children", async (_e, target: PaneAgentTarget) => (await paneAgent()).readPaneChildren(target));
   handle("paneAgent:inspectChild", async (_e, target: PaneAgentTarget, id: string) =>
     (await import("./pane-agent-child")).inspectNativeChild(target, id));
-  handle("paneAgent:delegateDefaults", async (_e, runtime: PaneAgentDelegate["runtime"]) => {
+  handle("paneAgent:delegateDefaults", async (_e, runtime: AgentSessionRuntime) => {
     if (!AGENT_SESSION_RUNTIMES.includes(runtime)) return {};
     return (await import("./delegate-defaults")).readDelegateDefaults(runtime);
   });
-  handle("paneAgent:delegateIdentity", async (_e, target: PaneAgentTarget) =>
-    (await import("./agent-socket")).paneDelegateIdentity(target));
-  handle("paneAgent:delegate", async (_e, input: PaneAgentDelegate) =>
-    (await import("./agent-socket")).delegateFromPane(input));
   handle("chatStudio:children", async (_e, parent: ChatParent) => (await import("./agent-session-actions")).readChatChildren(parent));
   handle("chatStudio:stopChild", async (_e, parent: ChatParent, sessionId: string) =>
     (await import("./agent-socket")).stopChatChild(parent, sessionId));
+  handle("chatStudio:continueChild", async (_e, parent: ChatParent, sessionId: string) =>
+    (await import("./agent-session-actions")).continueSessionForUser(parent, sessionId));
   handle("chatStudio:openSession", async (_e, sessionId: string) => (await import("./agent-session-actions")).openSessionForUser(sessionId));
-  handle("chatStudio:closeSession", async (_e, sessionId: string) => (await import("./agent-session-actions")).closeSessionForUser(sessionId));
   handle("paneAgent:reply", async (_e, target: PaneAgentTarget, text: string) =>
     (await paneAgent()).replyToPaneAgent(target, text));
   handle("paneAgent:remoteBrief", async (_e, target: Pick<PaneAgentTarget, "paneId" | "runtime">) =>

@@ -177,6 +177,8 @@ type Shown = Pick<ToolItem, "kind" | "title" | "detail" | "changes" | "mcp" | "a
 
 /** Tools whose calls appear as something other than a tool row. */
 export const isTodoTool = (name: string) => name === "TodoWrite" || /^Task(Create|Update|List|Get)$/.test(name);
+const TASK_MAX = 32_000;
+
 export const isSubagentTool = (name: string) => name === "Task" || name === "Agent";
 
 export function describeTool(name: string, input: Input, servers: McpServer[]): Shown {
@@ -192,7 +194,10 @@ export function describeTool(name: string, input: Input, servers: McpServer[]): 
   if (isSubagentTool(name)) {
     return {
       kind: "subagent", title: oneLine(text(input.description)) || "Subagent", ...detail(input.subagent_type),
-      agent: { runtime: "claude", ...(text(input.model) ? { model: text(input.model) } : {}) },
+      agent: {
+        runtime: "claude", ...(text(input.model) ? { model: text(input.model) } : {}),
+        ...(text(input.prompt) ? { task: text(input.prompt).slice(0, TASK_MAX) } : {}),
+      },
     };
   }
   switch (name) {

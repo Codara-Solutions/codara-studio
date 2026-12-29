@@ -1,6 +1,7 @@
 import type { ChatChild } from "@shared/agent-sessions";
 import type { ChatFileChange, ChatItem, ChatSnapshot, ChatTurn } from "@shared/chat-engine";
 import type { RecordedFile } from "@shared/recorded-file";
+import { canContinue } from "./continueAgents";
 
 // What one turn shows and what it folds. The grouping, the summaries and the
 // "Worked for" fold follow T3 Code (github.com/pingdotgg/t3code, MIT, (c) T3
@@ -67,13 +68,13 @@ export function reuseBlocks(previous: Block[] | undefined, next: Block[]): Block
   return sameItems(previous, reused) ? previous : reused;
 }
 
-export function deriveBlocks(items: ChatItem[], active: boolean): Block[] {
-  const present = new Set(items.map(item => item.id));
+/** `root` is the subagent whose steps these are; without it they are the chat's own, and a step whose subagent is not loaded shows nowhere. */
+export function deriveBlocks(items: ChatItem[], active: boolean, root?: string): Block[] {
   const children = new Map<string, ChatItem[]>();
   const top: ChatItem[] = [];
   let lastTodo: string | null = null;
   for (const item of items) {
-    if (item.parentId && present.has(item.parentId)) {
+    if (item.parentId && item.parentId !== root) {
       const list = children.get(item.parentId);
       if (list) list.push(item);
       else children.set(item.parentId, [item]);
@@ -116,7 +117,8 @@ function foldedView(blocks: Block[], endedAt: number): Block[] | null {
   return blocks.filter((block, index) => {
     // Agents that go on after the turn are not finished work.
     // What a child in its own tab said later is in no reply of this turn.
-    if (block.type === "agents") return block.agents.some(({ item }) => item.status === "running" || item.session && (item.endedAt ?? 0) > endedAt);
+    // A stopped one is not finished either: its row offers to continue.
+    if (block.type === "agents") return block.agents.some(({ item }) => item.status === "running" || canContinue(item) || item.session && (item.endedAt ?? 0) > endedAt);
     if (block.type !== "item") return false;
     const { item } = block;
     if (item.type === "assistant") return index === answer;
@@ -197,17 +199,21 @@ function deriveTurn(key: string, source: ChatItem[], active: boolean, turns: Tim
   const user = source[0]?.type === "user" ? source[0] : null;
   const body = user ? source.slice(1) : source;
   const blocks = reuseBlocks(previous?.blocks, deriveBlocks(body, active));
-  const known = recordOf(body, turns);
+  // What a subagent did, and when, says nothing about this reply.
+  const own = body.filter(item => !item.parentId);
+  const known = recordOf(own, turns);
   const record = active ? null : known;
-  const outcome = active ? null : outcomeOf(body, record);
+  const outcome = active ? null : outcomeOf(own, record);
   const changes: ChatFileChange[] = [];
   let failures = 0;
   let endedAt = Math.max(source[0]?.at ?? 0, record?.endedAt ?? 0);
-  for (const item of body) {
+  for (const item of own) {
     // Work left running can end long after its turn did.
-    if (!record?.endedAt) endedAt = Math.max(endedAt, item.at, item.type === "tool" && !(item as ToolItem).session ? item.endedAt ?? 0 : 0);
+    if (!record?.endedAt) endedAt = Math.max(endedAt, item.at, item.type === "tool" && !item.background && !(item as ToolItem).session ? item.endedAt ?? 0 : 0);
+    if (item.type === "tool" && item.status === "error") failures++;
+  }
+  for (const item of body) {
     if (item.type !== "tool") continue;
-    if (item.status === "error") failures++;
     if (!active && item.changes && item.status === "done") changes.push(...item.changes);
   }
   return {
@@ -232,15 +238,22 @@ export function createTimeline(): (input: TimelineInput) => Turn[] {
     const groups: ChatItem[][] = [];
     const home = new Map<string, ChatItem[]>();
     for (const item of items) {
+      if (item.parentId) {
+        // A background subagent can report after the next message went out.
+        // One that is not loaded has no place here: its steps are not this agent's.
+        const owner = home.get(item.parentId);
+        if (!owner) continue;
+        owner.push(item);
+        home.set(item.id, owner);
+        continue;
+      }
       let group = groups[groups.length - 1];
       if (!group || beginsTurn(item)) {
         group = [];
         groups.push(group);
       }
-      // A background subagent can report after the next message went out.
-      const owner = item.parentId ? home.get(item.parentId) ?? group : group;
-      owner.push(item);
-      home.set(item.id, owner);
+      group.push(item);
+      home.set(item.id, group);
     }
     const next = groups.map((source, index) => {
       const key = source[0].id;
@@ -304,6 +317,10 @@ export function duration(ms: number): string {
   if (minutes < 60) return minutes + "m " + (seconds % 60) + "s";
   return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m";
 }
+
+/** Since when a subagent works, or worked last. */
+export const agentSince = (item: ToolItem): number =>
+  item.session && item.session.promptAt > item.session.startedAt ? item.session.promptAt : item.resumedAt ?? item.at;
 
 export const compactNumber = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 

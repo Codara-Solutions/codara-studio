@@ -5243,7 +5243,7 @@ export interface StartSearchResponse {
   searchId: string;
 }
 
-/** The agent CLIs whose model catalogs Delegate reads (automation-harness.ts). */
+/** The agent CLIs whose model catalogs the home page reads (automation-harness.ts). */
 export type AutomationHarness = TerminalAgentRuntime;
 
 /** run-store.startDirectWorkerRun input: the first turn of a direct chat. */

@@ -7,7 +7,7 @@ import { agentPreview, chosenAgent, rememberChosenAgent } from "../chat-engine/a
 import { Composer, type ComposerHandle } from "../chat-engine/Composer";
 import type { ComposerDraft } from "../chat-engine/composerDraft";
 import { AgentMark, Icon } from "../chat-engine/icons";
-import { useDelegateModels } from "../Terminal/DelegateModelPicker";
+import { useDelegateModels } from "../Terminal/useDelegateModels";
 import "../chat-engine/chat-engine.css";
 
 export type HomeAgent = readonly [ChatEngineRuntime, string];
@@ -63,7 +63,7 @@ export default function HomeComposer({ agents, cwd, draftKey, place, onSend, onT
     efforts: (model.efforts ?? []).map((id) => ({ id, label: (EFFORT_LABELS as Record<string, string>)[id] ?? id })),
     ...(model.id === list.defaultModel ? { isDefault: true, ...(list.defaultEffort ? { defaultEffort: list.defaultEffort } : {}) } : {}),
   })), [list.models, list.defaultModel, list.defaultEffort]);
-  const snapshot = useMemo(() => agentPreview(agent, cwd, settings, listed), [agent, cwd, settings, listed]);
+  const snapshot = useMemo(() => agentPreview(agent, cwd, settings, listed, list.ownMode), [agent, cwd, settings, listed, list.ownMode]);
 
   const change = (id: ChatEngineRuntime, next: ChatSettings) => {
     rememberChosenAgent(id, next);
@@ -98,7 +98,7 @@ export default function HomeComposer({ agents, cwd, draftKey, place, onSend, onT
         onSend(entry, settings, message);
       }}
       stop={nothing} configure={(next) => change(agent, { ...settings, ...next })} compact={nothing}
-      openInTerminal={() => onTerminal(entry)} report={setError} delegate={null} delegated={nothing} />
+      openInTerminal={() => onTerminal(entry)} report={setError} />
     {error && <p className="home-composer-error" role="alert">{error}</p>}
   </div>;
 }

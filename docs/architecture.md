@@ -366,7 +366,7 @@ Any agent can also start a session (`codara_session_start`): a real agent in
 any workspace, with its brief submitted and its final message reported back
 (`agent-sessions.ts`), kept after its caller ends. It runs on the Chat engine
 and has no tab. Its session id (`as-...`) is also its pane id, so the engine,
-Delegate, permission limits and the delivery of its answer find it the way they
+Subagents, permission limits and the delivery of its answer find it the way they
 find any pane, and "Open as tab" gives a real tab that same pane id.
 `record.chat` marks such a session. One the engine cannot run is a terminal.
 

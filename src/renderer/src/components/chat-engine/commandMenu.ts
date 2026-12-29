@@ -1,7 +1,7 @@
 import type { ChatCommand, ChatSnapshot } from "@shared/chat-engine";
 import { fileMention, fileSuggestions } from "./fileMentions";
 
-export type StudioAction = "model" | "permissions" | "fast" | "compact" | "delegate" | "mcp" | "report" | "terminal";
+export type StudioAction = "model" | "permissions" | "fast" | "compact" | "mcp" | "report" | "terminal";
 
 export type MenuItem =
   | { id: string; type: "file"; label: string; detail: string; path: string }
@@ -66,7 +66,6 @@ export function menuItems(trigger: Trigger, context: {
   snapshot: ChatSnapshot | null;
   cwd: string;
   files: readonly { path: string }[] | null;
-  delegate?: boolean;
   terminal?: boolean;
 }): MenuItem[] {
   if (trigger.kind === "file") {
@@ -85,7 +84,6 @@ export function menuItems(trigger: Trigger, context: {
     add(capabilities.permissionModes.length > 1, "permissions", "permissions", "Choose what the agent may do without asking");
     add(capabilities.fastMode, "fast", "fast", "Turn fast mode on or off");
     add(capabilities.compact, "compact", "compact", "Summarize earlier messages to free context");
-    add(!!context.delegate, "delegate", "delegate", "Give a task to another agent");
     add(true, "mcp", "mcp", "Manage MCP servers");
     add(offersReport(snapshot), "report", "report", "Ask the agent to report Studio issues to Codara");
     add(context.terminal !== false, "terminal", "terminal", "Continue this session in Terminal");

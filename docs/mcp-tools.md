@@ -904,7 +904,7 @@ progress, with open, stop, start, restart, logs, edit and copy-id actions.
 
 An agent can hand work to Claude Code, Codex, Grok, Pi, Oh My Pi or
 Antigravity in any local workspace. The session has no tab: it is listed under
-Delegate in the chat or terminal that started it. Press Open to read the
+**Subagents** in the chat or terminal that started it. Press Open to read the
 conversation in a panel beside it, answer a question or type a message. "Open
 as tab" moves it to a tab of its own. It can outlive the agent that started it.
 
@@ -915,8 +915,7 @@ which agent asked.
 Prefer the current harness's native subagents. Only when the user explicitly
 requests a different harness, use `codara_session_start` with
 `userRequestedHarness: true`. Studio requires this declaration when switching
-harnesses or when it cannot identify the caller. A direct click on Delegate
-already specifies the harness. Pass the requested runtime, model and effort, a title, and a brief
+harnesses or when it cannot identify the caller. Pass the requested runtime, model and effort, a title, and a brief
 that starts with the task. Name the relevant files, limits and expected
 result once. For example, “Review the rollout plan in PLAN.md. Read only.
 Return a verdict and cite the strongest evidence against it.”
@@ -941,7 +940,7 @@ macOS. These tasks have no separate tab or Studio inbox reply.
 | `codara_session_status` | Returns a session's current result by `id`, or lists sessions newest first with messages cut to 500 characters. A [tab link](#naming-a-session-by-its-tab), tab id or pane id also works. Sessions started elsewhere show the same details as `codara_session_list_all`. |
 | `codara_session_message` | Sends a follow-up to a session you started, as a new turn, and clears its previous answer. |
 | `codara_session_interrupt` | Requests a stop for your session's active turn by `as-` id. Wait to confirm the turn ended. The session stays open. |
-| `codara_session_close` | Closes your idle session by `as-` id and takes it off the Delegate list. Refuses active work and pending prompts, and in a terminal also drafts or a changed conversation. |
+| `codara_session_close` | Closes your idle session by `as-` id and lists it under Finished in Subagents. Refuses active work and pending prompts, and in a terminal also drafts or a changed conversation. |
 
 Studio checks model IDs before it starts a session. For example, it translates
 `claude-opus-5.5` to `claude-opus-5-5`. For an unknown model, use an ID

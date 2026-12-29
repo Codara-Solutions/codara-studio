@@ -3,7 +3,6 @@ import { validSessionModel, type AgentSessionRuntime } from "@shared/agent-sessi
 import type { AntigravityModel } from "@shared/antigravity-account";
 import { harnessEfforts } from "@shared/automation-harness";
 import { findOptionInCatalog } from "@shared/chat-models";
-import { piProviderLabel } from "@shared/pi-provider-label";
 import type { AgentEffortLevel, PiAutomationModel, WorkerCatalogModel } from "@shared/types";
 import { CORA_WORKER_MODEL_CHOICES, runtimeForWorkerModelId } from "@shared/worker-model-roster";
 
@@ -56,15 +55,4 @@ export function nativeDelegateModels(
   }));
   return CORA_WORKER_MODEL_CHOICES.filter(id => runtimeForWorkerModelId(id) === runtime)
     .map(id => ({ id, name: findOptionInCatalog("pi", id, false)?.label ?? id, provider, efforts }));
-}
-
-export function delegateMatches(runtime: AgentSessionRuntime, models: PiAutomationModel[], query: string) {
-  const id = query.trim();
-  const terms = id.toLowerCase().split(/\s+/);
-  const matches = models.filter(row => {
-    const text = [row.id, row.name, piProviderLabel(row.provider)].join(" ").toLowerCase();
-    return terms.every(term => text.includes(term));
-  });
-  const custom = runtime !== "pi" && runtime !== "omp" && validSessionModel(runtime, id) && !matches.some(row => row.id.toLowerCase() === id.toLowerCase());
-  return { matches, custom };
 }

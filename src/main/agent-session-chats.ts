@@ -1,8 +1,11 @@
-import { chatLimit, exceedsLimit, permissionUnder, type PermissionLimit } from "@shared/agent-permission";
+import { chatLimit, exceedsLimit, permissionLimit, permissionUnder, type PermissionLimit } from "@shared/agent-permission";
 import {
   isSessionPane, type AgentSessionChat, type AgentSessionLive, type AgentSessionRecord, type AgentSessionRuntime,
 } from "@shared/agent-sessions";
-import type { ChatOpenRequest, ChatPermissionMode, ChatResult, ChatSettings, ChatSnapshot } from "@shared/chat-engine";
+import {
+  NO_CHAT_CAPABILITIES, type ChatItem, type ChatOpenRequest, type ChatPermissionMode, type ChatResult, type ChatSettings, type ChatSnapshot,
+} from "@shared/chat-engine";
+import type { SessionTranscriptMessage } from "@shared/session-search";
 import {
   CLAUDE_PERMISSION_MODES, CODEX_PERMISSION_MODES, GROK_PERMISSION_MODES, PI_PERMISSION_MODES,
 } from "@shared/chat-permission-modes";
@@ -37,6 +40,12 @@ export function sessionChatMode(runtime: AgentSessionRuntime, limit: PermissionL
   return MODES[runtime]?.find((mode) => mode.dangerous)?.id;
 }
 
+/** For one that ran in a tab, which is gone: what it was started with, and no more access. */
+function tabSettings({ runtime, model, effort, permission }: AgentSessionRecord): ChatSettings {
+  const permissionMode = sessionChatMode(runtime, permissionLimit(permission)) ?? (permission && ASKS[runtime]);
+  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(permissionMode ? { permissionMode } : {}) };
+}
+
 /** Why the chat did not take the session. `terminal`: a tab may still manage. */
 export class SessionChatError extends Error {
   constructor(message: string, readonly terminal = false) {
@@ -49,9 +58,14 @@ export interface SessionChatsDeps {
   open(request: ChatOpenRequest): Promise<ChatResult<ChatSnapshot>>;
   /** The session's chat was moved to a tab, which now decides when it closes. */
   inTab(paneId: string): boolean;
+  /** The messages of a conversation whose process ended before this Studio started. */
+  transcript?(record: AgentSessionRecord): Promise<SessionTranscriptMessage[]>;
   idleCloseMs?: number;
   wakeMs?: number;
 }
+
+/** Finished chats kept whole in memory, with their steps. Of others the messages are read again. */
+const KEPT_CHATS = 8;
 
 type TurnEnd = Extract<SessionChatEvent, { type: "turn-end" }>;
 
@@ -66,6 +80,7 @@ export class SessionChats {
   /** Turns that ended while subagents of theirs still ran. */
   private readonly held = new Map<string, { end: TurnEnd; timer?: ReturnType<typeof setTimeout> }>();
   private readonly settings = new Map<string, ChatSettings>();
+  private readonly ended = new Map<string, ChatSnapshot>();
 
   constructor(private readonly deps: SessionChatsDeps) {
     onChatChanged((chatId) => {
@@ -124,9 +139,9 @@ export class SessionChats {
 
   /** What the window opens to show the session, or why there is nothing to show. */
   opening(record: AgentSessionRecord): ChatOpenRequest | string {
-    if (!record.chat) return "This session runs in its own tab.";
+    if (!record.chat && record.closedAt === null) return "This session runs in its own tab.";
     if (!record.nativeSessionId && !chatInPane(record.id)) return "It stopped before its conversation began. Start a new one.";
-    const { settings, accountProfileId } = record.chat;
+    const { settings, accountProfileId } = record.chat ?? { settings: tabSettings(record) };
     return {
       runtime: record.runtime, cwd: record.cwd, paneId: record.id, workspaceId: record.workspaceId, settings,
       ...(record.nativeSessionId ? { nativeSessionId: record.nativeSessionId } : {}), ...(accountProfileId ? { accountProfileId } : {}),
@@ -203,6 +218,41 @@ export class SessionChats {
       this.idle.delete(paneId);
     }
     if (over) this.settings.delete(paneId);
+    this.ended.delete(paneId);
+    if (state === "closed" && chat.current.items.length) {
+      this.ended.set(paneId, chat.current);
+      if (this.ended.size > KEPT_CHATS) this.ended.delete(this.ended.keys().next().value!);
+    }
+  }
+
+  /** What a session at rest shows without its process, or null while that runs. */
+  async saved(record: AgentSessionRecord): Promise<ChatSnapshot | null> {
+    if (chatInPane(record.id)) return null;
+    const kept = this.ended.get(record.id);
+    const messages = kept ? [] : await this.deps.transcript?.(record).catch(() => []) ?? [];
+    if (chatInPane(record.id)) return null;
+    const base = { turnId: null };
+    const items: ChatItem[] = kept?.items ?? messages.map((message, index) => ({
+      ...base, id: `saved:${index}`, at: message.at ?? record.startedAt,
+      ...(message.role === "user" ? { type: "user" as const, text: message.text, delivery: "accepted" as const } : { type: "assistant" as const, text: message.text, streaming: false }),
+    }));
+    if (!kept) {
+      if (!items.length && record.finalMessage) {
+        items.push({ ...base, id: "saved:answer", at: record.turnEndedAt ?? record.promptAt, type: "assistant", text: record.finalMessage, streaming: false });
+      }
+      items.push({
+        ...base, id: "saved:note", at: record.turnEndedAt ?? record.promptAt, type: "notice", level: "info",
+        text: items.length ? "Only its messages are shown. Its steps come back when you send a message." : "Its messages could not be read. Send one to continue.",
+      });
+    }
+    return {
+      id: `saved:${record.id}`, runtime: record.runtime, paneId: record.id, cwd: record.cwd, nativeSessionId: record.nativeSessionId ?? null,
+      title: record.title, state: "closed", turnId: null, settings: record.chat?.settings ?? tabSettings(record), models: kept?.models ?? [], usage: kept?.usage ?? {},
+      ...(kept?.turns ? { turns: kept.turns } : {}), ...(kept?.commands ? { commands: kept.commands } : {}),
+      // Everything else a chat can do needs its process.
+      capabilities: { ...NO_CHAT_CAPABILITIES, files: true, images: kept?.capabilities.images ?? true },
+      items, requests: [], queue: [], earlier: false, seq: 0,
+    };
   }
 
   private closeWhenIdle(chat: OpenChat, paneId: string): void {
