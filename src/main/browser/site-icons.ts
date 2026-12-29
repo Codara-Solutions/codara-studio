@@ -21,6 +21,22 @@ import {
   type IconKind,
 } from "./site-icon-rules";
 
+/** Run in the page: its icon addresses as Chromium lists them, /favicon.ico when it names none. */
+const PAGE_ICONS = `(() => {
+  if (!/^https?:$/.test(location.protocol)) return [];
+  const icons = [...document.querySelectorAll('link[rel~="icon" i][href]')].map((link) => link.href).filter(Boolean);
+  return icons.length ? icons.slice(0, 40) : [location.origin + "/favicon.ico"];
+})()`;
+
+/**
+ * The icon addresses the page's head names, once it is parsed. Asked of the
+ * frame: webContents.executeJavaScript waits until the whole page has loaded.
+ */
+export async function pageIcons(guest: WebContents): Promise<string[]> {
+  const icons: unknown = await guest.mainFrame.executeJavaScript(PAGE_ICONS).catch(() => null);
+  return Array.isArray(icons) ? icons.filter((url): url is string => typeof url === "string") : [];
+}
+
 const TIME_LIMIT_MS = 8_000;
 const MAX_REDIRECTS = 4;
 const DRAW_LIMIT_MS = 4_000;

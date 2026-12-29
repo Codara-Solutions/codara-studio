@@ -148,6 +148,13 @@ test("browser tabs wear their site's icon, from safe addresses only, and keep it
     html: await serve("/page.png"),
   };
   const local = await serve(null);
+  // An advert that never finishes loading must not hold the icon back.
+  const slow = await serve(null, (req, res) => {
+    if (req.url === "/advert.jpg") return true;
+    if (req.url !== "/") return false;
+    res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><title>Acme news</title><link rel="shortcut icon" href="/red-32x32.png"><img src="/advert.jpg">`);
+    return true;
+  });
   // Stands in for the internet: whatever name a page has, this answers for it.
   const proxy = await serve("/red-32x32.png", (req, res) => {
     const url = new URL(req.url!, "http://none.test");
@@ -220,6 +227,13 @@ test("browser tabs wear their site's icon, from safe addresses only, and keep it
     await expect(tabIcon(page, ids.png)).toHaveCount(1);
     expect((await middle(page, ids.png)).rgb).toEqual(GREEN);
 
+    const news = await newTab(page);
+    const newsAddress = page.locator(`[data-tab-content="${news}"]`).getByPlaceholder("http://localhost:3000");
+    await newsAddress.fill(`${slow.origin}/`);
+    await newsAddress.press("Enter");
+    await expect(tabIcon(page, news)).toHaveCount(1);
+    expect(slow.hits).toContain("/advert.jpg");
+
     // The page's proxy serves its icon too, and a page out there reaches
     // nothing on this computer through its icon, named or by a redirect.
     await app.evaluate(({ session }, port) => session.defaultSession.setProxy({ proxyRules: `http=127.0.0.1:${port}` }), proxy.port);
@@ -257,7 +271,7 @@ test("browser tabs wear their site's icon, from safe addresses only, and keep it
     expect(await page.evaluate(() => localStorage.getItem("codara.browser.siteIcons"))).toBeNull();
   } finally {
     await app.close().catch(() => {});
-    await Promise.all([...Object.values(sites), local, proxy].map((site) => site.close().catch(() => {})));
+    await Promise.all([...Object.values(sites), local, proxy, slow].map((site) => site.close().catch(() => {})));
     await rm(root, { recursive: true, force: true });
   }
 });

@@ -18,7 +18,7 @@ import type { BrowserFullScreenRequest, BrowserTabMemory, SiteIcon } from "../..
 import type { IpcHandle } from "../ipc";
 import { setGuestFullScreen } from "./guest-chords";
 import { previewTabGuests } from "./preview-cdp";
-import { fetchSiteIcon } from "./site-icons";
+import { fetchSiteIcon, pageIcons } from "./site-icons";
 import { dropTabHistory, parkTabHistory, registerTabLifecycle } from "./tab-lifecycle";
 
 async function proportionalBytes(pid: number): Promise<number | null> {
@@ -90,6 +90,10 @@ export function registerPreviewTabsIpc(handle: IpcHandle): void {
   handle("preview-bridge:site-icon", async (event, request: { webContentsId: number; url: string; icons: string[] }): Promise<SiteIcon | null> => {
     const guest = guestOf(event.sender, request?.webContentsId);
     return guest && typeof request.url === "string" ? fetchSiteIcon(guest, request.url, request.icons) : null;
+  });
+  handle("preview-bridge:page-icons", async (event, webContentsId: number): Promise<string[]> => {
+    const guest = guestOf(event.sender, webContentsId);
+    return guest ? pageIcons(guest) : [];
   });
   handle("preview-bridge:tab-memory", async (): Promise<BrowserTabMemory> => readBrowserTabMemory());
   handle("preview-bridge:full-screen", async (event, request: BrowserFullScreenRequest): Promise<boolean> => {

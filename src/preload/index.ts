@@ -1500,6 +1500,8 @@ const api = {
     /** The icon of the site a tab shows, from the addresses its page named; null when none can be used. */
     siteIcon: (request: { webContentsId: number; url: string; icons: string[] }): Promise<SiteIcon | null> =>
       ipcRenderer.invoke("preview-bridge:site-icon", request),
+    /** The icon addresses a tab's page names, before the page has loaded. */
+    pageIcons: (webContentsId: number): Promise<string[]> => ipcRenderer.invoke("preview-bridge:page-icons", webContentsId),
     /** Lets Chromium slow a tab's page while it is hidden, or not. */
     throttleTab: (request: { webContentsId: number; on: boolean }): Promise<void> =>
       ipcRenderer.invoke("preview-bridge:throttle-tab", request),

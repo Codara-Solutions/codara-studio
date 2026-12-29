@@ -443,10 +443,21 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       // capture from first paint. Best-effort; fires again on every full load.
       try {
         const wcId = wv.getWebContentsId?.();
-        if (typeof wcId === "number") onReadyRef.current?.(wcId);
+        if (typeof wcId === "number") {
+          onReadyRef.current?.(wcId);
+          readIcons(wcId);
+        }
       } catch {
         /* getWebContentsId throws before attach — ignore */
       }
+    };
+    // Chromium names the icons only once every image and advert has loaded,
+    // which takes seconds on a heavy page. The page's head already does.
+    const readIcons = (webContentsId: number) => {
+      const url = wv.getURL?.();
+      void window.spark.previewBridge.pageIcons(webContentsId).then((favicons) => {
+        if (webviewRef.current === wv && wv.getURL?.() === url) onFavicon({ favicons });
+      }).catch(() => undefined);
     };
     const onDidNavigate = (e: { url: string }) => {
       setCurrentUrl(e.url);
