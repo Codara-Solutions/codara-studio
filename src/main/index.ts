@@ -87,7 +87,7 @@ import { agentProcessForPane, createCodexSessionTracker } from "./codex-session-
 import { createPiSessionTracker } from "./pi-session-tracker";
 import { createOmpSessionTracker } from "./omp-session-tracker";
 import { setInboxPiRefresh } from "./session-inbox-live";
-import { listProcessesWithCommands } from "./owned-process-tree";
+import { listProcessesWithCommands, setPaneActivityReader } from "./owned-process-tree";
 import { defaultPersonalCodexHomeDir } from "./orchestration/codex-cli-account-profiles";
 import {
   activeTerminalAgentPaneIds,
@@ -2099,6 +2099,17 @@ app.on("window-all-closed", () => {
   // hard-exit fallback).
   logMain("lifecycle", "every window closed while not quitting: quitting");
   app.quit();
+});
+
+setPaneActivityReader((rootPids) => {
+  const panes = new Map(pty.resourceSnapshot().sessions.map((session) => [session.pid, session]));
+  let latest = 0;
+  for (const pid of rootPids) {
+    const pane = panes.get(pid);
+    if (!pane) return null;
+    latest = Math.max(latest, pane.lastOutputAt, pane.lastInputAt ?? 0);
+  }
+  return latest;
 });
 
 const codexSessionTracker = createCodexSessionTracker({
