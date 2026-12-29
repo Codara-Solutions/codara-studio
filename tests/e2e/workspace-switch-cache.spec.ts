@@ -71,7 +71,7 @@ test("workspace switches retain the expanded Explorer and refresh it in the back
     await launcher.getByRole("button", { name: "Codex", exact: true }).click();
     const composer = page.getByRole("combobox", { name: "Message Codex" });
     await composer.fill("@cached");
-    const mentionMenu = page.getByRole("listbox", { name: "Files and folders" });
+    const mentionMenu = page.getByRole("listbox", { name: "Agents and files" });
     await expect(mentionMenu.getByRole("option", { name: /cached\.ts/ })).toBeVisible();
     await composer.fill("");
 
