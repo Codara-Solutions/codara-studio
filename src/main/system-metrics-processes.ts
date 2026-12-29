@@ -7,6 +7,14 @@ import type {
   SystemProcessesSnapshot,
   SystemResource,
 } from "@shared/types";
+import {
+  desktopNameOf,
+  linuxDesktopFolders,
+  MacAppDirectory,
+  readDesktopNames,
+  windowsAppName,
+  type AppIdentity,
+} from "./system-apps";
 import { runMetricCommand, TypeperfStream, typeperfNumber, type TypeperfRow } from "./system-metrics-commands";
 import { readProcLine, readSmallFile } from "./system-metrics-linux";
 
@@ -23,7 +31,8 @@ const COMMAND_CHARS = 240;
 const PANE_GROUP_TOP = 4;
 const CODARA_GROUP_TOP = 4;
 const OUTSIDE_GROUP_TOP = 4;
-const OUTSIDE_APPS_TOP = 6;
+const OUTSIDE_APPS_TOP = 12;
+const OUTSIDE_APP_PROCESSES_TOP = 3;
 const MAX_ANCESTOR_DEPTH = 128;
 // Swap moves slowly and /proc/<pid>/status is the costliest file read here,
 // so each process's figure is reused for a few seconds.
@@ -54,11 +63,14 @@ export interface RawProcess {
   swapBytes?: number | null;
   /** A Linux kernel thread: no memory, no command line. */
   kernelThread?: boolean;
+  /** The user it runs as, where the listing says so (macOS). */
+  uid?: number | null;
 }
 
 export interface MeasuredProcess {
   pid: number;
   ppid: number;
+  uid?: number | null;
   sid: number | null;
   name: string;
   startKey: string;
@@ -279,22 +291,23 @@ export function readLinuxWorkingDirectory(pid: number, procRoot = "/proc"): stri
 
 // ── macOS ───────────────────────────────────────────────────────────────────
 
-/** `ps -axo pid=,ppid=,pcpu=,rss=,comm=`: comm is last because it may hold spaces. */
+/** `ps -axo pid=,ppid=,uid=,pcpu=,rss=,comm=`: comm is last because it may hold spaces. */
 export function parseMacPs(output: string): RawProcess[] {
   const processes: RawProcess[] = [];
   for (const line of output.split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s+([0-9.,]+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+([0-9.,]+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
     if (!match) continue;
-    const command = match[5];
+    const command = match[6];
     processes.push({
       pid: Number(match[1]),
       ppid: Number(match[2]),
+      uid: Number(match[3]),
       sid: null,
       name: basename(command),
       startKey: command,
       cpuSeconds: null,
-      cpuCorePercent: Number(match[3].replace(",", ".")),
-      memoryBytes: Number(match[4]) * 1024,
+      cpuCorePercent: Number(match[4].replace(",", ".")),
+      memoryBytes: Number(match[5]) * 1024,
     });
   }
   return processes;
@@ -562,6 +575,8 @@ export interface GroupOptions {
   originOf?: (process: MeasuredProcess) => ProcessOrigin | null;
   /** The folder a process runs in, read only for what a closed pane left. */
   workingDirectoryOf?: (process: MeasuredProcess) => string | null;
+  /** The real name of the app a process outside Codara belongs to, where the system tells. */
+  appOf?: (process: MeasuredProcess) => AppIdentity | null;
   /** Whether processes carry video memory and swap figures. */
   gpuMeasured?: boolean;
   swapMeasured?: boolean;
@@ -608,25 +623,36 @@ export function groupProcesses(processes: readonly MeasuredProcess[], options: G
       resources,
       (entry) => entry.pid,
     );
-    const shown: SystemProcessSnapshot[] = top
-      .sort((left, right) => right.cpuPercent - left.cpuPercent || right.memoryBytes - left.memoryBytes)
-      .map((entry) => {
-        const described = options.commandFor?.(entry) ?? null;
-        return {
-          pid: entry.pid,
-          name: described?.name ?? entry.name,
-          command: (described?.command ?? "").slice(0, COMMAND_CHARS),
-          cpuPercent: roundTenth(entry.cpuPercent),
-          memoryBytes: entry.memoryBytes,
-          gpuMemoryBytes: gpuMeasured ? (entry.gpuMemoryBytes ?? 0) : null,
-          swapBytes: swapMeasured ? (entry.swapBytes ?? 0) : null,
-        };
-      });
+    const snapshotsOf = (entries: MeasuredProcess[]): SystemProcessSnapshot[] =>
+      entries
+        .sort((left, right) => right.cpuPercent - left.cpuPercent || right.memoryBytes - left.memoryBytes)
+        .map((entry) => {
+          const described = options.commandFor?.(entry) ?? null;
+          return {
+            pid: entry.pid,
+            name: described?.name ?? entry.name,
+            command: (described?.command ?? "").slice(0, COMMAND_CHARS),
+            cpuPercent: roundTenth(entry.cpuPercent),
+            memoryBytes: entry.memoryBytes,
+            gpuMemoryBytes: gpuMeasured ? (entry.gpuMemoryBytes ?? 0) : null,
+            swapBytes: swapMeasured ? (entry.swapBytes ?? 0) : null,
+          };
+        });
+    const shown = snapshotsOf(top);
     let apps: SystemAppUsage[] = [];
     if (owner !== "codara") {
       const byName = new Map<string, SystemAppUsage>();
+      const membersOf = new Map<string, MeasuredProcess[]>();
+      const quits = new Map<string, NonNullable<AppIdentity["quit"]>[]>();
       for (const entry of list) {
-        const name = appNameOf(entry, options.commandFor?.(entry) ?? null);
+        const identity = owner === "outside" ? (options.appOf?.(entry) ?? null) : null;
+        const name = identity?.name ?? appNameOf(entry, options.commandFor?.(entry) ?? null);
+        if (owner === "outside") {
+          const own = membersOf.get(name);
+          if (own) own.push(entry);
+          else membersOf.set(name, [entry]);
+        }
+        if (identity?.quit) quits.set(name, [...(quits.get(name) ?? []), identity.quit]);
         const app = byName.get(name) ?? {
           name,
           processCount: 0,
@@ -643,7 +669,14 @@ export function groupProcesses(processes: readonly MeasuredProcess[], options: G
         byName.set(name, app);
       }
       apps = topBy([...byName.values()], OUTSIDE_APPS_TOP, resources, (app) => app.name)
-        .map((app) => ({ ...app, cpuPercent: roundTenth(app.cpuPercent) }))
+        .map((app) => {
+          const rounded = { ...app, cpuPercent: roundTenth(app.cpuPercent) };
+          if (owner !== "outside") return rounded;
+          const own = topBy(membersOf.get(app.name) ?? [], OUTSIDE_APP_PROCESSES_TOP, resources, (entry) => entry.pid);
+          // Two running copies share a row: which one to quit is not ours to pick.
+          const quit = quits.get(app.name) ?? [];
+          return { ...rounded, processes: snapshotsOf(own), quit: quit.length === 1 ? quit[0] : null };
+        })
         .sort((left, right) => right.cpuPercent - left.cpuPercent || right.memoryBytes - left.memoryBytes);
     }
     const heaviest = leftPaneId ? list.reduce((best, entry) => (entry.cpuPercent > best.cpuPercent ? entry : best)) : null;
@@ -680,6 +713,8 @@ export interface ProcessSamplerOptions {
   listProcesses?: () => Promise<RawProcess[] | null>;
   /** Windows: typeperf.exe. */
   typeperf?: string;
+  /** Test seam: `lsappinfo list`'s output. */
+  listMacApps?: () => Promise<string | null>;
 }
 
 export interface ProcessSampleOptions {
@@ -697,15 +732,27 @@ export class ProcessSampler {
   private readonly now: () => number;
   private readonly descriptions = new Map<string, { name: string; command: string }>();
   private readonly origins = new Map<string, { at: number; origin: ProcessOrigin | null }>();
-  private readonly pendingMac = new Map<number, { key: string; name: string }>();
+  private readonly pendingMac = new Map<number, { key: string; name: string; path: string }>();
   private pageSize: number | null = null;
   private readonly privatePages: PrivatePagesCache = { entries: new Map() };
   private readonly swapCache: SwapCache = { entries: new Map() };
   private windowsStream: TypeperfStream | null = null;
+  private readonly macApps: MacAppDirectory | null;
+  private desktopNames: ReadonlyMap<string, string> | null = null;
+  private readonly executables = new Map<string, string>();
 
   constructor(private readonly options: ProcessSamplerOptions) {
     this.platform = options.platform ?? process.platform;
     this.now = options.now ?? Date.now;
+    this.macApps =
+      this.platform === "darwin"
+        ? new MacAppDirectory({
+            selfPid: options.appPid ?? process.pid,
+            uid: process.getuid?.() ?? -1,
+            now: this.now,
+            read: options.listMacApps,
+          })
+        : null;
   }
 
   /** Whether the last listing is recent enough to measure CPU against. */
@@ -724,6 +771,7 @@ export class ProcessSampler {
     // first await and the caller can count its CPU time.
     const listed =
       this.platform === "linux" && !this.options.listProcesses ? this.listLinux(wantSwap) : await this.list();
+    if (listed) await this.macApps?.update(listed);
     const now = this.now();
     if (!listed) {
       return {
@@ -770,6 +818,7 @@ export class ProcessSampler {
       return {
         pid: entry.pid,
         ppid: entry.ppid,
+        uid: entry.uid,
         sid: entry.sid,
         name: entry.name,
         startKey: entry.startKey,
@@ -790,12 +839,14 @@ export class ProcessSampler {
       originOf: (entry) => this.originOf(entry),
       workingDirectoryOf: (entry) =>
         this.platform === "linux" ? readLinuxWorkingDirectory(entry.pid, this.options.procRoot) : null,
+      appOf: (entry) => this.appOf(entry),
       gpuMeasured,
       swapMeasured: wantSwap,
     });
     if (this.pendingMac.size > 0) await this.describeMac(groups);
     const live = new Set(processes.map(descriptionKey));
     for (const key of this.descriptions.keys()) if (!live.has(key)) this.descriptions.delete(key);
+    for (const key of this.executables.keys()) if (!live.has(key)) this.executables.delete(key);
     for (const key of this.origins.keys()) if (!live.has(key)) this.origins.delete(key);
     return {
       groups,
@@ -821,7 +872,7 @@ export class ProcessSampler {
     if (this.options.listProcesses) return this.options.listProcesses();
     if (this.platform === "linux") return this.listLinux(false);
     if (this.platform === "darwin") {
-      const output = await runMetricCommand("/bin/ps", ["-axo", "pid=,ppid=,pcpu=,rss=,comm="]);
+      const output = await runMetricCommand("/bin/ps", ["-axo", "pid=,ppid=,uid=,pcpu=,rss=,comm="]);
       return output ? parseMacPs(output) : null;
     }
     if (this.platform === "win32" && this.options.typeperf) {
@@ -849,13 +900,33 @@ export class ProcessSampler {
     );
   }
 
+  private appOf(entry: MeasuredProcess): AppIdentity | null {
+    if (this.macApps) return this.macApps.of(entry);
+    if (this.platform === "win32") {
+      const name = windowsAppName(entry.name);
+      return name ? { name, quit: null } : null;
+    }
+    if (this.platform !== "linux" || entry.kernelThread) return null;
+    if (!this.desktopNames) {
+      this.desktopNames = new Map();
+      // A fake /proc has no desktop. The names are in place by the next sample.
+      if (!this.options.procRoot || this.options.procRoot === "/proc") {
+        void readDesktopNames(linuxDesktopFolders()).then((names) => (this.desktopNames = names));
+      }
+    }
+    if (this.desktopNames.size === 0) return null;
+    this.describe(entry);
+    const name = desktopNameOf(this.desktopNames, this.executables.get(descriptionKey(entry)) ?? "", entry.name);
+    return name ? { name, quit: null } : null;
+  }
+
   private describe(entry: MeasuredProcess): { name: string; command: string } | null {
     const key = descriptionKey(entry);
     const cached = this.descriptions.get(key);
     if (cached) return cached;
     if (entry.kernelThread) return { name: entry.name, command: "" };
     if (this.platform === "darwin") {
-      this.pendingMac.set(entry.pid, { key, name: entry.name });
+      this.pendingMac.set(entry.pid, { key, name: entry.name, path: entry.startKey });
       return null;
     }
     if (this.platform !== "linux") return null;
@@ -865,6 +936,8 @@ export class ProcessSampler {
       ? { name: friendlyProcessName(argv, entry.name), command: argv.join(" ").slice(0, COMMAND_CHARS) }
       : { name: entry.name, command: "" };
     this.descriptions.set(key, described);
+    // Chromium rewrites its argv into one string.
+    if (argv) this.executables.set(key, argv[0].split(" --", 1)[0]);
     return described;
   }
 
@@ -886,17 +959,17 @@ export class ProcessSampler {
     const output = await runMetricCommand("/bin/ps", ["-o", "pid=,args=", "-p", [...pending.keys()].join(",")]);
     const lines = output ? parseMacArgs(output) : new Map<number, string>();
     const described = new Map<number, { name: string; command: string }>();
-    for (const [pid, { key, name }] of pending) {
+    for (const [pid, { key, name, path }] of pending) {
       const args = lines.get(pid) ?? "";
       const entry = {
-        name: args ? friendlyProcessName(macArgv(args), name) : name,
+        name: this.macApps?.serviceName(pid, path) ?? (args ? friendlyProcessName(macArgv(args), name) : name),
         command: args.slice(0, COMMAND_CHARS),
       };
       // A process that exited before ps ran is described by its name alone.
       this.descriptions.set(key, entry);
       described.set(pid, entry);
     }
-    for (const entry of groups.flatMap((group) => group.processes)) {
+    for (const entry of groups.flatMap((group) => [group.processes, ...group.apps.map((app) => app.processes ?? [])].flat())) {
       const update = described.get(entry.pid);
       if (!update) continue;
       entry.name = update.name;

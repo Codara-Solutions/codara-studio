@@ -696,6 +696,32 @@ from the account and the credit.
   the numbers say, so nothing jumps place between two looks.
 - The panel's footer has two links, "Usage details" and "Accounts".
 
+## System activity as a light resource manager (2026-12-28)
+
+**Chosen:** the same popup and list, with other apps split out and one action
+per row. The owner's words: "can we make this more of a resource manager?
+without making it super heavy?" Their screenshot had 21.1 GB on one row, "Other
+apps, Google Chrome x57, com.apple.WebKit.WebContent".
+
+**Rules:**
+
+- An app is one row under its real name with its helpers in it. At most six,
+  and only what weighs something on the open tab; the rest is one "Other apps"
+  row, always last. The system's own processes are one row, "macOS".
+- One action at most per row: Sleep, Stop or Quit. It shows on hover and
+  keyboard focus over the end of the name, so the figure never moves. A refusal
+  is a sentence under the row.
+- Quit asks in the row, with Cancel focused, and the list holds still until it
+  is answered. Never a force quit, never for Codara, what runs it, the system
+  or another user. macOS only: elsewhere an app cannot be asked safely.
+- Under memory pressure the warning gains one line with one button, for what
+  frees the most among what Studio can do. It counts only agents main has just
+  found finished, says nothing under 100 MB, and never suggests quitting an app.
+- Processes, names and actions are read only while the popup is open.
+
+**Rejected:** a separate page, app icons (a file read per app for decoration),
+and a force quit.
+
 ## System activity (Studio Next preview, 2026-12-14)
 
 The At a glance layout puts the selected total beside the one-minute trend.
@@ -730,7 +756,7 @@ Manager for a list that adds up to its headline.
 - CPU rows read as a share of the whole machine, the scale of the headline, so
   they add up to it. "100% is one core" stays inside the sampler.
 - One list, sorted by the figure alone. Nothing holds a place for being an
-  agent.
+  agent. Since 2026-12-28 the folded "Other apps" row comes last.
 - No bars, tracks or sparklines on a row: the figure on the right is enough.
 - A row is named by who it is. What the agent was asked moves to the row's
   detail ("Last prompt: ..."), a Cora worker's title too ("Task: ...").

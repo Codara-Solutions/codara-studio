@@ -938,6 +938,112 @@ test("Sleep now says why it leaves an agent running, then puts it to sleep at on
   }
 });
 
+// The status bar's RAM list, with the pane's row given a made-up size.
+async function openMemoryList(app: ElectronApplication, page: Page, level: "ok" | "low"): Promise<Locator> {
+  await expect(async () => {
+    await app.evaluate(({ BrowserWindow, ipcMain }, forced) => {
+      BrowserWindow.getAllWindows()[0]?.setSize(1600, 1000);
+      const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...args: unknown[]) => unknown> })._invokeHandlers;
+      const holder = globalThis as unknown as { __saOriginal?: (...args: unknown[]) => unknown };
+      holder.__saOriginal ??= handlers.get("system:resourceSnapshot");
+      const original = holder.__saOriginal!;
+      handlers.set("system:resourceSnapshot", async (...args: unknown[]) => {
+        const snapshot = (await original(...args)) as { processes: { groups: { owner: string; memoryBytes: number; apps: unknown[] }[] } | null };
+        for (const entry of snapshot.processes?.groups ?? []) {
+          if (entry.owner === "pane") entry.memoryBytes = 640 * 1024 ** 2;
+          if (entry.owner === "outside") entry.apps = [];
+        }
+        return { ...snapshot, memoryLevel: forced };
+      });
+    }, level);
+  }).toPass({ timeout: 10_000 });
+  await page.locator('.system-meter-mini[data-metric="ram"]').click();
+  const popover = page.getByRole("dialog", { name: "System activity" });
+  await expect(popover).toBeVisible();
+  return popover;
+}
+
+test("System activity says why it leaves an agent running, then puts it to sleep from its row", async () => {
+  test.setTimeout(TEST_TIMEOUT);
+  const fixture = await prepareFixture("repaint", { hooks: true });
+  const { app, page, logs } = await launch(fixture, { env: { CODARA_E2E_HIBERNATION_IDLE_MS: String(60 * 60_000) } });
+  try {
+    const [first] = await waitForLaunches(fixture, 1);
+    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 30_000 });
+    const typeIntoAgent = async (keys: () => Promise<void>) => {
+      await pane(page).locator(".xterm-host").dispatchEvent("mousedown", { button: 0 });
+      await expect(pane(page).locator(".xterm-helper-textarea")).toBeFocused();
+      await keys();
+      await page.waitForTimeout(300);
+    };
+    await typeIntoAgent(() => page.keyboard.type("half a thought"));
+    const popover = await openMemoryList(app, page, "ok");
+    const row = popover.locator('.sa-row[data-owner="pane"]');
+    const sleep = row.getByRole("button", { name: "Put Claude Code · workspace-a to sleep" });
+    await row.hover();
+    await sleep.click();
+    await expect(row.locator(".sa-row__answer"), logs.join("\n")).toHaveText(
+      "Its box may hold text you did not send. Send it, or clear it with Ctrl+C, then try again.",
+      { timeout: 15_000 },
+    );
+    expect(isAlive(first.pid)).toBe(true);
+    await expect(popover.locator(".sa-warning__help"), "no pressure, no suggestion").toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    await typeIntoAgent(() => page.keyboard.press("Control+C"));
+    await openMemoryList(app, page, "ok");
+    await sleep.focus();
+    await page.keyboard.press("Enter");
+    await expectAsleep(page, logs, first);
+    await expect(sleepingCard(page)).toBeVisible();
+    await expect(sleep).toHaveCount(0);
+    await expect(popover).toBeVisible();
+  } finally {
+    await app.close();
+    await cleanup(fixture);
+  }
+});
+
+test("under memory pressure System activity offers to put a finished agent to sleep", async () => {
+  test.setTimeout(TEST_TIMEOUT);
+  const fixture = await prepareFixture("repaint", { hooks: true });
+  const { app, page, logs } = await launch(fixture, { env: { CODARA_E2E_HIBERNATION_IDLE_MS: String(60 * 60_000) } });
+  try {
+    const [first] = await waitForLaunches(fixture, 1);
+    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 30_000 });
+    // One turn, finished: what main needs to call the agent done.
+    await pane(page).locator(".xterm-host").dispatchEvent("mousedown", { button: 0 });
+    await page.keyboard.type("go");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => page.evaluate(() => window.spark.agentBoard.finishedPanes()), { timeout: 20_000 }).toEqual([PANE_ID]);
+    // Not while it has the keyboard.
+    const popover = await openMemoryList(app, page, "low");
+    await expect(popover.locator(".sa-warning__text")).toContainText("Memory running low");
+    await page.waitForTimeout(1_500);
+    await expect(popover.locator(".sa-warning__help")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    await page.locator('[data-workspace-id="ws-b"]').evaluate((row) => (row as HTMLElement).click());
+    await openMemoryList(app, page, "low");
+    const help = popover.locator(".sa-warning__help");
+    await expect(help, logs.join("\n")).toContainText("Put 1 idle agent to sleep: frees about 640 MB", { timeout: 15_000 });
+    const shots = process.env.CODARA_SHOTS_DIR;
+    for (const [mode, theme] of shots ? SHOT_THEMES : []) {
+      await page.evaluate((id) => window.spark.preferences.set("theme", id), theme);
+      await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
+      await page.waitForTimeout(300);
+      await takeScreenshot(popover, { path: join(shots!, `pressure-${mode}.png`) });
+    }
+    await help.getByRole("button", { name: "Put to sleep" }).click();
+    await expect.poll(() => isAlive(first.pid), { timeout: 20_000 }).toBe(false);
+    await expect(help).toContainText("Done.");
+    await expect(page.locator('[data-workspace-id="ws-a"]')).toHaveAttribute("data-agent-sleeping", "1");
+  } finally {
+    await app.close();
+    await cleanup(fixture);
+  }
+});
+
 test("a sleeping pane shows the moon and one pill centred at any size, and Shift+click resumes and keeps it running", { tag: "@ci" }, async () => {
   test.setTimeout(TEST_TIMEOUT);
   const fixture = await prepareFixture("repaint", { hooks: true, withShellPane: true });

@@ -1,9 +1,10 @@
-import React, { useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { NavigationTarget, SystemResource, SystemResourceSnapshot } from "@shared/types";
 import { getAgentBoardSources, useAgentBoardSources } from "../agent-board/agentBoardSources";
 import { RuntimeMark, CodaraMark, type BrandRuntime } from "../BrandMarks";
 import { focusJumpTargetWhenReady } from "../jump/focus-target";
 import { paneOverlaysSnapshot } from "../Terminal/paneOverlays";
+import { memoryHelp, rowAction, sleepTargets, type MemoryHelp, type RowAction, type SleepTarget } from "./actions";
 import {
   describeGroup,
   formatBytes,
@@ -21,12 +22,14 @@ import {
   rowName,
   rowWhere,
   seriesOf,
+  splitOtherApps,
   topApps,
   topProcesses,
   type GroupView,
   type HistoryPoint,
   type SeriesPoint,
 } from "./model";
+import { runAction } from "./runAction";
 import "./system-activity.css";
 
 // What is using the machine: one list, heaviest first, of Codara's panes, what
@@ -40,6 +43,10 @@ const CHART_HEIGHT = 50;
 const HISTORY_GAP_MS = 6_000;
 const PROCESSES_SHOWN = 4;
 const APPS_SHOWN = 5;
+// How long a row says why its action was turned down.
+const ANSWER_MS = 8_000;
+// Under pressure, how often main checks again which agents are done.
+const FINISHED_REREAD_MS = 15_000;
 
 const BRAND_RUNTIMES = new Set(["claude", "codex", "grok", "pi", "omp", "antigravity"]);
 
@@ -228,16 +235,43 @@ function WarningIcon() {
   );
 }
 
+function useAutoClear(answer: string | null, clear: (value: null) => void): void {
+  useEffect(() => {
+    if (!answer) return;
+    const timer = window.setTimeout(() => clear(null), ANSWER_MS);
+    return () => window.clearTimeout(timer);
+  }, [answer, clear]);
+}
+
 function MemoryWarning({
   snapshot,
   resource,
   onResource,
+  help,
 }: {
   snapshot: SystemResourceSnapshot;
   resource: SystemResource;
   onResource: (resource: SystemResource) => void;
+  help: MemoryHelp | null;
 }) {
+  const [running, setRunning] = useState<MemoryHelp | null>(null);
+  const [answer, setAnswer] = useState<string | null>(null);
+  useAutoClear(answer, setAnswer);
   if (snapshot.memoryLevel === "ok") return null;
+  const shown = running ?? help;
+  const run = async (chosen: MemoryHelp) => {
+    setRunning(chosen);
+    let done = 0;
+    let refusal = "";
+    // One at a time: each sleep lists the machine's processes for itself.
+    for (const action of chosen.actions) {
+      const result = await runAction(action);
+      if (result.ok) done += 1;
+      else refusal = result.text;
+    }
+    setRunning(null);
+    setAnswer(refusal ? `${done} of ${chosen.actions.length} done. ${refusal}` : "Done. The memory comes back in a moment.");
+  };
   const swapping = (snapshot.swapOutBytesPerSecond ?? 0) > 1024 * 1024;
   return (
     <div className="sa-warning" data-level={snapshot.memoryLevel} role="status">
@@ -251,6 +285,16 @@ function MemoryWarning({
         <button type="button" className="sa-warning__go" onClick={() => onResource("memory")}>
           Show RAM
         </button>
+      ) : null}
+      {resource === "memory" && (shown || answer) ? (
+        <div className="sa-warning__help">
+          <span>{answer ?? shown?.text}</span>
+          {shown && !answer ? (
+            <button type="button" className="sa-warning__go" aria-disabled={running !== null} onClick={() => !running && void run(shown)}>
+              {running ? "Working…" : shown.button}
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
@@ -279,7 +323,7 @@ function OwnerMark({ view, alarm }: { view: GroupView; alarm: boolean }) {
       </span>
     );
   }
-  if (view.kind === "outside") {
+  if (view.kind === "outside" || view.kind === "app") {
     return (
       <span className="sa-mark sa-mark--outside" aria-hidden>
         <svg width="14" height="14" viewBox="0 0 14 14" focusable="false">
@@ -347,12 +391,54 @@ function RowDetail({ view, resource, cores }: { view: GroupView; resource: Syste
   );
 }
 
+const ACTION_WORDS: Record<RowAction["kind"], { button: string; busy: string; label: (name: string) => string }> = {
+  sleep: { button: "Sleep", busy: "Sleeping…", label: (name) => `Put ${name} to sleep` },
+  "stop-server": { button: "Stop", busy: "Stopping…", label: (name) => `Stop ${name}` },
+  quit: { button: "Quit", busy: "Quitting…", label: (name) => `Quit ${name}` },
+};
+
+/** Asked in the row itself. Cancel has the focus, and Escape answers this, not the popover. */
+function QuitQuestion({ name, onAnswer }: { name: string; onAnswer: (quit: boolean) => void }) {
+  const textId = useId();
+  return (
+    <div
+      className="sa-confirm"
+      role="alertdialog"
+      aria-labelledby={textId}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        onAnswer(false);
+      }}
+    >
+      <span id={textId}>{`Quit ${name}? Unsaved work may be lost.`}</span>
+      <button type="button" className="sa-warning__go" autoFocus onClick={() => onAnswer(false)}>
+        Cancel
+      </button>
+      <button type="button" className="sa-warning__go" onClick={() => onAnswer(true)}>
+        Quit
+      </button>
+    </div>
+  );
+}
+
+interface RowControl {
+  action: RowAction | null;
+  busy: boolean;
+  asking: boolean;
+  /** What came of the last action, until it is stale. */
+  answer: string | null;
+  onAct: () => void;
+  onAnswer: (quit: boolean) => void;
+}
+
 function Row({
   view,
   resource,
   cores,
   alarm,
   expanded,
+  control,
   onToggle,
   onJump,
 }: {
@@ -361,6 +447,7 @@ function Row({
   cores: number;
   alarm: boolean;
   expanded: boolean;
+  control: RowControl;
   onToggle: () => void;
   onJump: (target: NavigationTarget) => void;
 }) {
@@ -381,6 +468,13 @@ function Row({
     </>
   );
   const target = view.target;
+  const words = control.action ? ACTION_WORDS[control.action.kind] : null;
+  const actionRef = useRef<HTMLButtonElement>(null);
+  const wasAsking = useRef(false);
+  useEffect(() => {
+    if (wasAsking.current && !control.asking) actionRef.current?.focus({ preventScroll: true });
+    wasAsking.current = control.asking;
+  }, [control.asking]);
   return (
     <li className="sa-row" data-owner={view.kind} data-alarm={alarm || undefined} data-expanded={expanded || undefined}>
       <div className="sa-row__line">
@@ -398,6 +492,19 @@ function Row({
             {body}
           </button>
         )}
+        {words && !control.asking ? (
+          <button
+            ref={actionRef}
+            type="button"
+            className="sa-row__action"
+            aria-label={words.label(name)}
+            aria-disabled={control.busy}
+            data-busy={control.busy || undefined}
+            onClick={() => !control.busy && control.onAct()}
+          >
+            {control.busy ? words.busy : words.button}
+          </button>
+        ) : null}
         <button
           type="button"
           className="sa-row__more"
@@ -409,6 +516,8 @@ function Row({
           <Chevron />
         </button>
       </div>
+      {control.asking ? <QuitQuestion name={name} onAnswer={control.onAnswer} /> : null}
+      {control.answer ? <p className="sa-row__answer">{control.answer}</p> : null}
       <div id={detailId} hidden={!expanded}>
         {expanded ? <RowDetail view={view} resource={resource} cores={cores} /> : null}
       </div>
@@ -423,15 +532,37 @@ const NOTHING_USES: Partial<Record<SystemResource, string>> = {
 
 function Rows({
   snapshot,
-  views,
+  views: latest,
+  sleepers,
   resource,
   onJump,
 }: {
   snapshot: SystemResourceSnapshot;
   views: GroupView[];
+  sleepers: ReadonlyMap<string, SleepTarget>;
   resource: SystemResource;
   onJump: (target: NavigationTarget) => void;
 }) {
+  // While a row asks its question the list holds still: a reading that moved
+  // the rows could put another app's button under the pointer.
+  const [asking, setAsking] = useState<{ key: string; views: GroupView[] } | null>(null);
+  const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(new Set());
+  const [answer, setAnswer] = useState<{ key: string; text: string } | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  useAutoClear(answer?.text ?? null, setAnswer);
+  useEffect(() => setAsking(null), [resource]);
+  // A row that went away took the keyboard with it: keep it in the popover.
+  useEffect(() => {
+    if (answer && document.activeElement === document.body) listRef.current?.focus({ preventScroll: true });
+  }, [answer, latest]);
+  const views = asking?.views ?? latest;
+  const act = async (key: string, action: RowAction) => {
+    setAnswer(null);
+    setBusyKeys((current) => new Set(current).add(key));
+    const result = await runAction(action);
+    setBusyKeys((current) => new Set([...current].filter((entry) => entry !== key)));
+    setAnswer({ key, text: result.text });
+  };
   // Rows the user flipped. An alarmed row starts open, so what it is doing
   // shows without a click, and a flip closes it like any other.
   const [flipped, setFlipped] = useState<ReadonlySet<string>>(new Set());
@@ -454,9 +585,24 @@ function Rows({
     return <p className="sa-note">{processes.swapUnavailableReason ?? "Reading swap per app"}</p>;
   }
   const cores = snapshot.cpuLogicalCores;
-  const { busy, idle } = rankedRows(views, resource, processes.cpuMeasured);
+  const { busy, idle } = rankedRows(splitOtherApps(views, resource), resource, processes.cpuMeasured);
   const row = (view: GroupView) => {
     const alarm = isAlarm(view, resource, cores);
+    const action = rowAction(view, sleepers);
+    const control: RowControl = {
+      action,
+      busy: busyKeys.has(view.key),
+      asking: asking?.key === view.key && action?.kind === "quit",
+      answer: answer?.key === view.key ? answer.text : null,
+      onAct: () => {
+        if (action?.kind === "quit") setAsking({ key: view.key, views });
+        else if (action) void act(view.key, action);
+      },
+      onAnswer: (quit) => {
+        setAsking(null);
+        if (quit && action) void act(view.key, action);
+      },
+    };
     return (
       <Row
         key={view.key}
@@ -465,6 +611,7 @@ function Rows({
         cores={cores}
         alarm={alarm}
         expanded={flipped.has(view.key) !== alarm}
+        control={control}
         onToggle={() => toggle(view.key)}
         onJump={onJump}
       />
@@ -472,7 +619,10 @@ function Rows({
   };
   const label = RESOURCE_LABELS[resource];
   return (
-    <>
+    <div ref={listRef} className="sa-list" tabIndex={-1} aria-label="Apps and sessions" role="group">
+      <span className="spark-sr-only" role="status">
+        {answer?.text ?? ""}
+      </span>
       {busy.length > 0 ? (
         <>
           <div className="sa-ranking">
@@ -511,7 +661,7 @@ function Rows({
       {resource === "cpu" ? (
         <p className="sa-note sa-note--fine">{processes.cpuMeasured ? "Share of the whole machine" : "Measuring CPU"}</p>
       ) : null}
-    </>
+    </div>
   );
 }
 
@@ -541,6 +691,31 @@ export default function SystemActivityPopover({
     () => (snapshot.processes?.groups ?? []).map((group) => describeGroup(group, panes, sources.workspaces)),
     [snapshot.processes, panes, sources.workspaces],
   );
+  const sleepers = useMemo(
+    () => sleepTargets(sources.layouts, { workspaceId: sources.activeWorkspaceId, paneId: sources.activePaneId }),
+    [sources.layouts, sources.activeWorkspaceId, sources.activePaneId],
+  );
+  // Which agents are really done is main's to say; asked only while memory is
+  // short and the line that needs it can show.
+  const [finished, setFinished] = useState<ReadonlySet<string>>(new Set());
+  const pressed = snapshot.memoryLevel !== "ok" && resource === "memory" && sleepers.size > 0;
+  useEffect(() => {
+    if (!pressed) return;
+    let current = true;
+    const read = () =>
+      void window.spark.agentBoard
+        .finishedPanes()
+        .catch(() => [])
+        .then((ids) => current && setFinished(new Set(ids)));
+    read();
+    const timer = window.setInterval(read, FINISHED_REREAD_MS);
+    return () => {
+      current = false;
+      window.clearInterval(timer);
+      setFinished(new Set());
+    };
+  }, [pressed]);
+  const help = memoryHelp(views, sleepers, { level: snapshot.memoryLevel, finished, focusedPaneId: sources.activePaneId });
   const tabsId = useId();
   const capacity = resource === "memory" ? snapshot.ramTotalBytes : resource === "swap" ? snapshot.swapTotalBytes : null;
   const percent = totalPercent(snapshot, resource);
@@ -610,9 +785,9 @@ export default function SystemActivityPopover({
             label={`${RESOURCE_LABELS[resource]} total`} percent={capacity ? percent : null}
           />}
         </div>
-        <MemoryWarning snapshot={snapshot} resource={resource} onResource={onResource} />
+        <MemoryWarning snapshot={snapshot} resource={resource} onResource={onResource} help={help} />
         <div className="system-activity__rows">
-          <Rows snapshot={snapshot} views={views} resource={resource} onJump={jump} />
+          <Rows snapshot={snapshot} views={views} sleepers={sleepers} resource={resource} onJump={jump} />
         </div>
       </div>
     </div>

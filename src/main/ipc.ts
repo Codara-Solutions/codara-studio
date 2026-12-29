@@ -2940,6 +2940,9 @@ export function registerIpc(): void {
     const focus = SYSTEM_RESOURCES.find((resource) => resource === options.focus);
     return systemResourceSnapshot({ detail: options.detail === true, focus }, systemPaneRoots);
   });
+  // Asks another app to quit, for the popover's own window only: no agent
+  // tool, page or phone reaches this channel.
+  handle("system:quitApp", async (_e, request: unknown) => (await import("./system-apps")).quitApp(request));
   // Keep awake, the control beside the system meters.
   registerKeepAwakeIpc(handle);
   registerHomeIpc(handle);

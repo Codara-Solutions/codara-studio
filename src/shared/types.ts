@@ -1888,7 +1888,24 @@ export interface SystemAppUsage {
   memoryBytes: number;
   gpuMemoryBytes: number | null;
   swapBytes: number | null;
+  /** Other apps only: the app's own heaviest processes by each resource. */
+  processes?: SystemProcessSnapshot[];
+  /** Other apps only: what to ask to quit; null or absent where Studio must not. */
+  quit?: SystemQuitTarget | null;
 }
+
+/** One launch of another app: the pid alone could name a later process. */
+export interface SystemQuitTarget {
+  pid: number;
+  startedAt: string;
+}
+
+export interface SystemQuitRequest extends SystemQuitTarget {
+  name: string;
+}
+
+/** gone: that launch is over, or the pid is another app now. refused: not one Studio may quit. */
+export type SystemQuitResult = { ok: true } | { ok: false; reason: "gone" | "refused" | "failed" };
 
 /**
  * Processes grouped by who started them: a Codara terminal pane with every
