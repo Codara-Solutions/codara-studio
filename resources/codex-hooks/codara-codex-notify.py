@@ -86,6 +86,9 @@ def _write_event(raw: str) -> None:
         "paneId": pane_id,
         "payload": _trim(payload),
     }
+    if os.environ.get("TMUX"):
+        # Studio asks tmux which pane shows this one (src/main/hook-watcher.ts).
+        wrapper["tmux"] = [os.environ["TMUX"], os.environ.get("TMUX_PANE") or ""]
     out_dir = os.path.join(_codara_home(), "hooks")
     os.makedirs(out_dir, exist_ok=True)
     name = f"{uuid.uuid4().hex}.json"

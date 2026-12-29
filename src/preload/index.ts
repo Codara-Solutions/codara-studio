@@ -62,6 +62,7 @@ import { sessionRelayApi } from "./areas/session-relay";
 import { captureApi } from "./areas/capture";
 import { chromeLinkApi } from "./areas/chrome-link";
 import { keepAwakeApi } from "./areas/keep-awake";
+import { tmuxApi } from "./areas/tmux";
 import { homeApi } from "./areas/home";
 import { gpuDrawingApi } from "./areas/gpu-drawing";
 import { devUpdateApi } from "./areas/dev-update";
@@ -1648,6 +1649,7 @@ const api = {
   sessionSearch: sessionSearchApi,
   guestSessions: guestSessionsApi,
   feedback: feedbackApi,
+  tmux: tmuxApi,
 };
 
 function isBrowserUrl(url: string): boolean {

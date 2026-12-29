@@ -1,4 +1,5 @@
 import { watchRewind } from "./codexRewindStatus";
+import type { TmuxTarget } from "@shared/tmux";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -40,7 +41,7 @@ import { applyUnicode11Widths } from "@shared/terminal-unicode";
 import { detectMonoFontFamily } from "../../lib/fonts";
 import { subscribeAppTokens } from "../../lib/theme-tokens";
 import { createFileLinkProvider } from "./file-link-provider";
-import { disposeTerminalInstance } from "./terminalDispose";
+import { altArrowWordJump } from "./altArrows";
 import { createReplayTracker } from "./replayTracker";
 import {
   bytesAcceptedBefore,
@@ -693,6 +694,8 @@ interface Options {
   // can only fire on the pane's first mount after app boot — later remounts
   // (workspace switches, pty death) see the consumed flag and stay quiet.
   bootResume?: boolean;
+  /** The tmux session this pane showed, attached again on its first spawn. */
+  tmux?: TmuxTarget;
   // Fires when a restore's saved transcript is gone (pruned / cwd moved) so the
   // owner can clear the stale pointer; the pane stays a plain shell.
   onResumeUnavailable?: () => void;
@@ -791,6 +794,7 @@ export function useTerminalSession({
   nativeClaudeProfileId,
   nativeGrokProfileId,
   bootResume,
+  tmux,
   onResumeUnavailable,
   onResumeFallback,
   onBootResumeConsumed,
@@ -853,6 +857,8 @@ export function useTerminalSession({
   useEffect(() => {
     agentSessionRef.current = agentSession;
   }, [agentSession]);
+  const tmuxRef = useRef(tmux);
+  tmuxRef.current = tmux;
   const agentPermissionRef = useRef(agentPermission);
   agentPermissionRef.current = agentPermission;
   // Whether an agent TUI is CURRENTLY foreground in this pane (alt-screen). Set
@@ -1628,6 +1634,13 @@ export function useTerminalSession({
         ) {
           event.preventDefault();
           openSearch();
+          return false;
+        }
+        const wordJump = altArrowWordJump(event);
+        if (wordJump) {
+          event.preventDefault();
+          event.stopPropagation();
+          term.input(wordJump);
           return false;
         }
         // Shift+Enter: insert a line break instead of submitting. The right
@@ -2846,7 +2859,9 @@ export function useTerminalSession({
         if (!onAgentStateRef.current) return;
         const host = termRef.current;
         if (!host) return;
-        if (agentPhase === "idle" && !redetectSuppressedAfterExit) {
+        // tmux paints old banners and footers again on every redraw, so there
+        // main's process check alone names the agent.
+        if (agentPhase === "idle" && !redetectSuppressedAfterExit && !tmuxRef.current) {
           const live = liveRuntimeFromTail(readTerminalTail(host, STATE_TAIL_ROWS));
           if (live) {
             setAgentRunning(live);
@@ -3013,7 +3028,7 @@ export function useTerminalSession({
           // ring on every chunk of a busy shell.
           const sniffWindow = agentTextRing.slice(-(chunkText.length + AGENT_SNIFF_OVERLAP));
           const typed = sniffOsc633CommandRuntime(sniffWindow);
-          const runtime = typed ?? sniffLiveRuntime(sniffWindow);
+          const runtime = typed ?? (tmuxRef.current ? null : sniffLiveRuntime(sniffWindow));
           if (runtime) {
             setAgentRunning(runtime, typed !== null);
           } else if (chunkText.includes("\x1b[?1049h")) {
@@ -3091,6 +3106,7 @@ export function useTerminalSession({
           agentPhase === "agent" &&
           activeRuntime === null &&
           genericArmBudget > 0 &&
+          !tmuxRef.current &&
           !sawAltScreenLeave &&
           !sawPromptMarker
         ) {
@@ -3621,6 +3637,8 @@ export function useTerminalSession({
         if (disposed || info.sanctioned || isAppTearingDown()) return;
         if (readOnlyRef.current || inputBlockedRef.current) return;
         if (!agentRunningRef.current) return;
+        // The agent is still alive inside tmux; a second one would share its session.
+        if (tmuxRef.current) return;
         const session = agentSessionRef.current;
         if (!session?.sessionId) return;
         const now = Date.now();
@@ -3687,7 +3705,15 @@ export function useTerminalSession({
       // main just started — but the delivery gate doesn't rely on that.)
       // The probe is one fs.access-grade IPC, so this delays spawn by
       // milliseconds, and only for panes that actually restore.
-      const cmd = initialCommand?.trim();
+      // A pane that showed a tmux session goes back to it: whatever ran there
+      // still does, so nothing is resumed. Once the session is gone the pane
+      // restores like any other.
+      const tmuxAttach =
+        tmuxRef.current && !remote && !initialCommand && !readOnlyRef.current && !inputBlockedRef.current && !autorunFiredSessions.has(sessionId)
+          ? await window.spark.tmux?.attachCommand(tmuxRef.current).catch(() => null)
+          : null;
+      if (disposed) return;
+      const cmd = tmuxAttach ?? initialCommand?.trim();
       let resumeCommand: string | null = null;
       let resumeIsFreshFallback = false;
       let fallbackNotice: string | null = null;
@@ -4510,7 +4536,11 @@ export function useTerminalSession({
       // process. Terminal panes unmount during workspace switches and hidden
       // tab restoration; those are view lifecycle events, not user intent to
       // close the shell. Explicit close actions dispose the PTY in useTabs.
-      disposeTerminalInstance(termRef.current);
+      try {
+        termRef.current?.dispose();
+      } catch {
+        /* ignore */
+      }
       termRef.current = null;
       sliceWriterRef.current = null;
       fitRef.current = null;

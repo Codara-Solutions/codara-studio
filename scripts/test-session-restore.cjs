@@ -239,6 +239,12 @@ async function main() {
     check(`${name} resume eligibility follows active state`, (item.bootResume === true) === resumes);
     check(`${name} scrollback still replays`, item.scrollback === name);
   }
+  const inTmux = stripTransientPaneState(leaf("tm", { tmux: { session: "work" } }));
+  cleanupTransientTerminalState(inTmux);
+  check("a pane's tmux session survives a restart", inTmux.tmux?.session === "work");
+  const badTmux = leaf("tb", { tmux: { session: "a\nb" } });
+  cleanupTransientTerminalState(badTmux);
+  check("a malformed tmux session is dropped", !("tmux" in badTmux));
   const codexActive = leaf("cx", { agentSession: session({ runtime: "codex", active: true }) });
   cleanupTransientTerminalState(codexActive);
   check("active Codex pointer mints bootResume", codexActive.bootResume === true);

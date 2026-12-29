@@ -142,6 +142,7 @@ interface Session {
   pendingChunks: Buffer[];
   pendingBytes: number;
   flushTimer: NodeJS.Timeout | null;
+  lastFlushAt?: number;
   // OS-level read flow control is shared by two independent consumers: the
   // remote-access socket (reason "remote") and the local renderer's xterm
   // (reason "render"). The pty is paused while ANY hold is present and
@@ -365,6 +366,11 @@ function consumeStrandedBinding(id: string): StrandedBinding | null {
 }
 
 const FLUSH_MS = 16;
+// Output that answers a keystroke goes out after 2 ms instead: long enough to
+// keep one redraw's reads together, too short to feel. At most once per
+// FLUSH_MS, so typing into a busy pane sends no more messages than before.
+const ECHO_FLUSH_MS = 2;
+const ECHO_WINDOW_MS = 100;
 const MAX_BUFFER_BYTES = 96_000;
 // Renderer backpressure watermarks. xterm.js parses 5 to 35 MB/s while an
 // agent TUI can emit far more, so once the renderer is a quarter megabyte
@@ -1953,10 +1959,12 @@ function enqueueData(id: string, data: string | Buffer): void {
   }
 
   if (s.flushTimer) return;
+  const echo =
+    s.lastOutputAt - s.lastInputAt < ECHO_WINDOW_MS && s.lastOutputAt - (s.lastFlushAt ?? 0) >= FLUSH_MS;
   s.flushTimer = setTimeout(() => {
     s.flushTimer = null;
     flushDataNow(s);
-  }, FLUSH_MS);
+  }, echo ? ECHO_FLUSH_MS : FLUSH_MS);
 }
 
 // Called by the renderer when a TerminalPane unmounts (workspace switch). Any
@@ -2195,6 +2203,7 @@ function flushDataNow(s: Session): void {
     resetRenderFlow(s);
     return;
   }
+  s.lastFlushAt = Date.now();
   const merged = s.pendingChunks.length === 1 ? s.pendingChunks[0] : Buffer.concat(s.pendingChunks, s.pendingBytes);
   s.pendingChunks = [];
   s.pendingBytes = 0;

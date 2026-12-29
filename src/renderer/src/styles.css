@@ -1721,7 +1721,13 @@ a { color: inherit; }
   width: 100%;
   min-width: 0;
 }
-.xterm-host .xterm-viewport::-webkit-scrollbar { width: 8px; }
+.xterm-host .xterm-scrollable-element { background: transparent !important; }
+.xterm-host .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  left: auto !important;
+  right: 1px;
+  width: 7px !important;
+  border-radius: 4px;
+}
 .xterm .xterm-screen { background: transparent; }
 
 .codara-terminal-session {

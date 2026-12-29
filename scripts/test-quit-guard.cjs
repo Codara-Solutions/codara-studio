@@ -58,7 +58,8 @@ const notifyHarness = {
         "./owned-process-tree":
           "export function descendantsStartedAfter(){ return []; }\n" +
           "export function aliveProcesses(rows){ return rows; }\n" +
-          "export async function descendantProcessesWithCommands(){ return null; }\n",
+          "export async function descendantProcessesWithCommands(){ return null; }\n" +
+          "export async function processTreesWithCommands(){ return null; }\n",
         electron: "export const BrowserWindow = { getFocusedWindow: () => null };\n",
         "./pty-manager":
           "export function hasSession(id){ return !globalThis.__QG.dead.has(id); }\n" +

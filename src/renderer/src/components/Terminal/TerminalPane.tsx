@@ -1,4 +1,5 @@
 import { TerminalAnswers } from "./InlineAnswer";
+import type { TmuxTarget } from "@shared/tmux";
 import { isRemotePath } from "@shared/remote";
 import type { SearchAddon } from "@xterm/addon-search";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -97,6 +98,8 @@ interface Props {
   // boot when its agent was running at quit. Gates the restore in
   // useTerminalSession; consumed via onBootResumeConsumed.
   bootResume?: boolean;
+  /** The tmux session this pane showed, attached again on its first spawn. */
+  tmux?: TmuxTarget;
   onResumeUnavailable?: () => void;
   // Fires when a failed Claude restore self-heals into a fresh forced-id
   // session so the owner can persist the replacement pointer.
@@ -160,6 +163,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       nativeClaudeProfileId,
       nativeGrokProfileId,
       bootResume,
+      tmux,
       onResumeUnavailable,
       onResumeFallback,
       onBootResumeConsumed,
@@ -212,6 +216,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       nativeClaudeProfileId,
       nativeGrokProfileId,
       bootResume,
+      tmux,
       onResumeUnavailable,
       onResumeFallback,
       onBootResumeConsumed,

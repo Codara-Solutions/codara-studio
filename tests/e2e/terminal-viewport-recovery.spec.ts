@@ -51,7 +51,7 @@ test("terminal reveal and focus retain scroll intent through late browser events
               else term.scrollToBottom();
             }
           },
-          loseDomScroll() { host.querySelector('.xterm-viewport').scrollTop = 0; },
+          losePosition() { term.scrollToLine(0); },
           history() { recovery.userInput(); term.scrollToLine(450); },
           blur() { recovery.suspend(); },
           focus() { recovery.recover(); term.focus(); },
@@ -63,7 +63,7 @@ test("terminal reveal and focus retain scroll intent through late browser events
           state() {
             const buffer = term.buffer.active;
             return { base: buffer.baseY, line: buffer.viewportY,
-              domTop: host.querySelector('.xterm-viewport').scrollTop };
+              sliderTop: host.querySelector('.scrollbar.vertical .slider').offsetTop };
           },
         };
       `,
@@ -75,7 +75,7 @@ test("terminal reveal and focus retain scroll intent through late browser events
   await page.addStyleTag({ content: readFileSync(resolve("node_modules/@xterm/xterm/css/xterm.css"), "utf8") });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   const call = (method: string) => page.evaluate((name) => (window as any).viewportFixture[name](), method);
-  const state = () => page.evaluate(() => (window as any).viewportFixture.state() as { base: number; line: number; domTop: number });
+  const state = () => page.evaluate(() => (window as any).viewportFixture.state() as { base: number; line: number; sliderTop: number });
   const expectBottom = async () => expect.poll(async () => {
     const current = await state();
     return current.base - current.line;
@@ -86,9 +86,9 @@ test("terminal reveal and focus retain scroll intent through late browser events
   await call("hide");
   await call("reveal");
   // The previous three-frame repair has already ended when the debounced PTY
-  // resize and the browser's queued scroll event arrive.
+  // resize arrives.
   await page.waitForTimeout(280);
-  await call("loseDomScroll");
+  await call("losePosition");
   await expect.poll(async () => (await state()).line).toBe(0);
 
   await call("seed");
@@ -97,16 +97,16 @@ test("terminal reveal and focus retain scroll intent through late browser events
   await call("reveal");
   await page.waitForTimeout(280);
   await call("redraw");
-  await call("loseDomScroll");
+  await call("losePosition");
   await page.waitForTimeout(80);
   await expectBottom();
-  await expect.poll(async () => (await state()).domTop).toBeGreaterThan(0);
+  await expect.poll(async () => (await state()).sliderTop).toBeGreaterThan(0);
 
   await call("history");
   await expect.poll(async () => (await state()).line).toBe(450);
   await page.waitForTimeout(80);
   await call("blur");
-  await call("loseDomScroll");
+  await call("losePosition");
   await expect.poll(async () => (await state()).line).toBe(0);
   await call("focus");
   await expect.poll(async () => (await state()).line).toBe(450);

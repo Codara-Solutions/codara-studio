@@ -166,7 +166,25 @@ async function main() {
     assert.equal(handle.paused, false, "the backlog replay is not counted before the next ack");
     console.log("PASS pause/resume clears the accounting and never leaves a hold behind");
 
-    // 8. Teardown while held never leaves the child paused.
+    // 8. An echo goes out sooner than other output, and keeps one redraw whole.
+    const firstSend = async (chunks) => {
+      wc.sent.length = 0;
+      const at = performance.now();
+      for (const text of chunks) handle.emit(text);
+      while (wc.sent.length === 0) await nextTurn();
+      return performance.now() - at;
+    };
+    await sleep(150);
+    assert.ok((await firstSend(["tick"])) >= 14, "output nobody typed for waits for the 16 ms batch");
+    await sleep(150);
+    pty.write(id, "a");
+    const echoed = await firstSend(["ec", "ho"]);
+    assert.ok(echoed < 14, `an echo waited ${echoed.toFixed(1)} ms`);
+    assert.equal(sentBytes(wc, channel), 4, "the reads of one echo travel together");
+    assert.ok((await firstSend(["more"])) >= 14, "the next output within 16 ms is batched as before");
+    console.log("PASS a keystroke's echo skips the 16 ms batch");
+
+    // 9. Teardown while held never leaves the child paused.
     pty.ackRenderBytes(id, 1);
     flood(HIGH + 8192);
     await sleep(40);

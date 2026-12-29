@@ -246,6 +246,9 @@ export interface TerminalLeaf {
   // opt-in resume-on-launch flow; the preference is checked before any command
   // is started.
   agentSession?: TerminalAgentSession | null;
+  // Durable: the tmux session this pane shows, told by main while a client is
+  // attached. The next launch attaches again instead of resuming an agent.
+  tmux?: import("@shared/tmux").TmuxTarget;
   // Durable: what this pane's session was allowed in Chat before it moved to
   // the terminal. Beside the pointer, not in it, because hooks, discovery and
   // main all replace pointers. Every resume of this pane keeps it.

@@ -199,7 +199,8 @@ _MAILBOX_TEXT_CAP = 8_000
 
 def _mailbox_paths() -> tuple[str, str] | None:
     pane = os.environ.get("SPARK_PANE_ID") or ""
-    if not _PANE_ID.match(pane):
+    # Inside tmux that is the pane which started the server, not this one.
+    if not _PANE_ID.match(pane) or os.environ.get("TMUX"):
         return None
     folder = os.path.join(_codara_home(), "pane-mailbox")
     return os.path.join(folder, f"{pane}.msg"), os.path.join(folder, f"{pane}.ready")
@@ -302,6 +303,9 @@ def main() -> int:
         "paneId": os.environ.get("SPARK_PANE_ID") or "",
         "payload": payload,
     }
+    if os.environ.get("TMUX"):
+        # Studio asks tmux which pane shows this one (src/main/hook-watcher.ts).
+        wrapper["tmux"] = [os.environ["TMUX"], os.environ.get("TMUX_PANE") or ""]
     if payload_trimmed:
         wrapper["payloadTrimmed"] = True
     if parse_error is not None:

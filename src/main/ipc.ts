@@ -95,6 +95,7 @@ import * as pty from "./pty-manager";
 import { readSystemCpuTimes, systemResourceSnapshot, type PaneRoot } from "./system-metrics";
 import { serversService } from "./servers/service";
 import { registerKeepAwakeIpc } from "./keep-awake";
+import { tmuxAttachCommand, tmuxSessions } from "./tmux";
 import { registerHomeIpc } from "./home";
 import { registerGpuDrawingIpc } from "./gpu-drawing";
 import { registerCpuDrawingHintIpc } from "./browser/cpu-drawing-hint";
@@ -2916,6 +2917,8 @@ export function registerIpc(): void {
     return pty.exists(args.id);
   });
   handle("pty:shellBusyIds", async () => pty.shellBusyIds());
+  handle("tmux:sessions", () => tmuxSessions());
+  handle("tmux:attachCommand", (_e, target: unknown) => tmuxAttachCommand(target));
   handle("pty:workCwds", async (_e, ids: unknown): Promise<Record<string, string | null>> => {
     if (!Array.isArray(ids)) return {};
     const wanted = ids.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 256).slice(0, 256);

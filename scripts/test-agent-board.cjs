@@ -807,7 +807,8 @@ const notifierStubs = {
         "./owned-process-tree":
           "export function descendantsStartedAfter(){ return []; }\n" +
           "export function aliveProcesses(){ return []; }\n" +
-          "export async function descendantProcessesWithCommands(){ return null; }\n",
+          "export async function descendantProcessesWithCommands(){ return null; }\n" +
+          "export async function processTreesWithCommands(){ return null; }\n",
         "./agent-board-signal": "export function signalAgentBoardChanged(){ globalThis.__AB.signals += 1; }\n",
         "./pty-manager":
           "export function hasSession(){ return true; }\n" +

@@ -610,6 +610,15 @@ export async function descendantProcessesWithCommands(
   return tree.members.filter((member) => member.pid !== rootPid);
 }
 
+/** Like descendantProcessesWithCommands, for several roots, which are listed too. */
+export async function processTreesWithCommands(
+  rootPids: readonly number[],
+  maxAgeMs = 0,
+): Promise<OwnedProcessIdentity[] | null> {
+  const listed = await processesUnder(rootPids, maxAgeMs);
+  return listed && rootPids.flatMap((pid) => buildTree(listed, pid)?.members ?? []);
+}
+
 /** `pid` and then its ancestors, nearest first. Null when `pid` is not listed. */
 export function processChainIn(
   listed: readonly { pid: number; parentPid: number }[],

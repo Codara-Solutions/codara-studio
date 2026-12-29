@@ -97,6 +97,7 @@ import {
   noteHostResume,
   onTerminalAgentReport,
   onTerminalPaneRemoved,
+  setTmuxPaneSink,
   terminalAgentsMidTurn,
   terminalPanePlacement,
 } from "./terminal-agent-notify";
@@ -436,6 +437,7 @@ function liveMainWebContents(): WebContents | null {
 }
 
 pty.setShellBusySink((change) => liveMainWebContents()?.send("pty:shell-busy", change));
+setTmuxPaneSink((change) => liveMainWebContents()?.send("tmux:pane", change));
 
 function sendWindowState(win: BrowserWindow): void {
   if (win.webContents.isDestroyed()) return;

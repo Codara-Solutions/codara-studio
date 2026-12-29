@@ -35,7 +35,8 @@ Only the app's own page may call main:
 
 - **16 ms coalescing.** Output is batched and sent to the renderer as one
   `Uint8Array` per pane, which keeps IPC traffic bounded when an agent
-  repaints its screen many times a second.
+  repaints its screen many times a second. Output within 100 ms of a keystroke
+  waits 2 ms instead (at most once per 16 ms), so typing echoes at once.
 - **Backpressure at 256,000 unacknowledged bytes.** The renderer acknowledges
   what it has drawn. Past that mark main pauses the PTY, and it resumes it
   below 64,000 bytes. A fast producer therefore cannot flood a slow window.

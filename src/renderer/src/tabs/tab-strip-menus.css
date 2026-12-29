@@ -98,3 +98,7 @@ body:has(.spark-tabbar-picker, .tab-search, .tab-strip-menu) webview {
   color: var(--ink-dim);
   font: 10.5px var(--font-mono);
 }
+
+/* Many or long-named tmux sessions scroll and shorten inside their part. */
+.tmux-menu-items { max-height: 186px; overflow: auto; }
+.tmux-menu-items span { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
