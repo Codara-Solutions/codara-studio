@@ -2,6 +2,7 @@ import type { ChatChild } from "@shared/agent-sessions";
 import type { ChatFileChange, ChatItem, ChatSnapshot, ChatTurn } from "@shared/chat-engine";
 import type { RecordedFile } from "@shared/recorded-file";
 import { canContinue } from "./continueAgents";
+import { keptReplies } from "./keptReplies";
 
 // What one turn shows and what it folds. The grouping, the summaries and the
 // "Worked for" fold follow T3 Code (github.com/pingdotgg/t3code, MIT, (c) T3
@@ -108,12 +109,7 @@ export function deriveBlocks(items: ChatItem[], active: boolean, root?: string):
 
 function foldedView(blocks: Block[], endedAt: number): Block[] | null {
   if (!blocks.some(block => block.type !== "item")) return null;
-  let answer = blocks.length - 1;
-  while (answer >= 0) {
-    const block = blocks[answer];
-    if (block.type === "item" && block.item.type === "assistant") break;
-    answer--;
-  }
+  const replies = keptReplies(blocks);
   return blocks.filter((block, index) => {
     // Agents that go on after the turn are not finished work.
     // What a child in its own tab said later is in no reply of this turn.
@@ -121,7 +117,7 @@ function foldedView(blocks: Block[], endedAt: number): Block[] | null {
     if (block.type === "agents") return block.agents.some(({ item }) => item.status === "running" || canContinue(item) || item.session && (item.endedAt ?? 0) > endedAt);
     if (block.type !== "item") return false;
     const { item } = block;
-    if (item.type === "assistant") return index === answer;
+    if (item.type === "assistant") return replies.has(index);
     if (item.type === "notice") return item.level !== "info";
     if (item.type === "todo") return item.steps.some(step => step.status !== "done");
     return true;

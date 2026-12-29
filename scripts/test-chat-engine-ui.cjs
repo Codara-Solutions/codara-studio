@@ -251,6 +251,19 @@ async function main() {
     assert.equal(lib.createTimeline()({ ...base, items, active: true })[0].kept, null);
   });
 
+  test("an answer stays when only a short sign-off follows it", () => {
+    const kept = (...items) => lib.createTimeline()({ ...base, items: [asked("u"), ...items] })[0].kept.map(block => block.key);
+    const answer = said("answer", "The usage bar counted every account twice. ".repeat(12));
+    const chore = id => tool(id, "mcp", { title: "codara_notify_user", mcp: { server: "codara-studio", tool: "codara_notify_user" } });
+    assert.deepEqual(kept(tool("x"), answer, chore("n1"), chore("n2"), said("end", "All done.")), ["answer", "end"]);
+    assert.deepEqual(kept(answer, tool("x"), said("end", "Saved the notes.")), ["answer", "end"], "one step in between");
+    assert.deepEqual(kept(answer, tool("x"), tool("y"), said("end", "Done.")), ["end"], "more work means a new answer");
+    assert.deepEqual(kept(answer, tool("x"), said("end", "A full second answer. ".repeat(20))), ["end"]);
+    assert.deepEqual(kept(said("n", "Let me check the tests. ".repeat(10)), chore("n1"), said("end", "Done.")), ["end"], "progress is not an answer");
+    const reply = said("reply", "The limits come from the account itself, so the bar only shows what it reports to us, and nothing is guessed along the way.");
+    assert.deepEqual(kept(reply, { ...asked("s"), steered: true }, tool("x"), tool("y"), said("end", "Done.")), ["reply", "s", "end"]);
+  });
+
   test("a delta keeps every other turn and block object", () => {
     const derive = lib.createTimeline();
     const items = [asked("u1"), tool("x"), said("a1", "One"), asked("u2"), tool("y"), said("a2", "Two")];
