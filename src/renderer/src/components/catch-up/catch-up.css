@@ -150,8 +150,12 @@ button.catch-up__line { cursor: pointer; }
   border-radius: 50%;
 }
 
-/* Still on purpose: a spinner per line would keep the GPU busy all day. */
-.catch-up__mark.is-now { width: 7px; height: 7px; margin-top: 5.5px; border: 0; background: var(--info); }
+/* Ten steps a second: a smooth one redraws at the display's full rate. */
+.catch-up__mark.is-now { border-color: var(--info); border-right-color: transparent; animation: catch-up-turn 1.2s steps(12) infinite; }
+@keyframes catch-up-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .catch-up__mark.is-now { animation: none; border-right-color: var(--info); }
+}
 .catch-up__mark.is-merged { border-color: var(--ok); }
 .catch-up__mark.is-failing { border-color: var(--danger); }
 
