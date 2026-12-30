@@ -11,6 +11,7 @@ const path = require("node:path");
 const os = require("node:os");
 const fs = require("node:fs");
 const esbuild = require("esbuild");
+const { waitUntil } = require("./wait-until.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const ENTRY = path.join(ROOT, "src", "main", "agent-session-registry.ts");
@@ -159,10 +160,10 @@ async function main() {
     check("empty: a resumed session has a conversation", !unprompted({ sessionId: "e3", source: "resume", timestamp: "2026-07-15T12:00:05Z" }));
     check("empty: a session first seen at the quit is not known to be empty", !unprompted({ sessionId: "e4", source: "shutdown", timestamp: "2026-07-15T12:00:06Z" }));
 
-    // Persistence is debounced (500ms) — wait it out plus write time.
-    await new Promise((resolve) => setTimeout(resolve, 900));
+    // Persistence is debounced, and later writes replace the file: wait for the last event.
     const file = path.join(tmpDir, "agent-session-starts.json");
-    check("persist: file written after debounce", fs.existsSync(file));
+    await waitUntil(() => fs.existsSync(file) && fs.readFileSync(file, "utf8").includes('"e4"'), "the saved registry");
+    check("persist: file written after debounce", true);
 
     // Reload into a fresh registry instance: the record must survive.
     __resetAgentSessionRegistryForTest();
@@ -234,7 +235,7 @@ async function main() {
 
     // Wait for the marker write, then prove the backfill is one-time: a fresh
     // init with MORE processed files must not re-scan.
-    await new Promise((resolve) => setTimeout(resolve, 900));
+    await waitUntil(() => fs.existsSync(path.join(seedDir, "agent-session-starts.json")), "the backfill's marker");
     envelope("e-even-newer.json", {
       timestamp: "2026-07-15T14:00:00.000Z",
       payload: { session_id: "sess-bf-3", cwd: "C:/repo" },

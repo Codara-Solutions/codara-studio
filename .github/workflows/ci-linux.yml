@@ -2,8 +2,8 @@ name: CI (Linux)
 
 # Pull requests into main and pushes to it, headless on Linux (Xvfb), the
 # platform most contributors here develop on. ci.yml already runs the
-# typechecks on macOS, and they do not depend on the platform, so this job
-# skips them. It keeps what only Linux shows: the unit suites' Linux paths
+# typechecks and the suites tagged `once`, which do not depend on the platform,
+# so this job skips them. A change to documentation alone skips all of it. It keeps what only Linux shows: the unit suites' Linux paths
 # (/proc, inotify, D-Bus notifications, Xvfb) and the e2e smoke set, which
 # runs nowhere else in CI. The job is not called "test": that name is
 # ci.yml's required check, and two checks with one name make it ambiguous.
@@ -27,9 +27,28 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    name: what to run (Linux)
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs: ${{ steps.docs.outputs.docs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: docs
+        if: github.event_name == 'pull_request'
+        run: node scripts/ci-docs-only.cjs
+
   linux:
     name: Linux (${{ matrix.shard || matrix.part }})
-    if: ${{ !github.event.pull_request.draft }}
+    needs: scope
+    # !cancelled(): a failed lookup must not skip the suites.
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.docs != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -64,9 +83,9 @@ jobs:
           # and Electron's sandbox cannot start without them.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: npm ci
-      # Some suites drive the BUILT app surface (agent-socket handshake) or a
-      # real Chromium (chat-surface-routing).
+      # The suites that read out/ (`test-runner: built`) run with the serial ones.
       - run: npm run build
+        if: matrix.part != 'pool'
       - run: npx playwright install chromium
         if: matrix.part != 'firefox'
       - name: Unit suites
@@ -136,12 +155,13 @@ jobs:
 
   test-linux:
     name: ${{ github.event.pull_request.draft && 'test-linux (skipped, draft)' || 'test-linux' }}
-    needs: linux
+    needs: [scope, linux]
     if: ${{ always() && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every Linux job passed
         env:
+          DOCS: ${{ needs.scope.outputs.docs }}
           RESULT: ${{ needs.linux.result }}
-        run: test "$RESULT" = success
+        run: if [ "$DOCS" = true ]; then test "$RESULT" = skipped; else test "$RESULT" = success; fi

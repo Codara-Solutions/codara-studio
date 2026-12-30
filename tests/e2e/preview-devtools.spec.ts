@@ -155,7 +155,8 @@ test("network detail, emulation and storage work on a background tab through the
     await expect(request("preview.emulate", { tabId, runId, network: "dialup" })).rejects.toThrow(/Unknown network/);
     const reset = await request("preview.emulate", { tabId, runId, reset: true });
     expect(reset.emulation).toEqual({});
-    await request("preview.navigate", { url: `${origin}/ua`, runId, tabId });
+    // The tab is on this page already, and a plain navigate would keep it.
+    await request("preview.navigate", { url: `${origin}/ua`, runId, tabId, reload: true });
     const plain = await evaluate("({ width: innerWidth, served: document.body.innerText, dark: matchMedia('(prefers-color-scheme: dark)').matches })");
     expect(plain.width).not.toBe(390);
     expect(plain.served).not.toMatch(/iPhone/);

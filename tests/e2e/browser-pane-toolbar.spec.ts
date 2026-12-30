@@ -15,6 +15,7 @@ import { openRecordChoice, openTabsView } from "./browser-view-row";
 // Screenshots land in test-results/browser-pane/ for the pull request.
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
+const { unusedPort } = require("../../scripts/unused-port.cjs") as { unusedPort: (avoid?: Set<number>) => Promise<number> };
 
 const ROOT = resolve(__dirname, "../..");
 const SHOTS = join(ROOT, "test-results", "browser-pane");
@@ -324,6 +325,20 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
     await page.keyboard.press("Escape");
     await expect(wrapper).not.toHaveClass(/bp-fullscreen/);
 
+    // macOS cannot give the display to a window that is never shown, and showing
+    // it would take the user's own. There the window only keeps what was asked.
+    if (process.platform === "darwin") {
+      await app.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        let full = false;
+        win.isFullScreen = () => full;
+        win.setFullScreen = (on) => {
+          full = on;
+          win.emit(on ? "enter-full-screen" : "leave-full-screen");
+        };
+      });
+    }
+
     // F11 fills the window, F11 again takes the display, Esc leaves both.
     const windowFull = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isFullScreen() ?? false);
     await toolbar.click({ position: { x: 600, y: 4 } });
@@ -557,12 +572,7 @@ test("agent calls on a sleeping tab: the URL checks come first, agent input neve
 
     // A navigate refused by its checks (no server on that port) leaves the tab asleep at its own page.
     await ensureAsleep();
-    const closed = await new Promise<number>((done) => {
-      const probe = createServer().listen(0, "127.0.0.1", () => {
-        const { port } = probe.address() as { port: number };
-        probe.close(() => done(port));
-      });
-    });
+    const closed = await unusedPort();
     await expect(request("preview.navigate", { tabId: blog, url: `http://127.0.0.1:${closed}/` })).rejects.toThrow(/not accepting connections/);
     await page.waitForTimeout(1_000);
     expect.soft(await pane(page, blog).locator("webview").count(), "a refused navigate does not wake the tab").toBe(0);

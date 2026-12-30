@@ -91,6 +91,34 @@ async function main() {
     assert.deepEqual(changes.at(-1), { id, busy: false }, "a closed pane is no longer busy");
     assert.deepEqual(pty.shellBusyIds(), []);
     console.log("PASS closing the pane clears it");
+
+    // macOS's bash 3.2 would keep paste markers as text, so what Codara sends
+    // to its prompt is typed. A program in that pane that asks for paste gets it.
+    for (const exe of ["/bin/bash", "/bin/zsh"]) {
+      const typing = process.platform === "darwin" && exe === "/bin/bash";
+      await pty.spawn({ ...localOptions(exe), shell: { id: exe, label: exe, exe, args: [], family: path.basename(exe) }, webContents: null });
+      const pane = controller.localSpawnCalls.at(-1).handle;
+      const sent = (text) => {
+        pane.written = "";
+        pty.inject(exe, text);
+        return pane.written;
+      };
+      const pasted = "\x1b[200~npm test\x1b[201~\r";
+      const atPrompt = typing ? "npm test\r" : pasted;
+      assert.equal(pty.isOldBash(exe), typing);
+      assert.equal(sent("npm test"), atPrompt);
+      assert.equal(sent("npm\x1b[201~ test"), atPrompt, "no marker of its own gets through");
+      pane.emit(Buffer.from("claude\r\n\x1b[?20"));
+      pane.emit(Buffer.from("04h> "));
+      assert.equal(sent("npm test"), pasted, "an agent in the pane");
+      pane.emit(Buffer.from("\x1b[?2004lbye\r\n"));
+      assert.equal(sent("npm test"), atPrompt);
+      pane.emit(Buffer.from("\x1b[?2004h"));
+      pane.emit(Buffer.from(`${D}$ `));
+      assert.equal(sent("npm test"), atPrompt, "an agent that was killed left paste on");
+      pty.killImmediate(exe);
+    }
+    console.log("PASS bash 3.2's prompt gets text without paste markers");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

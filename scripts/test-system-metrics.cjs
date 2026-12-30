@@ -11,6 +11,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { buildSync } = require("esbuild");
+const { waitUntil } = require("./wait-until.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "codara-system-metrics-"));
@@ -667,7 +668,11 @@ fs.chmodSync(fakeNvidiaSmi, 0o755);
     },
   });
 
-  const compact = await monitor.snapshot();
+  // The app gives the loop 600 ms for its first line; the fake is a Node
+  // process, which a busy machine starts slower than that.
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => realSetTimeout(fn, ms === 600 ? 30_000 : ms, ...args);
+  const compact = await monitor.snapshot().finally(() => { globalThis.setTimeout = realSetTimeout; });
   assert.equal(compact.processes, null, "the title-bar poll never lists processes");
   assert.equal(compact.ramTotalBytes, 16 * GiB);
   assert.equal(compact.ramAvailableBytes, 1.5 * GiB);
@@ -741,10 +746,12 @@ fs.chmodSync(fakeNvidiaSmi, 0o755);
 
   // The loop's first pass lands; the GPU breakdown puts eslint's 512 MB
   // under its pane.
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  clock += 1_000;
-  writeProcesses(240);
-  const onGpu = (await monitor.snapshot({ detail: true, focus: "gpu" }, () => [{ paneId: "pane-a", pid: 200, workspaceId: "ws-1", tabId: "tab-1", serverId: null }])).processes;
+  const onGpu = await waitUntil(async () => {
+    clock += 1_000;
+    writeProcesses(240);
+    const read = (await monitor.snapshot({ detail: true, focus: "gpu" }, () => [{ paneId: "pane-a", pid: 200, workspaceId: "ws-1", tabId: "tab-1", serverId: null }])).processes;
+    return read.groups.some((group) => group.gpuMemoryBytes > 0) && read;
+  }, "the video memory loop's first pass");
   assert.equal(onGpu.gpuMeasured, true);
   const gpuPane = onGpu.groups.find((group) => group.owner === "pane");
   assert.equal(gpuPane.gpuMemoryBytes, 512 * MiB);

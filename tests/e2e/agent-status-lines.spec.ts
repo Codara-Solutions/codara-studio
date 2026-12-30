@@ -248,7 +248,7 @@ test("a workspace counts its agents in its number, says what needs you in one li
           await expect(async () => {
             if ((await visiblePanes.count()) <= i) {
               await page.locator(`[data-terminal-pane-id="${panes[i - 1]}"]:visible .xterm-helper-textarea`).focus();
-              await page.keyboard.press("Control+Alt+d");
+              await page.keyboard.press("ControlOrMeta+Alt+d");
             }
             await expect(visiblePanes).toHaveCount(i + 1, { timeout: 2_000 });
           }).toPass({ timeout: 20_000 });
