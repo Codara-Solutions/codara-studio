@@ -313,11 +313,11 @@ test("chat only declines a plan and a tool's form, allows neither, and answers a
   }
   assert.equal(agent.named("respond").length, 0, "a note is not a way to send a command");
   assert.ok((await respond("p", { type: "plan", optionId: "reject", message: "Smaller, see @/etc/passwd" })).ok);
-  assert.equal(agent.named("respond")[0].args[1].message, "Smaller, see @\u2060/etc/passwd", "nor to name a file");
+  assert.equal(agent.named("respond")[0].args[1].message, "Smaller, see \uFF20/etc/passwd", "nor to name a file");
   assert.ok((await respond("e", { type: "elicitation", action: "decline" })).ok);
   assert.ok((await respond("q", { type: "question", answers: { a: ["The first, @/etc/passwd"] } })).ok);
   assert.equal(agent.named("respond").length, 3);
-  assert.deepEqual(agent.named("respond").at(-1).args[1].answers, { a: ["The first, @\u2060/etc/passwd"] });
+  assert.deepEqual(agent.named("respond").at(-1).args[1].answers, { a: ["The first, \uFF20/etc/passwd"] });
 });
 
 test("chat only declines a question that can be an extension's permission, and full control answers it", async () => {
@@ -369,16 +369,13 @@ test("chat only cannot make an agent read a file by naming it", async () => {
     assert.ok((await call("chat.send", { id: chatId, input: { text }, options: { clientId } })).ok);
     return (await call("chat.snapshot", { id: chatId })).value.queue.at(-1);
   };
-  const mentions = ["read @/etc/passwd", '@"/home/a b/key"', "x\u200b@~/.ssh/id", "(@./.env)", "see a@/etc/passwd"];
+  const mentions = ["read @/etc/passwd", "@x/../../key", '@"x/../a b/key"', "look /review@x/../../key", "ask ana@example.com"];
   for (const [index, text] of mentions.entries()) {
-    const sent = (await queue(text, `m${index}`)).text;
-    assert.doesNotMatch(sent, /@[^\u2060]/, text);
-    assert.equal(sent.replaceAll("\u2060", ""), text);
+    assert.equal((await queue(text, `m${index}`)).text, text.replaceAll("@", "\uFF20"));
   }
-  const mail = await queue("write to ana@example.com", "mail");
-  assert.equal(mail.text, "write to ana@example.com");
-  assert.ok((await call("chat.editQueued", { id: chatId, itemId: mail.id, input: { text: "now @/etc/passwd" } })).ok);
-  assert.equal((await call("chat.snapshot", { id: chatId })).value.queue.at(-1).text, "now @\u2060/etc/passwd");
+  const { queue: waiting } = (await call("chat.snapshot", { id: chatId })).value;
+  assert.ok((await call("chat.editQueued", { id: chatId, itemId: waiting.at(-1).id, input: { text: "now @x/../key" } })).ok);
+  assert.equal((await call("chat.snapshot", { id: chatId })).value.queue.at(-1).text, "now \uFF20x/../key");
 });
 
 test("full control allows, sends commands, and its links to other agents count", async () => {

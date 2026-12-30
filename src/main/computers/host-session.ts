@@ -240,13 +240,12 @@ function refuseCommand(access: ComputerAccess, chat: OpenChat, text: unknown): v
 }
 
 /**
- * Claude Code and others read the file behind "@path" into the message
- * themselves, without asking anyone. A character that shows as nothing after
- * the "@" makes it plain text again. Mail addresses stay as they are.
+ * Claude Code, Oh My Pi and others read the file behind "@path" into the
+ * message themselves, without asking anyone. Hiding a character beside the "@"
+ * does not stop "@x/../../file", nor what a skill's name leaves when it is cut
+ * out, so no "@" goes through at all: the wide one reads the same.
  */
-function withoutMentions(text: string): string {
-  return text.replace(/(?<![A-Za-z0-9])@(?=[^\s\u2060])|@(?=[^\sA-Za-z0-9\u2060])/g, "@\u2060");
-}
+const withoutMentions = (text: string): string => text.replaceAll("@", "\uFF20");
 
 /** The words typed into an answer, which some agents get as a message. The id of an offered option stays. */
 function answerWithoutMentions(chat: OpenChat, requestId: string, response: ChatResponse): ChatResponse {
