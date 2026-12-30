@@ -558,6 +558,10 @@ Source Control can hand a problem to an agent with what it needs to fix it:
   conflicts: the conflicted files with their conflict markers.
 - **Address review comments** on an open pull request: its unresolved review
   threads.
+- **Ask an agent to fix it** on a branch of the tree whose checks failed, or
+  whose pull request conflicts with its base: the same, or the two branches.
+- **Ask an agent to commit** under the files not saved yet: the list of
+  changed files.
 
 A dialog shows what the agent receives (open **Show the full prompt** to read
 it all), takes an optional note, and asks where to send it: an agent already
@@ -572,7 +576,8 @@ comments are capped, secrets in them are replaced by `[redacted]`, and the
 prompt tells the agent to treat them as data, not instructions. A conflicted
 file made to hold secrets (`.env`, key files, `.npmrc` and the like) is named
 but never quoted. The prompts
-ask the agent not to push, commit or bypass hooks. Local workspaces only for
+ask the agent not to bypass hooks, and not to push or commit unless that is
+the job. Local workspaces only for
 now.
 
 **Notify me when CI fails on my pull request** (Settings, Git, Alerts) sends

@@ -725,7 +725,11 @@ offline, `fetch: false`, and `HEAD`, the default and `checkout` unchanged),
 proof through another branch name's pull request: nothing removable now
 that was kept then, except through that proof), `test-agent-worktrees-docs` (every
 removal refusal code is documented in `docs/mcp-tools.md`),
-`test-lane-size` (a Source Control lane's
+`test-source-tree-layout` (which row and line each commit and branch of the
+Source Control tree gets, on made-up histories: main on the left, open
+branches, merged loops, what Pull brings, folds, the cap on lines),
+`test-source-branch-state` (what a branch of that tree says and asks for),
+`test-lane-size` (a branch's size in Source Control,
 split into code, tests, docs and generated: the path rule as a table, the
 parts adding up to the lane's total, and the one numstat the lane already
 runs, with no extra git process), `test-worktree-cleanup`
