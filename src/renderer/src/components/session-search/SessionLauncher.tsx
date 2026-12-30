@@ -141,9 +141,9 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
         {agents.map(([agent, command], index) => (
           <button type="button" key={agent} ref={index === 0 ? first : null} className="session-choice"
             style={{ "--choice-tint": agentBrandColor(agent) } as CSSProperties}
-            // The keys go on from the agent under the pointer, except while the user types a search.
+            // The keys go on from the agent under the pointer, except while the user types somewhere.
             onPointerEnter={(event) => {
-              if (event.pointerType === "mouse" && !(document.activeElement instanceof HTMLInputElement)) event.currentTarget.focus({ preventScroll: true });
+              if (event.pointerType === "mouse" && !document.activeElement?.matches("input, textarea, [contenteditable]")) event.currentTarget.focus({ preventScroll: true });
             }}
             onClick={() => choose(() => onStart(command))}>
             <SessionAgentMark agent={agent} size={22} />

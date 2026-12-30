@@ -429,6 +429,13 @@ test("New session starts a fresh terminal or searches and resumes in the same di
     await launcher.getByRole("button", { name: "Codex", exact: true }).hover();
     await page.mouse.move(2, 2);
     await expect(launcher.getByRole("button", { name: "Codex", exact: true })).toBeFocused();
+    // It leaves the keys to a text the user is writing elsewhere.
+    await page.evaluate(() => { document.body.append(Object.assign(document.createElement("textarea"), { id: "elsewhere" })); document.getElementById("elsewhere")!.focus(); });
+    await launcher.getByRole("button", { name: "Grok", exact: true }).hover();
+    await expect(page.locator("#elsewhere")).toBeFocused();
+    await page.evaluate(() => document.getElementById("elsewhere")!.remove());
+    await page.mouse.move(2, 2);
+    await launcher.getByRole("button", { name: "Codex", exact: true }).focus();
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("Enter");
     await expect(launcher).toHaveCount(0);
