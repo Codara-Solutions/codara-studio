@@ -16,9 +16,11 @@ import {
   type WorktreeRemovalCheck,
   type WorktreeSize,
   type WorktreeSortKey,
+  type WorktreeSpaceItem,
 } from "@shared/worktree-cleanup";
 import { Spinner } from "../git/git-ui";
 import { WorktreeRow } from "./WorktreeRow";
+import { SpaceView, spaceTotal } from "./WorktreeSpace";
 import { checkKey, isReady, ResultsView, ReviewView, type Confirmation } from "./WorktreeReview";
 import "./worktree-cleanup.css";
 
@@ -41,7 +43,15 @@ const remembered: { staleDays: number; largeBytes: number; sort: WorktreeSortKey
   deleteMergedBranches: true,
 };
 
-type View = "list" | "review" | "results";
+type View = "list" | "review" | "results" | "space";
+
+/** "Free up space": looking, ready to start, working, or done. */
+interface SpaceStep {
+  items: WorktreeSpaceItem[] | null;
+  phase: "look" | "ready" | "work" | "done";
+  progress?: { done: number; freedBytes: number };
+  stopped?: boolean;
+}
 
 function errorMessage(err: unknown): string {
   const text = err instanceof Error ? err.message : String(err);
@@ -139,6 +149,8 @@ export default function WorktreeCleanupDialog({
   const [result, setResult] = useState<WorktreeCleanupRemoveResult | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const [space, setSpace] = useState<SpaceStep>({ items: null, phase: "look" });
+
   const mounted = useRef(true);
   const dialogRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -146,6 +158,7 @@ export default function WorktreeCleanupDialog({
   const firstScan = useRef(true);
   const scanSeq = useRef(0);
   const reviewSeq = useRef(0);
+  const spaceSeq = useRef(0);
 
   const load = useCallback(async () => {
     const seq = ++scanSeq.current;
@@ -182,6 +195,9 @@ export default function WorktreeCleanupDialog({
       }
       setMeasuring({ pending: event.pending, budgetSpent: Boolean(event.budgetSpent) });
     });
+    const stopSpace = window.spark.worktreeCleanup.onSpace((progress) =>
+      setSpace((current) => (current.phase === "work" ? { ...current, progress } : current)),
+    );
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     searchRef.current?.focus();
     return () => {
@@ -189,6 +205,8 @@ export default function WorktreeCleanupDialog({
       // Focus goes back where it was when the screen opened.
       if (opener?.isConnected) opener.focus();
       stop();
+      stopSpace();
+      void window.spark.worktreeCleanup.spaceStop().catch(() => undefined);
       // Measuring is for this screen; what landed stays cached.
       void window.spark.worktreeCleanup.stopMeasuring().catch(() => undefined);
     };
@@ -244,7 +262,8 @@ export default function WorktreeCleanupDialog({
   // What you see is what you remove: rows a filter hides drop out of the pick.
   const picked = useMemo(() => selectable.filter((row) => selected.has(row.id)), [selectable, selected]);
   const pickedBytes = picked.reduce((total, row) => total + (row.size?.bytes ?? 0), 0);
-  const pickedUnmeasured = picked.some((row) => !row.size || !row.size.complete);
+  // Two picked worktrees may share with each other: together they free more.
+  const pickedAtLeast = picked.some((row) => !row.size || !row.size.complete || Boolean(row.size.sharedBytes));
   const filtersOn = Boolean(query.trim() || repo || mergedOnly || staleOn || largeOn);
   const linkedBytes = rows.reduce((total, row) => total + (row.isMain ? 0 : (row.size?.bytes ?? 0)), 0);
 
@@ -373,8 +392,55 @@ export default function WorktreeCleanupDialog({
     }
   };
 
+  const lookForSpace = async (): Promise<void> => {
+    const ids = visible.filter((row) => !row.isMain && !row.missing).map((row) => row.id);
+    const seq = ++spaceSeq.current;
+    setView("space");
+    setSpace({ items: null, phase: "look" });
+    setError(null);
+    try {
+      const items = await window.spark.worktreeCleanup.spaceEstimate(ids);
+      if (mounted.current && seq === spaceSeq.current) setSpace({ items, phase: "ready" });
+    } catch (err) {
+      if (!mounted.current || seq !== spaceSeq.current) return;
+      setError(errorMessage(err));
+      setView("list");
+    }
+  };
+
+  const spaceIds = (space.items ?? []).filter((item) => item.bytes > 0).map((item) => item.id);
+
+  const freeSpace = async (): Promise<void> => {
+    const looked = space.items ?? [];
+    setSpace({ items: looked, phase: "work" });
+    setError(null);
+    try {
+      const freed = await window.spark.worktreeCleanup.spaceFree(spaceIds);
+      if (!mounted.current) return;
+      const byId = new Map(freed.map((item) => [item.id, item]));
+      setSpace((current) => ({
+        items: looked.map((item) => byId.get(item.id) ?? { ...item, bytes: 0 }),
+        phase: "done",
+        stopped: current.stopped,
+      }));
+      // The main checkout too: it is what the others share with now.
+      const queued = await window.spark.worktreeCleanup.measure({ force: true });
+      if (mounted.current) setMeasuring({ pending: queued.pending, budgetSpent: false });
+    } catch (err) {
+      if (!mounted.current) return;
+      setSpace({ items: looked, phase: "ready" });
+      setError(errorMessage(err));
+    }
+  };
+
+  const stopSpace = (): void => {
+    setSpace((current) => ({ ...current, stopped: true }));
+    void window.spark.worktreeCleanup.spaceStop().catch(() => undefined);
+  };
+
   const backToList = useCallback(() => {
     reviewSeq.current += 1;
+    spaceSeq.current += 1;
     setView("list");
     setChecks(null);
     setResult(null);
@@ -386,12 +452,13 @@ export default function WorktreeCleanupDialog({
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (removing) return;
       event.preventDefault();
-      if (view === "review") backToList();
+      if (view === "space" && space.phase === "work") return;
+      if (view === "review" || view === "space") backToList();
       else onClose();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [view, removing, backToList, onClose]);
+  }, [view, space.phase, removing, backToList, onClose]);
 
   // A new step starts at its top, with focus inside the dialog rather than
   // on the button that just went away.
@@ -474,7 +541,13 @@ export default function WorktreeCleanupDialog({
         <header className="wtc-header">
           <div className="wtc-title-line">
             <h2 id="wtc-title">
-              {view === "list" ? "Clean up worktrees" : view === "review" ? "Review removal" : "Removal done"}
+              {view === "list"
+                ? "Clean up worktrees"
+                : view === "review"
+                  ? "Review removal"
+                  : view === "space"
+                    ? "Free up space"
+                    : "Removal done"}
             </h2>
             {loading && view === "list" ? <Spinner size={12} /> : null}
             <span className="wtc-summary" role="status">
@@ -573,6 +646,16 @@ export default function WorktreeCleanupDialog({
               <button type="button" className="spark-btn" onClick={measureAgain} disabled={!visible.length}>
                 Measure sizes again
               </button>
+              {scan?.canShare ? (
+                <button
+                  type="button"
+                  className="spark-btn"
+                  onClick={() => void lookForSpace()}
+                  disabled={!visible.some((row) => !row.isMain && !row.missing)}
+                >
+                  Free up space
+                </button>
+              ) : null}
             </div>
           ) : null}
           {view === "list" && (measuringText || notes.length) ? (
@@ -679,6 +762,8 @@ export default function WorktreeCleanupDialog({
                 remembered.deleteMergedBranches = value;
               }}
             />
+          ) : view === "space" ? (
+            <SpaceView items={space.items} rows={rows} done={space.phase === "done"} stopped={Boolean(space.stopped)} />
           ) : result ? (
             <ResultsView result={result} repoNames={repoNames} onCopy={copy} />
           ) : null}
@@ -690,7 +775,7 @@ export default function WorktreeCleanupDialog({
               <span className="wtc-footer-text" role="status">
                 {picked.length
                   ? `${plural(picked.length, "worktree")} selected${
-                      pickedBytes ? `, ${pickedUnmeasured ? "at least " : ""}${formatBytes(pickedBytes)} to free` : ""
+                      pickedBytes ? `, ${pickedAtLeast ? "at least " : ""}${formatBytes(pickedBytes)} to free` : ""
                     }`
                   : filtersOn && scan
                     ? `${visible.length} of ${rows.length} shown`
@@ -720,6 +805,34 @@ export default function WorktreeCleanupDialog({
               >
                 {readyChecks.length ? `Remove ${plural(readyChecks.length, "worktree")}` : "Remove"}
               </button>
+            </>
+          ) : view === "space" && space.phase !== "done" ? (
+            <>
+              <span className="wtc-footer-text" role="status">
+                {space.phase === "work"
+                  ? `${space.progress?.done ?? 0} of ${spaceIds.length} done, ${formatBytes(space.progress?.freedBytes ?? 0)} freed`
+                  : ""}
+              </span>
+              {space.phase === "work" ? <Spinner size={12} /> : null}
+              {space.phase === "work" ? (
+                <button type="button" className="spark-btn" onClick={stopSpace} disabled={space.stopped}>
+                  Stop
+                </button>
+              ) : (
+                <>
+                  <button type="button" className="spark-btn" onClick={backToList}>
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    className="spark-btn is-primary"
+                    onClick={() => void freeSpace()}
+                    disabled={space.phase !== "ready" || spaceTotal(space.items) < 1024 * 1024}
+                  >
+                    Free up space
+                  </button>
+                </>
+              )}
             </>
           ) : (
             <>

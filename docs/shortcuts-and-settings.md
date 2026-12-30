@@ -1166,7 +1166,9 @@ minutes per opening, and kept in `worktree-sizes.json` so the next opening
 starts with them; **Measure sizes again** measures the rows shown again. The
 search box matches branch, folder, repository, workspace and pull request;
 **Merged**, **Stale for** (7 to 90 days without activity) and **Larger than**
-narrow the list, and the column headers sort it. Rows keep their place
+narrow the list, and the column headers sort it. The size is what removing
+the worktree frees; on macOS, what it shares with other worktrees stands
+below it ("+ 1.0 GB shared"). Rows keep their place
 while sizes land, so nothing moves under the pointer; a dot on the sorted
 column means newer sizes would change the order, and a click sorts again.
 
@@ -1187,6 +1189,16 @@ changes when they are small enough (ignored files never), under
 the repository lock and stops if anything changed since the review. A
 workspace row for a removed worktree leaves the rail, and every removal is
 logged to `logs/worktree-audit.jsonl`.
+
+### Free up space
+
+On macOS, **Free up space** in Clean up worktrees makes the worktrees shown use
+the disk once for installed packages they have in common (see
+[Sharing disk space](./worktree-setup.md#sharing-disk-space)). It first says
+about how much each one can free, and after how much was freed. A worktree in
+use is skipped, with the reason, and the main checkout is only read. **Stop**
+ends it after the current file. Nothing in a worktree changes, and no
+worktree is removed.
 
 ### Merged and missing worktrees in the rail
 
