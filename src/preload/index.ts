@@ -891,6 +891,8 @@ const api = {
     // What each checkout changed since its base, for the agent lanes.
     laneChanges: (cwds: string[]): Promise<Record<string, LaneChanges>> =>
       ipcRenderer.invoke("git:laneChanges", cwds),
+    /** One file of a checkout against the point its branch left its base. */
+    laneFileDiff: (cwd: string, path: string): Promise<GitDiff> => ipcRenderer.invoke("git:laneFileDiff", cwd, path),
     laneCollisions: (cwds: string[]): Promise<LaneCollisions> => ipcRenderer.invoke("git:laneCollisions", cwds),
     // The repositories Source Control may show: the workspace's, the ones
     // inside it, and the ones these pane folders are in.
@@ -1047,6 +1049,8 @@ const api = {
     delegateDefaults: (runtime: import("@shared/agent-sessions").AgentSessionRuntime): Promise<{ model?: string; effort?: AgentEffortLevel; permissionMode?: string }> =>
       ipcRenderer.invoke("paneAgent:delegateDefaults", runtime),
     reply: (target: PaneAgentTarget, text: string): Promise<string | null> => ipcRenderer.invoke("paneAgent:reply", target, text),
+    /** Now, or as soon as the agent waits at an empty prompt. */
+    give: (paneId: string, text: string): Promise<"sent" | "queued"> => ipcRenderer.invoke("paneAgent:give", paneId, text),
     remoteBrief: (target: Pick<PaneAgentTarget, "paneId" | "runtime">): Promise<RemoteAgentBrief | null> =>
       ipcRenderer.invoke("paneAgent:remoteBrief", target),
   },

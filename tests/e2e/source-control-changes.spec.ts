@@ -4,10 +4,10 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { APP_THEME_IDS } from "../../src/shared/types";
-import { git, prepare, roomy, shots } from "./source-control-fixture";
+import { git, openChanges, openCommitBox, prepare, roomy, shots } from "./source-control-fixture";
 
-// The Changes tab's compact lists (DESIGN.md, "Source Control"): the commit
-// box on top, Staged Changes and Changes as one row per file with its folder
+// The files not committed yet, in the tree's first row (DESIGN.md, "Source
+// Control"): the commit box on top, Staged and Unstaged as one row per file with its folder
 // dimmed, new folders folded to one grey row with a count, Open, Discard and
 // Stage on row hover, and a status letter that says what it means.
 
@@ -27,6 +27,7 @@ test("the glass branch picker covers translucent folder icons", async () => {
     const page = await app.firstWindow();
     await expect(page.getByRole("tablist", { name: "Source Control views" })).toBeVisible({ timeout: 45_000 });
     await roomy(app, page);
+    await openChanges(page);
     const icons = page.getByTestId("change-folder").locator("img");
     await expect(icons).toHaveCount(8);
     await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
@@ -92,6 +93,7 @@ test("Changes lists files compactly, folds new folders and acts on hover", async
     await page.waitForLoadState("domcontentloaded");
     await expect(page.getByRole("tablist", { name: "Source Control views" })).toBeVisible({ timeout: 45_000 });
     await roomy(app, page);
+    await openChanges(page);
 
     await test.step("a new folder is one grey row with its file count", async () => {
       await expect(folder(page, "vendor")).toContainText("5 files", { timeout: 15_000 });
@@ -102,7 +104,7 @@ test("Changes lists files compactly, folds new folders and acts on hover", async
         "title",
         "U: new file git does not track yet",
       );
-      await expect(page.getByTestId("git-sync-note")).toHaveText(/in sync/);
+      await expect(page.getByTestId("pull-area")).toHaveText("You have the latest");
       await shots(page, "leftover-files");
     });
 
@@ -118,7 +120,7 @@ test("Changes lists files compactly, folds new folders and acts on hover", async
       await writeFile(join(repo, "src", "panel", "list.ts"), "export const list = 2;\nexport const more = 3;\n");
       await writeFile(join(repo, "src", "panel", "row.ts"), "export const row = 2;\n");
       await writeFile(join(repo, "src", "theme.ts"), "export const theme = 3;\n");
-      await page.getByTitle("Refresh", { exact: true }).click();
+      await page.getByRole("button", { name: "Reload", exact: true }).click();
       await expect(row(page, "src/theme.ts")).toBeVisible({ timeout: 15_000 });
       await row(page, "src/theme.ts").dispatchEvent("mouseover");
       await row(page, "src/theme.ts").getByTitle("Stage changes").click();
@@ -134,6 +136,7 @@ test("Changes lists files compactly, folds new folders and acts on hover", async
         "M: modified since the last commit",
       );
       // The commit box is on top, above every list.
+      await openCommitBox(page);
       const box = page.getByTestId("commit-box");
       expect((await box.boundingBox())!.y).toBeLessThan((await staged.boundingBox())!.y);
       await expect(box.getByRole("button", { name: /^Commit/ })).toContainText("1");
@@ -241,6 +244,7 @@ test("a folded folder acts on its own files only, whatever its name", async () =
     await page.waitForLoadState("domcontentloaded");
     await expect(page.getByRole("tablist", { name: "Source Control views" })).toBeVisible({ timeout: 45_000 });
     await roomy(app, page);
+    await openChanges(page);
 
     const untracked = () => git(repo, ["ls-files", "--others", "--exclude-standard"], env).split("\n").filter(Boolean).sort();
     const staged = () => git(repo, ["diff", "--cached", "--name-only"], env).split("\n").filter(Boolean).sort();
@@ -323,6 +327,7 @@ test("a workspace opened below the repo root folds only inside itself", async ()
     await page.waitForLoadState("domcontentloaded");
     await expect(page.getByRole("tablist", { name: "Source Control views" })).toBeVisible({ timeout: 45_000 });
     await roomy(app, page);
+    await openChanges(page);
 
     await test.step("folders outside the workspace never fold and say where they are", async () => {
       await expect(folder(page, "src/gen")).toHaveAttribute("data-count", "2", { timeout: 15_000 });

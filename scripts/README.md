@@ -373,6 +373,7 @@ each conversation with the CLI's own terminal command and reads it back.
 | `test-chat-identity` | Who calls Studio's tools from an agent in Chat, for each of the six agents: the caller must descend from the chat's own process, its runtime and session are the engine's, and an outside process, a leftover of the pane's old terminal or last chat, and a nested agent are refused. Uses `chat-studio-harness.cjs`. |
 | `test-chat-child-permission` | An agent a chat starts never does more without asking than the chat (`src/shared/agent-permission.ts`): each mode's limit, launch and resume lines, the pane after a relaunch, and the card for one that cannot ask. The real Claude and Codex are in `tests/e2e/chat-subagents-real.spec.ts`. |
 | `test-inbox-waker` | An agent that could not be woken for a note is tried again a few times and when its state moves, never while it works or asks (`src/main/inbox-waker.ts`), and which tabs the user pointed an agent at (`src/main/pointed-agents.ts`). |
+| `test-agent-task-queue` | What the user hands an open agent from Source Control goes in once, one at a time, when it waits at an empty prompt, and never to another agent in the same tab (`src/main/agent-task-queue.ts`). |
 | `test-agent-resume` | A message starts an agent that sleeps once, however many arrive, and what its sender hears when it needs the user, stops or takes too long (`src/main/agent-resume.ts`). `tests/e2e/agent-wake.spec.ts` does it in the app, in Chat and in Terminal, and checks that no tab or focus moves. |
 | `test-child-results` | A child's answer or question wakes its idle parent once, in Chat and in a terminal, and not a parent that waits for it or has read it (`src/main/child-results.ts`). |
 | `test-chat-studio` | An agent in Chat as the rest of Studio sees it: rail state, one alert per event also when the CLI's own hooks, its notify program and a leftover terminal report the same turn, queued turns, stops, errors, crashes, a chat closed or replaced mid-turn, Catch-up's reports, session binding, titles, the quit prompt, inbox notices and what a phone reads and sends. `chat-studio-real.spec.ts` (opt-in, `CODARA_E2E_REAL_AGENTS=1`) checks alerts and the caller with the installed Claude, a throwaway home and a local model server. `chat-subagents-real.spec.ts` (same switch) has the installed Claude and Codex start each other from Chat. |
@@ -725,7 +726,11 @@ offline, `fetch: false`, and `HEAD`, the default and `checkout` unchanged),
 proof through another branch name's pull request: nothing removable now
 that was kept then, except through that proof), `test-agent-worktrees-docs` (every
 removal refusal code is documented in `docs/mcp-tools.md`),
-`test-lane-size` (a Source Control lane's
+`test-source-tree-layout` (which row and line each commit and branch of the
+Source Control tree gets, on made-up histories: main on the left, open
+branches, merged loops, what Pull brings, folds, the cap on lines),
+`test-source-branch-state` (what a branch of that tree says and asks for),
+`test-lane-size` (a branch's size in Source Control,
 split into code, tests, docs and generated: the path rule as a table, the
 parts adding up to the lane's total, and the one numstat the lane already
 runs, with no extra git process), `test-worktree-cleanup`

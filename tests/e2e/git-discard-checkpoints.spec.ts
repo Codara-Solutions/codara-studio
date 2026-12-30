@@ -3,7 +3,7 @@ import { _electron as electron, type ElectronApplication } from "playwright";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { prepare, roomy, shots } from "./source-control-fixture";
+import { chooseMore, openChanges, prepare, roomy, shots } from "./source-control-fixture";
 
 test("Source Control restores a guarded discard only while the file still matches", async () => {
   test.skip(process.platform === "win32", "the checkpoint tool is a POSIX executable");
@@ -40,11 +40,11 @@ esac
     );
     app = await electron.launch({ args: ["."], env });
     const page = await app.firstWindow();
-    const open = page.getByRole("button", { name: "Restore discarded changes" });
-    await expect(open).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByTestId("source-tree")).toBeVisible({ timeout: 45_000 });
     await roomy(app, page);
     expect(existsSync(calls)).toBe(false);
-    await open.click();
+    await chooseMore(page, "Restore discarded changes");
+    await page.getByRole("button", { name: "Restore discarded changes" }).click();
     const restore = page.getByRole("button", { name: /^Restore README.md from / });
     await expect(restore).toBeVisible();
     await shots(page, "discard-guard");
@@ -62,6 +62,8 @@ esac
     await page.getByTitle("Refresh discard checkpoints").click();
     await restore.click();
     await expect(page.getByText("Restored", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "‹ Back" }).click();
+    await openChanges(page);
     await expect(page.getByTitle("Modified: README.md")).toBeVisible();
     expect(await readFile(readme, "utf8")).toBe("saved edit\n");
     expect((await readFile(calls, "utf8")).match(/restore/g)).toHaveLength(1);

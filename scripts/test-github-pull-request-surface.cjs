@@ -55,21 +55,12 @@ function main() {
     "background refresh must not erase an import failure",
   );
   assert.match(queue, /<QueueMessage tone="error" alert>/);
-  assert.match(queue, /aria-busy=\{busyKey === item\.key\}/);
-  assert.match(queue, /return "Review";/);
-  assert.match(queue, /pullRequestDetails\(cwd, item\.pullRequest\.number\)/);
+  assert.match(queue, /readPullRequestDetails\(cwd, item\.pullRequest\)/);
   assert.match(queue, /Draft review in Chat/);
   assert.match(queue, /normal session permissions/);
   assert.match(queue, /Review merge/);
   assert.match(queue, /Description/);
   assert.match(queue, /changed files/);
-  assert.doesNotMatch(
-    queue,
-    /return "Import PR";/,
-    "selecting a PR must inspect it before any worktree mutation",
-  );
-  assert.ok(queue.includes('"Open pinned run"'));
-  assert.ok(queue.includes('"Open pinned worktree"'));
 
   // The queue reaches github.com, so it must never poll on a bare timer: the
   // only automatic reads happen while the section is on screen in a visible
@@ -114,16 +105,13 @@ function main() {
     /void load\(\{ refresh: refreshKey > 0, silent: false \}\)/,
     "a bumped refresh key must force a fresh read",
   );
-  const unified = source(
-    "src/renderer/src/components/git/GitHubSection.tsx",
-  );
+  const panel = source("src/renderer/src/components/git/GitPanel.tsx");
+  assert.match(panel, /<IconButton title="Reload" onClick=\{handleRefresh\}/, "the panel must keep one explicit refresh control");
   assert.match(
-    unified,
-    /title="Refresh GitHub issues and pull requests"/,
-    "the unified GitHub block must keep one explicit refresh control",
+    panel,
+    /const handleRefresh = useCallback\(\(\) => \{[\s\S]{0,120}setGitHubRefreshNonce\(/,
+    "Reload must read GitHub again, not only git",
   );
-  assert.match(unified, /onClick=\{\(\) => \{[\s\S]{0,120}onRefresh\(\);/);
-  assert.doesNotMatch(unified, /How this works/);
 
   assert.match(
     ipc,
@@ -137,7 +125,7 @@ function main() {
   );
 
   console.log(
-    "PASS desktop pinned-PR IPC, queue action, navigation, error retention, and stale-revision labels",
+    "PASS desktop pinned-PR IPC, queue action, navigation and error retention",
   );
 }
 

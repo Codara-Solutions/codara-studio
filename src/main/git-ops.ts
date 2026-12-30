@@ -506,7 +506,9 @@ async function computeGitLog(cwd: string): Promise<GitLog> {
       "--tags",
       "--remotes",
       "HEAD",
-      "--topo-order",
+      // Newest first, so branches nobody touched in months do not fill the
+      // cap before main's own commits. Parents still come after children.
+      "--date-order",
       // Full names: a short "feat/x" does not say if it is local or on a remote.
       "--decorate=full",
       "--color=never",
@@ -964,7 +966,7 @@ function classifyDiffLine(line: string): GitDiffLine["kind"] {
   return "context";
 }
 
-function parseDiff(relPath: string, raw: string): GitDiff {
+export function parseDiff(relPath: string, raw: string): GitDiff {
   if (/^Binary files /m.test(raw)) {
     return { path: relPath, binary: true, lines: [] };
   }

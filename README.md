@@ -206,7 +206,7 @@ been merged.
 | Open the Home page in a tab | Press Cmd+Shift+O on Mac or Ctrl+Shift+O elsewhere. |
 | Find a past session | Press Cmd+Shift+H on Mac or Ctrl+Shift+H elsewhere. |
 | Open Catch-up in a tab | Click **+** in the tab strip. |
-| Have an agent review a branch | Open Source Control, **Agents**, and press **Review with agent**. |
+| Have an agent review a branch | Open Source Control, click the branch in the tree, and press **Review with agent**. |
 | See token use and cost | Press Cmd+Shift+U on Mac or Ctrl+Shift+U elsewhere. |
 | Pair a phone | Open Settings, **Remote access**. |
 

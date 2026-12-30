@@ -514,6 +514,41 @@ test("prepareGitFix refuses bad input and remote workspaces", async (mod) => {
   assert.deepEqual(await mod.prepareGitFix({ cwd: "ssh://box/srv/app", kind: "conflicts" }, d), { ok: false, error: "Fix with agent works in local workspaces for now." });
 });
 
+test("a pull request that conflicts with its base is read from GitHub, and only while it does", async (mod) => {
+  const answer = (fields) => ({
+    diagnose: async () => ({ installed: true, authenticated: true }),
+    resolveRepository: async () => REPOSITORY,
+    getCurrentPullRequest: async () => fields && {
+      number: 42, title: "Add widgets", url: "https://github.com/acme/widgets/pull/42", state: "OPEN", baseBranch: "main", headBranch: "feat/widgets",
+      mergeStateStatus: "DIRTY", ...fields,
+    },
+  });
+  const ask = (fields) => mod.prepareGitFix({ cwd: "/repo", kind: "behind" }, deps(mod, { github: answer(fields) }));
+  const { ok, request } = await ask({});
+  assert.equal(ok, true);
+  assert.equal(request.title, "Resolve the conflicts of #42");
+  assert.match(request.prompt, /merge the latest main from the remote into it/);
+  assert.match(request.prompt, /Never force push/);
+  assert.deepEqual(await ask({ mergeStateStatus: "CLEAN" }), { ok: false, error: "#42 has no conflicts right now." });
+  assert.equal((await ask({ state: "MERGED" })).ok, false);
+  assert.equal((await ask(null)).ok, false);
+});
+
+test("an agent asked to commit gets the files, and is told not to push", async (mod) => {
+  const repo = makeRepo();
+  const d = deps(mod);
+  assert.deepEqual(await mod.prepareGitFix({ cwd: repo, kind: "commit" }, d), { ok: false, error: "There is nothing to commit right now." });
+  fs.writeFileSync(path.join(repo, "README.md"), "changed\n");
+  fs.mkdirSync(path.join(repo, "new"));
+  fs.writeFileSync(path.join(repo, "new", "ünï.txt"), "x\n");
+  const { ok, request } = await mod.prepareGitFix({ cwd: repo, kind: "commit" }, d);
+  assert.equal(ok, true);
+  assert.equal(request.summary[0], "2 changed files on main");
+  assert.match(request.prompt, / M README\.md/);
+  assert.match(request.prompt, /\?\? "?new\/ünï\.txt/);
+  assert.match(request.prompt, /Do not push/);
+});
+
 test("availableFixAgents reports which CLIs can start", async (mod) => {
   const found = await mod.availableFixAgents({ resolveBinary: async (name) => (name === "claude" || name === "pi" ? `/bin/${name}` : null) });
   assert.deepEqual(found, { claude: true, codex: false, grok: false, pi: true, omp: false });

@@ -1,6 +1,7 @@
 // Bounded GitHub projections shared by main, preload, and renderer. These
 // intentionally exclude credentials, raw `gh` output, PR bodies, reviews, and
-// comments; the source-control panel only needs enough data to orient the user.
+// the text of comments; an issue brings only the first lines of its own text.
+// The source-control panel needs just enough to orient the user.
 
 import type { Workspace } from "./types";
 
@@ -40,6 +41,12 @@ export interface GitHubPullRequestSummary {
   headBranch: string;
   /** False only when GitHub confirms the head branch belongs to this repository. */
   isCrossRepository?: boolean;
+  /** Absent from reads that only look at heads. */
+  author?: string;
+  createdAt?: string;
+  additions?: number;
+  deletions?: number;
+  changedFiles?: number;
   updatedAt?: string;
   reviewDecision?: string;
   mergeStateStatus?: string;
@@ -96,6 +103,15 @@ export interface GitHubIssueSummary {
   title: string;
   url: string;
   labels: string[];
+  /** The rest comes with the open issues' list only. */
+  author?: string;
+  assignees?: string[];
+  /** The first lines, as plain text a stranger wrote. */
+  excerpt?: string;
+  excerptTruncated?: boolean;
+  /** GitHub is asked for 100 at most, so 100 means "100 or more". */
+  comments?: number;
+  createdAt?: string;
   updatedAt?: string;
 }
 

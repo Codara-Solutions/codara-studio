@@ -98,18 +98,26 @@ const PULL_REQUEST_SUMMARY_JSON_FIELDS = [
   "mergeStateStatus",
   "headRefOid",
   "statusCheckRollup",
+  "author",
+  "createdAt",
+  "additions",
+  "deletions",
+  "changedFiles",
 ].join(",");
 
 const PULL_REQUEST_DETAILS_JSON_FIELDS = [
   PULL_REQUEST_SUMMARY_JSON_FIELDS,
-  "author",
   "body",
-  "additions",
-  "deletions",
-  "changedFiles",
   "labels",
   "files",
 ].join(",");
+
+const ISSUE_LIST_JSON_FIELDS = "number,title,url,labels,updatedAt,createdAt,author,assignees,comments,body";
+const MAX_ISSUE_EXCERPT_CHARS = 600;
+// `gh` has no field for the number of comments: it reads them whole. Counting
+// them, and cutting the text, inside `gh` keeps its answer small.
+const ISSUE_LIST_JQ =
+  `map(. + {comments: (.comments | length), body: ((.body // "")[0:${MAX_ISSUE_EXCERPT_CHARS + 1}])})`;
 
 // Import pins the exact base and head commits plus the head repository
 // identity, so it keeps the wider set and with it the gh 2.63 floor.
@@ -751,7 +759,9 @@ export function createGitHubCliAdapter(
           ? ["--repo", repositorySelector(repository)]
           : []),
         "--json",
-        "number,title,url,labels,updatedAt",
+        ISSUE_LIST_JSON_FIELDS,
+        "--jq",
+        ISSUE_LIST_JQ,
       ];
       const stdout = await runRead(cwd, args);
       return parseIssueSummaries(stdout, repository);
@@ -1260,6 +1270,8 @@ function parseIssueSummaryRecord(
     return requiredString(label, "name", MAX_ISSUE_LABEL);
   });
   const updatedAt = optionalIsoTimestamp(value.updatedAt, "updatedAt");
+  const createdAt = optionalIsoTimestamp(value.createdAt, "createdAt");
+  const author = optionalLogin(value.author);
   const number = requiredPositiveInteger(value, "number");
   return {
     number,
@@ -1271,8 +1283,28 @@ function parseIssueSummaryRecord(
       number,
     ),
     labels,
+    ...(author ? { author } : {}),
+    ...(Array.isArray(value.assignees)
+      ? { assignees: value.assignees.slice(0, 5).flatMap((assignee) => optionalLogin(assignee) ?? []) }
+      : {}),
+    ...(typeof value.body === "string" ? issueExcerpt(value.body) : {}),
+    ...(value.comments !== undefined ? { comments: requiredNonNegativeInteger(value, "comments") } : {}),
+    ...(createdAt ? { createdAt } : {}),
     ...(updatedAt ? { updatedAt } : {}),
   };
+}
+
+function issueExcerpt(body: string): Pick<GitHubIssueSummary, "excerpt" | "excerptTruncated"> {
+  // Issue templates leave their instructions in comments GitHub does not show.
+  const seen = body.replace(/<!--[\s\S]*?(?:-->|$)/gu, "").replace(/(?:\r?\n[ \t]*){3,}/gu, "\n\n");
+  const { text, truncated } = boundedDetailText(seen, "issue body", MAX_ISSUE_EXCERPT_CHARS * 3);
+  return { excerpt: text, ...(truncated || body.length > MAX_ISSUE_EXCERPT_CHARS ? { excerptTruncated: true } : {}) };
+}
+
+/** Absent when the account is gone or its name is not one GitHub gives. */
+function optionalLogin(value: unknown): string | undefined {
+  const login = isRecord(value) ? value.login : undefined;
+  return typeof login === "string" && /^[\w.[\]-]{1,100}$/u.test(login) ? login : undefined;
 }
 
 function assertCwd(cwd: string): void {
@@ -1581,6 +1613,8 @@ function parsePullRequestSummaryRecord(
   const mergeStateStatus = optionalStatus(value.mergeStateStatus, "mergeStateStatus");
   const headCommitOid = optionalCommitOid(value.headRefOid, "headRefOid");
   const checks = parseCheckSummary(value.statusCheckRollup, includeChecks);
+  const author = optionalLogin(value.author);
+  const createdAt = optionalIsoTimestamp(value.createdAt, "createdAt");
 
   return {
     number,
@@ -1591,6 +1625,15 @@ function parsePullRequestSummaryRecord(
     baseBranch,
     headBranch,
     ...(isCrossRepository !== undefined ? { isCrossRepository } : {}),
+    ...(author ? { author } : {}),
+    ...(createdAt ? { createdAt } : {}),
+    ...(value.changedFiles !== undefined
+      ? {
+          additions: requiredNonNegativeInteger(value, "additions"),
+          deletions: requiredNonNegativeInteger(value, "deletions"),
+          changedFiles: requiredNonNegativeInteger(value, "changedFiles"),
+        }
+      : {}),
     ...(updatedAt ? { updatedAt } : {}),
     ...(reviewDecision ? { reviewDecision } : {}),
     ...(mergeStateStatus ? { mergeStateStatus } : {}),

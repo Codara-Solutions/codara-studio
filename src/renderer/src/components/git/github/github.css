@@ -1,0 +1,171 @@
+/* Pull requests and Issues (DESIGN.md, "Source Control"). The rows share the
+   tree's look, without its lanes. */
+.gh-list {
+  --tree-inset: 12px;
+  padding-bottom: 8px;
+  font-family: var(--font-sans);
+}
+
+.gh-list .tree-row {
+  min-height: 44px;
+}
+
+.gh-list .tree-title {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.gh-list .tree-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gh-list .tree-sub .tree-tag {
+  max-width: 110px;
+}
+
+.gh-say {
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.gh-say.is-bad {
+  color: var(--danger);
+}
+
+.gh-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted-2);
+}
+
+.gh-dot[data-tone="ok"],
+.gh-dot[data-tone="wait"] {
+  background: var(--ink);
+}
+
+.gh-dot[data-tone="work"] {
+  background: var(--accent);
+}
+
+.gh-dot[data-tone="bad"] {
+  background: var(--danger);
+}
+
+.gh-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+  margin: 2px 0 8px;
+  color: var(--ink-dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.gh-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 12px;
+  margin: 0 0 8px;
+}
+
+.gh-facts dt {
+  color: var(--muted);
+}
+
+.gh-facts dd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+}
+
+.gh-give {
+  margin: 2px 0 6px;
+}
+
+.gh-give-label {
+  color: var(--muted);
+}
+
+.gh-agent {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% + 16px);
+  min-height: 28px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink-dim);
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+
+.gh-agent:hover:enabled {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.gh-agent:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.gh-agent:disabled {
+  opacity: 0.6;
+}
+
+.gh-agent-task {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gh-agent .scm-made-by {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
+.gh-agent-state {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.gh-note {
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  margin-top: 4px;
+  padding: 0 9px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}
+
+.gh-note:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.gh-foot {
+  margin: 0 12px;
+}
