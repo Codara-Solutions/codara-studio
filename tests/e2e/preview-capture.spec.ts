@@ -267,10 +267,11 @@ test("capture tools: screenshot options, before/after diff, sizes and recording,
     const asRun = (method: string, params: Record<string, unknown>, timeoutMs?: number) => request(method, { ...params, runId }, timeoutMs);
     await asRun("preview.wait_for", { tabId, selector: "#box" });
     expect(await page.locator("webview").evaluateAll((els) => els.filter((el) => getComputedStyle(el).visibility === "visible").length)).toBe(1);
-    // The agent works while the user is elsewhere: the window is minimized and hidden.
+    // The agent works while the user is elsewhere: the window is minimized and
+    // hidden. On macOS a minimize still animating undoes the hide after it.
     await app.evaluate(({ BrowserWindow }) => {
       for (const window of BrowserWindow.getAllWindows()) {
-        window.minimize();
+        if (process.platform !== "darwin") window.minimize();
         window.hide();
       }
     });
@@ -329,7 +330,7 @@ test("capture tools: screenshot options, before/after diff, sizes and recording,
     const baseline = await asRun("preview.compare", { tabId, mode: "baseline", name: "home" });
     expect(baseline).toMatchObject({ mode: "baseline", name: "home", replaced: false });
     expect(existsSync(baseline.path)).toBe(true);
-    await asRun("preview.navigate", { tabId, url: fixture.url });
+    await asRun("preview.navigate", { tabId, url: fixture.url, reload: true });
     await asRun("preview.wait_for", { tabId, selector: "#box" });
     const same = await asRun("preview.compare", { tabId, name: "home" });
     expect(same).toMatchObject({ mode: "diff", percent: 0, summary: "No visible change." });

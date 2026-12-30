@@ -39,6 +39,8 @@ export interface FindBarProps {
   unsupported?: Partial<Record<keyof FindOptions, string>>;
   /** Editable documents only. */
   replace?: FindReplaceModel | null;
+  /** One line under the field, such as what is not searched yet. */
+  note?: ReactNode;
 }
 
 const ALT = IS_MAC ? "⌥⌘" : "Alt+";
@@ -74,6 +76,7 @@ export default function FindBar({
   focusToken,
   unsupported,
   replace,
+  note,
 }: FindBarProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const replaceRef = useRef<HTMLInputElement>(null);
@@ -311,6 +314,7 @@ export default function FindBar({
             <span className="codara-find__spacer" aria-hidden />
           </div>
         )}
+        {note && <div className="codara-find__row codara-find__note">{note}</div>}
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 import { isAbsolute } from "node:path";
 import { AGENT_SESSION_RUNTIMES } from "@shared/agent-sessions";
-import type { ChatInput, ChatOpenRequest, ChatResponse, ChatSettings } from "@shared/chat-engine";
+import { isPastId, type ChatInput, type ChatOpenRequest, type ChatResponse, type ChatSettings } from "@shared/chat-engine";
 import { isRemotePath } from "@shared/remote";
 
 // Everything the renderer sends, rebuilt from the fields the contract names.
@@ -61,19 +61,24 @@ export function parseSettings(value: unknown): ChatSettings {
   };
 }
 
+export function parseRuntime(value: unknown): ChatOpenRequest["runtime"] {
+  if (!(AGENT_SESSION_RUNTIMES as readonly unknown[]).includes(value)) fail("Invalid agent.");
+  return value as ChatOpenRequest["runtime"];
+}
+
 export function parseOpenRequest(value: unknown): ChatOpenRequest {
-  const { runtime, cwd, paneId, workspaceId, nativeSessionId, settings, accountProfileId } = record(value, "chat");
-  if (!(AGENT_SESSION_RUNTIMES as readonly unknown[]).includes(runtime)) fail("Invalid agent.");
+  const { runtime, cwd, paneId, workspaceId, nativeSessionId, settings, accountProfileId, continues } = record(value, "chat");
   // Drivers put it on a command line, where a leading dash would be a flag.
   if (typeof nativeSessionId === "string" && !/^[A-Za-z0-9_][\w.:/\\ -]*$/.test(nativeSessionId)) fail("Invalid session.");
   return {
-    runtime: runtime as ChatOpenRequest["runtime"],
+    runtime: parseRuntime(runtime),
     cwd: absolutePath(cwd, "folder"),
     paneId: paneId === null || paneId === undefined ? null : parseId(paneId, "pane"),
     ...(workspaceId !== undefined ? { workspaceId: parseId(workspaceId, "workspace") } : {}),
     ...(nativeSessionId !== undefined && nativeSessionId !== null ? { nativeSessionId: parseId(nativeSessionId, "session") } : {}),
     ...(settings !== undefined ? { settings: parseSettings(settings) } : {}),
     ...(accountProfileId !== undefined && accountProfileId !== null ? { accountProfileId: parseId(accountProfileId, "account") } : {}),
+    ...(isPastId(continues) ? { continues } : {}),
   };
 }
 

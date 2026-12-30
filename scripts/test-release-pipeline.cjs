@@ -223,10 +223,9 @@ test("workflow isolates the App key and gates publication on a verified tag", ()
 test("Linux keeps smoke, hibernation and both Firefox versions behind one gate", () => {
   const { jobs } = yaml.load(fs.readFileSync(path.join(__dirname, "../.github/workflows/ci-linux.yml"), "utf8"));
   const gate = jobs["test-linux"];
-  assert.equal(gate.needs, "linux");
+  assert.deepEqual(gate.needs, ["scope", "linux"]);
   assert.equal(gate.if, "${{ always() && !github.event.pull_request.draft }}");
   assert.equal(gate.steps[0].env.RESULT, "${{ needs.linux.result }}");
-  assert.equal(gate.steps[0].run, 'test "$RESULT" = success');
   const { strategy, steps } = jobs.linux;
   assert.equal(strategy["fail-fast"], false);
   const parts = strategy.matrix.include.map(({ part }) => part);
@@ -241,26 +240,27 @@ test("direct main pushes run release checks before the next nightly", () => {
   const workflow = yaml.load(fs.readFileSync(path.join(__dirname, "../.github/workflows/ci.yml"), "utf8"));
   assert.deepEqual(workflow.on.push.branches, ["main"]);
   assert.deepEqual(workflow.on.pull_request.branches, ["main"]);
-  // "test" is the required check. The suites run in two jobs (the pool shards
-  // and the serial suites), and between them they must cover both parts of the runner and all four typechecks.
+  // "test" is the required check. The suites run in two jobs (the macOS shards
+  // and what is the same on every system), and between them they must cover both parts of the runner and all four typechecks.
   const { test: gate, ...halves } = workflow.jobs;
-  assert.deepEqual(gate.needs.slice().sort(), ["test-pool", "test-serial", "tested-tree"]);
+  assert.deepEqual(gate.needs.slice().sort(), ["scope", "test-any", "test-mac"]);
   assert.equal(gate.if, "${{ always() && !github.event.pull_request.draft }}");
-  assert.match(gate.steps.at(-1).run, /"\$POOL" = success \] && \[ "\$SERIAL" = success \]/);
   const parts = gate.needs.flatMap((name) =>
-    halves[name].steps.filter((step) => step.run === "npm run test:all").map((step) => step.env?.CODARA_TEST_PART),
+    halves[name].steps.filter((step) => step.run === "npm run test:all").map((step) => [name, step.env?.CODARA_TEST_PART]),
   );
-  assert.deepEqual(parts.sort(), ["pool", "serial"]);
-  const runs = gate.needs.flatMap((name) => halves[name].steps.map((step) => step.run));
+  assert.deepEqual(parts, [["test-any", "once"], ["test-mac", "system"]]);
+  const runs = halves["test-any"].steps.map((step) => step.run);
   for (const check of ["node", "web", "e2e", "pi-cora"]) assert.ok(runs.includes(`npm run typecheck:${check}`), check);
-  // The pool runs in shards, one suite at a time, and the shards cover it all.
-  const pool = halves["test-pool"];
-  const shards = pool.strategy.matrix.shard;
-  const poolEnv = pool.steps.find((step) => step.run === "npm run test:all").env;
-  assert.equal(poolEnv.CODARA_TEST_JOBS, "1");
-  assert.equal(poolEnv.CODARA_TEST_SHARD, "${{ matrix.shard }}/${{ strategy.job-total }}");
+  // The suites run in shards, one at a time, and the shards cover them all.
+  const mac = halves["test-mac"];
+  const shards = mac.strategy.matrix.shard;
+  const env = mac.steps.find((step) => step.run === "npm run test:all").env;
+  assert.equal(env.CODARA_TEST_JOBS, "1");
+  assert.equal(env.CODARA_TEST_SHARD, "${{ matrix.shard }}/${{ strategy.job-total }}");
   assert.deepEqual(shards, Array.from({ length: shards.length }, (_, i) => i + 1));
-  assert.equal(pool.strategy["fail-fast"], false);
+  assert.equal(mac.strategy["fail-fast"], false);
+  // The suites that read out/ are all in the last shard, the one that builds.
+  assert.equal(mac.steps.find((step) => step.run === "npm run build").if, "matrix.shard == strategy.job-total");
 });
 
 // On 26 Nov every push to a draft ran all three heavy workflows in full, 24

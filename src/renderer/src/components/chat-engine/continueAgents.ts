@@ -16,7 +16,8 @@ export function continueText(titles: string[]): string {
 
 /** Stopped by the user, by a Stop of the whole turn, or by a restart. A nested one is its parent's to start. */
 export function canContinue(item: ToolItem): boolean {
-  if (item.status !== "stopped") return false;
+  // One from before the chat changed agents was another agent's.
+  if (item.status !== "stopped" || item.past) return false;
   return item.session ? !!item.session.stopped && !!item.session.panel : !item.parentId && !item.mcp;
 }
 

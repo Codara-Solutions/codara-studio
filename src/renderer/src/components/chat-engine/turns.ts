@@ -42,9 +42,9 @@ export interface TimelineInput {
   turns?: ChatSnapshot["turns"];
 }
 
-/** A user's message begins a turn, unless it joined the one that ran. */
+/** A user's message begins a turn, unless it joined the one that ran. So does another agent. */
 export function beginsTurn(item: ChatItem): boolean {
-  return item.type === "user" && !item.steered && !item.parentId;
+  return item.type === "agent-switch" || item.type === "user" && !item.steered && !item.parentId;
 }
 
 function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {

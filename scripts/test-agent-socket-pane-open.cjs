@@ -128,6 +128,11 @@ async function main() {
     { paneId: "pane-a" },
     "the old process's teardown must not revoke its replacement",
   );
+  const beside = capabilities.mintPaneSocketCapability("pane-a", { keepEarlier: true });
+  assert.ok(capabilities.authorizePaneSocketCapability(respawned.environment.SPARK_PANE_TOKEN), "a chat keeps its access while another agent starts");
+  beside.revoke();
+  assert.equal(capabilities.authorizePaneSocketCapability(beside.environment.SPARK_PANE_TOKEN), null);
+  assert.ok(capabilities.authorizePaneSocketCapability(respawned.environment.SPARK_PANE_TOKEN), "and when that one failed");
   respawned.revoke();
   assert.equal(capabilities.authorizePaneSocketCapability(respawned.environment.SPARK_PANE_TOKEN), null);
   assert.equal(capabilities.mintPaneSocketCapability("../escape"), null, "only well-formed pane ids get a credential");

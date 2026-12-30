@@ -27,6 +27,7 @@ const http = require("node:http");
 const Module = require("node:module");
 const os = require("node:os");
 const path = require("node:path");
+const { waitUntil } = require("./wait-until.cjs");
 const ts = require("typescript");
 
 const ROOT = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "worker-model-catalog-"));
@@ -276,8 +277,7 @@ async function main() {
     clock += 11 * 60_000;
     const stale = await catalog.read();
     assert.ok(stale.models.length > 0);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    assert.ok(provider.requests.length >= 3, "the stale read started a refresh");
+    await waitUntil(() => provider.requests.length >= 3, "the refresh a stale read starts");
   });
 
   await check("a model released later is New, switched off, and kept New for two weeks", async () => {

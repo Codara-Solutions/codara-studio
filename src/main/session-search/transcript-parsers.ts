@@ -92,6 +92,8 @@ const EXTRA_WRAPPER_TAGS = [
   "user_info",
   "send_user_message_question_reply",
   "external_codex_apps_open_page",
+  "external_codara_handoff",
+  "app-context",
   "recommended_plugins",
   "turn_aborted",
   "permissions instructions",

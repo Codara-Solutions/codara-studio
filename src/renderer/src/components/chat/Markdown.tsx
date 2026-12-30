@@ -211,7 +211,7 @@ function CodeBlock({ children }: { children?: React.ReactNode }) {
   if (language === "mermaid") return <pre style={CODE_BLOCK_STYLE}>{children}</pre>;
   return (
     <div className="cora-md-code">
-      <div className="cora-md-code__bar">
+      <div className="cora-md-code__bar" data-find-skip="">
         <span className="cora-md-code__lang">{language ?? ""}</span>
         <CopyCodeButton getText={() => nodeText(children).replace(/\n$/, "")} />
       </div>

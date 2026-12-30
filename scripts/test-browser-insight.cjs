@@ -16,6 +16,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const esbuild = require("esbuild");
+const { waitUntil } = require("./wait-until.cjs");
 const { startCdpChromium } = require("./fixtures/cdp-chromium.cjs");
 const { startInsightFixture } = require("./fixtures/insight-pages.cjs");
 
@@ -356,6 +357,7 @@ async function inChromium(lib) {
 
     // Page quality.
     const qualityTarget = await makeTarget(lib, chromium, `${server.origin}/quality`);
+    await waitUntil(() => qualityTarget.evaluate("document.readyState === 'complete'").catch(() => false), "the page's load");
     await sleep(300);
     const quality = await lib.auditQuality(qualityTarget);
     assert.equal(quality.kind, "quality");
@@ -382,6 +384,7 @@ async function inChromium(lib) {
 
     // Core Web Vitals on a loaded page, then after a slow click.
     const perfTarget = await makeTarget(lib, chromium, `${server.origin}/perf`);
+    await waitUntil(() => perfTarget.evaluate("document.readyState === 'complete'").catch(() => false), "the page's load");
     await sleep(600);
     const first = await lib.measureVitals(perfTarget);
     assert.equal(first.action, "vitals");

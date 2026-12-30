@@ -19,7 +19,7 @@ The code map for the rest of the repository is
 |---|---|
 | `npm test` | Runs every `scripts/test-*.cjs` and `test-*.mjs`, a few at a time (see below). About 2 minutes. |
 | `npm test -- <regex>` | Runs only the files whose name matches the regex, for example `npm test -- step-lifecycle` or `npm test -- "^test-(claude\|codex)-"`. A filter matching no files exits with code 2. |
-| `npm run test:changed` | Runs only the suites that can see a file changed since the merge base with `origin/main`, committed or not. `npm run test:changed -- <ref>` picks another base, and `-- --list` prints the selection without running it. Use it in the inner loop; `npm test` stays the gate before landing. |
+| `npm run test:changed` | Runs only the suites that can see a file changed since the merge base with `origin/main`, committed or not. `npm run test:changed -- <ref>` picks another base, and `-- --list` prints the selection without running it, and `-- --direct` keeps only suites that name a changed file themselves and need no build (CI uses it when only documentation changed). Use it in the inner loop; `npm test` stays the gate before landing. |
 | `CODARA_TEST_JOBS=1 npm test` | The old behavior: one suite at a time, in name order, with the name printed before it runs. |
 | `node scripts/test-notify-policy.cjs` | Runs one suite directly. Suites find the repository from their own file location, so you do not need to `cd` first. |
 | `npm run test:<name>` | Shortcuts for some suites or groups of suites, defined in `package.json`. You never need one: the runner already picks up every file. |
@@ -60,11 +60,13 @@ How `scripts/run-all-tests.cjs` works:
     without a name unique to the suite.
   - Durations are kept in `node_modules/.cache/codara-tests/timings.json`,
     and the next run starts the longest suites first.
-  - `CODARA_TEST_PART=pool` runs every suite except the serial ones, and
-    `CODARA_TEST_PART=serial` only those. CI runs them on four machines at
-    once: the pool in three shards (`CODARA_TEST_SHARD=1/3` to `3/3`: the
-    slow suites listed in `SLOW_POOL_SUITES` balanced by their seconds, the
-    rest in name order), the serial suites on the fourth.
+  - A file with a `// test-runner: built` line reads `out/`, so CI runs it on
+    the machine that builds. A file with a `// test-runner: once` line is slow
+    and gives the same answer on every system: CI runs it on Linux only.
+  - `CODARA_TEST_PART` picks a part (`once`, `serial`, `pool` or `system`) and
+    `CODARA_TEST_SHARD=k/n` one of n shares of it. The top of
+    `run-all-tests.cjs` says what each holds. A suite over about 10 seconds on
+    CI belongs in its `SLOW_SUITES`, which keeps the shares even.
   - `CODARA_TEST_BUDGET_SECONDS=900` stops the run once it has taken that
     long and fails it, naming the suites it stopped and the ones that never
     started. CI sets one so a slow suite fails with that message instead of
@@ -87,13 +89,14 @@ How `scripts/run-all-tests.cjs` works:
 
 ### Pool-safe suites
 
-CI runs the pool two suites at a time on a 3-core macOS runner, so every
+CI runs on 3-core macOS runners, some suites two at a time, so every
 suite gets less CPU than on your machine, and how much less changes from run
 to run. A suite that passes alone can fail there. Rules:
 
 - Wait for a state, not for a time. Poll for the file, the message or the
   run status the next step needs; a deadline on that poll only bounds a hang,
-  so make it generous (20 s), never tight. Waiting until "something started"
+  so make it generous (20 s), never tight (`waitUntil` in `wait-until.cjs`
+  does this). A fixed sleep is only right to show that nothing happens. Waiting until "something started"
   is not waiting until it settled: `test-run-message-scrub.cjs` sent its next
   message while the previous turn was still running, and it was queued.
 - Time a wait between two events the code under test causes (two requests
@@ -165,21 +168,22 @@ Most suites need only `npm install`. These are the exceptions:
 | POSIX tools | `test-owned-process-tree-descendants.cjs` (needs `ps`), `test-pty-inherited-env.cjs` (skips its zsh probes without `/bin/zsh`), `test-ssh-keys.cjs` (skips key generation without `ssh-keygen`) | On Windows they run a reduced set of checks. |
 | A `codara-mobile` checkout next to this repo | `test-cora-history-interop.cjs`, `test-cora-run-interop.cjs`, and some checks in `test-remote-access.cjs` | They print `SKIP` when the sibling repo is missing, as on CI. |
 
-CI (`.github/workflows/ci.yml`, macOS, pull requests into `main` and pushes
-to it) runs on four machines at once. `test (pool 1/3)` to `test (pool 3/3)`
-each run `npm run build`, `npx playwright install chromium`, then
-`npm run test:all` with `CODARA_TEST_PART=pool`, `CODARA_TEST_SHARD=1/3` to
-`3/3` (a third of the pool each, balanced by `SLOW_POOL_SUITES`) and one suite at a time;
-`test (serial, typecheck)` runs the four typechecks and the build, then the
-serial suites. Each has a time budget (`CODARA_TEST_BUDGET_SECONDS`), and the
-required `test` check passes only when all four do. A push to `main` skips
-the four when `ci-tested-tree.cjs` finds that its pull request passed `test`
-on the same git tree; a direct push, a stale branch or a failed lookup runs
-them. Release calls this same workflow before building the signed packages
-and always runs them.
+CI (`.github/workflows/ci.yml`, pull requests into `main` and pushes to it)
+runs the suites on four macOS machines, `test (macOS 1/4)` to `4/4`
+(`CODARA_TEST_PART=system`), one suite at a time except the ones that mostly
+wait for git (`PAIRED_SUITES`). The last machine also has the serial suites and
+those that read `out/`, so only that one builds. The typechecks and the `once`
+suites run on Linux. The required `test` check passes only when all of them do.
+A push to `main` skips them when `ci-tested-tree.cjs` finds that its pull
+request passed `test` on the same git tree; a direct push, a stale branch or a
+failed lookup runs them. A pull request that changes only documentation
+(`ci-docs-only.cjs`) runs the typechecks and the suites that read it, and both
+required checks still report. Release calls this same workflow before building
+the signed packages and always runs everything.
 
-`.github/workflows/ci-linux.yml` runs the same split under Xvfb without
-repeating the typechecks. Two more Linux runners run Playwright in parallel.
+`.github/workflows/ci-linux.yml` runs the suites under Xvfb in
+three pool shards and a serial part, without the typechecks and the `once`
+suites. Two more Linux runners run Playwright in parallel.
 One runs smoke and hibernation specs, the other tests the Firefox extension
 on the current and ESR releases. `test-linux` requires all six jobs.
 
@@ -262,7 +266,7 @@ calls.
 | `test-followup-rehoming`, `test-force-pause-resume`, `test-run-resume-guard`, `test-run-recovery-contracts`, `test-wedged-run-recovery`, `test-late-failure-preservation`, `test-manager-turn-recovery` | Regression cases, most from real runs (the file header names the run id): pause, resume, stuck runs, late failures. |
 | `test-manager-turn-policy`, `test-manager-call-settlement`, `test-manager-prompt-cache`, `test-manager-playbooks`, `test-run-manager-session-cleanup`, `test-run-runtime-shutdown` | The manager turn: failure policy, settling tool calls, prompt-cache layout, the playbooks in the system prompt, cleanup. |
 | `test-completion-tail`, `test-codara-complete-application`, `test-result-manifest`, `test-run-questions`, `test-autonomous-question-policy`, `test-manual-review` | Completion and results: the `codara_complete` outbox, the result manifest, questions to the user. |
-| `test-lifecycle-events`, `test-buffered-events`, `test-run-retention-sandbox-safety` | The event journal (`event-log.ts`) and run retention. |
+| `test-lifecycle-events`, `test-buffered-events`, `test-run-store-delete-misnamed-folder` | The event journal (`event-log.ts`), run deletion and retention. |
 | `test-agent-liveness`, `test-orchestration-timeout-margin`, `test-failure-taxonomy` | Liveness timers, deadlines between the MCP client and the socket, classifying worker failures. |
 | `test-direct-conversation`, `test-cora-evidence-rules`, `test-prompt-punctuation`, `test-autocompaction`, `test-cora-model-preference`, `test-gpt56-catalog` | Direct conversations, prompt rules, compaction, model order and fallback, the model catalog. |
 
@@ -376,6 +380,8 @@ each conversation with the CLI's own terminal command and reads it back.
 | `test-agent-hibernation-policy`, `test-agent-hibernation-census`, `test-agent-hibernation-prompt-helpers`, `test-agent-hibernation-main`, `test-agent-sleep-summary`, `test-pty-hibernate` | Idle agents sleeping (agent hibernation): the setting, which panes are candidates (every pane but the one with the keyboard) and what a touch does to the idle clock, the notifier evidence and idle clock that must hold, the process census that keeps a pane with a dev server or a late child awake (POSIX and Windows listings, the Windows console-list answer, a prompt theme's own workers holding the terminal, proved on a real Linux terminal by `test-agent-hibernation-prompt-helpers`, Codara's own MCP server at any age, the one minute boot window, the Windows PowerShell tool shell, and real Windows trees in `scripts/fixtures/agent-hibernation`), a pane a phone has open, main's re-check and generation-fenced stop, the card's line read from the transcript (the session's name, its title, the agent's rail note, the last prompt), the output kept for the sleeping view, the sleeping record a reloaded window reads and that ends once the woken pane exits, a hibernated exit that raises no alert, and a sleeping pane across persist, hydration and the quit snapshot. `test-agent-delivery` covers the send refused for a sleeping pane, `test-studio-terminal-share` the phone check. |
 | `test-chat-driver-codex` | The Codex chat driver (`src/main/chat-engine/codex/`) against `codex app-server` exchanges recorded from the real binary and played back by a child process (`scripts/fixtures/codex-chat/`): pictures, approvals, questions, plans, subagents, MCP tools and views, steering, stop, fast mode, limits, rewind, fork, a killed process and paged history. A request that differs from the recording fails. Also refused, unanswered and dropped messages, an open cancelled halfway, and the version check. |
 | `test-chat-engine` | The chat engine (`src/main/chat-engine/`) against a scripted driver (`chat-engine-fake-driver.cjs`) on a fake clock: one chat per pane and one owner per session, double opens, every close race, crashes, the queue, uncertain delivery that is never repeated, steering, requests answered once, bounded history, visuals and MCP Apps. |
+| `test-chat-limit-waits` | A chat that continues when its usage limit resets (`chat-engine/limit-waits.ts`) on a fake clock: one timer, a restart and a sleep in between, never sent twice, what cancels it, a limit that is still reached, and that it keeps the computer awake like other waking agents. |
+| `test-chat-continue-with` | A chat that goes on with another agent (`chat-engine/registry.ts` `continueWith`, `past.ts`) against scripted drivers and real files: the old agent stays until the new one runs, every refusal and failed start changes nothing, the hand-over note is sent once and as data, and what was said before stays in view after a restart, a rewind, a fork and the way back. |
 | `test-chat-engine-children` | With real processes: a crashed agent's running command is ended, a daemon that had left its tree is not. |
 | `test-chat-folder-trust` | Where Chat may start an agent: an unknown folder asks, the user's answer is kept in Studio's own record, and it covers no more than was asked. |
 | `test-chat-engine-input` | The chat engine's edges: renderer input checks, the IPC channels, the private store for queues and visual positions, and the binary, account and environment an agent starts with. |

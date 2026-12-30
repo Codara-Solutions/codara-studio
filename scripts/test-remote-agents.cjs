@@ -40,6 +40,8 @@ const os = require("node:os");
 const path = require("node:path");
 const esbuild = require("esbuild");
 
+const { runDirBase } = require("./run-all-tests.cjs");
+
 const ROOT = path.resolve(__dirname, "..");
 const TMP = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codara-remote-agents-")));
 
@@ -111,7 +113,10 @@ function machine(name, { tmux = true, claude = true, sessionAlive = false, tmuxV
   return {
     dir,
     run(line, cwd = dir) {
-      const out = execFileSync("/bin/sh", ["-c", line], {
+      // Studio also searches the usual install folders. The absolute ones are
+      // this computer's: its real tmux would answer, on the user's own server.
+      const own = line.replace(/:\/[^:"']+(?=[:"])/g, "");
+      const out = execFileSync("/bin/sh", ["-c", own], {
         cwd,
         env: { PATH: bin, HOME: dir },
         encoding: "utf8",
@@ -194,9 +199,10 @@ function realTmux() {
 
     if (realTmux()) {
       // The same arguments against the real tmux, detached, on a socket in a
-      // throwaway folder so no tmux server of this computer is touched.
-      const sockets = path.join(TMP, "tmux-sockets");
-      fs.mkdirSync(sockets, { recursive: true, mode: 0o700 });
+      // throwaway folder so no tmux server of this computer is touched. A
+      // socket path holds about 100 characters, which macOS's own temporary
+      // folder nearly fills: the runner's short base leaves room.
+      const sockets = fs.mkdtempSync(path.join(runDirBase(), "ct-tmux-"));
       const env = { ...process.env, TMUX_TMPDIR: sockets, TMUX: "" };
       const real = args.slice(0, at).concat(["new-session", "-d", "-s", "codara-pane-7", "-x", "120", "-y", "40", "-c", project, "tmux wait-for -S pane-ready; exec sleep 30"]);
       try {
@@ -224,6 +230,7 @@ function realTmux() {
         } catch {
           /* already gone */
         }
+        fs.rmSync(sockets, { recursive: true, force: true });
       }
       ok("the real tmux accepts the options: no prefix key, no status bar");
     }

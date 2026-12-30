@@ -9,8 +9,9 @@
 //   node scripts/test-preview-console-filter.cjs
 
 const assert = require("node:assert/strict");
+const { waitUntil } = require("./wait-until.cjs");
 const { startCdpChromium } = require("./fixtures/cdp-chromium.cjs");
-const { bundleBrowser, startPageServer, openPage, sleep } = require("./fixtures/browser-page-target.cjs");
+const { bundleBrowser, startPageServer, openPage } = require("./fixtures/browser-page-target.cjs");
 
 const lib = bundleBrowser(`export { keepConsoleEntry, isElectronNoise } from "./recorders/console-filter";`);
 
@@ -47,8 +48,11 @@ async function inChromium() {
       console.log('page log');
       setTimeout(() => { throw new Error('page failure'); });
     `);
-    await sleep(300);
-    const messages = lib.consoleRing(session).toArray().map((entry) => entry.message);
+    // The page's error is thrown last, so whatever came before it is in.
+    const messages = await waitUntil(() => {
+      const seen = lib.consoleRing(session).toArray().map((entry) => entry.message);
+      return seen.some((message) => /page failure/.test(message)) && seen;
+    }, "the page's own error");
     assert.ok(messages.includes("page log"), JSON.stringify(messages));
     assert.ok(messages.some((message) => /page failure/.test(message)), "the page's own errors stay");
     assert.ok(!messages.some((message) => /Electron Security Warning/.test(message)), "Electron's warning is dropped");

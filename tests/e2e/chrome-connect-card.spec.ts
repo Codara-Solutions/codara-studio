@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+const { unusedPort } = require("../../scripts/unused-port.cjs") as { unusedPort: (avoid?: Set<number>) => Promise<number> };
 
 // Connecting a browser from Codara, one step at a time: the card in the
 // first-run guide and in Settings > Browser moves from Add to Pair to Share a
@@ -39,16 +40,6 @@ async function useLinkPort(worker: Worker, port: number): Promise<void> {
   await expect.poll(() => worker.evaluate(() => (self as unknown as { codara: any }).codara.state().ports)).toEqual([port]);
 }
 
-function freePort(): Promise<number> {
-  return new Promise((done) => {
-    const server = createNetServer();
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => done(port));
-    });
-  });
-}
-
 async function tabIdOf(worker: Worker, urlPart: string): Promise<number> {
   return worker.evaluate(async (part) => {
     const tabs = await chrome.tabs.query({});
@@ -73,7 +64,7 @@ test("the connect card walks from Add to Pair to Share a tab on what Codara sees
   });
   await new Promise<void>((done) => site.listen(0, "127.0.0.1", done));
   const origin = `http://127.0.0.1:${(site.address() as { port: number }).port}`;
-  const linkPort = await freePort();
+  const linkPort = await unusedPort();
 
   const app = await electron.launch({
     args: ["."],

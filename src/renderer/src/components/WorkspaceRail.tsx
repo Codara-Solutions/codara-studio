@@ -2704,7 +2704,7 @@ function WorkspaceRow({
         // Padding is identical between resting and editing so an inline rename
         // never reflows the row (Apple inline-rename swaps only the affordance,
         // not the geometry).
-        padding: nested ? "4px 6px 4px 7px" : "5px 6px 5px 9px",
+        padding: nested ? "4px 6px 4px 8px" : "5px 6px 5px 9px",
         background,
         cursor: "default",
         opacity: dragging ? "var(--ws-drag-opacity)" : 1,

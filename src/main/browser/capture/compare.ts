@@ -62,6 +62,34 @@ async function encodeImage(
   return { data, mimeType: MIME_TYPES[output.format], ext: FILE_EXTENSIONS[output.format], imageSize: size };
 }
 
+/**
+ * macOS draws scrollbars over the page and fades them, which is not a change.
+ * They take no room, so hiding them moves nothing. Scrollbars that do take
+ * room stay: hiding those would lay the page out anew (see scrollbarGutters).
+ */
+async function withoutOverlayScrollbars<T>(target: BrowserTarget, run: () => Promise<T>): Promise<T> {
+  const overlay = await target
+    .evaluate<boolean>("innerWidth === document.documentElement.clientWidth && innerHeight === document.documentElement.clientHeight")
+    .catch(() => false);
+  if (!overlay) return run();
+  // An adopted sheet adds no element and changes no attribute a page could watch.
+  await target.evaluate(`(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(":root { scrollbar-width: none !important }");
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    window[Symbol.for("codara.hiddenScrollbars")] = sheet;
+  })()`).catch(() => undefined);
+  try {
+    return await run();
+  } finally {
+    await target.evaluate(`(() => {
+      const key = Symbol.for("codara.hiddenScrollbars");
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== window[key]);
+      delete window[key];
+    })()`).catch(() => undefined);
+  }
+}
+
 /** The capture a baseline or diff takes: lossless, one image pixel per CSS pixel. */
 async function captureLossless(
   target: BrowserTarget,
@@ -76,7 +104,8 @@ async function captureLossless(
     ...(capture.clip ? { clip: capture.clip } : {}),
     save: false,
   }, { maxWidth: null });
-  return captureScreenshot(target, request, { bitmap: codecs.bitmap, ...(codecs.image ? { codec: codecs.image } : {}) });
+  return withoutOverlayScrollbars(target, () =>
+    captureScreenshot(target, request, { bitmap: codecs.bitmap, ...(codecs.image ? { codec: codecs.image } : {}) }));
 }
 
 type CaptureOptions = { fullPage: boolean; selector: string | null; clip: Rect | null };

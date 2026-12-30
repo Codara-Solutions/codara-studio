@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // test-runner: heavy (launches Chromium through Playwright)
+// test-runner: once (React and CSS in headless Chromium, nothing of the system)
 "use strict";
 
 const assert = require("node:assert/strict");

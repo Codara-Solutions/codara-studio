@@ -46,7 +46,12 @@ export class StudioChats implements PaneChats {
   /** Who wrote a message Studio sends, until the engine shows it. */
   private readonly authors = new Map<string, MessageAuthor>();
 
-  constructor(private readonly findTranscript: FindTranscript) {}
+  constructor(private readonly findTranscript: FindTranscript, private readonly deps: {
+    /** The user wrote in this chat, here or on the phone. */
+    userWrote?(chat: OpenChat): void;
+    /** Panes whose chat, open or not, soon goes on by itself after a usage limit. */
+    continuing?(now: number): string[];
+  } = {}) {}
 
   opened(chat: OpenChat): void {
     const followed: Followed = { chat, prompts: new Set(), running: new Map(), background: new Map(), error: null, prompted: false, told: chat.nativeSessionId, bound: null, session: null };
@@ -72,14 +77,17 @@ export class StudioChats implements PaneChats {
 
   work(now: number): { working: number; waking: number } {
     const count = { working: 0, waking: 0 };
+    const continuing = new Set(this.deps.continuing?.(now));
     for (const { chat, background } of this.chats.values()) {
       if (chat.phase !== "live") continue;
+      const continues = chat.paneId !== null && continuing.delete(chat.paneId);
       const running = chat.working === "working" || [...background.values()].some((item) => reportedTaskRuns({
         shell: item.kind !== "subagent", service: isServiceCommand(item.title, item.detail), since: item.at,
       }, now));
       if (running) count.working += 1;
-      else if (chat.working === null && chat.wakesSoon(now)) count.waking += 1;
+      else if (chat.working === null && (continues || chat.wakesSoon(now))) count.waking += 1;
     }
+    count.waking += continuing.size;
     return count;
   }
 
@@ -156,6 +164,7 @@ export class StudioChats implements PaneChats {
       const author = this.authors.get(item.clientId);
       this.authors.delete(item.clientId);
       const { chat } = followed;
+      if (!author || author === "user") this.deps.userWrote?.(chat);
       if (!author && chat.paneId && isSessionPane(chat.paneId)) announceSessionChat({ type: "user-prompt", chat });
       note({
         type: "prompt", text: withoutImageMarks(item.text, item.images?.length ?? 0), ...(author && author !== "user" ? { author } : {}), ...(item.steered ? { steered: true } : {}),

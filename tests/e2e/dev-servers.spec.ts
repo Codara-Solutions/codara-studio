@@ -2,11 +2,12 @@ import { test, expect } from "@playwright/test";
 import { _electron as electron } from "playwright";
 import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
-import { connect, createServer } from "node:net";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
+const { unusedPort } = require("../../scripts/unused-port.cjs") as { unusedPort: (avoid?: Set<number>) => Promise<number> };
 
 // Dev servers outlive the agent that started them. An agent in a terminal
 // pane starts one with `cora server start` (the same codara_terminal_servers
@@ -16,18 +17,6 @@ const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 // Codara stops what it runs.
 
 const ROOT = resolve(__dirname, "..", "..");
-
-function freePort(): Promise<number> {
-  return new Promise((done, fail) => {
-    const server = createServer();
-    server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      server.close(() => done(port));
-    });
-  });
-}
 
 function portAnswers(port: number): Promise<boolean> {
   return new Promise((done) => {
@@ -104,8 +93,8 @@ http.createServer((req, res) => { console.log("GET " + req.url); res.end("fixtur
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined && key !== "SPARK_NO_SHELL_INTEGRATION") env[key] = value;
   }
-  const keptPort = await freePort();
-  const learnedPort = await freePort();
+  const keptPort = await unusedPort();
+  const learnedPort = await unusedPort(new Set([keptPort]));
   const app = await electron.launch({
     args: ["."],
     env: {

@@ -4,13 +4,13 @@ import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child
 import { existsSync } from "node:fs";
 import { cp, mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fullChromium } from "./full-chromium";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
+const { unusedPort } = require("../../scripts/unused-port.cjs") as { unusedPort: (avoid?: Set<number>) => Promise<number> };
 
 const EXTENSION = resolve(__dirname, "../../extensions/chrome");
 const CORA = resolve(__dirname, "../../cli/cora.cjs");
@@ -113,11 +113,14 @@ const textOf = (result: { content: McpContent[] }): string => result.content.fil
 // has Developer mode on, which a person's Load unpacked needs in the first
 // place. One loaded over the protocol skips that check until it reloads
 // itself, and then stays disabled in a fresh profile (codara-studio issue
-// 240), so a profile that reloads one starts with Developer mode on.
-async function developerModeProfile(dir: string): Promise<string> {
-  await mkdir(join(dir, "Default"), { recursive: true });
-  await writeFile(join(dir, "Default", "Preferences"), JSON.stringify({ extensions: { ui: { developer_mode: true } } }));
-  return dir;
+// 240). The page turns it on: macOS drops the setting when it is only written
+// into the profile's Preferences file.
+async function turnOnDeveloperMode(browser: BrowserContext): Promise<void> {
+  const page = await browser.newPage();
+  await page.goto("chrome://extensions");
+  await page.evaluate(() => chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }));
+  expect(await page.evaluate(() => chrome.developerPrivate.getProfileConfiguration().then((it: { inDeveloperMode: boolean }) => it.inDeveloperMode))).toBe(true);
+  await page.close();
 }
 
 // The worker ignores a storage change made before it has loaded its own
@@ -131,16 +134,6 @@ async function useLinkPort(worker: Worker, port: number, blockLocalhost = false)
     await chrome.storage.local.set(blockLocalhost ? { ports: [port], blockedSites: `${blockedSites}\nlocalhost` } : { ports: [port] });
   }, { port, blockLocalhost });
   await expect.poll(() => worker.evaluate(() => (self as unknown as { codara: any }).codara.state().ports)).toEqual([port]);
-}
-
-function freePort(): Promise<number> {
-  return new Promise((done) => {
-    const server = createNetServer();
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => done(port));
-    });
-  });
 }
 
 async function tabIdOf(worker: Worker, urlPart: string): Promise<number> {
@@ -171,7 +164,7 @@ test("the Chrome extension pairs, shares one tab with agents, refuses the rest a
   await new Promise<void>((done) => site.listen(0, "127.0.0.1", done));
   const sitePort = (site.address() as { port: number }).port;
   const origin = `http://127.0.0.1:${sitePort}`;
-  const linkPort = await freePort();
+  const linkPort = await unusedPort();
 
   const app = await electron.launch({ args: ["."], env: {
     ...process.env,
@@ -191,11 +184,12 @@ test("the Chrome extension pairs, shares one tab with agents, refuses the rest a
     await expect(codara.getByText("Chrome link", { exact: true }).first()).toBeVisible();
     await expect.poll(async () => request("app.info").then(() => true).catch(() => false)).toBe(true);
 
-    browser = await chromium.launchPersistentContext(await developerModeProfile(profile), {
+    browser = await chromium.launchPersistentContext(profile, {
       executablePath: executablePath ?? undefined,
       headless: true,
       args: [`--disable-extensions-except=${EXTENSION}`, `--load-extension=${EXTENSION}`],
     });
+    await turnOnDeveloperMode(browser);
     const worker = browser.serviceWorkers()[0] ?? (await browser.waitForEvent("serviceworker", { timeout: 15_000 }));
     const extensionId = new URL(worker.url()).host;
     await useLinkPort(worker, linkPort, true);
@@ -644,7 +638,7 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
     const site = createServer(accountSite);
     await new Promise<void>((done) => site.listen(0, "127.0.0.1", done));
     const origin = `http://127.0.0.1:${(site.address() as { port: number }).port}`;
-    const linkPort = await freePort();
+    const linkPort = await unusedPort();
 
     const app = await electron.launch({ args: ["."], env: {
       ...process.env,
@@ -664,12 +658,13 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       expect(await folderVersion()).toBe("1.0.0");
 
       // Loaded the way the user's Load unpacked does, from Codara's folder.
-      browser = await chromium.launchPersistentContext(await developerModeProfile(profile), {
+      browser = await chromium.launchPersistentContext(profile, {
         executablePath: executablePath ?? undefined,
         headless: true,
         ignoreDefaultArgs: ["--disable-extensions"],
         args: ["--enable-unsafe-extension-debugging"],
       });
+      await turnOnDeveloperMode(browser);
       const cdp = await browser.browser()!.newBrowserCDPSession();
       const { id: extensionId } = (await cdp.send("Extensions.loadUnpacked" as any, { path: folder })) as { id: string };
       const ours = (candidate: Worker) => candidate.url().startsWith(`chrome-extension://${extensionId}/`);
@@ -721,13 +716,14 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await codara.setViewportSize({ width: 1280, height: 860 });
 
       // A second browser loaded the same folder (same path, same id) and paired too.
-      const second = await chromium.launchPersistentContext(await developerModeProfile(join(root, "chromium-2")), {
+      const second = await chromium.launchPersistentContext(join(root, "chromium-2"), {
         executablePath: executablePath ?? undefined,
         headless: true,
         ignoreDefaultArgs: ["--disable-extensions"],
         args: ["--enable-unsafe-extension-debugging"],
       });
       try {
+        await turnOnDeveloperMode(second);
         const secondCdp = await second.browser()!.newBrowserCDPSession();
         expect(((await secondCdp.send("Extensions.loadUnpacked" as any, { path: folder })) as { id: string }).id).toBe(extensionId);
         const secondWorker = second.serviceWorkers().find(ours) ?? (await second.waitForEvent("serviceworker", { predicate: ours, timeout: 15_000 }));

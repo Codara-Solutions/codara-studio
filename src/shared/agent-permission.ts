@@ -2,7 +2,8 @@
 // chat moves there, and to every agent a chat starts.
 
 import type { AgentSessionRuntime } from "./agent-sessions";
-import type { ChatSnapshot } from "./chat-engine";
+import type { ChatPermissionMode, ChatSnapshot } from "./chat-engine";
+import { CLAUDE_PERMISSION_MODES, CODEX_PERMISSION_MODES, GROK_PERMISSION_MODES, PI_PERMISSION_MODES } from "./chat-permission-modes";
 
 /**
  * What a session that comes from Chat may do without asking. It stays with the
@@ -96,6 +97,32 @@ export function permissionLimit(permission: AgentPermission | null | undefined):
 /** What an agent started under this limit carries. */
 export function permissionUnder(limit: PermissionLimit, runtime: AgentSessionRuntime): AgentPermission {
   return { runtime, ...(limit === "reads" ? { mode: runtime === "codex" ? "read-only" : "plan" } : {}), asksFirst: true };
+}
+
+/** The chat mode that asks before it acts. */
+export const ASKS_MODE: Record<AgentSessionRuntime, string> = {
+  claude: "default", codex: "auto", grok: "default", pi: "ask", omp: "default", antigravity: "default",
+};
+
+export const FIXED_MODES: Partial<Record<AgentSessionRuntime, ChatPermissionMode[]>> = {
+  claude: CLAUDE_PERMISSION_MODES, codex: CODEX_PERMISSION_MODES, grok: GROK_PERMISSION_MODES, pi: PI_PERMISSION_MODES,
+};
+
+/** As chatLimit, for a mode whose agent does not run. One nobody here knows may do anything. */
+export function modeLimit(runtime: AgentSessionRuntime, mode: string): PermissionLimit | null {
+  const known = FIXED_MODES[runtime]?.find((entry) => entry.id === mode);
+  if (known?.dangerous || (!known && mode !== "plan" && !ASKING_MODES[runtime]?.includes(mode))) return null;
+  return limitOfMode(runtime, mode);
+}
+
+/**
+ * The mode another agent takes a chat over in: the one the user last chose for
+ * it, unless that does more unasked than this chat may. Pi cannot only read,
+ * so there it asks before every change.
+ */
+export function modeWithin(limit: PermissionLimit | null, runtime: AgentSessionRuntime, wanted: string | undefined): string | undefined {
+  if (limit === null || (wanted !== undefined && !exceedsLimit(modeLimit(runtime, wanted), limit))) return wanted;
+  return limit === "asks" || runtime === "pi" ? ASKS_MODE[runtime] : permissionUnder(limit, runtime).mode;
 }
 
 export function exceedsLimit(held: PermissionLimit | null, limit: PermissionLimit | null): boolean {

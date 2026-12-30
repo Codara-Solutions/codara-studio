@@ -20,7 +20,7 @@ import { DraftMarks, type DraftMark } from "./DraftMarks";
 import { addMention, collapseMentions, expandMentions, findMentions, mentionAt } from "./draftMentions";
 import { AgentMark, Icon, Spinner } from "./icons";
 import { DraftPictureView } from "./pictures";
-import { currentModel, ModelPicker, PermissionPicker, UsageMeter, type AgentChoice } from "./pickers";
+import { currentModel, ModelPicker, PermissionPicker, UsageMeter, type AgentChange, type AgentChoice } from "./pickers";
 
 // The composer's layout, its command menu and the choice between queue and
 // steer follow T3 Code (github.com/pingdotgg/t3code, MIT, (c) T3 Tools Inc.:
@@ -32,6 +32,8 @@ const MOD = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl";
 
 export interface ComposerHandle {
   focus(): void;
+  /** Focuses with the caret after everything written. */
+  focusEnd(): void;
   attach(files: File[]): void;
 }
 
@@ -61,6 +63,10 @@ export const Composer = forwardRef<ComposerHandle, {
   subagents?: ReactNode;
   /** Before a chat exists (Home): which agent gets the message. There is no session yet to open in Terminal. */
   agentChoice?: AgentChoice;
+  /** Goes on with another agent in a running chat. */
+  agentChange?: AgentChange;
+  /** Why nothing can be sent for now. */
+  hold?: string | null;
   /** Where the chat will run, at the start of the strip. */
   place?: ReactNode;
 }>(function Composer(props, ref) {
@@ -133,8 +139,14 @@ export const Composer = forwardRef<ComposerHandle, {
 
   useImperativeHandle(ref, () => ({
     focus: () => textarea.current?.focus({ preventScroll: true }),
+    focusEnd: () => {
+      const { length } = readDraft(draftKey).text;
+      setCaret(length);
+      setPlaced({ position: length });
+      requestAnimationFrame(() => textarea.current?.scrollTo(0, textarea.current.scrollHeight));
+    },
     attach: added => attachRef.current(added),
-  }), []);
+  }), [draftKey]);
 
   useLayoutEffect(() => {
     const node = textarea.current;
@@ -275,6 +287,7 @@ export const Composer = forwardRef<ComposerHandle, {
   // While a turn runs a message joins it. With the key held it waits for the end.
   const send = (queue: boolean) => {
     if (empty) return;
+    if (props.hold) return report(props.hold);
     const written = readDraft(draftKey);
     const taken = written.pictures.length ? { ...written, text: commandFirst(written.text) } : written;
     const typed = /^\/([\w-]+)$/.exec(taken.text.trim());
@@ -399,7 +412,7 @@ export const Composer = forwardRef<ComposerHandle, {
         }} />
         <button type="button" className="ce-ghost ce-attach" aria-label="Attach files or images" title="Attach files or images" onClick={() => picker.current?.click()}><Icon name="attach" /></button>
         <span className="ce-hint">{props.decline && !empty ? "Declines the request" : ""}</span>
-        {capabilities && <ModelPicker runtime={props.runtime} agents={props.agentChoice} models={snapshot.models} settings={settings} capabilities={capabilities} configure={configure}
+        {capabilities && <ModelPicker runtime={props.runtime} agents={props.agentChoice} change={props.agentChange} models={snapshot.models} settings={settings} capabilities={capabilities} configure={configure}
           open={open === "model"} setOpen={next => setOpen(next ? "model" : null)} returnFocus={textarea} />}
         {working && empty ? <button type="button" className="ce-round is-stop" aria-label={stopping ? "Stopping" : "Stop"} title={stopping ? "Stopping" : "Stop (Esc)"} disabled={stopping} onClick={props.stop}>
           {stopping ? <Spinner /> : <i />}
