@@ -689,6 +689,8 @@ export default function GitPanel({
       }
       body.removeEventListener("wheel", byPerson);
       body.removeEventListener("pointerdown", byPerson);
+      body.removeEventListener("keydown", byPerson);
+      body.removeEventListener("scroll", apply);
     };
     const byPerson = (): void => {
       repoRestoreUntilRef.current = 0;
@@ -707,6 +709,10 @@ export default function GitPanel({
     timer = window.setTimeout(finish, settleMs);
     body.addEventListener("wheel", byPerson, { passive: true });
     body.addEventListener("pointerdown", byPerson);
+    body.addEventListener("keydown", byPerson);
+    // A list emptied and filled again within a frame ends at the same height,
+    // which the observer does not report, but its scroll went to the top.
+    if (untilDeadline) body.addEventListener("scroll", apply, { passive: true });
     return finish;
   }, [detailHash, returnHighlightHash, cwd, view]);
 
