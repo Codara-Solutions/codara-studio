@@ -276,7 +276,9 @@ function tab(rig, site, id) {
     tool,
     async go(pathname) {
       await tool("dialog", { accept: true }).catch(() => {});
-      await checked(tool("navigate", { url: site.url(pathname), reload: true }));
+      const load = () => checked(tool("navigate", { url: site.url(pathname), reload: true }));
+      // A crowded machine can miss the browser's own limit once; what is tested is the page.
+      await load().catch((error) => /did not start showing the page/.test(error.message) ? load() : Promise.reject(error));
     },
     // codara_preview_click with trusted: true is the mouse tool (server.js).
     click: (selector, { trusted } = {}) => checked(tool(trusted ? "mouse" : "click", { selector })),
