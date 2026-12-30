@@ -4,7 +4,8 @@
 // the parser adds it. That is also how a page is drawn while it is written, so
 // nothing here may move an element the parser could still be filling.
 //
-// No backticks or dollar-brace in the script: it is one raw template string.
+// No backticks, dollar-brace or non-ASCII characters in the script: it is one raw
+// template string, which the bundler cannot escape.
 
 import { MAX_VISUAL_ASK, MAX_VISUAL_STATE, VISUAL_STATE } from "@shared/chat-html";
 import { KIT_CHART } from "./kit-chart";
@@ -51,14 +52,14 @@ function get(text,scope,el){
 function shown(value,text){
   if(value==null)return "";
   if(typeof value==="number"){
-    if(!isFinite(value)){say("{{"+text+"}} gives "+value);return "–";}
+    if(!isFinite(value)){say("{{"+text+"}} gives "+value);return "\u2013";}
     return String(value%1?+value.toPrecision(6):value);
   }
   if(typeof value==="object"&&!Array.isArray(value))say("{{"+text+"}} prints an object");
   if(/\bNaN\b|\bundefined\b/.test(value)){
     say("{{"+text+"}} gives "+value);
     // The control it counts with may still be on its way.
-    if(!done)return "–";
+    if(!done)return "\u2013";
   }
   return Array.isArray(value)?value.join(", "):String(value);
 }
@@ -257,10 +258,10 @@ function control(el,scope){
   el.addEventListener("change",function(){if(el.type==="number")el.value=read(el);if(el.localName==="select")write(read(el));});
 }
 function change(el){el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));}
-function withUnit(text,unit){return !unit?text:/^[$€£¥]$/.test(unit)?unit+text:text+(/^[%°]/.test(unit)?"":" ")+unit;}
+function withUnit(text,unit){return !unit?text:/^[$\u20ac\u00a3\u00a5]$/.test(unit)?unit+text:text+(/^[%\u00b0]/.test(unit)?"":" ")+unit;}
 
 function numberField(el){
-  var unit=el.getAttribute("unit"),currency=/^[$€£¥]$/.test(unit),fine=/\.|any/.test(el.step),label=el.closest("label");
+  var unit=el.getAttribute("unit"),currency=/^[$\u20ac\u00a3\u00a5]$/.test(unit),fine=/\.|any/.test(el.step),label=el.closest("label");
   var box=make("span","stepper"),name=labelOf(el);
   // A label points at the first control in it, which must stay the field.
   if(label&&!label.htmlFor)label.htmlFor=el.id=el.id||"codara-"+ ++ids;
@@ -272,7 +273,7 @@ function numberField(el){
     box.append(button);
   };
   if(currency)box.append(make("span","unit",unit));
-  if(!currency&&!fine)add(-1,"−","Less");
+  if(!currency&&!fine)add(-1,"\u2212","Less");
   box.append(el);
   if(unit&&!currency)box.append(make("span","unit",unit));
   if(!currency&&!fine)add(1,"+","More");
@@ -411,7 +412,7 @@ function table(el){
     var width=rows[0]?rows[0].cells.length:0;
     for(var column=1;column<width;column++){
       var cells=rows.map(function(row){return row.cells[column];}).filter(Boolean);
-      var all=cells.every(function(cell){return /^[^\p{L}\d]*\d[\d.,\s]*[^\d]{0,4}$|^[–-]?$/u.test(cell.textContent.trim());});
+      var all=cells.every(function(cell){return /^[^\p{L}\d]*\d[\d.,\s]*[^\d]{0,4}$|^[\u2013-]?$/u.test(cell.textContent.trim());});
       each(el.rows,function(row){if(row.cells.length===width)row.cells[column].classList.toggle("num",all);});
     }
   };

@@ -45,7 +45,7 @@ function chart(el,scope){
     legend.replaceChildren.apply(legend,series.map(function(one,i){return key(one,i);}));legend.hidden=series.length<2;
     var longest=Math.max.apply(null,x.map(wide)),groups=stack?1:series.length,svg,mark;
     var values=ticks(all,kind!=="line",4),big=values.some(function(value){return Math.abs(value)>=10000;});
-    var names=values.map(function(value){return withUnit(new Intl.NumberFormat(lang,big?{notation:"compact",maximumFractionDigits:1}:{maximumFractionDigits:6}).format(value),/^[$€£¥%]$/.test(unit)?unit:"");}),named=unit&&names[0].indexOf(unit)<0;
+    var names=values.map(function(value){return withUnit(new Intl.NumberFormat(lang,big?{notation:"compact",maximumFractionDigits:1}:{maximumFractionDigits:6}).format(value),/^[$\u20ac\u00a3\u00a5%]$/.test(unit)?unit:"");}),named=unit&&names[0].indexOf(unit)<0;
     var left=Math.max.apply(null,names.map(wide))+10,low=values[0],high=values[values.length-1],band=(width-left-4)/n;
     // Years and dates run from left to right, also when only some of them can be named.
     var ordered=n>6&&x.filter(function(name){return /\d/.test(name);}).length>=n-1;
@@ -57,8 +57,8 @@ function chart(el,scope){
       svg=draw("svg",{width:width,height:group*n+2});mark=draw("rect",{"class":"band",x:0,width:width,height:group,rx:4,visibility:"hidden"});svg.append(mark);
       svg.append(draw("line",{"class":"base",x1:px(0),x2:px(0),y1:0,y2:group*n}));
       x.forEach(function(name,i){
-        var cut=name;while(cut.length>1&&wide(cut+"…")>room-10&&wide(name)>room-10)cut=cut.slice(0,-1);
-        svg.append(draw("text",{"class":"name",x:room-10,y:group*(i+.5),dy:".35em","text-anchor":"end"},cut===name?name:cut.trim()+"…"));
+        var cut=name;while(cut.length>1&&wide(cut+"\u2026")>room-10&&wide(name)>room-10)cut=cut.slice(0,-1);
+        svg.append(draw("text",{"class":"name",x:room-10,y:group*(i+.5),dy:".35em","text-anchor":"end"},cut===name?name:cut.trim()+"\u2026"));
         var sum=0;
         series.forEach(function(one,j){
           var value=+one.values[i]||0,y=group*i+7+(stack?0:j*(bar+2)),from=stack?sum:0;sum=from+value;
