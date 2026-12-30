@@ -238,7 +238,7 @@ async function inChromium() {
     try {
       const chromeCall = (method, run) => lib.guardPageDialogs(method, { tabId: "chrome:7" }, run);
       assert.deepEqual(await chromeCall("preview.snapshot", async () => ({ ok: true })), { ok: true });
-      await sleep(200);
+      await waitUntil(() => bareTarget.evaluate("document.readyState === 'complete' && !!document.getElementById('del')").catch(() => false), "the page's button");
       // Untracked, the click would hang until someone answered the dialog.
       const chromeOpened = await Promise.race([
         chromeCall("preview.click", () => bareTarget.evaluate("document.getElementById('del').click(), ({ ok: true })")),
