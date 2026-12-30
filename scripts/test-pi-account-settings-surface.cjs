@@ -8,7 +8,6 @@ const read = (relativePath) =>
 
 const shared = read("src/shared/types.ts");
 const ipc = read("src/main/ipc.ts");
-const runGuard = read("src/main/orchestration/pi-account-run-guard.ts");
 const preload = read("src/preload/index.ts");
 const settings = read("src/renderer/src/components/SettingsDialog.tsx");
 const cards = read("src/renderer/src/components/AccountCards.tsx");
@@ -66,16 +65,7 @@ assert.doesNotMatch(ipc, /setDefaultPiAccountProfile|deletePiSubscriptionProfile
 assert.match(ipc, /ownershipGuard:\s*async \(profile\)/);
 assert.match(ipc, /const \{ listRuns \} = await getRunStore\(\)/);
 assert.match(ipc, /assertPiAccountProfileIsNotActiveInRuns\(runs, profileId\)/);
-assert.match(runGuard, /run\.chatAccountProfileId === profileId/);
-assert.match(runGuard, /run\.sparkCalls\.some\(\(call\) => call\.accountProfileId === profileId\)/);
-assert.match(runGuard, /attempt\.accountProfileId === profileId/);
-assert.match(runGuard, /"complete",\s*"failed",\s*"cancelled"/);
-assert.match(runGuard, /"succeeded",\s*"failed",\s*"timed_out",\s*"cancelled"/);
-assert.ok(
-  runGuard.includes(
-    "This account is still in use by an active plan or worker. Finish or cancel that work before deleting it.",
-  ),
-);
+// test-pi-account-run-guard.cjs runs the guard itself.
 assert.match(
   ipc,
   /Codara could not verify whether this account is used by an active run\. The account was not deleted\./,

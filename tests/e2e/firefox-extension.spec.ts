@@ -2,7 +2,6 @@ import { test, expect, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { readFileSync } from "node:fs";
@@ -11,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { FIREFOX_EXTENSION_UUID, findFirefox, launchFirefox, type HeadlessFirefox } from "./firefox-headless";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
+const { unusedPort } = require("../../scripts/unused-port.cjs") as { unusedPort: (avoid?: Set<number>) => Promise<number> };
 const ASSEMBLE = resolve(__dirname, "../../extensions/firefox/build/assemble.mjs");
 
 const POPUP = `moz-extension://${FIREFOX_EXTENSION_UUID}/popup.html`;
@@ -129,17 +129,6 @@ function site(request: IncomingMessage, response: ServerResponse): void {
   response.end(`<!doctype html><title>Page ${url.pathname.slice(1)}</title><h1>Page ${url.pathname}</h1>${image}`);
 }
 
-function freePort(): Promise<number> {
-  return new Promise((done, fail) => {
-    const server = createNetServer();
-    server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => done(port));
-    });
-  });
-}
-
 const linkState = (codara: Page) => codara.evaluate(() => (window as unknown as { spark: { chromeLink: { state(): Promise<any> } } }).spark.chromeLink.state());
 
 test("the Firefox extension pairs, shares a tab with agents, and reads, acts on and navigates it", async ({}, testInfo) => {
@@ -178,7 +167,7 @@ test("the Firefox extension pairs, shares a tab with agents, and reads, acts on 
     });
     const sitePort = (server.address() as { port: number }).port;
     const origin = `http://127.0.0.1:${sitePort}`;
-    const linkPort = await freePort();
+    const linkPort = await unusedPort();
 
     app = await electron.launch({ args: ["."], env: {
       ...process.env,
@@ -397,7 +386,7 @@ test("the Firefox extension pairs, shares a tab with agents, and reads, acts on 
     // A fragment moves within the page, with no load to wait for.
     expect(await request("preview.navigate", { tabId, url: `${origin}/slow-answer#part` })).toMatchObject({ url: `${origin}/slow-answer#part` });
     // Firefox's error page is a failed load, not a page.
-    const deadPort = await freePort();
+    const deadPort = await unusedPort();
     await expect(request("preview.navigate", { tabId, url: `http://127.0.0.1:${deadPort}/` })).rejects.toThrow(/could not load .*Firefox showed its error page/);
     // On the error page a #fragment stays on the error page (measured): still a failed load, never "loaded".
     await expect(request("preview.navigate", { tabId, url: `http://127.0.0.1:${deadPort}/#retry` })).rejects.toThrow(/could not load .*Firefox showed its error page/);

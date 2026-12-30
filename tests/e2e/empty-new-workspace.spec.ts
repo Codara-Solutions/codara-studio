@@ -58,8 +58,11 @@ test("a new workspace opens with no chat and no terminal", async () => {
     await expect(launcher).toHaveCount(0);
     await page.getByRole("button", { name: "New session", exact: true }).click();
     await expect(launcher).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(launcher).toHaveCount(0);
+    // Visible a moment before it listens.
+    await expect(async () => {
+      await page.keyboard.press("Escape");
+      await expect(launcher).toHaveCount(0, { timeout: 1_000 });
+    }).toPass({ timeout: 10_000 });
     await expect(page.locator(".spark-terminal-pane")).toHaveCount(1);
   } finally {
     await app.close();

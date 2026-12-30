@@ -106,7 +106,7 @@ assert.match(
 const ptyManager = read("src/main/pty-manager.ts");
 assert.match(
   ptyManager,
-  /opts\?: \{ submit\?: boolean; stashDraft\?: boolean \}[\s\S]*?if \(opts\?\.stashDraft\) write\(id, "\\x13"\);[\s\S]*?write\(id, bracketedPaste\(text\)\)/,
+  /opts\?: \{ submit\?: boolean; stashDraft\?: boolean \}[\s\S]*?if \(opts\?\.stashDraft\) write\(id, "\\x13"\);[\s\S]*?write\(id, typed \? pasteBody\(text\) : bracketedPaste\(text\)\)/,
 );
 assert.match(read("src/main/ipc.ts"), /stashDraft: args\.stashDraft === true/);
 assert.match(read("src/preload/index.ts"), /stashDraft: opts\?\.stashDraft/);

@@ -1,8 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { cleanEnv, runnerFlags } from "./agent-env";
@@ -14,25 +13,16 @@ import { cleanEnv, runnerFlags } from "./agent-env";
 // the update after the save, never the one an earlier wait already reported.
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
+const { unusedPort } = require("../../scripts/unused-port.cjs") as { unusedPort: (avoid?: Set<number>) => Promise<number> };
 const VITE = resolve(__dirname, "../../node_modules/vite/bin/vite.js");
-
-function freePort(): Promise<number> {
-  return new Promise((done, fail) => {
-    const server = createServer();
-    server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => done(port));
-    });
-  });
-}
 
 const MAIN = (expression: string) =>
   `import "./style.css"; import { label } from "./label.js"; document.getElementById("t").textContent = ${expression}; if (import.meta.hot) import.meta.hot.accept();`;
 
 test("hot reload waits follow a real Vite dev server through updates, an error and a reload", async () => {
   test.setTimeout(180_000);
-  const root = await mkdtemp(join(tmpdir(), "codara-hot-reload-"));
+  // Vite names files by their real path, and tmpdir() is a symlink on macOS.
+  const root = await realpath(await mkdtemp(join(tmpdir(), "codara-hot-reload-")));
   const home = join(root, "home");
   const site = join(root, "site");
   const workspaceDir = join(root, "workspace");
@@ -50,7 +40,7 @@ test("hot reload waits follow a real Vite dev server through updates, an error a
   await writeFile(join(site, "reload.html"), `<!doctype html><title>Reload</title><h1 id="r">r</h1><script type="module" src="/reload.js"></script>`);
   await writeFile(join(site, "reload.js"), `document.getElementById("r").textContent = "r1";`);
 
-  const port = await freePort();
+  const port = await unusedPort();
   const vite = spawn(process.execPath, [VITE, site, "--port", String(port), "--strictPort", "--host", "127.0.0.1", "--clearScreen", "false"], {
     cwd: site,
     stdio: ["ignore", "pipe", "pipe"],

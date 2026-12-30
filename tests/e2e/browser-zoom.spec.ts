@@ -155,12 +155,14 @@ test("a browser tab zooms on its own and keeps its level across navigations", as
     await expect.poll(() => guestZoom(app, "Zoom one")).toBe(1.1);
     expect(await windowWidth()).toBe(baseWidth);
 
-    // Ctrl+wheel in the page.
-    await pageWheel(app, "Zoom one", 120);
+    // Ctrl+wheel in the page. Chromium reports no zoom for it on macOS, so the keys step there.
+    const wheel = (deltaY: number) =>
+      process.platform === "darwin" ? pageKey(app, "Zoom one", deltaY > 0 ? "=" : "-") : pageWheel(app, "Zoom one", deltaY);
+    await wheel(120);
     await expect(level).toHaveText("125%");
-    await pageWheel(app, "Zoom one", -120);
+    await wheel(-120);
     await expect(level).toHaveText("110%");
-    await pageWheel(app, "Zoom one", 120);
+    await wheel(120);
     await expect.poll(() => guestZoom(app, "Zoom one")).toBe(1.25);
 
     // The level stays on the next page and on another site.
@@ -244,13 +246,13 @@ test("a browser tab zooms on its own and keeps its level across navigations", as
 
     // With nothing focused the keys zoom the window; the tab keeps its level on top.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect.poll(windowWidth).toBeLessThan(baseWidth);
     const windowFactor = await page.evaluate(() => window.spark.view.getZoomFactor());
     expect(windowFactor).toBeGreaterThan(1);
     await expect(level).toHaveText("125%");
     await expect.poll(() => guestZoom(app, "Zoom one")).toBe(Math.round(windowFactor * 1.25 * 1000) / 1000);
-    await page.keyboard.press("Control+0");
+    await page.keyboard.press("ControlOrMeta+0");
     await expect.poll(windowWidth).toBe(baseWidth);
     await expect.poll(() => guestZoom(app, "Zoom one")).toBe(1.25);
 
@@ -262,7 +264,7 @@ test("a browser tab zooms on its own and keeps its level across navigations", as
 
     // From the address bar, Ctrl+0 resets the tab and its chip says 100%.
     await address.click();
-    await page.keyboard.press("Control+0");
+    await page.keyboard.press("ControlOrMeta+0");
     await expect(level).toHaveText("100%");
     await expect.poll(() => guestZoom(app, "Zoom one")).toBe(1);
     expect(await windowWidth()).toBe(baseWidth);

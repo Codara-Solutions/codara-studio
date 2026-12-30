@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // test-runner: serial (a full production Vite build of the renderer, about 3 GB)
+// test-runner: once (one production build; its output is the same on every system)
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

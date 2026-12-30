@@ -938,6 +938,7 @@ const paneIo: PaneIo = {
   tap: (paneId, handler) => pty.tap(paneId, handler),
   onExit: (paneId, handler) => pty.onExit(paneId, () => handler()),
   inject: (paneId, text, opts) => pty.inject(paneId, text, opts),
+  isOldBash: (paneId) => pty.isOldBash(paneId),
 };
 const paneCursors = new PaneOutputCursors(paneIo);
 // The latest line terminal.write submitted per pane, for terminal.run.
@@ -1097,7 +1098,10 @@ async function handleTerminalRun(
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
       }
-      if (shellActivity(pty.readTail(paneId, TERMINAL_SHELL_STATE_BYTES)) === "running") {
+      if (
+        shellActivity(pty.readTail(paneId, TERMINAL_SHELL_STATE_BYTES)) === "running" ||
+        pty.shellBusyIds().includes(paneId)
+      ) {
         return errorResponse(
           id,
           ERR_INVALID_PARAMS,

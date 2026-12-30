@@ -355,7 +355,8 @@ async function inChromium() {
 
     // hot updates: Vite's console line, then a full reload, then an error
     await navigate(target, server.url("/"));
-    await act("setTimeout(() => console.debug('[vite] hot updated: /src/App.tsx'), 200)");
+    // Vite 7 logs its prefix as an argument of its own; older ones in one string (below).
+    await act("setTimeout(() => console.debug('[vite]', 'hot updated: /src/App.tsx'), 200)");
     const updated = await wait({ hmr: true });
     assert.equal(updated.ok, true, JSON.stringify(updated));
     assert.deepEqual(updated.hmr, { kind: "update", detail: "[vite] hot updated: /src/App.tsx" });
