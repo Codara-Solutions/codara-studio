@@ -25,6 +25,7 @@ const GIT_EXEC_STUB = `
     return stderr || String(err?.message ?? err);
   }
   export function isNotARepo(message) { return /not a git repository/i.test(message); }
+  export const readGitText = (cwd, args) => runGit(cwd, args).then((r) => r.stdout.trim(), () => "");
   export function runGit(cwd, args) {
     return new Promise((resolve, reject) => {
       execFile("git", ["-C", cwd, ...args], (err, stdout, stderr) => {
