@@ -1963,6 +1963,14 @@ export function registerIpc(): void {
     return readLaneChanges(wanted, laneBaseDeps);
   });
 
+  handle("git:laneFileDiff", async (_e, cwd: unknown, path: unknown): Promise<GitDiff> => {
+    if (typeof cwd !== "string" || !cwd || cwd.length > 16_384 || typeof path !== "string" || !path || path.length > 16_384) {
+      return { path: "", binary: false, lines: [], error: "Choose a changed file." };
+    }
+    const { readLaneFileDiff } = await import("./git-lanes");
+    return readLaneFileDiff(cwd, path, laneBaseDeps);
+  });
+
   handle("git:laneCollisions", async (_e, cwds: unknown) => {
     if (!Array.isArray(cwds)) return {};
     const wanted = cwds.filter((cwd): cwd is string => typeof cwd === "string" && cwd.length > 0 && cwd.length <= 16_384);

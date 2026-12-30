@@ -891,6 +891,8 @@ const api = {
     // What each checkout changed since its base, for the agent lanes.
     laneChanges: (cwds: string[]): Promise<Record<string, LaneChanges>> =>
       ipcRenderer.invoke("git:laneChanges", cwds),
+    /** One file of a checkout against the point its branch left its base. */
+    laneFileDiff: (cwd: string, path: string): Promise<GitDiff> => ipcRenderer.invoke("git:laneFileDiff", cwd, path),
     laneCollisions: (cwds: string[]): Promise<LaneCollisions> => ipcRenderer.invoke("git:laneCollisions", cwds),
     // The repositories Source Control may show: the workspace's, the ones
     // inside it, and the ones these pane folders are in.
