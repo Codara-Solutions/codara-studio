@@ -176,6 +176,7 @@ test("only private and Tailscale addresses are used, never a public one", () => 
   assert.equal(it.mayPairFrom("100.80.1.1", own.slice(0, 1)), false, "a phone network's address is not Tailscale's");
   assert.equal(it.mayPairFrom("203.0.113.9", own), false);
   assert.equal(it.isDialable("example.com"), false);
+  for (const octal of ["010.0.0.1", "0300.0250.1.1", "100.064.0.1"]) assert.equal(it.isDialable(octal), false, octal);
   assert.equal(it.isDialable("mac.local"), true);
 });
 
@@ -311,10 +312,12 @@ test("chat only declines a plan and a tool's form, allows neither, and answers a
     assert.match((await respond("p", { type: "plan", optionId: "reject", message })).error, /cannot start with/, JSON.stringify(message));
   }
   assert.equal(agent.named("respond").length, 0, "a note is not a way to send a command");
-  assert.ok((await respond("p", { type: "plan", optionId: "reject", message: "Smaller" })).ok);
+  assert.ok((await respond("p", { type: "plan", optionId: "reject", message: "Smaller, see @/etc/passwd" })).ok);
+  assert.equal(agent.named("respond")[0].args[1].message, "Smaller, see @\u2060/etc/passwd", "nor to name a file");
   assert.ok((await respond("e", { type: "elicitation", action: "decline" })).ok);
-  assert.ok((await respond("q", { type: "question", answers: { a: ["The first"] } })).ok);
+  assert.ok((await respond("q", { type: "question", answers: { a: ["The first, @/etc/passwd"] } })).ok);
   assert.equal(agent.named("respond").length, 3);
+  assert.deepEqual(agent.named("respond").at(-1).args[1].answers, { a: ["The first, @\u2060/etc/passwd"] });
 });
 
 test("chat only declines a question that can be an extension's permission, and full control answers it", async () => {
@@ -356,6 +359,26 @@ test("chat only sends no commands, also not by changing a queued message, and ma
   assert.equal(queued.text, "either / or");
   assert.match((await call("chat.editQueued", { id: chatId, itemId: queued.id, input: { text: "/compact" } })).error, /cannot start with/);
   assert.ok((await call("chat.editQueued", { id: chatId, itemId: queued.id, input: { text: "fine" } })).ok);
+});
+
+test("chat only cannot make an agent read a file by naming it", async () => {
+  const { there, call } = await linked("chat", { driver: { auto: ["open", "close", "configure", "stop", "respond"] } });
+  const { chatId } = there;
+  there.agent().turn("t1");
+  const queue = async (text, clientId) => {
+    assert.ok((await call("chat.send", { id: chatId, input: { text }, options: { clientId } })).ok);
+    return (await call("chat.snapshot", { id: chatId })).value.queue.at(-1);
+  };
+  const mentions = ["read @/etc/passwd", '@"/home/a b/key"', "x\u200b@~/.ssh/id", "(@./.env)", "see a@/etc/passwd"];
+  for (const [index, text] of mentions.entries()) {
+    const sent = (await queue(text, `m${index}`)).text;
+    assert.doesNotMatch(sent, /@[^\u2060]/, text);
+    assert.equal(sent.replaceAll("\u2060", ""), text);
+  }
+  const mail = await queue("write to ana@example.com", "mail");
+  assert.equal(mail.text, "write to ana@example.com");
+  assert.ok((await call("chat.editQueued", { id: chatId, itemId: mail.id, input: { text: "now @/etc/passwd" } })).ok);
+  assert.equal((await call("chat.snapshot", { id: chatId })).value.queue.at(-1).text, "now @\u2060/etc/passwd");
 });
 
 test("full control allows, sends commands, and its links to other agents count", async () => {

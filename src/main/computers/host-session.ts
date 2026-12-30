@@ -151,7 +151,8 @@ export class HostSession {
         const response = parseResponse(params.response);
         const requestId = parseId(params.requestId, "question");
         if ("message" in response) refuseCommand(access, chat, response.message);
-        return mayAnswer(access, chat, requestId, response) ? registry.respond(id, requestId, response) : DECLINE_ONLY;
+        return mayAnswer(access, chat, requestId, response)
+          ? registry.respond(id, requestId, access === "full" ? response : answerWithoutMentions(chat, requestId, response)) : DECLINE_ONLY;
       }
       case "chat.dismiss": return registry.dismiss(id, itemId());
       case "chat.unqueue": return this.host.takeOnce(this.key, onceOf(params), async () => {
@@ -221,7 +222,8 @@ function inputFor(access: ComputerAccess, chat: OpenChat, value: unknown, keepsP
   const known = wanted && chat.current.commands?.find(({ name, path, kind }) => kind === "skill" && name === wanted.name && (!wanted.path || path === wanted.path));
   if (wanted && !known) throw new ChatInputError("That computer does not have this skill.");
   refuseCommand(access, chat, raw.text);
-  return parseInput({ text: raw.text, ...pictures, ...(known ? { skill: { name: known.name, ...(known.path ? { path: known.path } : {}) } } : {}) }, keepsPictures);
+  const text = access === "full" || typeof raw.text !== "string" ? raw.text : withoutMentions(raw.text);
+  return parseInput({ text, ...pictures, ...(known ? { skill: { name: known.name, ...(known.path ? { path: known.path } : {}) } } : {}) }, keepsPictures);
 }
 
 /**
@@ -235,6 +237,25 @@ function refuseCommand(access: ComputerAccess, chat: OpenChat, text: unknown): v
   if (command && !chat.current.commands?.some(({ name, kind }) => kind === "skill" && name === command[1])) {
     throw new ChatInputError("That computer lets you chat only, so a message cannot start with “/”, except for a skill.");
   }
+}
+
+/**
+ * Claude Code and others read the file behind "@path" into the message
+ * themselves, without asking anyone. A character that shows as nothing after
+ * the "@" makes it plain text again. Mail addresses stay as they are.
+ */
+function withoutMentions(text: string): string {
+  return text.replace(/(?<![A-Za-z0-9])@(?=[^\s\u2060])|@(?=[^\sA-Za-z0-9\u2060])/g, "@\u2060");
+}
+
+/** The words typed into an answer, which some agents get as a message. The id of an offered option stays. */
+function answerWithoutMentions(chat: OpenChat, requestId: string, response: ChatResponse): ChatResponse {
+  if ("message" in response && response.message) return { ...response, message: withoutMentions(response.message) };
+  if (response.type !== "question") return response;
+  const request = chat.current.requests.find(({ id }) => id === requestId);
+  const offered = new Set(request?.type === "question" ? request.questions.flatMap(({ options }) => options.map(({ id }) => id)) : []);
+  return { ...response, answers: Object.fromEntries(Object.entries(response.answers).map(([question, answers]) =>
+    [question, answers.map((answer) => offered.has(answer) ? answer : withoutMentions(answer))])) };
 }
 
 const onceOf = ({ once }: Params): string | null => (once === undefined ? null : parseId(once, "request"));

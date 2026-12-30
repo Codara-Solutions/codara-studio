@@ -1,3 +1,4 @@
+import { isIPv4 } from "node:net";
 import { hostname, networkInterfaces } from "node:os";
 import { isPrivateOrLocalAddress } from "../remote-access/pairing";
 
@@ -42,7 +43,8 @@ export function mayPairFrom(address: string | undefined, own: readonly OwnAddres
 
 /** What a link, or the other computer itself, may tell us to connect to. */
 export function isDialable(address: string): boolean {
-  return isTailscaleAddress(address) || /^[\d.]+$/.test(address) && isPrivateOrLocalAddress(address) || LOCAL_NAME.test(address);
+  // isIPv4 refuses "010.0.0.1", which the system would read as 8.0.0.1.
+  return isIPv4(address) && (isTailscaleAddress(address) || isPrivateOrLocalAddress(address)) || LOCAL_NAME.test(address);
 }
 
 const LOCAL_NAME = /^[a-z0-9](?:[a-z0-9-]{0,62})\.local$/i;
