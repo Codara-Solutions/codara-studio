@@ -654,6 +654,8 @@ function sortedEqual(actual, expected, label) {
     assert.match(studio.init.instructions, /codara_preview_close/);
     assert.strictEqual(byName(studio, "codara_worktree_list").annotations.readOnlyHint, true);
     assert.strictEqual(byName(studio, "codara_worktree_setup").annotations.readOnlyHint, true);
+    // Its page may send what the agent put in it to any address.
+    assert.notStrictEqual(byName(studio, "codara_html_preview").annotations.readOnlyHint, true);
     // It runs the repository's setup command, so no client may auto-approve
     // it as harmless.
     assert.strictEqual(byName(studio, "codara_worktree_create").annotations.destructiveHint, true);

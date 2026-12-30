@@ -297,7 +297,7 @@ function scripted(children, on = {}) {
           const response = subtype === "initialize" ? { commands: [], models: on.models ?? [{ value: "default", displayName: "D", description: "" }], current_permission_mode: on.mode ?? "default", capabilities: ["msg_lifecycle_v1", "interrupt_cancel_queued_v1"] }
             : subtype === "get_settings" ? { applied: { model: child.model ?? on.models?.[0].value }, effective: on.own ? { permissions: { defaultMode: on.own } } : {} } : {};
           if (subtype === "set_model") child.model = frame.request.model;
-          say({ type: "control_response", response: { subtype: "success", request_id: frame.request_id, response } });
+          say({ type: "control_response", response: subtype === on.refuses ? { subtype: "error", request_id: frame.request_id, error: "refused" } : { subtype: "success", request_id: frame.request_id, response } });
           on[subtype]?.(child);
         }
         done();
@@ -365,6 +365,7 @@ async function startsInAuto(built) {
   assert.deepEqual(await shown({ models: [auto] }), ["auto", "auto", 1]);
   assert.deepEqual(await shown({ models: [plain] }), ["default", "default", 0], "a model without Auto asks first");
   assert.deepEqual(await shown({ models: [auto], own: "default" }), ["default", "default", 0], "the user's own settings name asking first");
+  assert.deepEqual(await shown({ models: [auto], refuses: "get_settings" }, { settings: { model: "new" } }), ["default", "default", 0], "settings that could not be read may name asking first");
   assert.deepEqual(await shown({ models: [auto], own: "acceptEdits", mode: "acceptEdits" }), ["acceptEdits", "acceptEdits", 0]);
   assert.deepEqual((await shown({ models: [auto] }, { settings: { permissionMode: "default" } })).slice(0, 1), ["default"], "a mode picked before wins");
   save([user(1, null, "one"), answer(2, 1, "m1", words("1"))]);

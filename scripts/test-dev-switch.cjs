@@ -145,6 +145,7 @@ console.log("PASS a branch works too, and the calling checkout stays as it was")
     fs.rmSync(lock);
     const studio = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "codara-stand-in"], { stdio: "ignore" });
     fs.symlinkSync(`host-name-${studio.pid}`, lock);
+    process.env.COLUMNS = "20";
     assert.equal(openStudio(app), studio.pid);
     await closeStudio(studio.pid);
     assert.equal(openStudio(app), null);

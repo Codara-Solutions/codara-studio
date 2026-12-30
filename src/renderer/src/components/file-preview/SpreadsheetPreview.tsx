@@ -130,6 +130,7 @@ export default function SpreadsheetPreview({ path, mtimeMs, sqlite = false, onDi
         }
         if (cancelled) return;
         setOpened(next);
+        setNotice(null);
         setEdits(new Map());
         setHistory({ steps: [], at: 0, saved: 0 });
         setFilter(initialFilter);
@@ -303,11 +304,18 @@ export default function SpreadsheetPreview({ path, mtimeMs, sqlite = false, onDi
     await new Promise((resolve) => setTimeout(resolve));
     const { edits, history, saving } = latest.current;
     if (!book || saving || (history.at === history.saved && !force)) return;
+    // Read once: a reload while the workbook is packed clears or moves it, and
+    // the write could then not notice a newer file.
+    const expected = loadedMtime.current;
+    if (!force && expected === null) {
+      setNotice("Not saved: the file is being reloaded without your edits.");
+      return;
+    }
     setSaving(true);
     setNotice(null);
     try {
       const bytes = await book.save(edits);
-      const result = await window.spark.fs.writeBytes(path, bytes, force ? undefined : { expectedMtimeMs: loadedMtime.current ?? undefined });
+      const result = await window.spark.fs.writeBytes(path, bytes, force ? undefined : { expectedMtimeMs: expected ?? undefined });
       if (result.kind === "conflict") {
         setConflict(result.reason);
         return;
