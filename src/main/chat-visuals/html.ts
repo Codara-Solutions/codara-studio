@@ -5,9 +5,11 @@
 // Copyright (c) T3 Tools Inc. MIT License.
 
 import { randomUUID } from "node:crypto";
-import { clampVisualHeight, VISUAL_COLUMN_WIDTH, VISUAL_MAX_TITLE, type VisualAppearance } from "@shared/chat-html";
+import { clampVisualHeight, VISUAL_COLUMN_WIDTH, VISUAL_MAX_TITLE, visualTheme, type VisualAppearance } from "@shared/chat-html";
 import { getPreferenceCached } from "../preferences-store";
-import { captureVisualPage, type VisualCapture } from "./html-capture";
+import { captureVisualDocument, type VisualCapture } from "./html-capture";
+import { KIT_GUIDE } from "./kit-guide";
+import { kitDocument, usesKit } from "./kit";
 import { missingImagesError, prepareVisualPage, VisualPageError } from "./html-page";
 import { saveVisual } from "./store";
 
@@ -21,6 +23,8 @@ export const visualNetworkAllowed = () => getPreferenceCached("chatVisualsNetwor
 export interface VisualCaller {
   paneId: string | null;
   folder: string | null;
+  /** The id of the page with this title that is on screen while it is written. */
+  drawing?(title: string): string | undefined;
 }
 
 export type VisualToolResult = { error: string } | Record<string, unknown>;
@@ -48,7 +52,7 @@ export function previewHtmlVisual(params: Record<string, unknown>, caller: Visua
     const width = Math.min(MAX_PREVIEW_WIDTH, Math.max(MIN_PREVIEW_WIDTH, asked));
     const appearances: VisualAppearance[] = params.appearance === "light" || params.appearance === "dark" ? [params.appearance] : ["light", "dark"];
     const shots = await Promise.all(appearances.map((appearance) =>
-      captureVisualPage(page.html, { width, appearance, screenshot: true, networkAllowed: visualNetworkAllowed })));
+      captureVisualDocument(kitDocument(page.html, visualTheme(appearance)), { width, appearance, screenshot: true, networkAllowed: visualNetworkAllowed })));
     return {
       images: shots.map((shot) => `data:image/png;base64,${shot.png}`),
       screenshots: appearances,
@@ -62,17 +66,66 @@ export function previewHtmlVisual(params: Record<string, unknown>, caller: Visua
   });
 }
 
+/** The page each pane sent last, so a fix need not repeat it. */
+const lastPages = new Map<string, string>();
+const MAX_LAST_PAGES = 24;
+
+function rememberPage(paneId: string, html: string): void {
+  lastPages.delete(paneId);
+  lastPages.set(paneId, html);
+  if (lastPages.size > MAX_LAST_PAGES) lastPages.delete(lastPages.keys().next().value!);
+}
+
+function editedPage(paneId: string, edits: unknown[]): string {
+  let html = lastPages.get(paneId);
+  if (html === undefined) throw new VisualPageError("There is no earlier page here to edit. Pass html.");
+  for (const edit of edits) {
+    const { find, replace } = (edit ?? {}) as { find?: unknown; replace?: unknown };
+    if (typeof find !== "string" || !find || typeof replace !== "string") throw new VisualPageError("Each edit needs find and replace.");
+    const at = html.indexOf(find);
+    if (at < 0 || html.indexOf(find, at + 1) >= 0) throw new VisualPageError(`${at < 0 ? "Not" : "More than once"} in your last page: ${find.slice(0, 200)}`);
+    html = html.slice(0, at) + replace + html.slice(at + find.length);
+  }
+  return html;
+}
+
+const BROKEN = /^(?:Uncaught|Codara: |Error: <)/;
+
+/** What must be fixed before the page is shown, and what is only worth knowing. */
+export function pageProblems({ console: lines, problems }: Pick<VisualCapture, "console" | "problems">): { broken: string[]; notes: string[] } {
+  const errors = lines.filter((line) => line.level === "error").map((line) => line.text);
+  return {
+    broken: [
+      ...(problems?.empty ? ["The page shows nothing."] : []),
+      ...errors.filter((text) => BROKEN.test(text)),
+      ...(problems?.wide ? [`At ${VISUAL_COLUMN_WIDTH}px ${problems.wide}.`] : []),
+    ],
+    notes: [
+      ...errors.filter((text) => !BROKEN.test(text)),
+      ...(problems?.narrow && !problems.wide ? [`In a narrow pane (320px) ${problems.narrow}.`] : []),
+    ],
+  };
+}
+
 export function renderHtmlVisual(params: Record<string, unknown>, caller: VisualCaller): Promise<VisualToolResult> {
   return asToolResult(async () => {
+    if (params.guide === true) return { guide: KIT_GUIDE };
     const title = typeof params.title === "string" ? params.title.trim().slice(0, VISUAL_MAX_TITLE) : "";
     if (!title) throw new VisualPageError("title is required.");
     if (!caller.paneId) return { shown: false, note: "No local Studio pane. Give a text answer instead." };
-    const page = await prepareVisualPage(params, caller.folder);
+    const drawing = caller.drawing?.(title);
+    const source = Array.isArray(params.edits) && params.edits.length > 0 ? { html: editedPage(caller.paneId, params.edits) } : params;
+    if (typeof source.html === "string" && source.html.trim() !== "") rememberPage(caller.paneId, source.html);
+    const page = await prepareVisualPage(source, caller.folder);
     if (page.missing.length > 0) throw missingImagesError(page.missing);
     // Without a measurement the frame still fits itself once it is open.
-    const measured = await captureVisualPage(page.html, {
-      width: VISUAL_COLUMN_WIDTH, appearance: "dark", screenshot: false, networkAllowed: visualNetworkAllowed,
+    const measured = await captureVisualDocument(kitDocument(page.html, visualTheme("dark")), {
+      width: VISUAL_COLUMN_WIDTH, appearance: "dark", screenshot: false, check: true, networkAllowed: visualNetworkAllowed,
     }).catch(() => null);
+    const found = measured ? pageProblems(measured) : { broken: [], notes: [] };
+    if (found.broken.length > 0) {
+      throw new VisualPageError(`Not shown. Fix this and call again with title and edits, not the whole page:\n- ${found.broken.slice(0, 8).join("\n- ")}`);
+    }
     const given = typeof params.height === "number" && Number.isFinite(params.height) ? params.height : DEFAULT_HEIGHT;
     const height = clampVisualHeight(measured?.contentHeight || given);
     const summary = measured?.text.slice(0, 2_000);
@@ -80,7 +133,7 @@ export function renderHtmlVisual(params: Record<string, unknown>, caller: Visual
       await saveVisual({
         chatId: null,
         paneId: caller.paneId,
-        visual: { id: randomUUID(), title, at: Date.now(), kind: "html", height, width: VISUAL_COLUMN_WIDTH, ...(summary ? { summary } : {}) },
+        visual: { id: drawing ?? randomUUID(), title, at: Date.now(), kind: "html", height, width: VISUAL_COLUMN_WIDTH, ...(summary ? { summary } : {}), ...(usesKit(page.html) ? { kit: true } : {}) },
         content: page.html,
       });
     } catch {
@@ -89,6 +142,7 @@ export function renderHtmlVisual(params: Record<string, unknown>, caller: Visual
     return {
       shown: true,
       height,
+      ...(found.notes.length > 0 ? { warnings: found.notes.slice(0, 8) } : {}),
       note: "Shown to the reader above your reply. Do not mention or describe the page; reply with only what it does not already say.",
     };
   });

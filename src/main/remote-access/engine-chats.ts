@@ -176,11 +176,11 @@ function forPhone(item: ChatItem): ChatItem & { clipped?: true } {
         };
       }
       case "visual": {
-        const { visual } = item;
+        const { visual, draft: _draft, ...rest } = item;
         // A card is data the phone can draw; a page lives on the computer.
         return visual.kind === "card" && bytes(visual) > TEXT_CHARS
-          ? { ...item, visual: { id: visual.id, title: visual.title, at: visual.at, kind: "html" } }
-          : item;
+          ? { ...rest, visual: { id: visual.id, title: visual.title, at: visual.at, kind: "html" } }
+          : { ...rest, visual };
       }
       default:
         return item;

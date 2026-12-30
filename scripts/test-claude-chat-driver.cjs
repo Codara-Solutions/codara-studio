@@ -506,6 +506,19 @@ async function resumedAgents(built) {
   const { status, output, resumedAt, endedAt } = timeline.agents.get("job");
   assert.deepEqual([status, output, resumedAt, endedAt], ["done", "Second.", 6, 7], "an end before the answer of the call stands");
   pass("a live subagent that goes on is back at work until it says it ended");
+
+  events.length = 0;
+  timeline.turnId = "t2";
+  const stream = (event, parentId = null) => timeline.stream(event, parentId);
+  for (const parentId of [null, "job"]) {
+    stream({ type: "message_start", message: { id: `d${parentId}` } }, parentId);
+    for (const [index, name] of [[0, "Write"], [1, "mcp__codara-studio__codara_html_render"]]) {
+      stream({ type: "content_block_start", index, content_block: { type: "tool_use", id: `${parentId}${index}`, name, input: {} } }, parentId);
+      stream({ type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: '{"html":"<p>' } }, parentId);
+    }
+  }
+  assert.deepEqual(events.filter((event) => event.type === "drawing"), [{ type: "drawing", itemId: "null1", json: '{"html":"<p>' }]);
+  pass("only the main agent's call that draws a page is passed on while it is written");
 }
 
 async function endsAndTimes(built) {

@@ -1340,6 +1340,42 @@ test("visuals join the pane's chat and come back in the same place", async () =>
   assert.deepEqual((await world.open({ nativeSessionId: "s1" })).items, [], "a rewound visual stays away");
 });
 
+test("a page is drawn while its call is written, and the finished one takes its place", async () => {
+  const world = await working();
+  const { registry, chat, process } = world;
+  const items = async () => (await world.snap(chat.id)).items.filter((item) => item.type === "visual");
+  const call = (id, status) => process.emit({ type: "item", item: { id, turnId: "t1", at: 1, type: "tool", kind: "mcp", title: "codara_html_render", status } });
+  const write = (itemId, json) => process.emit({ type: "drawing", itemId, json });
+  const json = JSON.stringify({ height: 3, more: { html: "no" }, title: 'Say "hi"', html: '<p class="a">caf\u00e9 \ud83d\ude00\n{{ n }}</p>', list: ["html", "x"] }).replace("\u00e9", "\\u00e9");
+  call("c1", "running");
+  // Cut everywhere, also inside an escape.
+  for (const char of json) write("c1", char);
+  await tick(60);
+  const [drawn] = await items();
+  assert.equal(drawn.draft, '<p class="a">caf\u00e9 \ud83d\ude00\n{{ n }}</p>');
+  assert.deepEqual([drawn.visual.title, drawn.visual.kind, drawn.turnId], ['Say "hi"', "html", "t1"]);
+  const drafts = world.events.filter(({ event }) => event.type === "delta" && event.itemId === drawn.id);
+  assert.ok(drafts.length <= 2, `the pieces go out together, not one by one: ${drafts.length}`);
+  const open = registry.peekPane("pane");
+  assert.equal(open.claimDrawing("Another"), undefined);
+  assert.equal(open.claimDrawing('Say "hi"'), drawn.visual.id);
+  assert.equal(open.claimDrawing('Say "hi"'), undefined, "one page each");
+  registry.showVisual("pane", { ...card(drawn.visual.id), title: 'Say "hi"' });
+  call("c1", "done");
+  const [shown, ...others] = await items();
+  assert.deepEqual([shown.id, shown.draft, others.length], [drawn.id, undefined, 0]);
+
+  call("c2", "running");
+  write("c2", '{"title":"Broken","html":"<p>x');
+  assert.equal((await items()).length, 2);
+  call("c2", "error");
+  assert.equal((await items()).length, 1, "a refused page leaves");
+  call("c3", "running");
+  write("c3", '{"title":"Cut off","html":"<p>x');
+  process.end("t1", "stopped");
+  assert.equal((await items()).length, 1, "so does one its turn never finished");
+});
+
 test("visuals saved before the session had a name appear once it has", async () => {
   const world = setup();
   const chat = await world.open();

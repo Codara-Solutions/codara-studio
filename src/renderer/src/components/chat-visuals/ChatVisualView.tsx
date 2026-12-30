@@ -15,8 +15,12 @@ const ImageCard = lazy(() => import("./ImageCard"));
 export interface ChatVisualProps {
   visual: ChatVisual;
   chatId: string;
+  /** The page so far, while the agent still writes it. */
+  draft?: string;
   /** Resolves with text for the user when the answer did not go out. */
   onReply?(text: string): void | Promise<string | null>;
+  /** Puts text in the message box, where there is one. */
+  onDraft?(text: string): void;
 }
 
 type FrameModule = { default: ComponentType<ChatVisualProps> };
