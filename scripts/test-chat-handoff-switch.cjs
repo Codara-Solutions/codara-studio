@@ -141,6 +141,7 @@ function world(mod, leaf) {
     setTimeout(() => { if (w.chat?.id === chatId) panes.opened("p1", snapshot()); }, 1);
   });
   w.panes = panes;
+  w.api = api;
   w.view = () => panes.view("p1");
   w.choices = () => w.view().switching?.choices.map((choice) => choice.id) ?? null;
   w.answer = (id) => { assert.ok(w.choices()?.includes(id), `no choice ${id} in ${JSON.stringify(w.view().switching)}`); panes.answer("p1", id); };
@@ -418,6 +419,13 @@ async function main() {
       void w.panes.continueWith("p1", "grok");
       await clock.advance(50);
       if (asleep) w.chat = null;
+      else {
+        // While it opens, a chat does not say.
+        w.chat.untold = undefined;
+        w.panes.opened("p1", { ...(await w.api.snapshot()), seq: w.seq });
+        w.setState("starting");
+        w.setState("idle");
+      }
       void w.panes.toTerminal("p1");
       await clock.advance(10);
       assert.match(w.view().switching.text, /has not been told/);

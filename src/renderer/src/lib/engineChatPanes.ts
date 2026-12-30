@@ -386,13 +386,14 @@ export class EngineChatPanes {
       const nativeSessionId = live.nativeSessionId ?? chat.nativeSessionId;
       const settings = Object.keys(live.settings).length > 0 ? live.settings : chat.settings;
       const asks = live.capabilities.permissionModes.length > 0 ? asksFirst(live) : chat.asksFirst === true;
+      const untold = (live.untold ?? chat.untold) === true;
       const sameChat = nativeSessionId === chat.nativeSessionId && sameSettings(settings, chat.settings) && asks === (chat.asksFirst === true)
-        && (live.untold === true) === (chat.untold === true);
+        && untold === (chat.untold === true);
       if (sameChat && worker?.runtimeState === leaf.worker?.runtimeState) return leaf;
       return {
         ...leaf,
         worker,
-        engineChat: sameChat ? chat : { ...chat, nativeSessionId, settings, asksFirst: asks || undefined, untold: live.untold || undefined },
+        engineChat: sameChat ? chat : { ...chat, nativeSessionId, settings, asksFirst: asks || undefined, untold: untold || undefined },
       };
     });
   }
@@ -606,8 +607,8 @@ export class EngineChatPanes {
         modeAccepted = permission.mode ?? "";
         continue;
       }
-      // The next message sent in Chat tells it. A chat asleep has only the pane's own word.
-      const untold = snapshot && snapshot.state !== "closed" ? snapshot.untold : chat.untold;
+      // The next message sent in Chat tells it. Asleep or still starting, only the pane knows.
+      const untold = (snapshot && snapshot.state !== "closed" ? snapshot.untold : undefined) ?? chat.untold;
       if (untold && !untoldAccepted && !(snapshot && busy(snapshot.state))) {
         await this.ask(paneId, {
           to: "terminal",
