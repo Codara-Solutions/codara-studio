@@ -347,6 +347,8 @@ async function main() {
               measure: async () => ({ pending: 0 }),
               onSize: () => () => undefined,
               stopMeasuring: async () => undefined,
+              onSpace: () => () => undefined,
+              spaceStop: async () => undefined,
             },
             clipboard: { writeText: async () => undefined },
           };

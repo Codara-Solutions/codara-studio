@@ -68,8 +68,8 @@ Saving rewrites both files; comments in them are not kept.
    folder the setup command installs into is not linked, nor copied (see
    [Linked folders](#linked-folders)). A copy
    never overwrites a file the worktree already has, and on file systems that
-   support it (APFS on macOS, Btrfs and XFS on Linux) the copy is a cheap
-   clone. Copies stop at 1 GB or 20,000 files; the rest is listed as
+   support it the copy is a cheap clone (Btrfs and XFS on Linux; APFS on
+   macOS, for files of 1 MB and more). Copies stop at 1 GB or 20,000 files; the rest is listed as
    skipped, with a hint to link big folders instead. Symlinks inside a copied folder are recreated
    only when they point inside the repository and inside the worktree. The
    worktree's own git is then asked about every copy: on a branch whose
@@ -218,6 +218,27 @@ worktree. So Codara does not link:
 
 Agents are told that linked folders are shared and never to install into or
 delete them from a worktree.
+
+## Sharing disk space
+
+On macOS (APFS), once a worktree's setup succeeded, Codara compares its
+`node_modules` with the one of another worktree of the repository (one with
+the same install when there is one, else the main checkout). A file of 16 KB
+or more that is byte for byte the same is replaced by a clone of the other:
+the two use the disk once and stay separate files, so an install, an edit or
+a delete in one worktree never reaches another. Install as usual, with
+`npm ci` or another installer; only what is there afterwards is compared.
+
+A worktree an agent installed by itself, without setup files, is looked at
+after an agent's turn ends. Each install is shared once. It waits while the
+computer is on battery, an agent works in that worktree or an install runs
+in it, and works in a separate low-priority process. The code is in
+`src/main/worktree-share/`. For worktrees you already have, use
+[Free up space](./shortcuts-and-settings.md#free-up-space).
+
+Not shared: the folders of packages inside a monorepo (only the
+`node_modules` at the root is), files pnpm hard links to its store, and
+anything on Windows, Linux or a disk that cannot clone.
 
 ## Things to know
 - `info/exclude` is shared by every worktree of the repository, so an entry
