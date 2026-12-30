@@ -16,7 +16,7 @@ export default function MergedWorktrees({
   projectKey: string;
   onOpen: (lane: SourceLane) => void;
   onCleanUpWorkspace?: (id: string, answer?: RailCleanUpAnswer) => Promise<WorktreeRailCleanupResult | null>;
-}): React.ReactElement | null {
+}): React.ReactElement {
   const open = useRailFold(`lanes-merged:${projectKey}`, false);
   const cleanUps = useMemo(
     () =>
@@ -33,12 +33,13 @@ export default function MergedWorktrees({
       ),
     [merged, onCleanUpWorkspace],
   );
-  if (merged.length === 0) return null;
+  // Mounted with no merged worktree too: its line about one that just left stays.
   return (
     <div className="lane-merged" role="listitem">
       <MergedFold
         merged={{
           count: merged.length,
+          targets: merged.map((lane) => lane.mergedInto),
           open,
           onToggle: () => setRailFold(`lanes-merged:${projectKey}`, !open),
           cleanUps,
