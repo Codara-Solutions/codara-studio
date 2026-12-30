@@ -1,0 +1,20 @@
+<div v-scope="{ items: [['Chicken thighs', 200, 'g'], ['Basmati rice', 75, 'g'], ['Coconut milk', 100, 'ml'], ['Red curry paste', 20, 'g'], ['Green beans', 60, 'g'], ['Limes', 0.5, ''], ['Ginger', 8, 'g'], ['Mango', 0.5, '']] }">
+<div class="controls">
+<label>Guests <input type="number" name="guests" value="4" min="1" max="16"></label>
+<label>Spice <select name="heat" class="tabs"><option>Mild<option>Medium<option>Hot</select></label>
+</div>
+<h2>Red curry with mango rice</h2>
+<ol class="timeline">
+<li><time>18:20</time> <b>Rice on.</b> Rinse, then simmer {{ num(guests * 75) }} g for 12 minutes.
+<li><time>18:25</time> <b>Fry the paste</b> with ginger for 2 minutes{{ heat == 'Hot' ? ', plus 2 sliced chillies' : heat == 'Mild' ? ', using half of it' : '' }}.
+<li><time>18:30</time> <b>Add chicken and coconut milk.</b> Simmer 15 minutes, beans for the last 5.
+<li class="now"><time>18:50</time> <b>Serve</b> with lime and mango.
+</ol>
+<section>
+<h3>Shopping list for {{ guests }}</h3>
+<ul class="checklist" name="shopping" id="shopping">
+<li v-for="[name, each, unit] in items">{{ name }} <span class="muted">{{ num(Math.ceil(each * guests)) }} {{ unit }}</span>
+</ul>
+<button copy="#shopping">Copy shopping list</button>
+</section>
+</div>

@@ -142,6 +142,7 @@ async function main() {
   }
   fs.rmSync(agy);
   assert.equal(installer.antigravityChatServer().name, "codara-studio");
+  assert.equal(installer.antigravityChatServer().env.SPARK_IN_CHAT, "1");
   console.log("ok 3b an Antigravity chat gets Studio's server without a change to those settings");
 
   const claude = targets().find((target) => target.runtime === "claude").path;

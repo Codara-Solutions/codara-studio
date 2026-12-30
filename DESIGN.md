@@ -62,6 +62,28 @@ keeps neighbors apart for color-blind readers. Text stays in the ink tokens.
 Every chart has a table view. Bars whose names do not fit under them become
 rows. A choice is a list of full-width buttons that locks after one answer.
 
+## Interactive answers in Chat (2026-12-29)
+
+An agent can answer with a page: a calculator, a comparison, an explanation to
+step through. It should read as part of the reply, not as an embedded website.
+
+- It sits on the chat's background with no outer box, title bar or padding.
+  Structure comes from space, hairlines and type; a border marks something to
+  press or a remark. No gradients, shadows, emoji or decorative color.
+- Type is the chat's 14px, headings 16px and 600, key figures 22px. Numbers are
+  tabular, and number columns align right by themselves.
+- One accent: the chosen option and the current step. Green, amber and red only
+  carry meaning. Charts use `--chart-1` to `--chart-6` in order, with a legend
+  from two series on and the values on hover, focus or touch.
+- A control shows its value next to its name. Steppers for small counts, sliders
+  for a range to explore, tabs for up to about five views.
+- The parts are plain HTML elements first and a few class names second, because
+  that is what models already write well. The page's own CSS wins over the kit.
+- While the page is written it only grows, and what is there is never redrawn.
+  The finished page replaces it in place, with what the user already set.
+- A page never sends by itself. A button puts words in the message box and the
+  user sends them.
+
 ## Chat (2026-12-27)
 
 The Chat pane of an agent session copies the chat of T3 Code

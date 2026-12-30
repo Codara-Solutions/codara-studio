@@ -219,6 +219,11 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     const size = (params) => shared.readVisualSize({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params });
     assert.deepEqual(size({ height: 10.5, width: 700 }), { height: 10.5, width: 700 });
     assert.deepEqual(size({ height: 10, width: -1 }), { height: 10, width: undefined });
+    const said = (method, params) => ({ jsonrpc: "2.0", method: `codara/visual/${method}`, params });
+    assert.equal(shared.readVisualState(said("state", { state: '{"a":1}' })), '{"a":1}');
+    for (const state of ["[]", "{", 5, `{"a":"${"x".repeat(16_384)}"}`]) assert.equal(shared.readVisualState(said("state", { state })), undefined);
+    assert.equal(shared.readVisualAsk(said("ask", { text: " Use A\u202E\u0007\nplease " })), "Use A\nplease", "nothing the user cannot see");
+    for (const text of ["", "\u200B", 5, "x".repeat(2_001)]) assert.equal(shared.readVisualAsk(said("ask", { text })), undefined);
     for (const params of [{ height: "9" }, { height: -1 }, { height: Infinity }, { height: 0 }, null]) assert.equal(size(params), undefined);
   });
 
@@ -271,6 +276,14 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     }
     assert.match(frame.htmlVisualPolicy(true), /connect-src data: blob: https: wss:;/);
     assert.ok(!/https:|wss:/.test(frame.htmlVisualPolicy(false)));
+  });
+
+  await check("a page that is still written runs only Studio's script, and reaches nothing", () => {
+    const policy = Object.fromEntries(frame.drawingPolicy("abc").split("; ").map((part) => [part.split(" ")[0], part]));
+    assert.equal(policy["script-src"], "script-src 'nonce-abc' 'unsafe-eval'");
+    for (const name of ["connect-src", "worker-src", "frame-src", "object-src"]) assert.equal(policy[name], `${name} 'none'`);
+    assert.ok(!/https:|wss:/.test(Object.values(policy).join()), "no internet");
+    assert.deepEqual(Object.keys(policy).sort(), frame.htmlVisualPolicy(false).split("; ").map((part) => part.split(" ")[0]).sort());
   });
 
   await check("a visual loads only its own live document, and Studio's window never becomes one", () => {

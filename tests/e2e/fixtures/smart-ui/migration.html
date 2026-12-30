@@ -1,0 +1,15 @@
+<p>Eight steps, about 40 minutes. Nobody is locked out until step 6, and you can go back at any point before it.</p>
+<ul class="checklist" name="steps">
+<li><b>Take a backup</b> and restore it somewhere to prove it works
+<li><b>Create the new database</b> with the same version and extensions
+<li><b>Copy the schema</b> with <code>pg_dump --schema-only</code>
+<li><b>Start live replication</b> and wait until the lag is under a second
+<li><b>Compare row counts</b> for the ten largest tables
+<li><b>Stop writes</b> by turning on maintenance mode
+<li><b>Switch the connection string</b> and restart the app
+<li><b>Watch errors</b> for 15 minutes, then turn maintenance mode off
+</ul>
+<aside class="ok" v-if="steps.length == 8"><b>All done.</b> Keep the old database for a week before you delete it.</aside>
+<aside class="warn" v-else-if="steps.includes(5) && !steps.includes(6)"><b>Users cannot write now.</b> Switch the connection string next.</aside>
+<details><summary>How to go back</summary><p>Before step 6, stop the replication and nothing has changed. After it, point the app at the old database again: rows written since then stay only in the new one.</p></details>
+<button ask="Steps done so far: {{ steps.length }} of 8. Help me with the next one.">Ask for help with the next step</button>

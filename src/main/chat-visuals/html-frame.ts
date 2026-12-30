@@ -38,6 +38,14 @@ export function htmlVisualPolicy(network: boolean): string {
   ].join("; ");
 }
 
+/** For a page that is still being written: it runs none of its own scripts and loads nothing. */
+export function drawingPolicy(nonce: string): string {
+  return htmlVisualPolicy(false)
+    .replace(/script-src [^;]*/, `script-src 'nonce-${nonce}' 'unsafe-eval'`)
+    .replace(/connect-src [^;]*/, "connect-src 'none'")
+    .replace(/worker-src [^;]*/, "worker-src 'none'");
+}
+
 /** An app reaches only the domains its server declared, and none while visuals may not use the internet. */
 export function mcpAppPolicy(csp: McpAppCsp | undefined, network: boolean): string {
   const connect = network ? (csp?.connectDomains ?? []) : [];

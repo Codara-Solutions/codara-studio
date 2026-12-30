@@ -47,6 +47,9 @@ const DEFAULT_SPARK_HOME = path.join(os.homedir(), ".codarastudio");
 // only.
 const SPARK_MCP_MODE = (process.env.SPARK_MCP_MODE || "").trim().toLowerCase();
 const IS_EXECUTE_MODE = SPARK_MCP_MODE === "execute";
+// Set for an agent Studio runs in its Chat (chat-engine/launch.ts). A session
+// that moves to a terminal starts again there, without it.
+const IN_CHAT = process.env.SPARK_IN_CHAT === "1";
 const IS_UNTRUSTED_PULL_REQUEST =
   (process.env.CODARA_PI_PROJECT_POLICY || "").trim() === "untrusted-pull-request";
 const UNTRUSTED_PULL_REQUEST_TOOL_NAMES = new Set([
@@ -290,31 +293,41 @@ const PRESENT_TOOL = {
 // Page rules adapted from T3 Code (apps/server/src/mcp/toolkits/html/tools.ts
 // and packages/shared/src/htmlRender.ts). Copyright (c) T3 Tools Inc. MIT License.
 const HTML_SOURCE_FIELDS = {
-  path: { type: "string", description: "Absolute path to a full HTML document in your workspace or the temp folder." },
+  path: { type: "string", description: "Absolute path to an HTML file in your workspace or the temp folder." },
   html: { type: "string", maxLength: 512000 },
 };
 const HTML_TOOLS = [
   {
+    name: "codara_html_render",
+    description: (IN_CHAT ? "Draw in this conversation, above your reply: an" : "Show in a card over the terminal's output: an") +
+      " interactive explanation, calculator, comparison, checklist, chart, diagram or mockup. Before your first one call it with guide=true: plain HTML and a few parts already look finished and work, with no CSS and little script. The user sees the page while you write it. It is checked first; if something is wrong you get the list, and send only edits. Do not announce or restate it. For numbers alone prefer codara_present. " +
+      // Here too, not only in the instructions: Pi and Oh My Pi read no
+      // instructions, and a resumed session may keep the ones it began with.
+      (IN_CHAT
+        ? "Draw unasked when seeing or trying beats reading. Facts, short answers, code edits and status stay text."
+        : "Draw only when the user asks to see something, or words cannot show it."),
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        guide: { type: "boolean" },
+        title: { type: "string", maxLength: 200, description: "Needed to draw. Write it before html." },
+        ...HTML_SOURCE_FIELDS,
+        edits: { type: "array", maxItems: 40, description: "Instead of html: changes to your last page.", items: {
+          type: "object", required: ["find", "replace"], additionalProperties: false,
+          properties: { find: { type: "string" }, replace: { type: "string" } },
+        } },
+      },
+    },
+  },
+  {
     name: "codara_html_preview",
-    description: "Check a page before codara_html_render. Pass html or path. Returns light and dark screenshots, contentHeight and console output. Self-contained: inline <style> and <script>. Local images by absolute path are inlined; other local files need data: URIs, relative paths do not load. Public https URLs load unless the user blocked them. No iframes. Let content set height: vh, vb and vmax are rejected.",
+    description: "Optional: screenshots of a page in light and dark, with its height and console output, before codara_html_render. Worth it for drawings and your own CSS, not for pages made of the guide's parts. Pass html or path. Everything inline: local images by absolute path are read in, public https URLs load unless the user blocked them.",
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {
         ...HTML_SOURCE_FIELDS,
         width: { type: "integer", description: "240 to 1600, default 728. About 390 for phones." },
         appearance: { type: "string", enum: ["light", "dark"], description: "Only this one." },
-      },
-    },
-  },
-  {
-    name: "codara_html_render",
-    description: "Show a finished page (chart, diagram, mockup) in this conversation, above your reply. Do not announce or restate it. The frame is 728px wide on desktop and fits the page's height, on the chat background: give html, body and the outer element no background, card, banner title or side padding. Fluid widths, wide tables in overflow-x:auto, charts at fixed pixel heights. A box with its own background gets 16px padding and var(--radius). Use theme variables, not fixed colors: --background, --foreground, --muted, --card, --popover, --secondary, --border, --primary, --accent, --destructive, --warning, --success, --info (most with -foreground; accent, destructive and warning with -surface), --chart-1 to --chart-6, --radius, --font-sans, --font-mono. For numbers alone prefer codara_present.",
-    inputSchema: {
-      type: "object", required: ["title"], additionalProperties: false,
-      properties: {
-        ...HTML_SOURCE_FIELDS,
-        title: { type: "string", maxLength: 200 },
-        height: { type: "integer", description: "contentHeight from the preview." },
       },
     },
   },
@@ -1784,7 +1797,7 @@ function buildInstructions() {
   ];
   if (listed.has("codara_open_file")) {
     parts.push(
-      "For \"open X\", or a file the user asked you to make to read, call codara_open_file with its path: it opens a tab. Never open notes, plans or docs you wrote: name the path. Use view=preview for HTML or Markdown in Studio without a browser tab, or line for source.",
+      "For \"open X\", or a file the user asked you to make to read, call codara_open_file with its path. Never open notes, plans or docs you wrote: name the path. Use view=preview for HTML or Markdown in Studio without a browser tab, or line for source.",
     );
   }
   if (listed.has("codara_notify_user")) {
@@ -1798,7 +1811,12 @@ function buildInstructions() {
     );
   }
   if (listed.has("codara_html_render")) {
-    parts.push("Show, not only tell: draw options, designs, flows or numbers in the chat, unasked: codara_html_preview, then codara_html_render with html. No tab, and no saved file unless asked. Plain answers stay text.");
+    parts.push(
+      (IN_CHAT
+        ? "You are in Studio's Chat, which shows pages. Draw unasked with codara_html_render when the user compares, chooses, plans or designs, or asks for numbers, steps or how something works: the page, then a few words. Read its guide first. Facts, short answers, errors, code edits and status stay text, at once."
+        : "You are in a terminal: answer in text. Draw with codara_html_render only when the user asks to see something or words cannot show it.") +
+        " No tab, no saved file unless asked.",
+    );
   }
   if (listed.has("codara_home_widget")) parts.push("Asked for a widget? codara_home_widget.");
   if (listed.has("codara_session_start")) {
@@ -1808,7 +1826,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_preview_navigate")) {
     parts.push(
-      "Browser: codara_browser_use for flows, or codara_preview_navigate then codara_preview_snapshot for @references. Try trusted input if needed. Use codara_preview_close on your own tabs unless needed.",
+      "Browser: codara_browser_use for flows, or codara_preview_navigate then codara_preview_snapshot for @references. Use codara_preview_close on your own tabs unless needed.",
     );
     parts.push(...TOOL_REGISTRY.instructions);
     parts.push(
@@ -1820,7 +1838,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_preview_navigate") || listed.has("codara_terminal_create")) {
     parts.push(
-      "Give the tabs and terminals of one task the same group, a short task name; reusing it joins that group.",
+      "Give the tabs and terminals of one task the same group, a short task name.",
     );
   }
   if (listed.has("codara_terminal_run")) {
@@ -1830,7 +1848,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_terminal_servers")) {
     parts.push(
-      "Dev servers: codara_terminal_servers keeps them running when you exit or restart and avoids duplicates.",
+      "Dev servers: codara_terminal_servers keeps them running when you exit or restart.",
     );
   }
   if (listed.has("codara_session_inbox")) {
@@ -1845,7 +1863,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_task_list")) {
     parts.push(
-      "Task list (shared TASKS.md): when the user asks for work worth tracking, add it with codara_task_add unless assigned. Use codara_task_update for dispatched, progress, then report evidence and set verifying. Only the repo's checks close it. Fix failures and retry. Use needs_you with one plain sentence for decisions. File other findings with codara_inbox_add.",
+      "Task list (shared TASKS.md): when the user asks for work worth tracking, add it with codara_task_add unless assigned. Use codara_task_update for dispatched, progress, then report evidence and set verifying. Only the repo's checks close it. Use needs_you with one plain sentence for decisions. File other findings with codara_inbox_add.",
     );
   }
   if (listed.has("codara_worktree_create")) {

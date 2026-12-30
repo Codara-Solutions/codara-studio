@@ -1,0 +1,12 @@
+<div v-scope="{ step: 0, says: ['You branched at B and made two commits. Meanwhile main moved on to C and D.', 'Git sets your commits E and F aside, and moves your branch to the end of main.', 'It applies E again on top of D. The change is the same, but it is a new commit: E2.', 'Then F becomes F2. Your branch now reads as if you had started today.'] }">
+<div class="controls"><button @click="step--" :disabled="step == 0">Back</button><button class="primary" @click="step++" :disabled="step == 3">Next</button><span class="muted">Step {{ step + 1 }} of 4</span></div>
+<svg viewBox="0 0 700 200" aria-label="Commits before and after a rebase">
+<g fill="none" stroke="var(--input)" stroke-width="2"><path d="M60 140H480"/><path d="M200 140Q230 60 300 60H400" :opacity="step ? .25 : 1" /><path d="M480 140Q500 60 540 60" v-if="step >= 2"/><path d="M540 60H630" v-if="step >= 3"/></g>
+<g v-for="[id, x] in [['A', 60], ['B', 200], ['C', 340], ['D', 480]]"><circle :cx="x" cy="140" r="17" fill="var(--background)" stroke="var(--foreground)" stroke-width="2"/><text :x="x" y="144" text-anchor="middle">{{ id }}</text></g>
+<g v-for="[id, x] in [['E', 300], ['F', 400]]" :opacity="step ? .3 : 1"><circle :cx="x" cy="60" r="17" fill="var(--background)" stroke="var(--accent)" stroke-width="2" :stroke-dasharray="step ? '4 4' : null"/><text :x="x" y="64" text-anchor="middle">{{ id }}</text></g>
+<g v-for="([id, x], i) in [['E2', 540], ['F2', 630]]" v-if="step >= i + 2"><circle :cx="x" cy="60" r="17" fill="var(--accent)"/><text :x="x" y="64" text-anchor="middle" style="fill:var(--background);font-weight:600">{{ id }}</text></g>
+<text x="480" y="182" text-anchor="middle">main</text><text :x="step == 0 ? 440 : step == 1 ? 480 : step == 2 ? 540 : 630" :y="step == 1 ? 104 : step == 0 ? 64 : 30" :text-anchor="step ? 'middle' : 'start'" style="fill:var(--accent);font-weight:600">feature</text>
+</svg>
+<p>{{ says[step] }}</p>
+<aside class="warn" v-if="step == 3"><b>Only rebase what you have not shared.</b> E and F still exist for anyone who pulled them, so their history no longer matches yours.</aside>
+</div>

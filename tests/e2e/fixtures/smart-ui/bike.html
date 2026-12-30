@@ -1,0 +1,17 @@
+<select name="part" class="tabs"><option>All<option>Frame<option>Wheels<option>Drivetrain<option>Brakes<option>Steering</select>
+<svg viewBox="0 0 700 330" class="lines" aria-label="Side view of a bicycle">
+<g pick="part=Wheels"><title>Wheels</title><circle cx="170" cy="220" r="88"/><circle cx="530" cy="220" r="88"/><circle cx="170" cy="220" r="80" stroke-width="1"/><circle cx="530" cy="220" r="80" stroke-width="1"/><path stroke-width=".7" d="M170 140v160M90 220h160M113 163l114 114M227 163l-114 114M530 140v160M450 220h160M473 163l114 114M587 163l-114 114"/></g>
+<g pick="part=Frame"><title>Frame</title><path stroke-width="7" d="M170 220L268 108H470L320 225ZM320 225L262 88M170 220H320"/></g>
+<g pick="part=Steering"><title>Steering</title><path stroke-width="6" d="M530 220L464 84"/><path stroke-width="5" d="M464 84l-8-20h38q22 2 20 24q-3 16-20 16"/></g>
+<g pick="part=Drivetrain"><title>Drivetrain</title><circle cx="320" cy="225" r="27"/><circle cx="170" cy="220" r="13"/><path stroke-width="1.5" d="M320 198L170 207M320 252L170 233"/><path stroke-width="4" d="M320 225l24 46M333 272h24M320 225l-24-46M283 178h24"/></g>
+<g pick="part=Brakes"><title>Brakes</title><path stroke-width="5" d="M494 146l22-14M206 146l-20-16"/><path stroke-width="1.5" d="M505 138Q480 90 500 70"/></g>
+<path stroke-width="7" d="M238 84h52"/>
+</svg>
+<p v-if="part == 'All'">A bicycle is five systems that work together. Pick one, or click it in the drawing.</p>
+<section v-if="part == 'Frame'"><h3>Frame</h3><p>Two triangles, because a triangle cannot change shape without bending a side. It carries your weight from the saddle to both wheels.</p></section>
+<section v-if="part == 'Wheels'"><h3>Wheels</h3><p>You hang from the upper spokes. Thin steel is weak when pushed and strong when pulled, so every spoke is kept under tension.</p></section>
+<section v-if="part == 'Drivetrain'"><h3>Drivetrain</h3><p>The chain links chainring and cog. How far one turn of the pedals takes you depends on their teeth.</p>
+<div class="controls"><label>Chainring <input type="range" name="ring" min="28" max="52" value="42" unit="teeth"></label><label>Cog <input type="range" name="cog" min="11" max="34" value="17" unit="teeth"></label></div>
+<p><b>{{ num(ring / cog * 2.1, 1) }} m</b> for each turn, {{ num(ring / cog * 2.1 * 85 * 60 / 1000, 0) }} km/h at an easy 85 turns a minute.</p></section>
+<section v-if="part == 'Brakes'"><h3>Brakes</h3><p>Pads squeeze the rim and turn speed into heat. The front brake does most of the work, as your weight moves forward when you slow down.</p></section>
+<section v-if="part == 'Steering'"><h3>Steering</h3><p>The fork is angled and bent forward, so the tire touches the ground behind the steering axis. That trail pulls the wheel straight by itself.</p></section>

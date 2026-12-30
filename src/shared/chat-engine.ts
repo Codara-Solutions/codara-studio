@@ -157,7 +157,8 @@ export type ChatItem = ItemBase & (
     }
   | { type: "todo"; steps: { text: string; status: "pending" | "running" | "done" }[] }
   | { type: "plan"; text: string; streaming: boolean; state: "proposed" | "accepted" | "rejected" }
-  | { type: "visual"; visual: ChatVisual }
+  /** `draft`: the page so far, while the agent still writes it. */
+  | { type: "visual"; visual: ChatVisual; draft?: string }
   | { type: "compact"; status: "running" | "done" | "error"; tokensBefore?: number; tokensAfter?: number }
   /** The user went on with another agent here. */
   | { type: "agent-switch"; from: ChatEngineRuntime; to: ChatEngineRuntime }
@@ -274,8 +275,10 @@ export interface ChatSnapshot {
 export type ChatEvent =
   /** `known`: not new, so a view that no longer holds the item leaves it out. Only the engine sets it. */
   | { type: "item"; item: ChatItem; known?: boolean }
-  /** Append to `text` (assistant, reasoning, plan) or `output` (tool). */
+  /** Append to `text` (assistant, reasoning, plan), `output` (tool) or `draft` (visual). */
   | { type: "delta"; itemId: string; text: string }
+  /** From a driver to the engine only: the next piece of the JSON a page is sent in (drawing.ts). */
+  | { type: "drawing"; itemId: string; json: string }
   | { type: "remove-items"; ids: string[] }
   | { type: "request"; request: ChatRequest }
   | { type: "request-closed"; id: string }
@@ -367,7 +370,7 @@ export interface ChatEngineApi {
   onEvent(listener: (envelope: ChatEventEnvelope) => void): () => void;
 }
 
-const DELTA_FIELD = { assistant: "text", reasoning: "text", plan: "text", tool: "output" } as const;
+const DELTA_FIELD = { assistant: "text", reasoning: "text", plan: "text", tool: "output", visual: "draft" } as const;
 
 // From the end: nearly every event names one of the newest items.
 export function indexOfItem(items: ChatItem[], id: string): number {
@@ -463,5 +466,7 @@ export function applyChatEvent(snapshot: ChatSnapshot, envelope: ChatEventEnvelo
       return event.turnId === snapshot.turnId ? { ...next, turnId: null, turnStartedAt: undefined } : next;
     case "patch":
       return { ...next, ...event.patch };
+    case "drawing":
+      return next;
   }
 }

@@ -676,7 +676,7 @@ export const BlockView = React.memo(function BlockView({ block }: { block: Block
     case "compact": return <Compaction item={item} />;
     case "agent-switch": return <p className="ce-agent-changed"><AgentMark runtime={item.to} size={14} /><span>Continued with {AGENT_CLI_LABELS[item.to]}</span></p>;
     case "visual": return <div className="ce-visual"><Suspense fallback={<div className="ce-visual-wait" role="status"><Spinner />Loading {item.visual.title}</div>}>
-      <ChatVisualView visual={item.visual} chatId={chatId} onReply={actions.reply} />
+      <ChatVisualView visual={item.visual} chatId={chatId} draft={item.draft} onReply={actions.reply} onDraft={actions.draft} />
     </Suspense></div>;
   }
 });

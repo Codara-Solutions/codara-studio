@@ -99,7 +99,7 @@ async function main() {
     );
     check(
       "a shell pane still knows its own pane id",
-      shellEnv.SPARK_AGENT_PANE_ID === "plain-shell",
+      shellEnv.SPARK_AGENT_PANE_ID === "plain-shell" && !("SPARK_IN_CHAT" in shellEnv),
       shellEnv.SPARK_AGENT_PANE_ID,
     );
 

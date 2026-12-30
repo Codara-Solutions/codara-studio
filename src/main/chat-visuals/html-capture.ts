@@ -9,7 +9,7 @@
 import { BrowserWindow, session } from "electron";
 import { randomUUID } from "node:crypto";
 import { sendCdpCommand } from "../browser/cdp-crash-guard";
-import { injectVisualBootstrap, visualTheme, type VisualAppearance, type VisualTheme } from "@shared/chat-html";
+import type { VisualAppearance } from "@shared/chat-html";
 import { closeVisualDocument, htmlVisualPolicy, openVisualDocument, prepareVisualSession } from "./html-frame";
 import type { ResolveHost } from "./html-network";
 
@@ -27,6 +27,22 @@ const SETTLE = "document.fonts.ready.then(() => new Promise((done) => requestAni
 const MEASURE = "(() => { const root = document.documentElement; return root.scrollHeight > root.clientHeight ? root.scrollHeight : root.getBoundingClientRect().height; })()";
 const READ_TEXT = `document.body ? document.body.innerText.replace(/\\s+/g, " ").trim().slice(0, ${MAX_TEXT_CHARS}) : ""`;
 
+const NARROW = 320;
+// What sticks out furthest, named so the agent can find it.
+const OVERFLOW = `(() => {
+  const width = document.documentElement.clientWidth;
+  if (document.scrollingElement.scrollWidth <= width + 1) return "";
+  let worst = null, far = width + 1;
+  const clipped = (el) => { for (let at = el.parentElement; at && at !== document.body; at = at.parentElement) if (getComputedStyle(at).overflowX !== "visible") return true; };
+  for (const el of document.body.querySelectorAll("*")) {
+    const { right } = el.getBoundingClientRect();
+    if (right > far && !clipped(el)) { far = right; worst = el; }
+  }
+  const name = worst ? "<" + worst.localName + (worst.classList.length ? ' class="' + worst.classList.value + '"' : "") + ">" : "Something";
+  return name + " is " + Math.ceil(far - width) + "px too wide";
+})()`;
+const SHOWS_NOTHING = `!document.body || !document.body.innerText.trim() && !document.body.querySelector("svg, canvas, img, video, input, button")`;
+
 export interface VisualConsoleMessage {
   level: "log" | "warning" | "error";
   text: string;
@@ -40,14 +56,17 @@ export interface VisualCapture {
   capturedHeight: number;
   text: string;
   console: VisualConsoleMessage[];
+  /** With `check`: what is wrong at the asked width, and at the narrowest one. */
+  problems?: { wide: string; narrow: string; empty: boolean };
 }
 
 export interface CaptureOptions {
   width: number;
   appearance: VisualAppearance;
-  theme?: VisualTheme;
   screenshot: boolean;
   networkAllowed: () => boolean;
+  /** Also tries the page's controls and a narrow window. */
+  check?: boolean;
   resolve?: ResolveHost;
 }
 
@@ -62,10 +81,6 @@ async function takeTurn(): Promise<() => void> {
     if (next) next();
     else running -= 1;
   };
-}
-
-export function captureVisualPage(html: string, options: CaptureOptions): Promise<VisualCapture> {
-  return captureVisualDocument(injectVisualBootstrap(html, options.theme ?? visualTheme(options.appearance)), options);
 }
 
 /** A page that already has its bootstrap. */
@@ -104,7 +119,8 @@ export async function captureVisualDocument(html: string, options: CaptureOption
     const messages: VisualConsoleMessage[] = [];
     let omitted = 0;
     contents.on("console-message", (event) => {
-      if (event.message.startsWith("%cElectron Security Warning")) return;
+      // The second is Chromium putting off a measurement, not a fault of the page.
+      if (/^(?:%cElectron Security Warning|ResizeObserver loop)/.test(event.message)) return;
       if (messages.length >= MAX_CONSOLE_MESSAGES) { omitted += 1; return; }
       const text = event.message.replaceAll(opened.url, "the page");
       messages.push({
@@ -125,7 +141,7 @@ export async function captureVisualDocument(html: string, options: CaptureOption
         const reply = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }) as { result?: { value?: T } };
         return reply.result?.value as T;
       };
-      const resize = (height: number) => send("Emulation.setDeviceMetricsOverride", { width: options.width, height, deviceScaleFactor: 1, mobile: false });
+      const resize = (height: number, width = options.width) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
       await resize(VIEWPORT_HEIGHT);
       await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: options.appearance }] });
       await contents.loadURL(opened.url);
@@ -149,12 +165,23 @@ export async function captureVisualDocument(html: string, options: CaptureOption
         png = shot.data;
       }
       const text = await evaluate<unknown>(READ_TEXT);
+      let problems: VisualCapture["problems"];
+      if (options.check) {
+        const [wide, empty] = [await evaluate<string>(OVERFLOW), await evaluate<boolean>(SHOWS_NOTHING)];
+        await resize(VIEWPORT_HEIGHT, NARROW);
+        await evaluate(SETTLE);
+        const narrow = await evaluate<string>(OVERFLOW);
+        await evaluate("window.codaraTry && window.codaraTry()");
+        await evaluate(SETTLE);
+        problems = { wide, narrow, empty };
+      }
       return {
         appearance: options.appearance,
         ...(png ? { png } : {}),
         contentHeight,
         capturedHeight,
         text: typeof text === "string" ? text : "",
+        ...(problems ? { problems } : {}),
         console: omitted === 0 ? messages : [...messages, { level: "warning", text: `${omitted} more console messages were omitted.` }],
       };
     };
