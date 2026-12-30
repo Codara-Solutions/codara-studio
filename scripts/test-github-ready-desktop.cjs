@@ -56,7 +56,10 @@ for (const field of [
 ]) {
   assert.match(surface, field, `renderer must preserve ${field}`);
 }
-assert.match(surface, /label=\{markingReady \? "Marking ready…" : "Mark ready"\}/);
+assert.match(
+  read("src/renderer/src/components/git/github/PullRequestRow.tsx"),
+  /own\.markingReady \? "Marking ready…" : "Mark ready"/,
+);
 assert.match(
   surface,
   /markReadyRequestId\.current !== id/,

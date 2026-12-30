@@ -5,14 +5,13 @@ import { APP_THEME_IDS } from "../../src/shared/types";
 import { workspaceColorContrast } from "../../src/shared/workspace-colors";
 import { git, prepare, roomy, shots } from "./source-control-fixture";
 
-// The history graph on the Changes tab (DESIGN.md, "Source Control"): open by
-// default under the lists, a commit click opens its files in place under its
-// row, a file opens its diff in that commit as a tab, and the full inspector
-// is still one click away.
+// The commits in the tree (DESIGN.md, "Source Control"): a click unfolds a
+// commit's files under its row, a file its lines and then its tab, and the
+// full inspector is still one click away.
 
 const commit = (page: Page, subject: string) => page.getByTestId("commit-row").filter({ hasText: subject });
 
-test("History is open by default and a commit opens its files in place", async () => {
+test("a commit in the tree opens its files in place", async () => {
   test.skip(process.platform === "win32", "the fake gh is a POSIX script");
   test.setTimeout(180_000);
   const fixture = await prepare();
@@ -25,9 +24,10 @@ test("History is open by default and a commit opens its files in place", async (
     await expect(page.getByRole("tablist", { name: "Source Control views" })).toBeVisible({ timeout: 45_000 });
     await roomy(app, page);
 
-    await test.step("a clean tree shows the graph open, newest commit first", async () => {
-      await expect(page.getByText("No changes, working tree clean.")).toBeVisible({ timeout: 15_000 });
+    await test.step("nothing to commit leaves only the history, newest first", async () => {
+      await expect(page.getByTestId("source-tree")).toBeVisible({ timeout: 15_000 });
       await expect(page.getByTestId("commit-row")).toHaveCount(2, { timeout: 15_000 });
+      await expect(page.getByTestId("source-changes")).toHaveCount(0);
       await expect(page.getByTestId("commit-row").first()).toContainText("fix(theme): calmer colours");
     });
 
@@ -35,14 +35,14 @@ test("History is open by default and a commit opens its files in place", async (
       for (let i = 0; i < 20; i++) git(repo, ["branch", "feature/preview-" + i], env);
       const trigger = page.locator(".scm-branch-trigger");
       await trigger.click();
-      const filter = page.getByPlaceholder("Filter branches…");
+      const filter = page.getByPlaceholder("Find a branch");
       const menu = filter.locator("xpath=ancestor::div[contains(@class,'spark-glass')]");
       await expect(menu.getByText("feature/preview-19", { exact: true })).toBeVisible();
       await expect(filter).toBeFocused();
       const coverage = () => menu.evaluate(el => {
         const bounds = el.getBoundingClientRect();
         const hits = [];
-        for (const span of Array.from(document.querySelectorAll('[data-testid="commit-row"] span'))) {
+        for (const span of Array.from(document.querySelectorAll('[data-tree-row] span'))) {
           if (span.children.length || !span.textContent) continue;
           const box = span.getBoundingClientRect();
           const x = box.left + box.width / 2;
@@ -65,16 +65,16 @@ test("History is open by default and a commit opens its files in place", async (
       await expect(menu).toHaveCount(0);
     });
 
-    await test.step("branch names stay readable on their tinted badges in every theme", async () => {
-      const row = page.getByTestId("commit-row").first();
-      const badges = row.locator('span[title="main"], span[title="origin/main"]');
-      await expect(badges.first()).toBeVisible();
+    await test.step("where you are stays readable in every theme", async () => {
+      const row = page.locator("[data-tree-row][data-here]");
+      const tag = row.locator(".tree-here");
+      await expect(tag).toHaveText("You");
       const initial = await page.locator("html").getAttribute("data-theme");
       const original = APP_THEME_IDS.find(id => id === initial);
       for (const theme of APP_THEME_IDS) {
         await page.evaluate(id => window.spark.preferences.set("theme", id), theme);
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-        const colors = await badges.evaluateAll(nodes => nodes.map(node => {
+        const [surface, text] = await tag.evaluate(node => {
           const ctx = document.createElement("canvas").getContext("2d")!;
           const paint = (color: string) => {
             ctx.fillStyle = color;
@@ -83,11 +83,9 @@ test("History is open by default and a commit opens its files in place", async (
             return "#" + Array.from(rgb, v => v.toString(16).padStart(2, "0")).join("");
           };
           const style = getComputedStyle(node);
-          paint(style.getPropertyValue("--panel"));
-          return [paint(style.backgroundColor), paint(style.color)];
-        }));
-        expect(colors.length).toBeGreaterThan(0);
-        for (const [surface, text] of colors) expect(workspaceColorContrast(surface, text), theme).toBeGreaterThanOrEqual(4.5);
+          return [paint(style.getPropertyValue("--panel")), paint(style.color)];
+        });
+        expect(workspaceColorContrast(surface, text), theme).toBeGreaterThanOrEqual(4.5);
       }
       if (original) await page.evaluate(id => window.spark.preferences.set("theme", id), original);
     });
@@ -102,19 +100,20 @@ test("History is open by default and a commit opens its files in place", async (
       await expect(file).toContainText("theme.ts");
       await expect(file).toContainText("+1");
       await expect(file.getByTestId("change-letter")).toHaveAttribute("title", "M: modified since the last commit");
-      // In place: the lists and the other commit stay where they were.
-      await expect(page.getByText("No changes, working tree clean.")).toBeVisible();
+      // In place: the other commit stays where it was.
       await expect(commit(page, "feat: first widgets")).toBeVisible();
       await shots(page, "commit-opened");
     });
 
-    await test.step("a file opens its diff in that commit as a tab", async () => {
+    await test.step("a file unfolds its lines, and opens its diff in that commit as a tab", async () => {
       await page.locator('[data-testid="commit-file"][data-path="src/theme.ts"]').click();
+      await expect(page.getByTestId("file-lines")).toContainText("+export const theme = 2;");
+      await page.getByTestId("file-open-tab").click();
       await expect(page.locator(".spark-tab--active").filter({ hasText: "theme.ts" })).toBeVisible({ timeout: 15_000 });
     });
 
-    await test.step("Open full view still reaches the inspector, and Back returns", async () => {
-      await page.getByTestId("commit-files").getByRole("button", { name: /Open full view/ }).click();
+    await test.step("See the full change still reaches the inspector, and Back returns", async () => {
+      await page.getByTestId("commit-files").getByRole("button", { name: /See the full change/ }).click();
       await expect(page.getByTitle("Back to history")).toBeVisible({ timeout: 15_000 });
       await page.getByTitle("Back to history").click();
       // It comes back as it was left: still open.
@@ -155,20 +154,16 @@ test("History is open by default and a commit opens its files in place", async (
       await expect(rows.last()).toBeFocused();
     });
 
-    await test.step("the graph header fetches and reads the history again", async () => {
-      await page.locator("#source-control-tabpanel-changes").getByText("History", { exact: true }).dispatchEvent("mouseover");
+    await test.step("Reload reads the history again", async () => {
       // A commit made outside the app shows once the history is read again.
       git(repo, ["commit", "-q", "--allow-empty", "-m", "chore: made in a terminal"], env);
       // Main keeps a log read for 3 s, so a click right after a poll can get
       // that read back; the next click reads git again.
       await expect(async () => {
-        await page.locator("#source-control-tabpanel-changes").getByText("History", { exact: true }).dispatchEvent("mouseover");
-        await page.getByTitle("Read the history again").click();
+        await page.getByRole("button", { name: "Reload", exact: true }).click();
         await expect(page.getByTestId("commit-row")).toHaveCount(3, { timeout: 2_000 });
       }).toPass({ timeout: 20_000 });
       await expect(page.getByTestId("commit-row").first()).toContainText("chore: made in a terminal");
-      // Fetch is the same action as the branch line's (covered there); the
-      // fixture's origin is not a reachable remote, so it is not clicked here.
     });
   } finally {
     await app?.close().catch(() => undefined);

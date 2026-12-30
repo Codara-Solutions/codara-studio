@@ -3,6 +3,7 @@ import type { GitFileChange, GitFileDiffStat, GitFileStatus } from "@shared/type
 import { isHeldActivation } from "../../lib/listKeyboard";
 import FileNodeIcon from "../file-icons/LazyFileNodeIcon";
 import { statusHint } from "./change-list";
+import ConfirmIconButton from "./ConfirmIconButton";
 import { focusAfterKeyboardAction, useKeyboardWithin } from "./row-focus";
 import {
   IconButton,
@@ -246,9 +247,18 @@ const ChangeRow = React.memo(function ChangeRow({
           </IconButton>
         ) : (
           <>
-            {actions && <IconButton title="Discard changes" danger size={20} tabIndex={tabIndex} onClick={() => onDiscard(file)}>
-              <UndoIcon />
-            </IconButton>}
+            {actions && (
+              <ConfirmIconButton
+                title="Discard changes"
+                question="Discard?"
+                confirmTitle={`Throw away the changes in ${name}. This cannot be undone`}
+                owner={openRef}
+                tabIndex={tabIndex}
+                onConfirm={() => onDiscard(file)}
+              >
+                <UndoIcon />
+              </ConfirmIconButton>
+            )}
             <IconButton title="Stage changes" disabled={disabled} onClick={() => onStage(file)} size={20} tabIndex={tabIndex}>
               <PlusGlyph />
             </IconButton>

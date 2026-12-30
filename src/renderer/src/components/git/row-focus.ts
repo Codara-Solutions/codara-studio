@@ -87,7 +87,8 @@ export function useRovingRows(
       ref,
       onFocus: (event) => {
         const key = rowKeyOf(event.target);
-        if (key === null) return;
+        // A list inside a row's own detail has rows and a Tab stop of its own.
+        if (key === null || !keys.includes(key)) return;
         setLastKey(key);
         keyboardKey.current = event.target.matches(":focus-visible") ? key : null;
       },
@@ -96,7 +97,7 @@ export function useRovingRows(
       },
       onKeyDown: (event) => {
         const from = (event.target as HTMLElement).dataset.scmRow;
-        if (from === undefined || event.defaultPrevented) return;
+        if (from === undefined || event.defaultPrevented || !keys.includes(from)) return;
         const target = listKeyTarget(event, keys.indexOf(from), keys.length);
         if (target === null) return;
         event.preventDefault();

@@ -32,6 +32,14 @@ const PRELOAD: Partial<Record<RailView, () => Promise<unknown>>> = {
   agents: loadAgentInboxList,
 };
 
+/** Keeps the agent lines and names current while the section is folded: Source Control and the jump palette read them too. */
+export function AgentLinesPublisher(): null {
+  const { model } = useAgentBoard(false);
+  usePublishAgentLines(model);
+  usePublishAgentSessionNames(model);
+  return null;
+}
+
 export default function AgentsRailSwitch({
   view,
   onChange,
