@@ -1286,15 +1286,13 @@ const RECOVERY_REF_SUFFIXES = 20;
 
 export async function saveRecoveryRef(repoRoot: string, base: string, oid: string): Promise<string | null> {
   const nameFor = (n: number) => (n === 1 ? base : `${base}-${n}`);
-  let newest = 0;
-  let newestOid: string | null = null;
-  for (let n = 1; n <= RECOVERY_REF_SUFFIXES; n += 1) {
-    const at = await revParse(repoRoot, nameFor(n));
-    if (at) {
-      newest = n;
-      newestOid = at;
-    }
-  }
+  const names = Array.from({ length: RECOVERY_REF_SUFFIXES }, (_, i) => nameFor(i + 1));
+  // One read for all names. A name also matches the refs below it, so only
+  // exact names count.
+  const listed = await readGitText(repoRoot, ["for-each-ref", "--format=%(objectname) %(refname)", ...names]);
+  const oids = new Map(listed.split(/\r?\n/).map((line) => [line.slice(line.indexOf(" ") + 1), line.slice(0, line.indexOf(" "))]));
+  const newest = names.reduce((last, name, i) => (oids.has(name) ? i + 1 : last), 0);
+  const newestOid = oids.get(nameFor(newest));
   if (newest && newestOid === oid) return nameFor(newest);
   for (let n = newest + 1; n <= RECOVERY_REF_SUFFIXES; n += 1) {
     const ref = nameFor(n);
