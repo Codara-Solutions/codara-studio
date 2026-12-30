@@ -43,6 +43,7 @@ import {
   lastWorkAt,
   mergeFacts,
   pathKey,
+  readStatus,
   targetFor,
   usageContext,
   agentTabText,
@@ -435,7 +436,15 @@ async function statesOf(
     if (!head) return { ...base, merge: "gone", autoCandidate: missing };
     const headAt = await commitTime(repo.root, head);
     const facts = await mergeFacts(repo, head, branch, await targetFor(repo, workspace)).catch(() => ({ state: "unknown" as const }));
-    const empty = facts.state === "merged" && "proof" in facts && facts.proof === "ancestor" && !(await hasOwnCommits(repo, head, workspace));
+    // A worktree used again for a new branch is older than the base commit
+    // that branch starts at, so its age alone would call that commit its own
+    // work: the branch's own start is asked too, as the removal does.
+    const empty =
+      facts.state === "merged" &&
+      "proof" in facts &&
+      facts.proof === "ancestor" &&
+      !((await hasOwnCommits(repo, head, workspace)) && (await finishedWork(repo.root, facts, head, branch, [workspace])));
+    const uncommitted = facts.state === "merged" && !empty && !missing && !base.appRunsHere && (await hasUncommitted(workspace.cwd));
     // Only rows that passed the cheap facts pay for reading their activity.
     const offerAuto =
       autoMerged?.enabled === true &&
@@ -461,8 +470,16 @@ async function statesOf(
       ...(headAt ? { headAt } : {}),
       ...(offerAuto ? { autoRemoveMerged: true } : {}),
       ...(stale ? { stale: true } : {}),
+      ...(uncommitted ? { uncommitted: true } : {}),
     };
   });
+}
+
+// A status git cannot read says nothing here: the removal reads it again and
+// refuses what it cannot read.
+async function hasUncommitted(path: string): Promise<boolean> {
+  const status = await readStatus(path, "normal").catch(() => null);
+  return status !== null && status.tracked.length + status.untracked.length > 0;
 }
 
 // The check refuses it for as long as this Codara runs ("Codara runs from

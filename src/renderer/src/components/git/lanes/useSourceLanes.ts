@@ -227,6 +227,7 @@ export function useSourceLanes(
         creator: item.copyBranch?.createdBy?.kind === "agent" ? (item.copyBranch.createdBy.client ?? null) : null,
         pullRequest: pullRequestOf(item.id),
         merged: item.id !== project.id && railRowMerged(state),
+        ...(state?.target ? { mergedInto: state.target } : {}),
         missing: state?.missing === true,
         changes: changes[item.cwd] ?? null,
       };

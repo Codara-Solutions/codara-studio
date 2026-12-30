@@ -59,6 +59,8 @@ export interface LaneInput {
   creator?: string | null;
   pullRequest: PullRequestWatchState | null;
   merged: boolean;
+  /** The base git proved its work is in, such as "origin/main". */
+  mergedInto?: string;
   /** The folder is not on disk. */
   missing: boolean;
   changes: LaneChanges | null;

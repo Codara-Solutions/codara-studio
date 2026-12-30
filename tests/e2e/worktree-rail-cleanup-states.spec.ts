@@ -9,7 +9,7 @@ import { takeScreenshot } from "./screenshot";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
-// The project's "N merged · Clean up" line counts exactly what its button
+// The project's "N already in main · Remove" line counts exactly what its button
 // takes, and one press takes all of it: merged worktrees in each state real
 // ones are left in (an installed node_modules with Electron's .asar, husky's
 // generated hooks and build output; a squash merge; an agent's worktree whose
@@ -209,11 +209,11 @@ test("Clean up on the merged fold takes every worktree it counts", async ({}, te
         { timeout: 90_000, intervals: [5_000] },
       )
       .toBe(0);
-    await expect(fold).toHaveText(/^4 merged/);
+    await expect(fold).toHaveText(/^4 already in main/);
     // The checkout Codara runs from stays in play and says why.
     await expect(row("ws-app-home")).toBeVisible();
     await expect(row("ws-app-home").getByTestId("workspace-merged")).toHaveCount(0);
-    await expect(row("ws-app-home").getByTestId("worktree-agent-line")).toContainText("Codara runs from here");
+    await expect(row("ws-app-home").getByTestId("worktree-app-here")).toHaveText("This app");
     await takeScreenshot(list, { path: testInfo.outputPath("rail-states-before.png") });
 
     await fold.getByTestId("workspace-merged-clean-up").click();

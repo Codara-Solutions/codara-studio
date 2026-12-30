@@ -1,7 +1,6 @@
 import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type {
-  CopyBranchCreator,
   FsEntry,
   GitFileChange,
   Workspace,
@@ -14,7 +13,7 @@ import type { SharedGitStatus } from "../git/useSharedGitStatus";
 import type { SourceRepo } from "../git/useSourceRepo";
 import type { ChatStatusTone } from "./chat/timeline";
 import { statusToneColor, toneWantsAttention } from "./chat/timeline";
-import { PlusIcon, SparkIcon } from "./icons";
+import { PlusIcon } from "./icons";
 import { agentClientLabel } from "../notifications/agent-worktree-toast";
 import type { ProjectCatalog, ProjectDocuments, TeamProject } from "@shared/project-catalog";
 import { WorkspaceSetup } from "./WorkspaceSetup";
@@ -23,11 +22,11 @@ import ExplorerFollowRow, { useExplorerRoot } from "./ExplorerFollowRow";
 import AnchoredMenu from "./chat/composer/AnchoredMenu";
 import WorkspaceIconPicker from "./WorkspaceIconPicker";
 import { WorkspaceStatusLine } from "./workspace-status/WorkspaceStatusChip";
-import { WorkspaceAgentsLine } from "./workspace-status/WorkspaceAgentsLine";
+import { RailDot, WorkspaceAgentsLine } from "./workspace-status/WorkspaceAgentsLine";
 import { useAgentLinesOf } from "./workspace-status/agentLinesStore";
 import { AgentSleepMenuItem } from "./rail/AgentSleepMenuItem";
 import { WorkspacePinGrid, WorkspacePinKey, loadPinAsGrid, unpinWorkspace, useWorkspacePin } from "./rail/WorkspacePin";
-import { Chevron, ExternalWorktreeRow, WorkspaceChildren, WorktreeAgentLine } from "./rail/WorkspaceChildren";
+import { Chevron, ExternalWorktreeRow, WorkspaceChildren, WorktreeAgentAge, WorktreeName, WorktreeRowAgent } from "./rail/WorkspaceChildren";
 import {
   CleanUpConfirm,
   RailCleanUpNotices,
@@ -81,7 +80,8 @@ import {
   railMergeState,
   type RailTree,
 } from "@shared/rail-tree";
-import type { AgentLine } from "@shared/agent-status";
+import { workspaceAgentsMark, type AgentLine } from "@shared/agent-status";
+import { shortWorktreeNames } from "@shared/worktree-names";
 
 const PANEL_SECTION_MIME = "application/x-codara-panel-section";
 const WORKSPACE_ROW_MIME = "application/x-codara-workspace-row";
@@ -2294,6 +2294,8 @@ interface RowProps {
   onRowDragEnd: () => void;
   /** A worktree under its project (rail/WorkspaceChildren): no tile, its branch first, its agent second. */
   nested?: boolean;
+  /** A nested row's short branch name (shared/worktree-names.ts). */
+  nestedName?: string;
   /** A nested row's agents, most urgent first. */
   nestedAgents?: readonly AgentLine[];
   /** A merged worktree shown from its fold. */
@@ -2367,6 +2369,13 @@ function WorkspaceFamily({
       return { total: props.agentTotal, working: props.agentWorking, sleeping: props.agentSleeping };
     }),
   );
+  const names = shortWorktreeNames([
+    ...worktrees.map((worktree) => worktreeBranch(worktree, childProps.get(worktree.id)?.branch)),
+    ...external.flatMap((entry) => entry.branch ?? []),
+  ]);
+  const nameOf = new Map(worktrees.map((worktree, index) => [worktree.id, names[index]]));
+  const externalNames = names.slice(worktrees.length);
+  const externalName = new Map(external.filter((entry) => entry.branch).map((entry, index) => [entry.path, externalNames[index]]));
   const expandable = family.own.length > 0 || worktrees.length > 0 || external.length > 0;
   const open = useRailFold(project.id, worktrees.length > 0 || external.length > 0) && expandable;
   const mergedOpen = useRailFold(`merged:${project.id}`, false);
@@ -2376,7 +2385,7 @@ function WorkspaceFamily({
   });
   const renderChild = (workspaceId: string, agents: AgentLine[], faded: boolean) => {
     const props = childProps.get(workspaceId)!;
-    return <WorkspaceRow key={workspaceId} {...props} nested nestedAgents={agents} faded={faded} />;
+    return <WorkspaceRow key={workspaceId} {...props} nested nestedName={nameOf.get(workspaceId)} nestedAgents={agents} faded={faded} />;
   };
   return (
     <>
@@ -2402,14 +2411,17 @@ function WorkspaceFamily({
             ...external.map((entry) => <ExternalWorktreeRow
                 key={`external:${entry.path}`}
                 entry={entry}
+                name={externalName.get(entry.path)}
                 onOpen={entry.branch ? onOpenExternal : undefined}
               />),
           ]}
           merged={{
             count: family.merged.length,
+            targets: family.merged.map((child) => childProps.get(child.workspaceId)?.worktree?.target),
             open: mergedOpen,
             onToggle: () => setRailFold(`merged:${project.id}`, !mergedOpen),
             cleanUps: mergedCleanUps,
+            worktreeIds: worktrees.map((worktree) => worktree.id),
             rows: family.merged.map((child) => renderChild(child.workspaceId, child.agents, true)),
           }}
         />
@@ -2418,14 +2430,18 @@ function WorkspaceFamily({
   );
 }
 
-function agentWorktreeTitle(
-  creator: CopyBranchCreator,
-  copy: NonNullable<Workspace["copyBranch"]>,
-): string {
+/** A worktree's branch before any name is shortened. */
+function worktreeBranch(ws: Workspace, branch: string | null | undefined): string {
+  return branch ?? ws.copyBranch?.branch ?? ws.name;
+}
+
+/** Who made a worktree, for what, from which branch and when. */
+function worktreeOriginTitle(copy: NonNullable<Workspace["copyBranch"]>): string {
+  const creator = copy.createdBy?.kind === "agent" ? copy.createdBy : null;
   const created = new Date(copy.createdAt);
   return [
-    `Created by ${agentClientLabel(creator.client ?? "")}`,
-    creator.purpose,
+    creator ? `Created by ${agentClientLabel(creator.client ?? "")}` : copy.createdBy ? "Created by you" : null,
+    creator?.purpose,
     copy.baseBranch ? `from ${copy.baseBranch}` : null,
     Number.isNaN(created.getTime())
       ? null
@@ -2465,6 +2481,7 @@ function WorkspaceRow({
   onRowDragStart,
   onRowDragEnd,
   nested = false,
+  nestedName,
   nestedAgents = [],
   faded = false,
   fold,
@@ -2523,7 +2540,6 @@ function WorkspaceRow({
     if (folderColorManaged || nested) return undefined;
     return ws.color ? resolveWorkspaceAccent(ws.color).readable : "var(--accent-text)";
   }, [folderColorManaged, nested, ws.color, resolvedTheme]);
-  const agentCreator = ws.copyBranch?.createdBy?.kind === "agent" ? ws.copyBranch.createdBy : null;
   const sshHost = workspaceSshHost(ws);
   const rowIcon = workspaceIconId(ws);
   const merged = rowMerged(worktree, missing);
@@ -2536,6 +2552,37 @@ function WorkspaceRow({
     if (!onCleanUp || cleaning) return;
     rowCleanUp.start([{ id: ws.id, name: ws.name, cleanUp: onCleanUp }]);
   };
+  const quickAction =
+    !editing && (canCleanUp || canRemoveFromRail) && (rowHover || cleaning || moreFocus) ? (
+      <RowQuickAction
+        label={canRemoveFromRail ? "×" : cleaning ? "Removing…" : "Remove"}
+        title={
+          canRemoveFromRail
+            ? ws.copyBranch
+              ? "Remove from rail: drops git's record of the worktree, and deletes its branch only if merged"
+              : "Remove from rail"
+            : stale
+              ? "Remove: nothing was ever committed here, so only the empty worktree, its branch and this row go"
+              : "Remove the worktree, its merged branch and this row"
+        }
+        testId={canRemoveFromRail ? "workspace-remove-from-rail" : "workspace-clean-up"}
+        iconOnly={canRemoveFromRail}
+        disabled={cleaning}
+        onClick={runCleanUp}
+      />
+    ) : null;
+  const fullBranch = worktreeBranch(ws, branch);
+  const branchTitle = [
+    // A name the user gave it shows nowhere else on a nested row.
+    nested && !ws.name.includes(fullBranch) ? ws.name : null,
+    missing ? `${fullBranch}: folder not found at ${ws.cwd}` : fullBranch,
+    ws.copyBranch ? worktreeOriginTitle(ws.copyBranch) : null,
+    worktree?.appRunsHere ? "This app runs from here." : null,
+    worktree?.uncommitted ? "Its commits are merged, but it has changes that are not committed." : null,
+    stale ? "Nothing was committed here and it was not used for a week." : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
   const rowCleanUpFeedback = (
     <>
       <RailCleanUpNotices
@@ -2642,14 +2689,35 @@ function WorkspaceRow({
           ? "var(--hover, color-mix(in oklab, var(--ink) 5%, transparent))"
           : "transparent";
 
+  const nestedMark = missing ? null : workspaceAgentsMark(nestedAgents);
+  // What a row says at its right when no agent's age does.
+  const nestedWord = removing
+    ? { testId: "worktree-removing", text: "Removing…" }
+    : missing
+      ? { testId: "workspace-missing", text: "Folder gone" }
+      : nestedMark
+        ? null
+        : worktree?.appRunsHere
+          ? { testId: "worktree-app-here", text: "This app", title: "This app runs from here, so it cannot be removed now." }
+          : merged && !(prWatch?.watching && prWatch.pullRequest.phase === "merged")
+            ? { testId: "workspace-merged", text: "Merged" }
+            : stale
+              ? { testId: "worktree-unused", text: "Unused" }
+              : null;
+
   return (
     <div
       ref={rowRef}
+      role={nested ? "group" : undefined}
+      aria-label={nested ? `Worktree ${nestedName ?? fullBranch}` : undefined}
+      aria-description={nested ? branchTitle : undefined}
       data-workspace-id={ws.id}
       data-active={active ? "true" : undefined}
       data-nested={nested ? "true" : undefined}
       className={nested ? (faded || removing ? "spark-rail-row rail-child rail-child-faded" : "spark-rail-row rail-child") : "spark-rail-row"}
       data-removing={removing ? "true" : undefined}
+      data-with-agent={nestedMark ? "true" : undefined}
+      data-line-down={fold?.open ? "true" : undefined}
       draggable={!editing && !nested}
       onDragStart={(event) => {
         // dragstart fires on the row, not on what was pressed: a press that
@@ -2704,7 +2772,7 @@ function WorkspaceRow({
         // Padding is identical between resting and editing so an inline rename
         // never reflows the row (Apple inline-rename swaps only the affordance,
         // not the geometry).
-        padding: nested ? "4px 6px 4px 8px" : "5px 6px 5px 9px",
+        padding: nested ? "5px 6px 5px 8px" : "5px 6px 5px 9px",
         background,
         cursor: "default",
         opacity: dragging ? "var(--ws-drag-opacity)" : 1,
@@ -2730,7 +2798,7 @@ function WorkspaceRow({
           "background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), opacity var(--ws-drag-fade, 0s) var(--ease-out), transform var(--ws-reorder-motion, 0s) var(--ease-out-fast)",
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", gap: nested ? 7 : 8, width: "100%", minWidth: 0 }}>
+      <div style={{ display: "flex", alignItems: nested ? "flex-start" : "center", gap: 8, width: "100%", minWidth: 0 }}>
         {fold && (fold.expandable ? (
           <button
             type="button"
@@ -2796,6 +2864,7 @@ function WorkspaceRow({
           <WorkspaceIconGlyph icon={rowIcon} size={14} />
         </button>
         )}
+        {nested && <RailDot mark={nestedMark} />}
         {!nested && <StatusDot tone={tone} workingRingShown={working} />}
         {editing && !folderColorManaged && (
           <input
@@ -2879,56 +2948,24 @@ function WorkspaceRow({
             }}
           />
         ) : nested ? (
-          <div style={{ display: "flex", flexDirection: "column", minWidth: 0, flex: 1, gap: 1 }}>
+          <div style={{ display: "flex", flexDirection: "column", minWidth: 0, flex: 1 }}>
             <span className="rail-child-line1">
-              {agentCreator && (
-                <span
-                  data-testid="workspace-agent-worktree"
-                  title={agentWorktreeTitle(agentCreator, ws.copyBranch!)}
-                  aria-label={agentWorktreeTitle(agentCreator, ws.copyBranch!)}
-                  style={{ display: "inline-flex", color: active ? "var(--ink-dim)" : "var(--muted)" }}
-                >
-                  <SparkIcon size={9} />
-                </span>
-              )}
-              <span
-                data-testid="workspace-branch"
-                title={`${ws.name}${missing ? `: folder not found at ${ws.cwd}` : `, on branch ${branch ?? ws.copyBranch?.branch ?? ""}`}`}
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  fontSize: 11.5,
-                  fontWeight: 600,
-                  color: missing ? "var(--muted)" : active ? "var(--ink)" : "var(--ink-dim)",
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  ...(missing ? { textDecoration: "line-through", textDecorationThickness: "1px" } : {}),
-                }}
-              >
-                {branch ?? ws.copyBranch?.branch ?? ws.name}
-              </span>
-              <span style={{ color: active ? "var(--ink-dim)" : "var(--muted)" }}>
-                <PullRequestMark entry={prWatch} />
-              </span>
+              <WorktreeName testId="workspace-branch" name={nestedName ?? fullBranch} title={branchTitle} gone={missing} />
               <WorkspacePinKey workspaceId={ws.id} color={ws.color?.trim() || null} />
-            </span>
-            {missing && !removing ? (
-              <span data-testid="workspace-missing" className="rail-child-line2" style={{ color: "var(--muted)" }}>
-                Folder gone
+              <span className="rail-child-meta" data-covered={quickAction ? "true" : undefined}>
+                <PullRequestMark entry={prWatch} />
+                {nestedWord ? (
+                  <span data-testid={nestedWord.testId} title={nestedWord.title} role={removing ? "status" : undefined}>
+                    {nestedWord.text}
+                  </span>
+                ) : (
+                  nestedMark && !prWatch?.watching && <WorktreeAgentAge agent={nestedAgents[0]} />
+                )}
+                {tabsOpen > 0 && <TabCount open={tabsOpen} running={tabsRunning} sleeping={agentSleeping} accent={accent} />}
               </span>
-            ) : (
-              <WorktreeAgentLine
-                agents={nestedAgents}
-                merged={merged}
-                pullRequest={prWatch?.watching ? prWatch.pullRequest.number : null}
-                baseBranch={ws.copyBranch?.baseBranch}
-                active={active}
-                appRunsHere={worktree?.appRunsHere === true}
-                removing={removing}
-                moon
-              />
-            )}
+              {quickAction && <span className="rail-child-quick">{quickAction}</span>}
+            </span>
+            {nestedMark && <WorktreeRowAgent agents={nestedAgents} />}
             <WorkspaceStatusLine workspaceId={ws.id} active={active} />
             {rowCleanUpFeedback}
           </div>
@@ -2998,7 +3035,7 @@ function WorkspaceRow({
             {branch && !missing && (
               <span
                 data-testid="workspace-branch"
-                title={`On branch ${branch}`}
+                title={ws.copyBranch ? branchTitle : `On branch ${branch}`}
                 style={{
                   fontSize: 10.5,
                   lineHeight: "13px",
@@ -3009,21 +3046,6 @@ function WorkspaceRow({
                   fontVariantNumeric: "tabular-nums",
                 }}
               >
-                {agentCreator && (
-                  <span
-                    data-testid="workspace-agent-worktree"
-                    title={agentWorktreeTitle(agentCreator, ws.copyBranch!)}
-                    aria-label={agentWorktreeTitle(agentCreator, ws.copyBranch!)}
-                    style={{
-                      display: "inline-flex",
-                      verticalAlign: "-1px",
-                      marginRight: 3,
-                      color: active ? "var(--ink-dim)" : "var(--muted)",
-                    }}
-                  >
-                    <SparkIcon size={9} />
-                  </span>
-                )}
                 {branch}
                 <PullRequestMark entry={prWatch} hideMerged={merged} />
                 {merged && <MergedTag />}
@@ -3035,30 +3057,14 @@ function WorkspaceRow({
           </div>
         )}
 
-        {tabsOpen > 0 && !editing && (
+        {!nested && tabsOpen > 0 && !editing && (
           <TabCount open={tabsOpen} running={tabsRunning} sleeping={agentSleeping} accent={accent} />
         )}
 
-        {!editing && (canCleanUp || canRemoveFromRail) && (rowHover || cleaning || moreFocus) && (
-          <RowQuickAction
-            label={canRemoveFromRail ? "×" : cleaning ? "Cleaning…" : "Clean up"}
-            title={
-              canRemoveFromRail
-                ? ws.copyBranch
-                  ? "Remove from rail: drops git's record of the worktree, and deletes its branch only if merged"
-                  : "Remove from rail"
-                : stale
-                  ? "Clean up: nothing was ever committed here, so only the empty worktree, its branch and this row go"
-                  : "Clean up: remove the worktree, its merged branch and this row"
-            }
-            testId={canRemoveFromRail ? "workspace-remove-from-rail" : "workspace-clean-up"}
-            iconOnly={canRemoveFromRail}
-            disabled={cleaning}
-            onClick={runCleanUp}
-          />
-        )}
+        {!nested && quickAction}
 
-        <div style={{ flex: "0 0 18px" }}>
+        {/* The 20px button must not make a one-line worktree row taller. */}
+        <div style={{ flex: "0 0 18px", margin: nested ? "-2px 0" : undefined }}>
           <button
             ref={menuBtnRef}
             type="button"
@@ -3237,7 +3243,7 @@ function WorkspaceRow({
               )}
               {canCleanUp && (
                 <RowMenuItem
-                  label="Clean up (worktree and branch)"
+                  label="Remove worktree and branch"
                   onClick={() => {
                     setMenuOpen(false);
                     runCleanUp();

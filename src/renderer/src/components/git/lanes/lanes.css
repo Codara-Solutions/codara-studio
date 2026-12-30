@@ -530,6 +530,10 @@
   font-size: 10.5px;
 }
 
+.lane-merged:empty {
+  display: none;
+}
+
 .lane-merged .rail-merged-fold {
   display: flex;
   align-items: center;

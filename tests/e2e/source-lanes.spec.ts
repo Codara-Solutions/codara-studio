@@ -277,7 +277,7 @@ test("every checkout is a lane with its changes, its PR and its next step", asyn
       await expect(panel.getByText("History", { exact: true })).toBeVisible();
       await agents.click();
       await expect(page.getByRole("tablist", { name: "GitHub rooms" })).toHaveCount(0);
-      await expect(page.getByTestId("source-lanes").getByTestId("workspace-merged-fold")).toContainText("1 merged", { timeout: 30_000 });
+      await expect(page.getByTestId("source-lanes").getByTestId("workspace-merged-fold")).toContainText("1 already in main", { timeout: 30_000 });
       await expect(lane(page, "feat/old")).toHaveCount(0);
     });
 

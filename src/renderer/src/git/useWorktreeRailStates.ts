@@ -92,7 +92,7 @@ function rowKey(workspace: Pick<Workspace, "id" | "cwd">): string {
 
 /** A row whose answer can change with no git change: time, tabs, a folder. */
 function railRowPending(state: WorktreeRailState): boolean {
-  return state.missing || state.autoCandidate || state.autoRemoveMerged === true || railRowMerged(state);
+  return state.missing || state.autoCandidate || state.autoRemoveMerged === true || state.uncommitted === true || railRowMerged(state);
 }
 
 export function useWorktreeRailStates(

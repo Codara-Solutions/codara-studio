@@ -50,7 +50,7 @@ export type RailCleanUpProgress = { phase: "checking" } | { phase: "cleaning"; d
 export function progressLabel(progress: RailCleanUpProgress | null): string | null {
   if (!progress) return null;
   if (progress.phase === "checking") return "Checking…";
-  return progress.total > 1 ? `Cleaning ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…` : "Cleaning…";
+  return progress.total > 1 ? `Removing ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…` : "Removing…";
 }
 
 function noticeFor(entry: RailCleanUpEntry, result: WorktreeRailCleanupResult | null): RailCleanUpNotice | null {
@@ -63,7 +63,12 @@ function noticeFor(entry: RailCleanUpEntry, result: WorktreeRailCleanupResult | 
   };
 }
 
-export function useRailCleanUp(liveIds: readonly string[]) {
+/**
+ * `noticeIds`: the worktrees whose lines still say something, when that is
+ * more than `liveIds`. Remove can be what finds the uncommitted work that
+ * takes a worktree out of the merged group, and the reason must outlast that.
+ */
+export function useRailCleanUp(liveIds: readonly string[], noticeIds: readonly string[] = liveIds) {
   const [progress, setProgress] = useState<RailCleanUpProgress | null>(null);
   const [notices, setNotices] = useState<RailCleanUpNotice[]>([]);
   const [holding, setHolding] = useState<Holding[]>([]);
@@ -172,6 +177,7 @@ export function useRailCleanUp(liveIds: readonly string[]) {
   // and a question about one that left is no longer the one answered: it
   // closes, and a later merge does not bring it back.
   const live = new Set(liveIds);
+  const speaking = new Set(noticeIds);
   const stale = holding.some((item) => !live.has(item.entry.id));
   useEffect(() => {
     if (stale) setHolding([]);
@@ -181,7 +187,7 @@ export function useRailCleanUp(liveIds: readonly string[]) {
     label: progressLabel(progress),
     /** The worktrees being removed right now. */
     working,
-    notices: notices.filter((notice) => live.has(notice.id)),
+    notices: notices.filter((notice) => speaking.has(notice.id)),
     holding: stale ? [] : holding,
     start,
     confirmHolding,

@@ -209,6 +209,30 @@ async function main() {
       assert.ok(audit.some((line) => line.caller.client === "workspace-rail-auto-merged" && line.outcome === "removed" && line.branch === entry.branch));
     });
 
+    await check("a worktree used again for a new branch with nothing committed is not called merged", async () => {
+      const entry = mergedWorktree("reused");
+      // Main moved on after the worktree was made, and the new branch starts there.
+      commitFile(repo, "later.txt", "later\n", "later work");
+      git(repo, ["push", "-q", "origin", "main"]);
+      git(entry.dir, ["switch", "-q", "-c", "feature/reused-again", "main"]);
+      fs.writeFileSync(path.join(entry.dir, "draft.txt"), "draft\n");
+      const state = await stateOf(entry.id);
+      assert.equal(state.merge, "empty");
+      assert.equal(state.autoRemoveMerged, undefined);
+    });
+
+    await check("a merged worktree with changes nobody committed says so, until they are gone", async () => {
+      const entry = mergedWorktree("with-draft");
+      assert.equal((await stateOf(entry.id)).uncommitted, undefined);
+      const draft = path.join(entry.dir, "draft.txt");
+      fs.writeFileSync(draft, "draft\n");
+      const state = await stateOf(entry.id);
+      assert.equal(state.merge, "merged");
+      assert.equal(state.uncommitted, true);
+      fs.rmSync(draft);
+      assert.equal((await stateOf(entry.id)).uncommitted, undefined);
+    });
+
     await check("a branch git could not read is not offered", async () => {
       if (process.platform === "win32") return; // The failing git is a shell script.
       const entry = mergedWorktree("unread-branch");

@@ -66,6 +66,7 @@ async function main() {
                 active={[]}
                 merged={{
                   count: names.length,
+                  targets: [],
                   open,
                   onToggle: () => {},
                   cleanUps: names.map((name) => ({
@@ -306,7 +307,7 @@ async function main() {
     });
     const rows = page.getByTestId("harness-row");
     await confirm.getByRole("button", { name: "Clean up" }).click();
-    await expect(cleanUp).toHaveText("Cleaning 1 of 4…");
+    await expect(cleanUp).toHaveText("Removing 1 of 4…");
     await expect(cleanUp).toBeDisabled();
     await expect(rows).toHaveText(["a: Removing…", "b", "c", "d"]);
     assert.deepEqual(await page.evaluate(() => Object.keys(window.releases)), ["a"], "the first removal is still running");
@@ -314,13 +315,13 @@ async function main() {
       window.releases.a();
       window.setMergedNames((names) => names.filter((name) => name !== "a"));
     });
-    await expect(cleanUp).toHaveText("Cleaning 2 of 4…");
+    await expect(cleanUp).toHaveText("Removing 2 of 4…");
     await expect(rows).toHaveText(["b: Removing…", "c", "d"]);
     await page.evaluate(() => {
       window.hold = false;
       window.releases.b();
     });
-    await expect(cleanUp).toHaveText("Clean up");
+    await expect(cleanUp).toHaveText("Remove");
     await expect(rows).toHaveText(["b", "c", "d"]);
 
     // A row READY at the check that gained a program before the click is

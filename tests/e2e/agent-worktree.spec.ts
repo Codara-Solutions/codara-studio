@@ -71,10 +71,9 @@ test("an agent's worktree shows up in the rail and leaves it once merged", async
     expect(existsSync(join(first.path, "README.md"))).toBe(true);
     const firstRow = page.locator(`[data-workspace-id="${first.workspaceId}"]`);
     await expect(firstRow).toBeVisible({ timeout: 15_000 });
-    await expect(firstRow.getByTestId("workspace-agent-worktree")).toBeVisible({ timeout: 15_000 });
-    await expect(firstRow.getByTestId("workspace-agent-worktree")).toHaveAttribute(
+    await expect(firstRow.getByTestId("workspace-branch")).toHaveAttribute(
       "title",
-      /^Created by Claude Code · Try the new parser · from main · /,
+      /\nCreated by Claude Code · Try the new parser · from main · /,
     );
     await expect(page.locator('[data-workspace-id="ws-repo"]')).toHaveAttribute("data-active", "true");
 

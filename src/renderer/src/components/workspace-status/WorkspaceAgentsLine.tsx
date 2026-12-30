@@ -82,26 +82,21 @@ export function agentLineShownText(line: AgentLine): string | null {
   return agentLineMark(line) === "asleep" && !line.fromNote ? null : line.text;
 }
 
-export function StateMark({ state }: { state: AgentLineMark }) {
-  if (state === "asleep") return <AsleepMoon size={8} />;
-  const tone = AGENT_LINE_STATE_TONES[state];
-  if (state === "done") {
-    return (
-      <span aria-hidden="true" style={{ flex: "0 0 8px", color: tone, fontSize: 9, fontWeight: 700, lineHeight: "13px" }}>
-        ✓
-      </span>
-    );
-  }
+/**
+ * A row's mark on the line under its project (rail/workspace-children.css): a
+ * full dot in its agent's state colour, the moon, or an empty ring with no
+ * agent. The words beside it say the same, so it is never spoken.
+ */
+export function RailDot({ mark, small = false }: { mark: AgentLineMark | null; small?: boolean }) {
   return (
     <span
       aria-hidden="true"
-      style={{
-        flex: "0 0 8px",
-        display: "flex",
-        justifyContent: "center",
-      }}
+      className="rail-dot"
+      data-mark={mark ?? "none"}
+      data-small={small ? "true" : undefined}
+      style={mark && mark !== "asleep" ? { background: AGENT_LINE_STATE_TONES[mark] } : undefined}
     >
-      <span style={{ width: 5, height: 5, borderRadius: 999, background: tone }} />
+      {mark === "asleep" && <AsleepMoon size={10} />}
     </span>
   );
 }
@@ -142,12 +137,12 @@ export function AgentLineItem({ line, now, active }: { line: AgentLine; now: num
         className="workspace-agent-line"
         style={{
           display: "grid",
-          gridTemplateColumns: "8px minmax(0, 1fr) auto",
+          gridTemplateColumns: "minmax(0, 1fr) auto",
           columnGap: 5,
           alignItems: "center",
           width: "100%",
           minWidth: 0,
-          padding: "2px 4px",
+          padding: "3px 6px",
           margin: 0,
           border: 0,
           borderRadius: 5,
@@ -158,7 +153,7 @@ export function AgentLineItem({ line, now, active }: { line: AgentLine; now: num
           cursor: line.target ? "pointer" : "default",
         }}
       >
-        <StateMark state={mark} />
+        <RailDot mark={mark} small />
         <span
           style={{
             ...lineText,
@@ -186,7 +181,7 @@ export function AgentLineItem({ line, now, active }: { line: AgentLine; now: num
             data-testid="workspace-agent-line-text"
             style={{
               ...lineText,
-              gridColumn: "2 / 4",
+              gridColumn: "1 / 3",
               color: needsYou ? "var(--danger)" : "var(--muted)",
               fontStyle: line.fromNote ? undefined : "italic",
               whiteSpace: "nowrap",
