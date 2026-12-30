@@ -15,6 +15,8 @@ import type {
   WorktreeRailOverview,
   WorktreeRemovalCheck,
   WorktreeSizeEvent,
+  WorktreeSpaceEvent,
+  WorktreeSpaceItem,
 } from "@shared/worktree-cleanup";
 import type {
   WorktreeCleanupAgentResult,
@@ -41,6 +43,12 @@ export const worktreeCleanupApi = {
     ipcRenderer.invoke("worktreeCleanup:railCleanUp", request),
   /** Merged worktrees main removed with no request from the rail (auto-sweep.ts), once per pass. */
   onAutoRemoved: subscribe<WorktreeRailCleanupResult[]>("worktreeCleanup:autoRemoved"),
+  /** About what each of these worktrees could free by sharing equal files. */
+  spaceEstimate: (ids: string[]): Promise<WorktreeSpaceItem[]> => ipcRenderer.invoke("worktreeCleanup:spaceEstimate", ids),
+  /** Frees it, one worktree at a time; answers when done or stopped. */
+  spaceFree: (ids: string[]): Promise<WorktreeSpaceItem[]> => ipcRenderer.invoke("worktreeCleanup:spaceFree", ids),
+  spaceStop: (): Promise<void> => ipcRenderer.invoke("worktreeCleanup:spaceStop"),
+  onSpace: subscribe<WorktreeSpaceEvent>("worktreeCleanup:space"),
   onSize: subscribe<WorktreeSizeEvent>("worktreeCleanup:size"),
   /** An agent asks to remove worktrees (codara_worktree_cleanup); the user answers in the approval dialog. */
   onApproval: subscribe<WorktreeCleanupApprovalRequest>("worktreeCleanup:approval"),

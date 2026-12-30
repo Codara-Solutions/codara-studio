@@ -1,7 +1,8 @@
 import { createHash, type Hash } from "node:crypto";
-import { constants, promises as nodeFsp } from "node:fs";
+import { promises as nodeFsp } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { WORKTREE_ARCHIVE_RETENTION_DAYS } from "@shared/worktree-cleanup";
+import { copyFileCloned } from "../clone-file";
 
 // Ignored files a fresh checkout cannot bring back (data/, .env.local) are
 // copied out of a worktree before it is removed, into
@@ -83,7 +84,7 @@ async function copyTree(from: string, to: string): Promise<void> {
     await fsp.symlink(await fsp.readlink(from), to);
   } else if (info.isFile()) {
     // A clone where the file system can (btrfs, APFS, XFS), a copy otherwise.
-    await fsp.copyFile(from, to, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+    await copyFileCloned(from, to);
     await fsp.chmod(to, info.mode & 0o777);
   } else if (info.isDirectory()) {
     // Owner-only and writable whatever the original's mode, so the copy can

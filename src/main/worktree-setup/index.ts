@@ -28,6 +28,7 @@ import { getEnrichedPath, injectEnrichedPath } from "../path-reconstruction";
 import { loadPreferences } from "../preferences-store";
 import { defaultShell, listShells } from "../shells";
 import { loadSettings } from "../storage";
+import { shareHooks } from "../worktree-share/hooks";
 import { fileApprovalStore, SETUP_APPROVALS_FILE, type SetupApprovalStore } from "./approvals";
 import { previewWorktreeSetup, suggestWorktreeSetup, writeWorktreeSetupFiles } from "./files";
 import { setBeforeWorktreeRemoval } from "./links";
@@ -185,6 +186,7 @@ export function worktreeSetupService(): WorktreeSetupService {
     onChange: (status) => {
       broadcast(status);
       noticeApproval(status);
+      if (status.state === "succeeded") shareHooks()?.setupSucceeded(status.worktreePath);
     },
     onDismiss: broadcastDismissed,
   });
@@ -198,7 +200,12 @@ export function worktreeSetupService(): WorktreeSetupService {
   // Every removal path stops the worktree's setup first and waits until it
   // no longer writes there, so its links are on record and nothing lands in
   // a folder being deleted.
-  setBeforeWorktreeRemoval((worktreePath) => current.quiesce(worktreePath));
+  setBeforeWorktreeRemoval(async (worktreePath) => {
+    const stopped = await current.quiesce(worktreePath);
+    // After it: a setup that ends just now would start sharing.
+    await shareHooks()?.release(worktreePath);
+    return stopped;
+  });
   return service;
 }
 
