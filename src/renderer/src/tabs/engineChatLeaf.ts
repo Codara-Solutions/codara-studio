@@ -1,4 +1,5 @@
-import type { ChatOpenRequest, ChatEngineState, ChatSettings } from "@shared/chat-engine";
+import { isPastId, type ChatOpenRequest, type ChatEngineState, type ChatSettings } from "@shared/chat-engine";
+import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import { AGENT_SESSION_RUNTIMES, type AgentSessionRuntime } from "@shared/agent-sessions";
 import { isRemotePath } from "@shared/remote";
 import { isSafeSessionId } from "@shared/session-search";
@@ -7,7 +8,8 @@ import {
   ANTIGRAVITY_CONTINUE_SESSION_ID, agentLaunchCommand, buildAgentResumeCommand, type AgentPermission,
 } from "../workers/launch-commands";
 import { createManualAgentLaunchWorker } from "./terminalAgentState";
-import type { TerminalAgentSession, TerminalLeaf, TerminalLeafEngineChat, TerminalLeafWorker } from "./types";
+import { agentBrandColor } from "../lib/agent-brand";
+import type { TerminalAgentSession, TerminalLeaf, TerminalLeafEngineChat, TerminalLeafWorker, TerminalTab } from "./types";
 
 // A pane's session in Chat (TerminalLeaf.engineChat), pure part: what a leaf
 // holds on each side of a switch, and what the saved layout may bring back.
@@ -61,6 +63,8 @@ export function savedEngineChat(value: unknown): TerminalLeafEngineChat | null {
     cwd: chat.cwd,
     ...(chat.accountProfileId ? { accountProfileId: chat.accountProfileId } : {}),
     ...(settings ? { settings } : {}),
+    ...(isPastId(chat.continues) ? { continues: chat.continues } : {}),
+    ...(chat.untold === true ? { untold: true } : {}),
     ...(chat.asksFirst === true ? { asksFirst: true } : {}),
   };
 }
@@ -115,6 +119,19 @@ export function chatOpenRequest(chat: TerminalLeafEngineChat, paneId: string, wo
     ...(chat.nativeSessionId ? { nativeSessionId: chat.nativeSessionId } : {}),
     ...(chat.settings || asks ? { settings: { ...chat.settings, ...(asks ? { permissionMode: "default" } : {}) } } : {}),
     ...(chat.accountProfileId ? { accountProfileId: chat.accountProfileId } : {}),
+    ...(chat.continues ? { continues: chat.continues } : {}),
+  };
+}
+
+/** A tab still named after its agent follows the change to another one. */
+export function tabOfAgent<T extends Pick<TerminalTab, "title" | "color">>(tab: T, before: TerminalLeaf, after: TerminalLeaf): T {
+  const from = before.engineChat?.runtime;
+  const to = after.engineChat?.runtime;
+  if (!from || !to || from === to) return tab;
+  return {
+    ...tab,
+    ...(tab.title === AGENT_CLI_LABELS[from] ? { title: AGENT_CLI_LABELS[to] } : {}),
+    ...(tab.color === agentBrandColor(from) ? { color: agentBrandColor(to) } : {}),
   };
 }
 

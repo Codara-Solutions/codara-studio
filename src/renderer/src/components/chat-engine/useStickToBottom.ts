@@ -32,6 +32,9 @@ export function useStickToBottom(scroller: RefObject<HTMLElement>, content: RefO
     setUnseen(false);
   }, [scroller]);
 
+  /** Something else is about to choose what is in view. */
+  const unpin = useCallback(() => { pinned.current = false; }, []);
+
   useLayoutEffect(() => {
     if (visible && pinned.current) jump();
   }, [visible, jump]);
@@ -85,7 +88,7 @@ export function useStickToBottom(scroller: RefObject<HTMLElement>, content: RefO
     };
   }, [scroller, content]);
 
-  return { away, unseen, jump };
+  return { away, unseen, jump, unpin };
 }
 
 function selecting(node: HTMLElement): boolean {

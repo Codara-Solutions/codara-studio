@@ -1,4 +1,5 @@
-import React, { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import React, { useCallback, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import type { ChatEngineState, ChatItem } from "@shared/chat-engine";
 import CopyMessageControl from "../chat/CopyMessageControl";
 import { Icon, Spinner } from "./icons";
@@ -23,14 +24,13 @@ function ReplyActions({ item }: { item: Extract<ChatItem, { type: "assistant" }>
   const { canFork, settled, actions } = useChatRows();
   return <div className="ce-actions is-reply">
     <CopyMessageControl text={item.text} />
-    {canFork && <button type="button" className="ce-ghost" disabled={!settled} aria-label="Fork from this response" title={settled ? "Fork from this response" : "Available when the turn ends"}
+    {canFork && !item.past && <button type="button" className="ce-ghost" disabled={!settled} aria-label="Fork from this response" title={settled ? "Fork from this response" : "Available when the turn ends"}
       onClick={() => actions.fork(item.id)}><Icon name="fork" size={14} /></button>}
     <Time at={item.at} />
   </div>;
 }
 
-const TurnView = React.memo(function TurnView({ turn }: { turn: Turn }) {
-  const [open, setOpen] = useState(false);
+const TurnView = React.memo(function TurnView({ turn, open, toggle }: { turn: Turn; open: boolean; toggle(key: string): void }) {
   countRender("turn");
   const folded = !!turn.kept && !open;
   const shown = folded ? turn.kept! : turn.blocks;
@@ -43,7 +43,7 @@ const TurnView = React.memo(function TurnView({ turn }: { turn: Turn }) {
     {turn.user && <UserMessage item={turn.user} />}
     {turn.active && <div className="ce-fold is-live"><span>{compacting ? "Compacting for " : "Working for "}<Elapsed since={compacting ? compacting.at : turn.startedAt} /></span></div>}
     {!turn.active && worked && <div className="ce-fold">
-      {turn.kept ? <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {turn.kept ? <button type="button" aria-expanded={open} onClick={() => toggle(turn.key)}>
         <span>{foldLabel(turn)}{turn.failures > 0 && <span className="ce-fold-failed"> · {turn.failures} failed</span>}</span>
         <Icon name="chevron" size={13} className={open ? "ce-chevron is-open" : "ce-chevron"} />
       </button> : <span>{foldLabel(turn)}</span>}
@@ -54,7 +54,15 @@ const TurnView = React.memo(function TurnView({ turn }: { turn: Turn }) {
   </section>;
 });
 
-export function Timeline({ turns, earlier, loadEarlier, scroller, state, stopping, stop, tail }: {
+export interface TimelineHandle {
+  /** Brings a message into the page, also out of a fold or an older turn. */
+  show(itemId: string): void;
+  /** Keeps what is read in place while the next older turns arrive. */
+  hold(): void;
+}
+
+export function Timeline({ handle, turns, earlier, loadEarlier, scroller, state, stopping, stop, tail }: {
+  handle?: Ref<TimelineHandle>;
   turns: Turn[];
   earlier: boolean;
   loadEarlier(): Promise<void>;
@@ -66,6 +74,7 @@ export function Timeline({ turns, earlier, loadEarlier, scroller, state, stoppin
 }) {
   const [mounted, setMounted] = useState(MOUNTED_TURNS);
   const [loading, setLoading] = useState(false);
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const anchor = useRef<{ height: number; top: number } | null>(null);
   const first = turns.length > mounted ? turns.length - mounted : 0;
   const shown = first ? turns.slice(first) : turns;
@@ -79,9 +88,34 @@ export function Timeline({ turns, earlier, loadEarlier, scroller, state, stoppin
     anchor.current = null;
   }, [top, turns.length, scroller]);
 
-  const showEarlier = async () => {
+  const toggle = useCallback((key: string) => setUnfolded(now => {
+    const next = new Set(now);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  }), []);
+
+  const hold = () => {
     const node = scroller.current;
     if (node) anchor.current = { height: node.scrollHeight, top: node.scrollTop };
+  };
+
+  useImperativeHandle(handle, () => ({
+    hold,
+    show(itemId) {
+      const index = turns.findIndex(turn => turn.source.some(item => item.id === itemId));
+      const turn = turns[index];
+      if (!turn) return;
+      const folded = turn.kept && turn.user?.id !== itemId && !turn.kept.some(block => block.key === itemId);
+      // The caller scrolls to it next, so it must be in the page by then.
+      flushSync(() => {
+        if (index < first) setMounted(turns.length - index);
+        if (folded && !unfolded.has(turn.key)) toggle(turn.key);
+      });
+    },
+  }));
+
+  const showEarlier = async () => {
+    hold();
     if (first) {
       setMounted(mounted + MOUNTED_TURNS);
       return;
@@ -101,7 +135,7 @@ export function Timeline({ turns, earlier, loadEarlier, scroller, state, stoppin
     {(first > 0 || earlier) && <button type="button" className="ce-earlier" disabled={loading} onClick={() => void showEarlier()}>
       <span>{loading && <Spinner size={12} />}{loading ? "Loading earlier turns…" : "Load earlier turns"}</span>
     </button>}
-    {shown.map(turn => <TurnView key={turn.key} turn={turn} />)}
+    {shown.map(turn => <TurnView key={turn.key} turn={turn} open={unfolded.has(turn.key)} toggle={toggle} />)}
     {agents.length > 0 ? <WaitingLine agents={agents} stopping={!!live && stopping} stop={live ? stop
       : stoppable.length > 0 ? () => actions.stopAgents(stoppable) : undefined} />
       : live && (stopping || !showsActivity(live)) && <div className="ce-row ce-live">

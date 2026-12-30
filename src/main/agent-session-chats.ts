@@ -1,14 +1,11 @@
-import { chatLimit, exceedsLimit, permissionLimit, permissionUnder, type PermissionLimit } from "@shared/agent-permission";
+import { ASKS_MODE as ASKS, chatLimit, exceedsLimit, FIXED_MODES as MODES, permissionLimit, permissionUnder, type PermissionLimit } from "@shared/agent-permission";
 import {
   isSessionPane, type AgentSessionChat, type AgentSessionLive, type AgentSessionRecord, type AgentSessionRuntime,
 } from "@shared/agent-sessions";
 import {
-  NO_CHAT_CAPABILITIES, type ChatItem, type ChatOpenRequest, type ChatPermissionMode, type ChatResult, type ChatSettings, type ChatSnapshot,
+  NO_CHAT_CAPABILITIES, type ChatItem, type ChatOpenRequest, type ChatResult, type ChatSettings, type ChatSnapshot,
 } from "@shared/chat-engine";
 import type { SessionTranscriptMessage } from "@shared/session-search";
-import {
-  CLAUDE_PERMISSION_MODES, CODEX_PERMISSION_MODES, GROK_PERMISSION_MODES, PI_PERMISSION_MODES,
-} from "@shared/chat-permission-modes";
 import type { AgentSessions } from "./agent-sessions";
 import type { OpenChat } from "./chat-engine/engine";
 import { questionOf } from "./chat-engine/studio-events";
@@ -21,13 +18,6 @@ import {
 // that works on it now. The process ends a while after a turn does, and the
 // next message, from the agent or typed in the panel, starts another in the
 // same conversation.
-
-const MODES: Partial<Record<AgentSessionRuntime, ChatPermissionMode[]>> = {
-  claude: CLAUDE_PERMISSION_MODES, codex: CODEX_PERMISSION_MODES, grok: GROK_PERMISSION_MODES, pi: PI_PERMISSION_MODES,
-};
-const ASKS: Record<AgentSessionRuntime, string> = {
-  claude: "default", codex: "auto", grok: "default", pi: "ask", omp: "default", antigravity: "default",
-};
 
 /**
  * The mode a child starts in: as its terminal would without a limit, else one

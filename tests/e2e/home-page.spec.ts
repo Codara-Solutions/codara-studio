@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdir } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { chatRecord } from "./fixtures/inert-chats";
@@ -42,7 +43,8 @@ test("with no tab open, a message starts a chat with it", async () => {
     await expect(card(page, "Codex limits")).not.toContainText("5-hour");
     await expect(card(page, "Grok limits")).toHaveCount(0);
     expect((await home.asked()).filter(([channel]) => channel === "home:status")).toEqual([]);
-    await expect(start(page).locator(".home-place")).toHaveText(["Current checkout", "feat/coupons"]);
+    await expect(start(page).locator(".home-place")).toHaveText(["feat/coupons"]);
+    await expect(start(page).getByRole("button", { name: "Runs in: Current folder" })).toBeVisible();
     await shot(page, "home-dark");
 
     const composer = start(page).getByRole("combobox", { name: "Message Claude Code" });
@@ -63,6 +65,91 @@ test("with no tab open, a message starts a chat with it", async () => {
     expect(opened.map((request) => request.runtime)).toEqual(["codex"]);
     await expect(start(page)).toHaveCount(0);
     await expect(page.getByRole("tab", { name: /Codex/ })).toHaveCount(1);
+  } finally {
+    await home.close();
+  }
+});
+
+const place = (page: Page) => page.getByRole("button", { name: /^Runs in: / });
+
+async function sendToWorktree(page: Page, text: string) {
+  await place(page).click();
+  await page.getByRole("menuitemradio", { name: /New worktree/ }).click();
+  await expect(place(page)).toHaveText("New worktree");
+  await start(page).getByRole("combobox").fill(text);
+  await page.keyboard.press("Enter");
+}
+
+for (const theme of ["dark", "light"] as const) test(`a message can start its chat in a new worktree (${theme})`, async () => {
+  test.setTimeout(120_000);
+  const home = await launchHome({ theme });
+  try {
+    const { page, app, cwd, data } = home;
+    await ready(page);
+    await place(page).click();
+    const menu = page.getByRole("menu", { name: "Where to run" });
+    await expect(menu.getByRole("menuitemradio", { name: /Current folder/ })).toBeChecked();
+    await shot(page, `place-menu-${theme}`);
+    await page.keyboard.press("Escape");
+
+    // A file where the worktrees go: git cannot make one.
+    await writeFile(join(data, "worktrees"), "");
+    await sendToWorktree(page, "Fix the coupon total");
+    await expect(start(page).getByRole("alert")).toContainText("The worktree could not be created.");
+    await expect(start(page).getByRole("combobox")).toHaveValue("Fix the coupon total");
+    await shot(page, `place-failed-${theme}`);
+    expect((await chatRecord(app)).opened).toEqual([]);
+
+    execFileSync("rm", [join(data, "worktrees")]);
+    await start(page).getByRole("combobox").focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await chatRecord(app)).sent.map((input) => input.text)).toEqual(["Fix the coupon total"]);
+    const [opened] = (await chatRecord(app)).opened;
+    expect(opened.cwd).toContain("fix-the-coupon-total");
+    expect(opened.cwd).not.toBe(cwd);
+    expect(execFileSync("git", ["-C", opened.cwd, "branch", "--show-current"], { encoding: "utf8" }).trim()).toBe("fix-the-coupon-total");
+    await expect(start(page)).toHaveCount(0);
+    await expect(page.getByRole("tab", { name: /Claude/ })).toHaveCount(1);
+    await shot(page, `place-started-${theme}`);
+  } finally {
+    await home.close();
+  }
+});
+
+test("a chat waits for the setup of its new worktree, also out of sight", async () => {
+  test.skip(process.platform === "win32", "the setup command here is POSIX shell");
+  test.setTimeout(120_000);
+  const home = await launchHome({ second: true });
+  try {
+    const { page, app, cwd } = home;
+    await mkdir(join(cwd, ".codara"));
+    await writeFile(join(cwd, ".codara", "worktree.json"), JSON.stringify({ setup: "echo ready", waitForSetup: true }));
+    execFileSync("git", ["-C", cwd, "add", ".codara"]);
+    execFileSync("git", ["-C", cwd, "-c", "user.name=Sample", "-c", "user.email=sample@example.com", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "Setup"]);
+    await ready(page);
+    await sendToWorktree(page, "Add gift cards");
+    await expect(start(page).getByText("Your message is sent when the worktree setup is done.")).toBeVisible({ timeout: 30_000 });
+    await expect(start(page).getByRole("heading")).toContainText("add-gift-cards");
+    await expect(start(page).getByRole("combobox")).toHaveValue("Add gift cards");
+    await expect(page.getByTestId("worktree-setup-tray")).toBeVisible();
+    await shot(page, "place-waiting-dark");
+    expect((await chatRecord(app)).opened).toEqual([]);
+
+    // Another workspace: not a Git repository, so there is no worktree to offer.
+    await page.locator('[data-workspace-id="ws-docs"]').click();
+    await expect(start(page).getByRole("heading")).toContainText("docs-site");
+    await place(page).click();
+    const none = page.getByRole("menuitemradio", { name: /New worktree/ });
+    await expect(none).toBeDisabled();
+    await expect(none).toContainText("This folder is not a Git repository");
+    await page.keyboard.press("Escape");
+
+    await page.getByTestId("worktree-setup-tray").getByRole("button", { name: /^Run/ }).first().click();
+    await expect.poll(async () => (await chatRecord(app)).sent.map((input) => input.text), { timeout: 20_000 }).toEqual(["Add gift cards"]);
+    await expect(start(page).getByRole("heading")).toContainText("docs-site");
+    await page.locator("[data-workspace-id]", { hasText: "add-gift-cards" }).first().click();
+    await expect(page.getByRole("tab", { name: /Claude/ })).toHaveAttribute("aria-selected", "true");
+    expect((await chatRecord(app)).sent).toHaveLength(1);
   } finally {
     await home.close();
   }

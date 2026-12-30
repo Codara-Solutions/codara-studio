@@ -3406,6 +3406,8 @@ export default function App() {
         runSetupCommands?: boolean;
         /** The repository setup command the create dialog showed. */
         approveSetupFingerprint?: string | null;
+        /** Told of the setup as it starts, null when there is none. */
+        onSetup?: (setup: ReturnType<typeof startNewWorktreeSetup>) => void;
       },
     ): Promise<Workspace> => {
       setCreateCopyBusy(true);
@@ -3633,7 +3635,7 @@ export default function App() {
         // .codara/worktree.json) and the user's own command, in main with a
         // log the setup tray opens; the file's terminals open here.
         if (launchSetupTerminal) {
-          void startNewWorktreeSetup({
+          const setup = startNewWorktreeSetup({
             sourceCwd: sourceWs.cwd,
             workspace: persistedWorkspace,
             runCommands: opts?.runSetupCommands !== false,
@@ -3646,7 +3648,8 @@ export default function App() {
                 requestedFromPane: true,
               });
             },
-          }).catch(() => undefined);
+          }).catch(() => null);
+          opts?.onSetup?.(setup);
         }
         return persistedWorkspace;
       } catch (cause) {
@@ -3680,9 +3683,68 @@ export default function App() {
     });
   }, [activeWorkspace, homeTabToReplace]);
 
-  const startHomeSession = useCallback(({ command, view, settings, message, keepHome }: HomeSessionStart) => {
+  const createCopyBusyRef = useRef(createCopyBusy);
+  createCopyBusyRef.current = createCopyBusy;
+  const jumpWorktreeBusyRef = useRef(false);
+  // Waits for the layout a tab goes into, or was just put into, to be there.
+  const afterLayoutRef = useRef<(() => void)[]>([]);
+  useEffect(() => {
+    for (const run of afterLayoutRef.current.splice(0)) run();
+  }, [tabs.tabsWorkspaceId, tabs.inactiveWorkspaceLayouts]);
+
+  const startHomeSession = useCallback(({ command, view, settings, message, keepHome, newWorktree }: HomeSessionStart) => {
     const runtime = command === ANTIGRAVITY_LAUNCH_COMMAND ? "antigravity" : workerSessionsRuntime(command);
     if (!runtime || !activeWorkspace) return;
+    if (newWorktree && message) {
+      void import("./components/home/worktreeStart").then(({ startInNewWorktree }) => {
+        const source = worktreeSourceWorkspace(workspacesRef.current, activeWorkspace.id);
+        if (!source) return;
+        const title = runtime === "antigravity" ? "Antigravity" : AGENT_CLI_LABELS[runtime];
+        const open = (workspace: Workspace, text: typeof message) => {
+          if (!workspacesRef.current.some(({ id }) => id === workspace.id)) return;
+          const shown = activeIdRef.current === workspace.id;
+          if (shown && tabsRef.current.tabsWorkspaceId !== workspace.id) {
+            afterLayoutRef.current.push(() => open(workspace, text));
+          } else if (shown) {
+            tabsRef.current.newTerminalTab(workspace.cwd, command, {
+              manualAgentRuntime: runtime, view, chatStart: { settings, message: text },
+              color: workerTabBrandColor(runtime), title, replaceTab: homeTabToReplace(),
+            });
+          } else {
+            const { paneId } = newAgentTerminalTabInWorkspace(workspace.id, {
+              cwd: workspace.cwd, autorun: command, chatStart: { runtime, settings, message: text },
+              color: workerTabBrandColor(runtime), title,
+            });
+            // Nobody looks at it, and a chat starts by itself only in sight.
+            afterLayoutRef.current.push(() => void engineChatPanes()?.wake(paneId));
+          }
+        };
+        void startInNewWorktree({
+          from: activeWorkspace.id,
+          source,
+          message,
+          open,
+          create: async (newBranch) => {
+            if (jumpWorktreeBusyRef.current || createCopyBusyRef.current) {
+              throw new Error("Another worktree is being created. Try again once it is ready.");
+            }
+            jumpWorktreeBusyRef.current = true;
+            let setup: ReturnType<typeof startNewWorktreeSetup> = Promise.resolve(null);
+            try {
+              const workspace = await createCopyBranchWs(source, { newBranch, onSetup: (started) => { setup = started; } });
+              return { workspace, setup };
+            } catch (cause) {
+              // Home says it; the create dialog must not open with it later.
+              setCreateCopyError(null);
+              throw cause;
+            } finally {
+              jumpWorktreeBusyRef.current = false;
+            }
+          },
+        });
+      });
+      return;
+    }
     tabsRef.current.newTerminalTab(activeWorkspace.cwd, command, {
       manualAgentRuntime: runtime,
       view,
@@ -3691,7 +3753,7 @@ export default function App() {
       title: runtime === "antigravity" ? "Antigravity" : AGENT_CLI_LABELS[runtime],
       replaceTab: keepHome ? undefined : homeTabToReplace(),
     });
-  }, [activeWorkspace, homeTabToReplace]);
+  }, [activeWorkspace, createCopyBranchWs, homeTabToReplace, newAgentTerminalTabInWorkspace]);
 
   const openHomeShell = useCallback(() => {
     if (activeWorkspace) tabsRef.current.newTerminalTab(activeWorkspace.cwd, undefined, { replaceTab: homeTabToReplace() });
@@ -3895,9 +3957,6 @@ export default function App() {
   // failure opens that dialog, which shows git's message and lets the user
   // pick another name or branch. One creation at a time, as in the dialog:
   // two in flight would each save the workspace list without the other's.
-  const createCopyBusyRef = useRef(createCopyBusy);
-  createCopyBusyRef.current = createCopyBusy;
-  const jumpWorktreeBusyRef = useRef(false);
   const handleJumpCreateWorktree = useCallback(
     (name: string) => {
       setJumpPaletteOpen(false);

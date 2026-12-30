@@ -33,6 +33,14 @@ export interface StoredChat {
   /** Sent, and never confirmed either way. Shown again, never sent again. */
   uncertain: StoredMessage[];
   visuals: Record<string, VisualPosition>;
+  /** The session goes on with a chat another agent had (past.ts). */
+  continues?: ContinuedChat;
+}
+
+export interface ContinuedChat {
+  id: string;
+  /** The message that carried the note, once the agent took it. */
+  told: { clientId: string; text: string; at: number } | null;
 }
 
 export const emptyStoredChat = (): StoredChat => ({ queue: [], uncertain: [], visuals: {} });
@@ -101,6 +109,7 @@ export class ChatFileStore implements ChatStore {
         queue: await this.readMessages(key, saved.queue),
         uncertain: await this.readMessages(key, saved.uncertain),
         visuals: readPositions(saved.visuals),
+        ...readContinued(saved.continues),
       };
     });
   }
@@ -140,8 +149,9 @@ export class ChatFileStore implements ChatStore {
     const queue = [...chat.queue];
     const uncertain = chat.uncertain.slice(-this.limits.uncertain);
     const visuals = Object.fromEntries(Object.entries(chat.visuals).slice(-this.limits.visuals));
+    const { continues } = chat;
     return this.serial(key, async () => {
-      if (!queue.length && !uncertain.length && !Object.keys(visuals).length) return this.remove(key);
+      if (!queue.length && !uncertain.length && !Object.keys(visuals).length && !continues) return this.remove(key);
       const dir = join(this.root, key);
       await this.privateDir(this.root);
       await this.privateDir(dir);
@@ -160,7 +170,7 @@ export class ChatFileStore implements ChatStore {
         return out;
       };
       // Pictures first: a record never names one that is not there.
-      const record = { version: 1, sessionId, queue: await messages(queue), uncertain: await messages(uncertain), visuals };
+      const record = { version: 1, sessionId, queue: await messages(queue), uncertain: await messages(uncertain), visuals, continues };
       await writeFileAtomic(join(dir, "chat.json"), JSON.stringify(record), { mode: 0o600 });
       for (const name of await fs.readdir(dir)) {
         if (name.endsWith(".img") && !files.has(name)) await fs.rm(join(dir, name), { force: true });
@@ -211,6 +221,13 @@ export class ChatFileStore implements ChatStore {
     const key = this.key(runtime, sessionId);
     return this.serial(key, () => this.remove(key));
   }
+}
+
+function readContinued(value: unknown): Pick<StoredChat, "continues"> {
+  if (!isRecord(value) || typeof value.id !== "string") return {};
+  const { told } = value;
+  return { continues: { id: value.id, told: isRecord(told) && typeof told.clientId === "string" && typeof told.text === "string" && typeof told.at === "number"
+    ? { clientId: told.clientId, text: told.text, at: told.at } : null } };
 }
 
 function readPositions(value: unknown): Record<string, VisualPosition> {
