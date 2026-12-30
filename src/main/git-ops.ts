@@ -738,14 +738,35 @@ async function conflictedPaths(cwd: string): Promise<string[]> {
   return stdout.split("\0").filter(Boolean);
 }
 
+/**
+ * Conflicts nobody has solved yet: a text both sides changed is solved once its
+ * markers are gone. Of a picture or a deleted file only the user can say which
+ * side stays, by staging it.
+ */
+async function openConflicts(cwd: string): Promise<string[]> {
+  const paths = await conflictedPaths(cwd);
+  if (!paths.length) return [];
+  const sides = new Map<string, number>();
+  for (const entry of (await runGit(cwd, ["ls-files", "-u", "-z", "--full-name", "--", ":/"])).stdout.split("\0")) {
+    const [, stage, path] = /^\S+ \S+ ([23])\t([\s\S]+)$/.exec(entry) ?? [];
+    if (stage) sides.set(path, (sides.get(path) ?? 0) + 1);
+  }
+  const solved = new Set<string>();
+  const both = paths.filter((path) => sides.get(path) === 2);
+  for (const part of chunks(both)) {
+    // Texts without a marker. A failed read names none, so all stay open.
+    const args = ["grep", "-ILzE", "--full-name", "-e", "^(<{7,}|>{7,})( |\r?$)", "--", ...part.map(exactPath)];
+    const found = await runGit(cwd, args).catch(() => null);
+    for (const path of found?.stdout.split("\0") ?? []) solved.add(path);
+  }
+  return paths.filter((path) => !solved.has(path));
+}
+
 export async function stageAll(cwd: string): Promise<GitOpResult> {
-  // `add -A` marks every conflict as solved, also a file that still holds
-  // both sides between its markers, and the next commit would save those.
+  // `add -A` marks every conflict as solved.
   try {
-    const paths = await conflictedPaths(cwd);
-    for (const part of chunks(paths)) {
-      const open = await readGitText(cwd, ["grep", "-lE", "^(<{7}|>{7})( |$)", "--", ...part.map(exactPath)]);
-      if (open) return { ok: false, error: "Some files are still in conflict. Fix them first, then try again." };
+    if ((await openConflicts(cwd)).length) {
+      return { ok: false, error: "Some files are still in conflict. Fix them first, or stage each one with + to keep it as it is now." };
     }
   } catch (err) {
     return { ok: false, error: errorText(err) };
@@ -755,7 +776,15 @@ export async function stageAll(cwd: string): Promise<GitOpResult> {
 
 // No "HEAD": git takes the empty tree before the first commit, where the name
 // HEAD is an error.
-export function unstageAll(cwd: string): Promise<GitOpResult> {
+export async function unstageAll(cwd: string): Promise<GitOpResult> {
+  // This reset would also forget the merge, its conflicts and its other side.
+  try {
+    if ((await conflictedPaths(cwd)).length || (await readGitText(cwd, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]))) {
+      return { ok: false, error: "A merge is not finished yet. Unstage single files, or finish the merge first." };
+    }
+  } catch (err) {
+    return { ok: false, error: errorText(err) };
+  }
   return mutate(cwd, ["reset", "-q"]);
 }
 
@@ -822,9 +851,20 @@ export async function push(cwd: string): Promise<GitOpResult> {
         }
         const remotes = (await readGitText(cwd, ["remote"])).split(/\r?\n/).filter(Boolean);
         const tracked = await readGitText(cwd, ["config", "--get", `branch.${branch}.remote`]);
-        const remote = [tracked, "origin", ...(remotes.length === 1 ? remotes : [])].find((name) => remotes.includes(name));
+        const only = remotes.length === 1 ? remotes[0] : undefined;
+        const follows = tracked && tracked !== "." ? tracked : "";
+        // An address instead of a name is a pull request from somebody's fork.
+        if (follows && !remotes.includes(follows)) return { ok: false, error: message };
+        // Started from another remote than origin, such as the project a fork
+        // was made of, it says nothing about where the user publishes.
+        const remote = follows ? [only, "origin"].find((name) => name === follows) : remotes.includes("origin") ? "origin" : only;
         if (!remote) {
-          return { ok: false, error: "This repository has no remote to push to yet." };
+          return {
+            ok: false,
+            error: remotes.length
+              ? `Git does not know which remote ${branch} goes to: ${remotes.join(", ")}. Push it once in a terminal with git push -u <remote> ${branch}.`
+              : "This repository has no remote to push to yet.",
+          };
         }
         await runGit(cwd, ["push", "-u", remote, `refs/heads/${branch}:refs/heads/${branch}`], { timeout: NETWORK_TIMEOUT_MS });
         invalidateGitCache(cwd);
@@ -869,10 +909,22 @@ export async function checkoutRef(cwd: string, ref: string): Promise<GitOpResult
   // Checking out a remote branch itself detaches HEAD: use the local branch
   // of that name, made to track it when there is none.
   const full = await readGitText(cwd, ["rev-parse", "-q", "--verify", "--symbolic-full-name", ref]);
-  const local = /^refs\/remotes\/[^/]+\/(.+)$/.exec(full)?.[1];
-  if (local) {
-    const exists = await readGitText(cwd, ["rev-parse", "-q", "--verify", `refs/heads/${local}`]);
-    return mutate(cwd, exists ? ["checkout", local, "--"] : ["checkout", "-b", local, "--track", full.slice("refs/remotes/".length)]);
+  const chosen = /^refs\/remotes\/(.+)$/.exec(full)?.[1];
+  if (chosen) {
+    // A remote's name may hold a slash.
+    const remotes = (await readGitText(cwd, ["remote"])).split(/\r?\n/).filter((name) => name && chosen.startsWith(`${name}/`));
+    const remote = remotes.sort((a, b) => b.length - a.length)[0] ?? chosen.split("/")[0];
+    const local = chosen.slice(remote.length + 1);
+    if (await readGitText(cwd, ["rev-parse", "-q", "--verify", `refs/heads/${local}`])) {
+      const follows = await readGitText(cwd, ["config", "--get", `branch.${local}.remote`]);
+      if (follows && follows !== "." && follows !== remote) {
+        return { ok: false, error: `Your branch ${local} belongs to ${follows}, not to ${remote}. Make a new branch from ${chosen} to work on that one.` };
+      }
+      return mutate(cwd, ["checkout", local, "--"]);
+    }
+    const made = await mutate(cwd, ["checkout", "-b", local, "--track", chosen]);
+    // Fetched by hand, outside what the remote is set to fetch.
+    return made.ok || !/cannot set up tracking/i.test(made.error) ? made : mutate(cwd, ["checkout", "-b", local, "--no-track", chosen]);
   }
   return mutate(cwd, ["checkout", ref]);
 }

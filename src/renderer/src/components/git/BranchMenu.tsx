@@ -116,15 +116,9 @@ export default function BranchMenu({
       if (branch.current) return;
       const cwdNow = cwdRef.current;
       if (branch.isRemote) {
-        // Switching to a remote-tracking ref: create + check out a local branch
-        // that tracks it (origin/feat → feat). If a local branch of that name
-        // already exists, git refuses the create and we surface the message.
-        const localName = branch.name.replace(/^[^/]+\//, "");
+        // Opens the local branch of that name (origin/feat → feat), or makes it.
         void runAction(`switch:${branch.name}`, () =>
-          window.spark.git.createBranch(cwdNow, localName, {
-            checkout: true,
-            startPoint: branch.name,
-          }),
+          window.spark.git.checkout(cwdNow, branch.name),
         ).then((ok) => {
           if (ok) closeMenu();
         });

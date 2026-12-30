@@ -104,6 +104,62 @@ const tests = {
     assert.equal(git(cwd, "show", "HEAD:a.txt"), "both");
   },
 
+  async "Stage all leaves a conflict only the user can decide"(ops) {
+    const picture = (side) => Buffer.from([0, 1, 2, side]);
+    const cases = {
+      binary: [(cwd) => fs.writeFileSync(path.join(cwd, "i.png"), picture(3)), (cwd) => fs.writeFileSync(path.join(cwd, "i.png"), picture(4))],
+      deleted: [(cwd) => write(cwd, "i.png", "changed\n"), (cwd) => fs.rmSync(path.join(cwd, "i.png"))],
+      "longer markers": [(cwd) => write(cwd, "i.png", "side\n"), (cwd) => write(cwd, "i.png", "main\n")],
+    };
+    for (const [name, [side, main]] of Object.entries(cases)) {
+      const cwd = repo();
+      if (name === "longer markers") write(cwd, ".gitattributes", "* conflict-marker-size=10\n");
+      write(cwd, "i.png", "old\n");
+      git(cwd, "add", "-A");
+      git(cwd, "commit", "-qm", "base");
+      git(cwd, "checkout", "-qb", "side");
+      side(cwd);
+      git(cwd, "commit", "-qam", "side");
+      git(cwd, "checkout", "-q", "main");
+      main(cwd);
+      git(cwd, "commit", "-qam", "main");
+      assert.throws(() => git(cwd, "merge", "side"));
+      assert.equal((await ops.stageAll(cwd)).ok, false, name);
+      assert.deepEqual(await ops.stageFiles(cwd, ["i.png"]), { ok: true }, `${name}: its own + decides`);
+      assert.deepEqual(await ops.stageAll(cwd), { ok: true }, name);
+    }
+  },
+
+  async "Unstage all does not forget a merge"(ops) {
+    const cwd = conflict();
+    assert.equal((await ops.unstageAll(cwd)).ok, false);
+    write(cwd, "a.txt", "both\n");
+    git(cwd, "add", "a.txt");
+    assert.equal((await ops.unstageAll(cwd)).ok, false);
+    assert.deepEqual(await ops.commitChanges(cwd, "merge"), { ok: true });
+    assert.equal(git(cwd, "rev-list", "--parents", "-1", "HEAD").split(" ").length, 3, "both parents");
+  },
+
+  async "Push does not guess between remotes"(ops) {
+    const fork = repo({ remote: true });
+    git(SCRATCH, "clone", "-q", "--bare", `${fork}.git`, `${fork}-fork.git`);
+    // As gh pr checkout leaves a pull request from the main of somebody's fork.
+    git(fork, "checkout", "-qb", "contrib/main");
+    git(fork, "config", "branch.contrib/main.remote", `${fork}-fork.git`);
+    git(fork, "config", "branch.contrib/main.merge", "refs/heads/main");
+    git(fork, "commit", "-q", "--allow-empty", "-m", "work");
+    assert.equal((await ops.push(fork)).ok, false);
+    assert.equal(git(`${fork}.git`, "branch", "--list", "contrib/main"), "");
+
+    git(fork, "remote", "add", "upstream", `${fork}-fork.git`);
+    git(fork, "fetch", "-q", "upstream");
+    git(fork, "checkout", "-q", "-b", "feat", "upstream/main");
+    const pushed = await ops.push(fork);
+    assert.equal(pushed.ok, false);
+    assert.match(pushed.error, /origin, upstream/);
+    assert.equal(git(`${fork}-fork.git`, "branch", "--list", "feat"), "");
+  },
+
   async "both names of a rename leave the index"(ops) {
     const cwd = repo();
     git(cwd, "mv", "a.txt", "b.txt");
@@ -193,6 +249,20 @@ const tests = {
     assert.equal(git(cwd, "branch", "--show-current"), "main", "the existing one is used");
     assert.deepEqual(await ops.checkoutRef(cwd, git(cwd, "rev-parse", "HEAD")), { ok: true });
     assert.equal(git(cwd, "branch", "--show-current"), "", "a commit still detaches");
+  },
+
+  async "a branch of another remote, or one fetched by hand, opens the right work"(ops) {
+    const cwd = repo({ remote: true });
+    git(cwd, "push", "-q", "origin", "main:patch", "main:by-hand");
+    git(cwd, "remote", "add", "team/fork", `${cwd}.git`);
+    git(cwd, "fetch", "-q", "--all");
+    assert.deepEqual(await ops.checkoutRef(cwd, "origin/patch"), { ok: true });
+    const other = await ops.checkoutRef(cwd, "team/fork/patch");
+    assert.equal(other.ok, false);
+    assert.match(other.error, /belongs to origin, not to team\/fork/);
+    git(cwd, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main");
+    assert.deepEqual(await ops.checkoutRef(cwd, "origin/by-hand"), { ok: true });
+    assert.equal(git(cwd, "branch", "--show-current"), "by-hand");
   },
 
   async "git's messages stay in the language Studio matches"(ops) {
