@@ -60,11 +60,13 @@ How `scripts/run-all-tests.cjs` works:
     without a name unique to the suite.
   - Durations are kept in `node_modules/.cache/codara-tests/timings.json`,
     and the next run starts the longest suites first.
-  - `CODARA_TEST_PART=pool` runs every suite except the serial ones, and
-    `CODARA_TEST_PART=serial` only those. CI runs them on four machines at
-    once: the pool in three shards (`CODARA_TEST_SHARD=1/3` to `3/3`: the
-    slow suites listed in `SLOW_POOL_SUITES` balanced by their seconds, the
-    rest in name order), the serial suites on the fourth.
+  - A file with a `// test-runner: built` line reads `out/`, so CI runs it on
+    the machine that builds. A file with a `// test-runner: once` line is slow
+    and gives the same answer on every system: CI runs it on Linux only.
+  - `CODARA_TEST_PART` picks a part (`once`, `serial`, `pool` or `system`) and
+    `CODARA_TEST_SHARD=k/n` one of n shares of it. The top of
+    `run-all-tests.cjs` says what each holds. A suite over about 10 seconds on
+    CI belongs in its `SLOW_SUITES`, which keeps the shares even.
   - `CODARA_TEST_BUDGET_SECONDS=900` stops the run once it has taken that
     long and fails it, naming the suites it stopped and the ones that never
     started. CI sets one so a slow suite fails with that message instead of
@@ -87,7 +89,7 @@ How `scripts/run-all-tests.cjs` works:
 
 ### Pool-safe suites
 
-CI runs the pool two suites at a time on a 3-core macOS runner, so every
+CI runs on 3-core macOS runners, some suites two at a time, so every
 suite gets less CPU than on your machine, and how much less changes from run
 to run. A suite that passes alone can fail there. Rules:
 
@@ -166,21 +168,22 @@ Most suites need only `npm install`. These are the exceptions:
 | POSIX tools | `test-owned-process-tree-descendants.cjs` (needs `ps`), `test-pty-inherited-env.cjs` (skips its zsh probes without `/bin/zsh`), `test-ssh-keys.cjs` (skips key generation without `ssh-keygen`) | On Windows they run a reduced set of checks. |
 | A `codara-mobile` checkout next to this repo | `test-cora-history-interop.cjs`, `test-cora-run-interop.cjs`, and some checks in `test-remote-access.cjs` | They print `SKIP` when the sibling repo is missing, as on CI. |
 
-CI (`.github/workflows/ci.yml`, macOS, pull requests into `main` and pushes
-to it) runs on four machines at once. `test (pool 1/3)` to `test (pool 3/3)`
-each run `npm run build`, `npx playwright install chromium`, then
-`npm run test:all` with `CODARA_TEST_PART=pool`, `CODARA_TEST_SHARD=1/3` to
-`3/3` (a third of the pool each, balanced by `SLOW_POOL_SUITES`) and one suite at a time;
-`test (serial, typecheck)` runs the four typechecks and the build, then the
-serial suites. Each has a time budget (`CODARA_TEST_BUDGET_SECONDS`), and the
-required `test` check passes only when all four do. A push to `main` skips
-the four when `ci-tested-tree.cjs` finds that its pull request passed `test`
-on the same git tree; a direct push, a stale branch or a failed lookup runs
-them. Release calls this same workflow before building the signed packages
-and always runs them.
+CI (`.github/workflows/ci.yml`, pull requests into `main` and pushes to it)
+runs the suites on four macOS machines, `test (macOS 1/4)` to `4/4`
+(`CODARA_TEST_PART=system`), one suite at a time except the ones that mostly
+wait for git (`PAIRED_SUITES`). The last machine also has the serial suites and
+those that read `out/`, so only that one builds. The typechecks and the `once`
+suites run on Linux. The required `test` check passes only when all of them do.
+A push to `main` skips them when `ci-tested-tree.cjs` finds that its pull
+request passed `test` on the same git tree; a direct push, a stale branch or a
+failed lookup runs them. A pull request that changes only documentation
+(`ci-docs-only.cjs`) runs the typechecks and the suites that read it, and both
+required checks still report. Release calls this same workflow before building
+the signed packages and always runs everything.
 
-`.github/workflows/ci-linux.yml` runs the same split under Xvfb without
-repeating the typechecks. Two more Linux runners run Playwright in parallel.
+`.github/workflows/ci-linux.yml` runs the suites under Xvfb in
+three pool shards and a serial part, without the typechecks and the `once`
+suites. Two more Linux runners run Playwright in parallel.
 One runs smoke and hibernation specs, the other tests the Firefox extension
 on the current and ESR releases. `test-linux` requires all six jobs.
 

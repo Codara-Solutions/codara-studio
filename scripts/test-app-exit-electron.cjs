@@ -1,6 +1,7 @@
 // test-runner: serial (boots Electron several times, and Chromium's exit on a
 // loaded macOS runner can outlast CHROMIUM_SHUTDOWN_MS: issue #204)
 // test-runner: timeout=600
+// test-runner: built
 // The built app's exits that nobody confirms, end to end (npm run build
 // first). Each launch gets a throwaway Codara home, HOME and Chromium
 // userData:
