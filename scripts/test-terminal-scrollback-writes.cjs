@@ -339,6 +339,8 @@ async function main() {
         whole.feed("p", text);
       }
       await appended.advance(61_000);
+      // Bytes past the hard cap are cut when folding falls behind, so let it catch up.
+      await whole.store.idle();
     }
     await appended.store.flush();
     await whole.store.flush();
