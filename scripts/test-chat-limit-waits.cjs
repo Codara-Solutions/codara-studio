@@ -23,7 +23,7 @@ let count = 0;
 const tests = [];
 const test = (name, run) => tests.push([name, run]);
 // The waits are written to a real file, which the fake clock does not wait for.
-const settle = async () => { for (let i = 0; i < 6; i++) { await clock.advance(1); await new Promise((done) => clock.real.setTimeout(done, 5)); } };
+const settle = async () => { for (let i = 0; i < 6; i++) { await clock.advance(1); await new Promise((done) => clock.real.setTimeout(done, 25)); } };
 const later = async (ms) => { await clock.advance(ms); await settle(); };
 
 function studio(more = {}) {

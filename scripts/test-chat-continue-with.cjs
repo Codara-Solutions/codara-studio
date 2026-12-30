@@ -23,6 +23,18 @@ let mod;
 const tests = [];
 const test = (name, run) => tests.push([name, run]);
 const tick = (ms = 5) => new Promise((done) => setTimeout(done, ms));
+/** Waits for something to happen, however busy the machine: a file is written on the way. */
+const until = async (happened) => {
+  for (const end = Date.now() + 10_000; ; await tick(2)) {
+    try {
+      const value = happened();
+      if (value) return value;
+    } catch (error) {
+      if (Date.now() > end) throw error;
+    }
+    if (Date.now() > end) throw new Error(`never happened: ${happened}`);
+  }
+};
 const ok = (result) => { assert.equal(result.ok, true, result.error); return result.value; };
 const refused = (result, pattern) => { assert.equal(result.ok, false, "expected a refusal"); assert.match(result.error, pattern); };
 const user = (id, value, at = 1_000, more = {}) => ({ id, turnId: null, at, type: "user", text: value, delivery: "accepted", ...more });
@@ -78,7 +90,7 @@ test("the new agent starts first, then the pane changes hands and the old sessio
   const world = setup({ codex: { auto: ["close", "configure", "send"] } });
   const old = await world.open();
   const going = world.registry.continueWith(old.id, "codex", { model: "gpt" });
-  await tick(20);
+  await until(() => world.drivers.codex.last.pending("open"));
   const starting = world.drivers.codex.last;
   assert.deepEqual(starting.context.request.settings, { model: "gpt" });
   assert.equal(world.drivers.claude.running(), 1);
@@ -87,7 +99,7 @@ test("the new agent starts first, then the pane changes hands and the old sessio
   refused(await world.registry.continueWith(old.id, "codex"), /already changing/);
   starting.pending("open").resolve(starting.session);
   const next = ok(await going);
-  await tick(20);
+  await until(() => world.drivers.claude.running() === 0);
   assert.equal(world.drivers.claude.running(), 0);
   assert.equal((await world.pane()).id, next.id);
   assert.deepEqual(world.opened, ["claude", "codex"]);
@@ -132,7 +144,7 @@ test("a failed start, an untrusted folder and a save that fails leave the old ch
   fs.mkdirSync(world.root, { recursive: true });
   fs.writeFileSync(path.join(world.root, "past"), "in the way");
   refused(await world.registry.continueWith(old.id, "codex"), /could not be saved/);
-  await tick(20);
+  await until(() => world.drivers.codex.running() === 0);
   assert.equal(world.drivers.codex.running(), 0);
   assert.deepEqual(world.opened, ["claude"]);
   assert.equal((await world.pane()).id, old.id);
@@ -166,7 +178,7 @@ test("an agent that goes to work while the other starts keeps the chat", async (
   const world = setup({ codex: { auto: ["close"] } });
   const old = await world.open();
   const going = world.registry.continueWith(old.id, "codex");
-  await tick(20);
+  await until(() => world.drivers.codex.last.pending("open"));
   world.drivers.claude.last.turn("own");
   const starting = world.drivers.codex.last;
   starting.pending("open").resolve(starting.session);
@@ -244,14 +256,14 @@ test("going back takes the old session, shows nothing twice and tells only what 
 test("a session that cannot be opened again is replaced by a new one that gets it all", async () => {
   const world = setup();
   const codex = ok(await world.registry.continueWith((await world.open()).id, "codex"));
-  await tick(20);
+  await until(() => world.drivers.claude.running() === 0);
   world.drivers.claude.auto.delete("open");
   world.drivers.claude.history = [];
   const going = world.registry.continueWith(codex.id, "claude");
-  await tick(20);
-  world.drivers.claude.last.pending("open").reject(new Error("No conversation found."));
-  await tick(20);
-  const starting = world.drivers.claude.last;
+  const failing = await until(() => world.drivers.claude.last.pending("open") && world.drivers.claude.last);
+  failing.pending("open").reject(new Error("No conversation found."));
+  const starting = await until(() => world.drivers.claude.last !== failing && world.drivers.claude.last);
+  await until(() => starting.pending("open"));
   assert.equal(starting.context.request.nativeSessionId, undefined);
   starting.pending("open").resolve(starting.session);
   const back = ok(await going);
@@ -264,8 +276,7 @@ test("older history is read from the agent first, and pages on into what was sai
   world.drivers.claude.earlier = true;
   const old = await world.open();
   const going = world.registry.continueWith(old.id, "codex");
-  await tick();
-  world.drivers.claude.last.pending("earlier").resolve({ items: ASKED.slice(0, 3), earlier: false });
+  (await until(() => world.drivers.claude.last.pending("earlier"))).resolve({ items: ASKED.slice(0, 3), earlier: false });
   const next = ok(await going);
   assert.deepEqual(texts(next), [...texts({ items: ASKED }), "claude > codex"]);
   world.drivers.codex.last.emit({ type: "patch", patch: { nativeSessionId: "codex-1" } });
@@ -278,8 +289,7 @@ test("older history is read from the agent first, and pages on into what was sai
   const again = await world.open({ runtime: "codex", nativeSessionId: "codex-1" });
   assert.deepEqual(texts(again), ["Newest."]);
   const paging = world.registry.earlier(again.id, "c2");
-  await tick();
-  world.drivers.codex.last.pending("earlier").resolve({ items: [user("c1", "Go on", Date.now())], earlier: false });
+  (await until(() => world.drivers.codex.last.pending("earlier"))).resolve({ items: [user("c1", "Go on", Date.now())], earlier: false });
   const page = ok(await paging);
   assert.deepEqual([texts(page), page.earlier], [[...texts(next), "Go on"], false]);
 });
@@ -292,8 +302,7 @@ test("a message from before cannot be rewound, and rewinding the first one tells
   await world.finish("codex", "t1");
   const own = (await world.pane()).items.at(-1);
   const rewinding = world.registry.rewind(next.id, own.id);
-  await tick();
-  world.drivers.codex.last.pending("rewind").resolve({ text: "Go on" });
+  (await until(() => world.drivers.codex.last.pending("rewind"))).resolve({ text: "Go on" });
   ok(await rewinding);
   assert.deepEqual(texts(await world.pane()), texts(next));
   ok(await world.registry.send(next.id, { text: "Go on, carefully" }));
@@ -307,8 +316,7 @@ test("a branch keeps what was said before, and an empty chat just starts the oth
   ok(await world.registry.send(next.id, { text: "Go on" }));
   await world.finish("codex", "t1");
   const forking = world.registry.fork(next.id);
-  await tick();
-  world.drivers.codex.last.pending("fork").resolve({ nativeSessionId: "codex-2" });
+  (await until(() => world.drivers.codex.last.pending("fork"))).resolve({ nativeSessionId: "codex-2" });
   ok(await forking);
   world.drivers.codex.history = [user("c1", "Go on", Date.now())];
   const branch = await world.open({ runtime: "codex", nativeSessionId: "codex-2", paneId: "other" });
