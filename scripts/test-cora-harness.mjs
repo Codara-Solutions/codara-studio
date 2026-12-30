@@ -1085,7 +1085,6 @@ test("still limited after the reset ends the run with one request, not a retry l
 });
 
 test("still limited with no reset this time stops too, with no retries", async () => {
-  // The next limit must be set before this one is over, also on a slow computer.
   const world = makeWorld({ settings: WAIT_SETTINGS });
   const headers = { "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": String(inSeconds(5)) };
   stub.control({ mode: "anthropic429", count: 1, headers });
@@ -1099,7 +1098,6 @@ test("still limited with no reset this time stops too, with no retries", async (
 });
 
 test("a new limit after real progress is waited out again", async () => {
-  // The next limit must be set before this one is over, also on a slow computer.
   const world = makeWorld({ settings: WAIT_SETTINGS });
   // The second limit is set as the first is answered: set after the wait was
   // seen, a busy machine could have finished the run by then.
