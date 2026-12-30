@@ -1264,8 +1264,8 @@ Only in `studio` outside a Cora chat (a Cora run announces its own outcome).
 | Tool | What it does |
 |---|---|
 | `codara_present` | Show a card in the calling pane's Chat or beside its Terminal. `title` is required and `type` picks the card. **numbers** (default): a comparison with `columns`, optional `unit` and `rows` of `label` and `values`; `quantities` turn unit rates into an editable calculator. **bar**, **line**, **area**, **pie**: the same `rows` and `columns` as x labels and series, with `null` for a gap (pie takes one column and 2 to 8 rows; bar up to 40 rows, line and area up to 200; up to 8 series). **table**: `columns` and `rows` of `cells`, up to 12 by 200. **diagram**: `mermaid` source. **gallery**: 1 to 12 `images` with `path` and `caption`. **compare**: two `images`, before then after. **choices**: a `prompt` and 2 to 8 `options` with `label` and `description`; the pick arrives as the user's next message, `<title>: <label>`, so end the turn after it. While the agent works, or when the composer holds a draft, the pick waits in the composer. Images must be PNG, JPEG, GIF, WebP or AVIF files of up to 4 MB inside the caller's local workspace; a link that leaves it, a hidden credential path and SSH workspaces are refused. The card shows the file as it is when opened. An invalid call answers with the field to fix. Cards are saved in `chat-visuals/` under Codara's home, owner-only, and come back with the agent's session after a pane close or restart: 100 per session, 1,000 and 256 MB in all. Past that the oldest cards of closed sessions go first and leave their title. Removing a card, or deleting the session, deletes it. No markup or script runs. |
-| `codara_html_preview` | Renders a page out of sight at the chat's width and returns pictures in light and dark, its height, its text and its console messages. Nothing is shown to the user. Takes `html`, or `path` to an HTML file in the agent's folder or the temporary folder. |
-| `codara_html_render` | Shows the page in the calling pane's Chat, live and as tall as its content, and keeps it with the session. Same `html` or `path`, plus `title`. See [HTML visuals and MCP Apps](#html-visuals-and-mcp-apps). |
+| `codara_html_preview` | Optional, for drawings and pages with their own CSS. Renders a page out of sight at the chat's width and returns pictures in light and dark, its height, its text and its console messages. Nothing is shown to the user. Takes `html`, or `path` to an HTML file in the agent's folder or the temporary folder. |
+| `codara_html_render` | Shows the page in the calling pane's Chat, live and as tall as its content, and keeps it with the session. Same `html` or `path`, plus `title`. `guide: true` returns how to write a page and draws nothing. The page is checked first: a broken one is not shown, the answer lists what is wrong, and `edits` (`[{find, replace}]`) fixes the last page without sending it again. See [HTML visuals and MCP Apps](#html-visuals-and-mcp-apps). |
 | `codara_home_widget` | Makes and changes widgets on the user's Home page. `action` **list** returns their widgets and the guide to writing one; **save** adds one (`name`, and `html` or `path`) or changes the one with `id`, and returns pictures in light and dark and the console messages; **read** returns a page. See [Home widgets](#home-widgets). |
 | `codara_notify_user` | Sends a Codara notification from the agent's own pane: `done` when it finished a long task, `needs_input` when it is blocked on you. Clicking it opens the pane, and nothing shows while you are already looking at that pane. When Codara already reads the agent's own turn signals in that pane (Claude Code hooks or status reports, the Codex notify program or its session file), the call returns `published: false` with `reason: "announced_by_codara"`, because an alert sent mid-turn would arrive before the real end and displace the exact one. Otherwise it shares the pane's notification key with Codara's own end-of-turn alert, so the two arrive as one. At most one per kind every 5 seconds. An agent outside a Codara terminal, or with Codara closed, gets `published: false` back rather than an error. |
 
@@ -1286,6 +1286,27 @@ nest frames or ask for permissions.
   folder or the temporary folder and its bytes are an image. Viewport heights
   such as `100vh` are refused, because the frame is as tall as the page. Colors
   come as CSS variables (`--background`, `--foreground`, `--chart-1`, ...).
+- **The kit.** An HTML fragment (no `<!doctype>` or `<html>`) gets Studio's look
+  and working parts without any CSS or script: steppers, sliders, tabs, option
+  cards, checklists, steps, flows, key figures, tables, diffs and charts. Every
+  named control is a value the page can show and compute with, in the syntax of
+  Vue templates (`{{ }}`, `v-if`, `v-for`, `@click`). The page's own CSS always
+  wins. A full document gets only the colors. The code is
+  `src/main/chat-visuals/kit*.ts`; what agents read is `kit-guide.ts`.
+- **While it is written.** With Claude Code and Pi, the page appears in the Chat
+  as the agent writes it, and its controls already work. Until it is finished,
+  the page's own scripts do not run and nothing loads from the internet. Other
+  agents hand Studio the whole call at once, so there the page shows when it is
+  finished, as it does beside a terminal.
+- **The check.** Uncaught errors, unknown values, an empty page and a page wider
+  than 728px are refused. Errors that only show when a control is used are
+  looked for too. What is only worth knowing comes back as `warnings`.
+- **Talking back.** A button with `ask` puts its text in the message box; the
+  user sends it. Beside a terminal a question shows the text first. Nothing
+  happens without a real click or key press inside the page.
+- **What the user sets stays.** Ticked boxes, sliders and choices, up to 16 KB of
+  JSON, are kept with the page and are back after a restart. The agent does not
+  see them.
 - **Internet.** Allowed over `https` and `wss` to public addresses only. The
   address is checked for every request and redirect, so local, private and
   cloud metadata addresses are refused. Behind a proxy or VPN that answers DNS
