@@ -56,7 +56,7 @@ import {
 import { moveGroupNeighbours, useReorderMotion } from "../lib/selectionMotion";
 import ResizeHandle from "../panels/ResizeHandle";
 import SectionHeader from "../panels/SectionHeader";
-import AgentsRailSwitch from "./agent-board/AgentsRailSwitch";
+import AgentsRailSwitch, { AgentLinesPublisher } from "./agent-board/AgentsRailSwitch";
 import { useTip } from "./tooltip/Tooltip";
 import { useRailView } from "./agent-board/railView";
 
@@ -1085,6 +1085,7 @@ function WorkspaceRail(props: RailProps) {
                 </>
               }
             />
+            {collapsed.workspaces ? <AgentLinesPublisher /> : null}
             {!collapsed.workspaces && (
               <AgentsRailSwitch
                 view={railView}
