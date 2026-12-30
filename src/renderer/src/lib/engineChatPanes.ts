@@ -4,7 +4,7 @@ import type {
 import type { AgentSessionRuntime } from "@shared/agent-sessions";
 import type { ChatHandoffApi, TerminalReleaseRisk } from "@shared/chat-handoff";
 import {
-  chatOpenRequest, chatPermission, chatWorker, leafInChat, sessionAccount, sessionPointer, showsEngineChat,
+  chatOpenRequest, chatPermission, chatWorker, leafInChat, savedChatLeaf, sessionAccount, sessionPointer, showsEngineChat,
 } from "../tabs/engineChatLeaf";
 import type { TerminalAgentSession, TerminalLeaf, TerminalLeafEngineChat } from "../tabs/types";
 import { agentLaunchCommand, terminalKeepsPermission, withAgentPermission, withChatSettings } from "../workers/launch-commands";
@@ -184,6 +184,15 @@ export class EngineChatPanes {
       this.pane(paneId).drawn = snapshot.id;
       this.attach(paneId, snapshot);
     }
+  }
+
+  /** A pane whose Chat was a view over the terminal: true once Chat has its session, before a CLI could start it. */
+  openSaved(paneId: string, session: TerminalAgentSession | null): boolean {
+    const leaf = this.host.leaf(paneId);
+    if (!leaf?.agentView) return false;
+    const next = savedChatLeaf(leaf, session);
+    this.host.update(paneId, () => next);
+    return showsEngineChat(next);
   }
 
   /** The pane's terminal could not start the session it got from Chat. */

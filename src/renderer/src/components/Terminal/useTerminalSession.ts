@@ -727,6 +727,8 @@ interface Options {
   fromChat?: ChatSettings | null;
   // That start did not happen, and no shell was started in its place.
   onFromChatFailed?: (message: string) => void;
+  /** The pane was saved in Chat: takes the session it comes back with, before anything starts. True when Chat has it. */
+  onSavedInChat?: (session: TerminalAgentSession | null) => boolean;
 }
 
 export interface TerminalSessionApi {
@@ -805,6 +807,7 @@ export function useTerminalSession({
   onWakeFailed,
   fromChat = null,
   onFromChatFailed,
+  onSavedInChat,
 }: Options): TerminalSessionApi {
   const hibernated = Boolean(hibernation);
   const resumeRequested = hibernation?.resumeRequested === true;
@@ -888,6 +891,8 @@ export function useTerminalSession({
   fromChatRef.current = fromChat;
   const onFromChatFailedRef = useRef(onFromChatFailed);
   onFromChatFailedRef.current = onFromChatFailed;
+  const onSavedInChatRef = useRef(onSavedInChat);
+  onSavedInChatRef.current = onSavedInChat;
 
   const detectedRef = useRef<string | null>(null);
   // Latest-callback refs so the effect can run exactly once per `sessionId`
@@ -3815,6 +3820,9 @@ export function useTerminalSession({
           registryBootResume = bootSession?.runtime === start.runtime && bootSession.sessionId === start.sessionId;
         }
       }
+      if (disposed) return;
+      const returning = sleepingAtMount || bootResume === true || registryBootResume;
+      if (onSavedInChatRef.current?.((returning && bootSession) || null)) return;
       if (chatSettings && bootSession) {
         // Chat closed this session a moment ago, so its id is the newest there
         // is: nothing to heal.

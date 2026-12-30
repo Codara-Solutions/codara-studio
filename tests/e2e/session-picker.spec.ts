@@ -421,6 +421,14 @@ test("New session starts a fresh terminal or searches and resumes in the same di
     await page.keyboard.press("ArrowDown");
     await expect(launcher.getByRole("button", { name: "Codex", exact: true })).toBeFocused();
     await expect.poll(agentTint).toEqual(["Codex"]);
+    // The agent under the pointer stays chosen once the pointer has left it.
+    await launcher.getByRole("button", { name: "Grok", exact: true }).hover();
+    await expect.poll(agentTint).toEqual(["Grok"]);
+    await launcher.getByRole("heading", { name: "Start a session" }).hover();
+    await expect.poll(agentTint).toEqual(["Grok"]);
+    await launcher.getByRole("button", { name: "Codex", exact: true }).hover();
+    await page.mouse.move(2, 2);
+    await expect(launcher.getByRole("button", { name: "Codex", exact: true })).toBeFocused();
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("Enter");
     await expect(launcher).toHaveCount(0);

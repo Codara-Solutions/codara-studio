@@ -737,8 +737,7 @@ export function cleanupTransientTerminalState(node: PaneNode, rootCwd?: string):
     const restoreAsleep = validatedRestoreAsleep(node.restoreAsleep);
     delete node.restoreAsleep;
     if (node.keepAwake !== true) delete node.keepAwake;
-    // Layouts of builds whose Chat was a view over the terminal.
-    delete (node as { agentView?: unknown }).agentView;
+    if (node.agentView !== "chat") delete node.agentView;
     // Older layouts saved SSH output and local CLI pointers. Only the guest
     // can restore an SSH pane, using its pane id or machine attachment.
     if (isRemotePath(node.cwd)) {
@@ -765,6 +764,7 @@ export function cleanupTransientTerminalState(node: PaneNode, rootCwd?: string):
       delete node.bootResume;
       delete node.scrollback;
       delete node.delegated;
+      delete node.agentView;
       return;
     }
     delete node.engineChat;
