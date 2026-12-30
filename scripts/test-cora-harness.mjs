@@ -1086,7 +1086,7 @@ test("still limited after the reset ends the run with one request, not a retry l
 
 test("still limited with no reset this time stops too, with no retries", async () => {
   const world = makeWorld({ settings: WAIT_SETTINGS });
-  const headers = { "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": String(inSeconds(2)) };
+  const headers = { "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": String(inSeconds(5)) };
   stub.control({ mode: "anthropic429", count: 1, headers });
   const run = watch(world, ["exec", "--model", "sonnet", "--json", "copy it"]);
   await run.waiting();
@@ -1099,10 +1099,15 @@ test("still limited with no reset this time stops too, with no retries", async (
 
 test("a new limit after real progress is waited out again", async () => {
   const world = makeWorld({ settings: WAIT_SETTINGS });
-  stub.control({ mode: "chatgpt429", count: 1, after: 1, body: usageLimit(2) });
+  // The second limit is set as the first is answered: set after the wait was
+  // seen, a busy machine could have finished the run by then.
+  const second = { mode: "chatgpt429", count: 1, after: 1, body: () => usageLimit(3) };
+  const body = () => {
+    queueMicrotask(() => stub.control(second));
+    return usageLimit(2);
+  };
+  stub.control({ mode: "chatgpt429", count: 1, after: 1, body });
   const run = watch(world, ["exec", "--model", "terra", "--json", "copy it"]);
-  await run.waiting();
-  stub.control({ mode: "chatgpt429", count: 1, after: 1, body: usageLimit(3) });
   assert.equal(await run.closed, 0, run.stderr);
   assert.deepEqual(waitEvents(run.stdout), ["waiting", "resumed", "waiting", "resumed"]);
   assert.equal(resultOf(run.stdout).limitWaits, 2);
