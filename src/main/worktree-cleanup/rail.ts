@@ -43,6 +43,7 @@ import {
   lastWorkAt,
   mergeFacts,
   pathKey,
+  readStatus,
   targetFor,
   usageContext,
   agentTabText,
@@ -435,7 +436,17 @@ async function statesOf(
     if (!head) return { ...base, merge: "gone", autoCandidate: missing };
     const headAt = await commitTime(repo.root, head);
     const facts = await mergeFacts(repo, head, branch, await targetFor(repo, workspace)).catch(() => ({ state: "unknown" as const }));
-    const empty = facts.state === "merged" && "proof" in facts && facts.proof === "ancestor" && !(await hasOwnCommits(repo, head, workspace));
+    // A worktree used again for a new branch is older than the base commit
+    // that branch starts at, so its age alone would call that commit its own
+    // work: the branch's own start is asked too, as the removal does. On no
+    // branch, a commit of the base is nobody's work here.
+    const ancestor = "proof" in facts && facts.proof === "ancestor";
+    const detached = registration !== undefined && registration !== null && !registration.branch && tip !== head;
+    const empty =
+      facts.state === "merged" &&
+      ((ancestor && (detached || !(await hasOwnCommits(repo, head, workspace)))) ||
+        !(await finishedWork(repo.root, facts, head, branch, [workspace])));
+    const uncommitted = facts.state === "merged" && !empty && !missing && !base.appRunsHere && (await hasUncommitted(workspace.cwd));
     // Only rows that passed the cheap facts pay for reading their activity.
     const offerAuto =
       autoMerged?.enabled === true &&
@@ -461,8 +472,16 @@ async function statesOf(
       ...(headAt ? { headAt } : {}),
       ...(offerAuto ? { autoRemoveMerged: true } : {}),
       ...(stale ? { stale: true } : {}),
+      ...(uncommitted ? { uncommitted: true } : {}),
     };
   });
+}
+
+// A status git cannot read says nothing here: the removal reads it again and
+// refuses what it cannot read.
+async function hasUncommitted(path: string): Promise<boolean> {
+  const status = await readStatus(path, "normal").catch(() => null);
+  return status !== null && status.tracked.length + status.untracked.length > 0;
 }
 
 // The check refuses it for as long as this Codara runs ("Codara runs from
@@ -481,9 +500,15 @@ async function freshlyMade(deps: WorktreeCleanupDeps, repo: RepoContext, workspa
   const head = registration?.head && !/^0+$/.test(registration.head) ? registration.head : null;
   const target = await targetFor(repo, workspace).catch(() => null);
   if (!head || !target) return true;
-  if (!(await isAncestor(repo.root, head, target.commit).catch(() => true))) return false;
-  const merge = { state: "merged" as const, proof: "ancestor" as const };
-  if (await finishedWork(repo.root, merge, head, shortName(registration?.branch), [workspace]).catch(() => false)) return false;
+  const branch = shortName(registration?.branch);
+  if (await isAncestor(repo.root, head, target.commit).catch(() => true)) {
+    if (branch && (await finishedWork(repo.root, { state: "merged", proof: "ancestor" }, head, branch, [workspace]).catch(() => false))) return false;
+  } else {
+    if (!branch) return false;
+    const facts = await mergeFacts(repo, head, branch, target).catch(() => null);
+    if (!facts || facts.state === "unknown") return true;
+    if (facts.state !== "merged" || (await finishedWork(repo.root, facts, head, branch, [workspace]).catch(() => false))) return false;
+  }
   // Whether the maker's tab holds it keeps the cautious clock (git's own
   // files too): what lets a removal go is not this clock's to decide.
   return !(await isStale(workspace, head, repo.root, deps.now().getTime(), cautiousClock).catch(() => false));
@@ -659,7 +684,7 @@ async function cleanUpRegistered(
     if (!check) return refused("The worktree could not be checked.", workspace.name, "CHECK_FAILED");
     if ((stopAnswered || stopped) && check.blockers.some((entry) => entry.code === "UNCHECKED" && entry.message.startsWith("What is running in it"))) {
       const what = stopped ? "Its programs were stopped, but what" : "What";
-      return refused(`${what} runs in it could not be read in full, so it was kept. Try Clean up again.`, workspace.name, "UNCHECKED");
+      return refused(`${what} runs in it could not be read in full, so it was kept. Try again.`, workspace.name, "UNCHECKED");
     }
     // Neither automatic mode goes ahead on a branch git could not read: the
     // one the check judged (the worktree may have switched) and the row's.

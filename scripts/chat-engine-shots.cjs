@@ -122,7 +122,7 @@ const states = {
     window.click = [/5 subagents/, /Check the tests/];
   },
   "agent-panel": ({ make }) => {
-    const docs = make.tool("subagent", "Check the session docs", "Explore", { status: "running", background: true, agent: { runtime: "claude", model: "claude-haiku-4-5", task: "Read every page under docs/ that mentions sessions.\n\nSay which ones still describe the old cache, with the line." } });
+    const docs = make.tool("subagent", "Check the session docs", "Explore", { status: "running", background: true, agent: { runtime: "claude", model: "claude-opus-5-6", effort: "medium", task: "Read every page under docs/ that mentions sessions.\n\nSay which ones still describe the old cache, with the line." } });
     const inside = (item) => ({ ...item, parentId: docs.id });
     const links = inside(make.tool("subagent", "Check the links", "Explore", { agent: { runtime: "claude" }, output: "All 14 links work." }));
     window.engine.set({ items: [make.user("Have a helper check the docs while we go on"), docs,
@@ -130,6 +130,10 @@ const states = {
       inside(make.say("The architecture page still names the **plain object** cache, in line 212.")), links, inside(make.tool("read", "Read", "docs/sessions.md", { status: "running" })), make.say("A helper reads the docs now. I will tell you what it finds.")] });
     window.engine.chat.capabilities.stopBackground = true;
     window.click = [/^Open Check the session docs/];
+  },
+  "agent-engine": ({ make }) => {
+    window.engine.set({ state: "working", turnId: "t1", items: [make.user("Have a helper check the docs"), make.tool("subagent", "Check the session docs", "Explore", { status: "running", agent: { runtime: "claude", model: "claude-opus-5-6", effort: "medium" } })] });
+    window.click = [/^Check the session docs/];
   },
   "agents-stopped": ({ make }) => {
     const stopped = (title, rest) => make.tool("subagent", title, undefined, { status: "stopped", background: true, took: 31_000, ...rest });
@@ -148,7 +152,7 @@ const states = {
     const place = n => ({ workspaceId: "w", tabId: "t" + n, paneId: "p" + n });
     const child = (n, runtime, model, title, rest) => ({ id: as(n), runtime, model, title, status: "working", startedAt: make.at + 4000, promptAt: make.at + 4000, canStop: rest?.status === undefined, place: place(n), ...rest });
     window.engine.children = [
-      child(1, "codex", "gpt-5.5", "Review the session cache", { activity: "Running npm test -- router" }),
+      child(1, "codex", "gpt-5.5", "Review the session cache", { effort: "xhigh", activity: "Running npm test -- router" }),
       child(2, "grok", "grok-code-fast", "Look for the same race elsewhere", { activity: "Reading src/server/pool.ts" }),
       child(3, "antigravity", null, "Check the public docs", { activity: "Searching the web" }),
     ];
@@ -173,7 +177,7 @@ const states = {
     for (const child of window.engine.children) Object.assign(child, { place: undefined, panel: true, promptAt: Date.now() - 95_000 });
     window.engine.children[1].status = "needs_you";
     Object.assign(window.engine.children[1], { detail: "Permission for npm test", canStop: false });
-    const own = make.tool("subagent", "Check the session docs", undefined, { status: "running", background: true, took: 1000, agent: { runtime: "claude", model: "claude-haiku-4-5" } });
+    const own = make.tool("subagent", "Check the session docs", undefined, { status: "running", background: true, took: 1000, agent: { runtime: "claude", model: "claude-opus-5-6", effort: "medium" } });
     window.engine.chat.items.push(own, { ...make.tool("read", "agent-session-search.md"), parentId: own.id });
     window.engine.children[2] = { ...window.engine.children[2], status: "finished", canStop: false, endedAt: Date.now() - 4 * 60_000 };
     window.list = true;
@@ -189,7 +193,7 @@ const states = {
   "terminal-none": () => { window.terminalRows = []; window.list = true; },
   "terminal-running": () => {
     const row = { runtime: "codex", summary: "", panel: true, canStop: true, startedAt: Date.now() - 95_000 };
-    window.terminalRows = [{ ...row, id: "as-1", title: "Review the session cache", model: "gpt-5.5 high", status: "working" },
+    window.terminalRows = [{ ...row, id: "as-1", title: "Review the session cache", model: "gpt-5.5", effort: "high", status: "working" },
       { ...row, id: "native-2", runtime: "claude", title: "Check the session docs", model: "claude-haiku-4-5", status: "working", panel: undefined, canStop: undefined },
       { ...row, id: "as-3", title: "Look for the same race", status: "finished", endedAt: Date.now() - 240_000 }];
     window.list = true;

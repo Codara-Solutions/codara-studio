@@ -33,7 +33,7 @@ function worker(command: string) {
   const model = /^(?:claude-)?(?:fable|opus|sonnet|haiku)(?:-[0-9.]+)*$/i.test(id) ||
     /^(?:gpt|gemini|grok)-[0-9.]+(?:-(?:astra|sol|terra|hydrogen|pro|flash))?$/i.test(id) ? id : "";
   const effort = flag("--effort") ?? flag("--thinking") ?? "";
-  return { runtime, model: [model, /^(minimal|low|medium|high|xhigh|max)$/.test(effort) ? effort : ""].filter(Boolean).join(" · ") };
+  return { runtime, model, ...(/^(minimal|low|medium|high|xhigh|max)$/.test(effort) ? { effort } : {}) };
 }
 
 export function processAgents(descendants: OwnedProcessIdentity[]): PaneAgentChild[] {

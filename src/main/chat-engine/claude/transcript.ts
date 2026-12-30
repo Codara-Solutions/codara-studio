@@ -29,6 +29,8 @@ export interface TranscriptEntry {
   timestamp?: string;
   /** Of a `system` row, such as what a local command printed. */
   content?: unknown;
+  /** Of an `assistant` row: the effort it was written with. */
+  effort?: unknown;
   message?: { id?: string; model?: string; role?: string; content?: unknown; usage?: Record<string, unknown> };
   attachment?: { type?: string; prompt?: unknown; source_uuid?: string; commandMode?: string };
   toolUseResult?: unknown;
@@ -60,15 +62,20 @@ export async function transcriptPath(env: NodeJS.ProcessEnv, cwd: string, sessio
 }
 
 async function* rows(path: string): AsyncGenerator<Record<string, unknown>> {
-  const lines = createInterface({ input: createReadStream(path, "utf8"), crlfDelay: Infinity });
-  for await (const line of lines) {
-    if (!line) continue;
-    try {
-      const row: unknown = JSON.parse(line);
-      if (row && typeof row === "object") yield row as Record<string, unknown>;
-    } catch {
-      // A line cut off by a crash. Claude skips it too.
+  const input = createReadStream(path, "utf8");
+  try {
+    for await (const line of createInterface({ input, crlfDelay: Infinity })) {
+      if (!line) continue;
+      try {
+        const row: unknown = JSON.parse(line);
+        if (row && typeof row === "object") yield row as Record<string, unknown>;
+      } catch {
+        // A line cut off by a crash. Claude skips it too.
+      }
     }
+  } finally {
+    // A reader that stops early would leave the file open.
+    input.destroy();
   }
 }
 
@@ -153,6 +160,27 @@ export async function readSubagent(path: string): Promise<TranscriptEntry[]> {
     // Removed since it was listed.
   }
   return entries;
+}
+
+/** Whether a model answered with this row, and not Claude Code itself. */
+export const isAnswer = ({ type, message }: TranscriptEntry): boolean => type === "assistant" && isModel(message?.model);
+
+export const isModel = (model: unknown): model is string => typeof model === "string" && !!model && !model.startsWith("<");
+
+export const effortOf = ({ effort }: TranscriptEntry): string | null => (typeof effort === "string" && effort ? effort : null);
+
+/** The effort a subagent really runs at, null when its model has none, undefined before its first saved answer. */
+export async function subagentEffort(path: string, agentId: string): Promise<string | null | undefined> {
+  if (!/^[\w-]+$/.test(agentId)) return undefined;
+  try {
+    for await (const row of rows(join(path.replace(/\.jsonl$/, ""), "subagents", `agent-${agentId}.jsonl`))) {
+      const entry = row as unknown as TranscriptEntry;
+      if (isAnswer(entry)) return effortOf(entry);
+    }
+  } catch {
+    // Not written yet.
+  }
+  return undefined;
 }
 
 /** Copies the conversation up to and including `lastEntry` into a session of its own. */

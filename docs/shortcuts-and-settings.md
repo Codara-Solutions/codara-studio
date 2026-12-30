@@ -1200,10 +1200,20 @@ use is skipped, with the reason, and the main checkout is only read. **Stop**
 ends it after the current file. Nothing in a worktree changes, and no
 worktree is removed.
 
+### Worktrees in the rail
+
+A project's worktrees hang under it on one line. A full dot has an agent: red
+needs you, blue is working, green is done, grey is idle, a moon is asleep. An
+empty ring has no agent. Names leave out "feat/", "fix/" and similar; point at
+a name for the whole branch name, the branch it came from and who made it.
+**This app** marks the worktree this Codara runs from, **External** one that
+Codara did not make, **Unused** one where nothing happened for a week.
+
 ### Merged and missing worktrees in the rail
 
-A worktree workspace whose branch is merged into its base shows **merged**
-under its name. Hovering the row shows **Clean up**, which removes the
+Worktrees whose branch is merged into its base wait in one line under the
+project, such as **2 already in main**, with **Remove** for all of them. Open
+the line to see each one. Hovering a row there shows **Remove**, which removes the
 worktree, deletes the merged branch and drops the row in one click, with the
 same checks and recovery ref as Clean up worktrees. Its own idle terminals
 close with it; uncommitted work, a branch that is not merged, a running
@@ -1215,9 +1225,10 @@ worktree). Ignored files alone (local data, build output) are asked about,
 not held. When an agent's tab does hold it, the line under the row names
 that tab and its workspace, and for a tab still called after its agent
 ("Claude Code") the session's name and the tab's group.
-A worktree with no commits of its own yet is not called merged, and the tab
+A worktree with changes you have not committed is not called merged, even when
+its commits are. A worktree with no commits of its own yet is not either, and the tab
 of the agent that made it holds it, since that agent may be about to start.
-After a week untouched, such an empty worktree offers **Clean up** too, even
+After a week untouched, such an empty worktree offers **Remove** too, even
 with that tab open, and never goes on its own.
 
 A merged worktree goes on its own, with a toast, once nothing is left in it or
@@ -1239,7 +1250,7 @@ toast sums up each pass ("Removed 4 merged worktrees, 1.6 GB freed, data archive
 for 30 days"); clicking it opens the archive. What could not be read counts as in use,
 and on Linux a program with a file open inside it counts as running in it. A
 worktree with a drive mounted inside it (rclone, sshfs, a bind mount) is kept.
-Anything else stays in the merged group, one click from **Clean up**, and goes
+Anything else stays in the merged group, one click from **Remove**, and goes
 on its own once what held it is gone. It never forces, and the last commit stays
 recoverable under `refs/codara/removed-worktrees/` for 30 days. Windows offers
 no process scan, so there it stays a click.

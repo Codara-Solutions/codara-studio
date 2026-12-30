@@ -5,7 +5,7 @@ import { PI_PERMISSION_MODES as PERMISSION_MODES } from "@shared/chat-permission
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
-  NO_CHAT_CAPABILITIES, type ChatCapabilities, type ChatInput, type ChatItem, type ChatModel,
+  effortLabel, NO_CHAT_CAPABILITIES, type ChatCapabilities, type ChatInput, type ChatItem, type ChatModel,
   type ChatQuestion, type ChatRequest, type ChatResponse, type ChatSettings,
 } from "@shared/chat-engine";
 import { argumentText, completeApproval, lines, mcpCallText, otherArguments, REPLACES_FILE } from "../approval";
@@ -134,7 +134,7 @@ class PiSession implements ChatDriverSession {
       this.request({ type: "get_available_models" }), this.request({ type: "get_available_thinking_levels" }),
     ]);
     const levels = (Array.isArray(thinking.levels) ? thinking.levels : []).filter((level): level is string => typeof level === "string");
-    const efforts = levels.length > 1 ? levels.map((id) => ({ id, label: id[0].toUpperCase() + id.slice(1) })) : [];
+    const efforts = levels.length > 1 ? levels.map((id) => ({ id, label: effortLabel(id) })) : [];
     this.models = records(available.models).flatMap((model) => {
       const id = this.modelId(model);
       return id ? [{

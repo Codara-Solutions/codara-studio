@@ -518,14 +518,14 @@ async function check() {
         state.state = "working";
         const active = await readPaneChildren(target);
         assert.deepEqual(active.map(row => row.runtime), ["codex", "claude"]);
-        assert.equal(active[1].model, "fable · high");
+        assert.deepEqual([active[1].model, active[1].effort], ["fable", "high"]);
         rollout = { sessionId: "other" };
         assert.deepEqual((await readPaneChildren(target)).map(row => row.runtime), ["codex"], "a different rollout cannot adopt the command");
         state.state = "idle";
         rollout = null;
         tasks = [];
-        taskHints = [{ kind: "agent", id: "agent-1", label: "review" }];
-        assert.deepEqual((await readPaneChildren(target)).map(row => row.status), ["working"], "one row for the active agent");
+        taskHints = [{ kind: "agent", id: "agent-1", label: "review", model: "gpt-6.1-sol high" }];
+        assert.deepEqual((await readPaneChildren(target)).map(row => [row.status, row.model, row.effort]), [["working", "gpt-6.1-sol", "high"]], "one row for the active agent");
         taskHints = [];
         assert.deepEqual((await readPaneChildren(target)).map(row => row.status), ["available"], "finished but still loaded");
         closedCodexId = "agent-1";

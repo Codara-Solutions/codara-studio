@@ -888,7 +888,7 @@ async function main() {
     const prRemoved = await aw.removeAgentWorktree(terminalAgent, { workspaceId: viaPr.workspaceId }, deps);
     assert.equal(prRemoved.ok, true, JSON.stringify(prRemoved));
     assert.equal(prRemoved.proof, "pull-request");
-    assert.deepEqual(prRemoved.pullRequest, { number: 7, url: "https://github.com/o/r/pull/7" });
+    assert.deepEqual(prRemoved.pullRequest, { number: 7, url: "https://github.com/o/r/pull/7", headRefName: "agent/pr" });
     assert.deepEqual(h.events.at(-1).pullRequest, prRemoved.pullRequest);
     h.pulls = [];
 
@@ -945,7 +945,7 @@ async function main() {
     const shapeRemoved = await aw.removeAgentWorktree(terminalAgent, { workspaceId: shape.made.workspaceId }, deps);
     assert.equal(shapeRemoved.ok, true, JSON.stringify(shapeRemoved));
     assert.equal(shapeRemoved.proof, "pull-request");
-    assert.deepEqual(shapeRemoved.pullRequest, { number: shape.pr.number, url: shape.pr.url });
+    assert.deepEqual(shapeRemoved.pullRequest, { number: shape.pr.number, url: shape.pr.url, headRefName: shape.pr.headRefName });
     assert.equal(shapeRemoved.branchDeleted, true);
     assert.ok(!fs.existsSync(shape.made.path));
 

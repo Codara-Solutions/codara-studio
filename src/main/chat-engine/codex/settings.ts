@@ -1,7 +1,7 @@
 // Permission presets follow T3 Code (codexRuntimeModeTurnDefaults in
 // CodexAdapter.ts), MIT, (c) T3 Tools Inc.
 import { CODEX_PERMISSION_MODES as PERMISSION_MODES } from "@shared/chat-permission-modes";
-import type { ChatModel, ChatPermissionMode, ChatSettings } from "@shared/chat-engine";
+import { effortLabel, type ChatModel, type ChatPermissionMode, type ChatSettings } from "@shared/chat-engine";
 import type { ApprovalPolicy, CodexModel, SandboxPolicy, ThreadSettings } from "./protocol";
 
 export interface Permissions { approvalPolicy: ApprovalPolicy; approvalsReviewer: string; sandboxPolicy: SandboxPolicy }
@@ -66,13 +66,11 @@ export function chatSettings(settings: ThreadSettings, models: CodexModel[]): Ch
   };
 }
 
-const EFFORT_LABELS: Record<string, string> = { xhigh: "Extra high" };
-
 export function chatModels(models: CodexModel[], current: string): ChatModel[] {
   const shown = models.filter(model => !model.hidden || model.model === current).map((model): ChatModel => ({
     id: model.model, label: model.displayName || model.model,
     ...(model.description ? { description: model.description } : {}),
-    efforts: model.supportedReasoningEfforts.map(({ reasoningEffort: id }) => ({ id, label: EFFORT_LABELS[id] ?? id.charAt(0).toUpperCase() + id.slice(1) })),
+    efforts: model.supportedReasoningEfforts.map(({ reasoningEffort: id }) => ({ id, label: effortLabel(id) })),
     defaultEffort: model.defaultReasoningEffort,
     fastMode: fastTier(model) !== undefined,
     images: model.inputModalities.includes("image"),

@@ -131,6 +131,35 @@ async function replays(built) {
   }
 }
 
+/** Live messages do not name a subagent's effort. Its transcript does, from its first answer on. */
+async function liveEffort(built) {
+  const agentId = "a0eb70a3418baae59";
+  let folder;
+  const driver = built.createClaudeDriver((_command, args) => {
+    const child = replay("background");
+    const at = args.indexOf("--session-id");
+    folder = path.join(PROJECT, at >= 0 ? args[at + 1] : args.find((arg) => arg.startsWith("--session-id=")).slice(13));
+    fs.mkdirSync(path.join(folder, "subagents"), { recursive: true });
+    fs.writeFileSync(`${folder}.jsonl`, "");
+    fs.writeFileSync(path.join(folder, "subagents", `agent-${agentId}.jsonl`), [user(1, null, "SUBWORK"),
+      { ...answer(2, 1, "e", words("Not an answer.")), message: { model: "<synthetic>" } }, { ...answer(3, 2, "s", words("Looking.")), effort: "xhigh" }].map((entry) => JSON.stringify(entry)).join("\n"));
+    child.play(args).catch(() => child.kill("SIGTERM"));
+    return child;
+  });
+  const chat = await openChat(built, driver, { env: { HOME: TMP, CLAUDE_CONFIG_DIR: path.join(TMP, "config") }, cwd: CWD, settings: { permissionMode: "default" } });
+  await chat.session.send({ text: "a command" }, "aaaaaaaa-0000-4000-8000-000000000000");
+  await chat.until("both turns", (view) => !view.turnId && chat.turns.length === 2);
+  await chat.session.send({ text: "an agent" }, "aaaaaaaa-0000-4000-8000-000000000002");
+  const row = await chat.until("the effort", (view) => view.items.find((item) => item.kind === "subagent" && item.agent.effort));
+  assert.equal(row.agent.effort, "xhigh");
+  assert.equal(await built.subagentEffort(`${folder}.jsonl`, "none-yet"), undefined);
+  assert.equal(await built.subagentEffort(`${folder}.jsonl`, `../subagents/agent-${agentId}`), undefined, "an id cannot name another folder");
+  await chat.session.close({ force: true });
+  fs.rmSync(folder, { recursive: true });
+  fs.rmSync(`${folder}.jsonl`);
+  pass("a working subagent shows the effort its transcript names");
+}
+
 async function launchArguments(built) {
   let seen;
   const driver = built.createClaudeDriver((command, args, options) => {
@@ -227,7 +256,7 @@ async function savedConversations(built) {
   fs.mkdirSync(agents, { recursive: true });
   fs.writeFileSync(path.join(agents, "agent-1.meta.json"), JSON.stringify({ toolUseId: "t3" }));
   fs.writeFileSync(path.join(agents, "agent-1.jsonl"), [
-    user(50, null, "LOOK", { isSidechain: true }), { ...answer(51, 50, "s1", call("s-t1", "Grep", { pattern: "x" })), isSidechain: true },
+    user(50, null, "LOOK", { isSidechain: true }), { ...answer(51, 50, "s1", call("s-t1", "Grep", { pattern: "x" })), isSidechain: true, effort: "medium" },
     { ...result(52, 51, "s-t1", "a:1"), isSidechain: true },
   ].map((entry) => JSON.stringify(entry)).join("\n"));
 
@@ -253,7 +282,12 @@ async function savedConversations(built) {
   const files = await built.subagentTranscripts(file);
   const steps = await built.withSubagents(items, CWD, async (id) => (files.has(id) ? built.readSubagent(files.get(id)) : []));
   assert.deepEqual(steps.filter((item) => item.parentId === "t3").map((item) => [item.title, item.output, item.turnId]), [["x", "a:1", `turn:${uuid(12)}`]]);
-  pass("a subagent's steps are read under its row");
+  assert.deepEqual(steps.find((item) => item.id === "t3").agent, { runtime: "claude", model: "m", effort: "medium" });
+  const [unsaid] = await built.withSubagents([{ ...items.find((item) => item.id === "t3"), agent: { runtime: "claude", effort: "max" } }], CWD, async () => [answer(60, null, "s2", words("Hi."))]);
+  assert.equal(unsaid.agent.effort, undefined, "a model without effort levels ignores what the call asked for");
+  const asked = (input) => built.describeTool("Agent", input, []).agent.effort;
+  assert.deepEqual([asked({ effort: "low" }), asked({}), asked({ effort: "low", subagent_type: "fork" })], ["low", undefined, undefined]);
+  pass("a subagent's steps, model and effort are read under its row");
 
   const id = await built.branchTranscript(file, SESSION, uuid(8));
   const copy = await built.readTranscript(path.join(PROJECT, `${id}.jsonl`));
@@ -601,6 +635,7 @@ async function main() {
   process.exitCode = 1;
   const built = await buildDriver(TMP);
   await replays(built);
+  await liveEffort(built);
   await launchArguments(built);
   limits(built);
   mcpNames(built);

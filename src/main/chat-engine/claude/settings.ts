@@ -3,15 +3,13 @@
 import { CLAUDE_PERMISSION_MODES } from "@shared/chat-permission-modes";
 import type { ModelInfo, PermissionMode, SDKRateLimitInfo, SlashCommand } from "@anthropic-ai/claude-agent-sdk";
 import { claudeModelLabel } from "@shared/chat-permission-modes";
-import type { ChatCommand, ChatLimit, ChatModel, ChatPermissionMode, ChatUsage } from "@shared/chat-engine";
-
-const EFFORTS: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+import { effortLabel, type ChatCommand, type ChatLimit, type ChatModel, type ChatPermissionMode, type ChatUsage } from "@shared/chat-engine";
 
 export function toModels(models: ModelInfo[]): ChatModel[] {
   return models.map((model) => ({
     id: model.value, label: claudeModelLabel(model.displayName, model.description), images: true,
     ...(model.description ? { description: model.description } : {}),
-    efforts: (model.supportsEffort ? model.supportedEffortLevels ?? [] : []).map((id) => ({ id, label: EFFORTS[id] ?? id })),
+    efforts: (model.supportsEffort ? model.supportedEffortLevels ?? [] : []).map((id) => ({ id, label: effortLabel(id) })),
     ...(model.supportsFastMode ? { fastMode: true } : {}),
     ...(model.value === "default" ? { isDefault: true } : {}),
     autoMode: model.supportsAutoMode === true,

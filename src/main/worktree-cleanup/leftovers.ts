@@ -95,7 +95,7 @@ const AGENTS = new Set(["claude", "codex", "cora", "pi", "gemini", "grok", "agy"
 const RUNNERS = new Set(["node", "nodejs", "python", "python3", "deno", "bun", "ruby", "php", "perl", "tsx", "ts-node", "uvicorn"]);
 const PACKAGE_RUNNERS = new Set(["npm", "pnpm", "yarn", "bun", "npx"]);
 /** Why a shell, or anything with a terminal, outside Codara's panes is left alone. */
-export const ELSEWHERE = "it belongs to a terminal outside Codara. Exit it there or cd out of the folder, then Clean up again";
+export const ELSEWHERE = "it belongs to a terminal outside Codara. Exit it there or cd out of the folder, then try again";
 const WORD = /^[\w@+.:-]{1,40}$/;
 
 function nameOf(word: string | undefined): string {
@@ -194,7 +194,7 @@ export async function describeLeftovers(
       blocked = ELSEWHERE;
     }
     if (!blocked && (facts.cwd === null || !isAtOrUnder(facts.cwd, real))) {
-      blocked = facts.cwd === null ? "its folder cannot be read. Stop it yourself, then Clean up again" : "it only has a file open in it. Close that file first";
+      blocked = facts.cwd === null ? "its folder cannot be read. Stop it yourself, then try again" : "it only has a file open in it. Close that file first";
     }
     const runningMs = facts.startedAtMs === null ? undefined : Math.max(0, system.now() - facts.startedAtMs);
     out.push({

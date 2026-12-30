@@ -96,7 +96,7 @@ test("a coordinator starts a terminal in a new worktree of another workspace in 
 
       const row = page.locator(`[data-workspace-id="${opened.worktree.workspaceId}"]`);
       await expect(row).toBeVisible({ timeout: 15_000 });
-      await expect(row.getByTestId("workspace-agent-worktree")).toHaveAttribute("title", /Fix the parser/);
+      await expect(row.getByTestId("workspace-branch")).toHaveAttribute("title", /Fix the parser/);
       await expect
         .poll(async () => (await request("terminal.read", { paneId: opened.paneId })).text, { timeout: 15_000 })
         .toContain(`started-in-${basename(opened.worktree.path)}`);

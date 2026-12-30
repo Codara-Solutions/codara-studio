@@ -15,7 +15,7 @@ export function workerModelLabel(
   const base = (model ?? "").split("@")[0].trim().toLowerCase();
   if (!base) return runtime;
   if (base.startsWith("claude-")) {
-    const [family, ...version] = base.slice("claude-".length).split("-");
+    const [family, ...version] = base.slice("claude-".length).replace(/\[.*\]$/, "").replace(/-\d{8}$/, "").split("-");
     const number = version.join(".");
     return number ? `${capitalizeWord(family)} ${number}` : capitalizeWord(family);
   }

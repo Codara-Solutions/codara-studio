@@ -277,7 +277,7 @@ test("a worktree stays under its project: folded with it, and nothing lands betw
       expect.soft(await topLevelIds(page)).toEqual(["ws-notes", "ws-garden"]);
       await expect.soft(children(page, "ws-garden").locator('[data-workspace-id="wt-parser"]')).toBeVisible();
       await expect.soft(row(page, "wt-parser").getByTestId("workspace-icon-tile")).toHaveCount(0);
-      await expect(row(page, "wt-parser").getByTestId("workspace-branch")).toContainText("feat/parser");
+      await expect(row(page, "wt-parser").getByTestId("workspace-branch")).toHaveText("parser");
     });
 
     await test.step("folding the project hides its worktree and agent line; unfolding brings them back", async () => {

@@ -21,8 +21,8 @@ const processes = [
   row(90, 30, "agy --output-format stream-json"),
 ];
 const result = processAgents(processes);
-assert.deepEqual(result.map(r => [r.runtime, r.model]), [
-  ["claude", "fable · high"], ["codex", "gpt-6.3-astra"], ["grok", ""], ["pi", "low"], ["antigravity", ""],
+assert.deepEqual(result.map(r => [r.runtime, r.model, r.effort]), [
+  ["claude", "fable", "high"], ["codex", "gpt-6.3-astra", undefined], ["grok", "", undefined], ["pi", "", "low"], ["antigravity", "", undefined],
 ]);
 assert.ok(result.every(r => r.status === "working" && !r.tabId && !r.paneId && r.startedAt === Date.parse(start)));
 assert.doesNotMatch(JSON.stringify(result), /private-argument|\/bin/);

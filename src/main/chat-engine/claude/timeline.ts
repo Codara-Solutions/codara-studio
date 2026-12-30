@@ -3,7 +3,7 @@ import { joinImagePart } from "@shared/image-marks";
 import {
   contentText, describeTool, failureStatus, isRecord, isSubagentTool, isTodoTool, text, toolOutcome, type McpServer, type ToolItem,
 } from "./tools";
-import type { TranscriptEntry } from "./transcript";
+import { effortOf, isAnswer, isModel, type TranscriptEntry } from "./transcript";
 
 type TodoItem = Extract<ChatItem, { type: "todo" }>;
 type TodoStep = TodoItem["steps"][number];
@@ -63,8 +63,6 @@ export function toChatInput(content: unknown): ChatInput {
 const tag = (words: string, name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(words)?.[1].trim();
 
 /** Claude Code's own messages carry a name in angle brackets instead of a model. */
-const isModel = (model: unknown): model is string => typeof model === "string" && !!model && !model.startsWith("<");
-
 interface Call { name: string; input: Record<string, unknown>; background: boolean }
 
 /** Streamed blocks get the id the finished message, and later the transcript, will give them. */
@@ -230,6 +228,14 @@ export class Timeline {
     const item = this.items.get(callId);
     if (item?.type !== "tool" || item.kind !== "subagent" || !isModel(model) || item.agent?.model === model) return;
     this.put({ ...item, agent: { runtime: "claude", ...item.agent, model } });
+  }
+
+  /** Its transcript names the effort; live messages do not. */
+  workerEffort(callId: string, effort: string | null): void {
+    // It may have ended by the time its transcript is read.
+    const item = this.agents.get(callId);
+    if (!item || (item.agent?.effort ?? null) === effort) return;
+    this.put({ ...item, agent: withEffort(item.agent, effort) });
   }
 
   /** A live message says at its start what it read, and only at its end what it wrote. */
@@ -469,6 +475,11 @@ export class Timeline {
   }
 }
 
+function withEffort(agent: ToolItem["agent"], effort: string | null): ToolItem["agent"] {
+  const { effort: _asked, ...rest } = agent ?? {};
+  return { runtime: "claude", ...rest, ...(effort ? { effort } : {}) };
+}
+
 /** The steps of one subagent, for the row of the call that started it. */
 function subagentItems(parent: ToolItem, steps: TranscriptEntry[], cwd: string): ChatItem[] {
   const items = new Map<string, ChatItem>();
@@ -490,8 +501,8 @@ export async function withSubagents(items: ChatItem[], cwd: string, steps: (call
       continue;
     }
     const entries = await steps(item.id);
-    const model = entries.map((entry) => entry.message?.model).find(isModel);
-    all.push(model ? { ...item, agent: { runtime: "claude", ...item.agent, model } } : item);
+    const answer = entries.find(isAnswer);
+    all.push(answer ? { ...item, agent: { ...withEffort(item.agent, effortOf(answer)), model: answer.message?.model } } : item);
     all.push(...await withSubagents(subagentItems(item, entries, cwd), cwd, steps, depth + 1));
   }
   return all;

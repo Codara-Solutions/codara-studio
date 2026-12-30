@@ -61,10 +61,10 @@ export type CodexItem = { id: string; startedAtMs?: number | null; completedAtMs
     }
   | {
       type: "collabAgentToolCall"; tool: string; status: ItemStatus; senderThreadId: string;
-      receiverThreadIds: string[]; prompt: string | null; model: string | null;
+      receiverThreadIds: string[]; prompt: string | null; model: string | null; reasoningEffort?: string | null;
       agentsStates: Record<string, { status: string; message: string | null } | undefined>;
     }
-  | { type: "subAgentActivity"; kind: string; agentThreadId: string; agentPath: string; model?: string | null }
+  | { type: "subAgentActivity"; kind: string; agentThreadId: string; agentPath: string; model?: string | null; reasoningEffort?: string | null }
   | { type: "webSearch"; query: string; action: WebSearchAction | null }
   | { type: "imageView"; path: string }
   | { type: "sleep"; durationMs: number }

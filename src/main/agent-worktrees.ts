@@ -2293,29 +2293,39 @@ interface VerifyOptions {
 /** How long the tab of the agent that made a worktree must be quiet before it stops holding finished work. */
 export const MAKER_IDLE_MS = 30 * 60_000;
 
+// Moves of a branch that commit nothing, by their words in its reflog.
+const FOLLOWS_BASE = /: Fast-forward$|^reset: |^[Bb]ranch: |^rebase\b.*(?:\(finish\)|finished)/;
+
 /**
  * Whether the worktree's own work is in its base: merged by a pull request
  * or by content, or merged as an ancestor with a commit of its own. A
  * worktree with no commit of its own yet reads as merged too, but its agent
  * has not started, so its open tab still holds it. Its own commit is a head
- * past the commit its branch was created at (the branch's reflog); without
+ * past the commit its branch was created at (the branch's reflog), reached
+ * by more than following the base; a new branch in a used folder starts at
+ * work already merged, however that was proved. Without
  * a reflog, a head committed in a later second than the worktree was made.
  */
 export async function finishedWork(
   repoRoot: string,
-  merge: { state: string; proof?: string },
+  merge: { state: string; proof?: string; pullRequest?: { headRefName?: string } },
   head: string | null,
   branch: string | null,
   workspaces: readonly Workspace[],
 ): Promise<boolean> {
   if (merge.state !== "merged") return false;
-  if (merge.proof !== "ancestor") return true;
+  // Its own pull request says whose work it is, also after a move to a better name.
+  if (branch && merge.proof === "pull-request" && merge.pullRequest?.headRefName === branch) return true;
+  const reused = branch !== null && workspaces.length > 0 && workspaces.every((workspace) => workspace.copyBranch?.branch !== branch);
+  if (merge.proof !== "ancestor" && !reused) return true;
   if (!head) return false;
   if (branch) {
-    const log = await readGitText(repoRoot, ["reflog", "show", "--format=%H", `refs/heads/${branch}`, "--"]);
-    const start = log.split("\n").filter((line) => /^[0-9a-f]{40,64}$/i.test(line)).pop();
-    if (start) return start.toLowerCase() !== head.toLowerCase();
+    const log = await readGitText(repoRoot, ["reflog", "show", "--format=%H %gs", `refs/heads/${branch}`, "--"]);
+    const moves = log.split("\n").map((line) => /^([0-9a-f]{40,64})(?: (.*))?$/i.exec(line)).filter((move) => move !== null);
+    const start = moves.pop()?.[1];
+    if (start) return start.toLowerCase() !== head.toLowerCase() && moves.some((move) => !FOLLOWS_BASE.test(move[2] ?? ""));
   }
+  if (merge.proof !== "ancestor") return true;
   const made = workspaces.map((workspace) => Date.parse(workspace.copyBranch?.createdAt ?? "")).filter(Number.isFinite);
   if (!made.length) return false;
   const seconds = Number(await readGitText(repoRoot, ["log", "-1", "--format=%ct", head]));
@@ -2333,7 +2343,7 @@ export interface RemovalVerdict {
   target: string | null;
   targetCommit: string | null;
   proof?: MergeProof;
-  pullRequest?: { number: number; url: string };
+  pullRequest?: { number: number; url: string; headRefName?: string };
   mergeStatus: "merged" | "unmerged" | "unknown" | "unchecked";
   // Not merged, but given up by the agent that made it and asks to remove
   // it: its pull request was closed without merging, none is open, and the
@@ -2832,7 +2842,7 @@ export async function verifyRemovable(
     if (switched) block("WORKTREE_BRANCH_MISMATCH");
     if (verdict.archive.length) block("WORKTREE_IGNORED_FILES");
     const finished = await finishedWork(
-      scope.repoCwd, { state: verdict.mergeStatus, proof: verdict.proof }, verdict.tip, copy.branch, [workspace],
+      scope.repoCwd, { state: verdict.mergeStatus, proof: verdict.proof, pullRequest: verdict.pullRequest }, verdict.tip, copy.branch, [workspace],
     ).catch(() => false);
     const kept = isKeptBranch(copy.branch, verdict.target);
     if (!finished || !verdict.proof || kept) {
@@ -2909,7 +2919,7 @@ export async function verifyRemovable(
     const ownerInside = allPanes.includes(ownerPane) || ownerShellInside || !processesKnown;
     const finished =
       (ownerIdle || !ownerInside) &&
-      (await finishedWork(scope.repoCwd, { state: verdict.mergeStatus, proof: verdict.proof }, verdict.tip, switched ?? copy.branch, [workspace]).catch(
+      (await finishedWork(scope.repoCwd, { state: verdict.mergeStatus, proof: verdict.proof, pullRequest: verdict.pullRequest }, verdict.tip, switched ?? copy.branch, [workspace]).catch(
         () => false,
       ));
     if (finished) verdict.blockers = verdict.blockers.filter((code) => code !== "WORKTREE_OWNED_BY_LIVE_AGENT");

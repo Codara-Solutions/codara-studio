@@ -18,7 +18,7 @@ import { approval, elicitation, plan, question, type Pending } from "./requests"
 import { isPermissionMode, limitUsage, modelId, permissionModes, planLimits, reachedLimit, toCommands, toModels, type Limits } from "./settings";
 import { Timeline, readHistory, toChatInput, withFiles, withSubagents } from "./timeline";
 import { contentText, isRecord, text } from "./tools";
-import { branchTranscript, readSubagent, readTranscript, subagentTranscripts, transcriptPath, type Transcript } from "./transcript";
+import { branchTranscript, readSubagent, readTranscript, subagentEffort, subagentTranscripts, transcriptPath, type Transcript } from "./transcript";
 
 type Content = SDKUserMessage["message"]["content"];
 type Frame = SDKMessage & Record<string, unknown>;
@@ -607,9 +607,27 @@ export class ClaudeSession implements ChatDriverSession {
     const message = frame.message as Parameters<Timeline["assistant"]>[0];
     if (frame.error) return this.apiError(text(frame.error), message, frame, parent);
     this.timeline.assistant(message, Date.now(), parent);
+    if (parent) void this.learnEffort(parent, text(frame.agent_id));
     const blocks = Array.isArray(message.content) ? message.content : [];
     if (blocks.some((block) => isRecord(block) && text(block.name).startsWith("mcp__")) && !this.timeline.servers.some((server) => server.tools)) void this.listServers();
   }
+
+  /** Read once for each subagent, as soon as its transcript has an answer. */
+  private async learnEffort(callId: string, agentId: string): Promise<void> {
+    const id = agentId || [...this.taskCalls].find(([, call]) => call === callId)?.[0];
+    if (!id) return;
+    if (this.effortsRead.has(callId)) return void this.effortsAgain.add(callId);
+    this.effortsRead.add(callId);
+    this.effortsAgain.delete(callId);
+    const path = await this.transcript().catch(() => null);
+    const effort = path ? await subagentEffort(path, id) : undefined;
+    if (effort !== undefined) return this.timeline.workerEffort(callId, effort);
+    this.effortsRead.delete(callId);
+    // Its last message may have come while the transcript was read.
+    if (this.effortsAgain.has(callId)) await this.learnEffort(callId, id);
+  }
+  private readonly effortsRead = new Set<string>();
+  private readonly effortsAgain = new Set<string>();
 
   private apiError(kind: string, message: { id?: string; content?: unknown }, frame: Frame, parent: string | null): void {
     // Its agent hears of it and goes on: the turn did not fail, and there is nothing to retry.
@@ -720,6 +738,8 @@ export class ClaudeSession implements ChatDriverSession {
         }
         return;
       case "task_notification":
+        // A subagent with one short answer can end before that answer is saved.
+        void this.learnEffort(this.taskCalls.get(text(frame.task_id)) ?? text(frame.tool_use_id), text(frame.task_id));
         this.taskCalls.delete(text(frame.task_id));
         return this.timeline.taskEnded(text(frame.task_id), text(frame.tool_use_id), text(frame.status), text(frame.summary), Date.now());
       case "local_command_output":

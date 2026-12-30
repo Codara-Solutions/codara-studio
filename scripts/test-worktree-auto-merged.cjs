@@ -209,6 +209,63 @@ async function main() {
       assert.ok(audit.some((line) => line.caller.client === "workspace-rail-auto-merged" && line.outcome === "removed" && line.branch === entry.branch));
     });
 
+    await check("a worktree used again for a new branch with nothing committed is not called merged", async () => {
+      const entry = mergedWorktree("reused");
+      // Main moved on after the worktree was made, and the new branch starts there.
+      commitFile(repo, "later.txt", "later\n", "later work");
+      git(repo, ["push", "-q", "origin", "main"]);
+      git(entry.dir, ["switch", "-q", "-c", "feature/reused-again", "main"]);
+      fs.writeFileSync(path.join(entry.dir, "draft.txt"), "draft\n");
+      const state = await stateOf(entry.id);
+      assert.equal(state.merge, "empty");
+      assert.equal(state.autoRemoveMerged, undefined);
+    });
+
+    await check("a used worktree on a new branch is not merged, however its earlier work got into main", async () => {
+      const entry = worktree("squashed");
+      commitFile(entry.dir, "squashed.txt", "work\n", "work");
+      git(repo, ["merge", "-q", "--squash", entry.branch]);
+      git(repo, ["commit", "-qm", "work (#1)"]);
+      git(repo, ["push", "-q", "origin", "main"]);
+      assert.equal((await stateOf(entry.id)).merge, "merged");
+      git(entry.dir, ["switch", "-q", "-c", "feature/after-squash"]);
+      assert.equal((await stateOf(entry.id)).merge, "empty");
+      git(entry.dir, ["switch", "-q", "--detach", "main"]);
+      assert.equal((await stateOf(entry.id)).merge, "empty", "a base commit on no branch is nobody's work");
+    });
+
+    await check("work moved to a better-named branch is merged by that branch's pull request, not by the old one's", async () => {
+      const entry = worktree("renamed-work");
+      const tip = commitFile(entry.dir, "named.txt", "named\n", "named work");
+      git(entry.dir, ["switch", "-q", "-c", "feature/better-name"]);
+      const merged = (headRefName) => ({ open: [], merged: [{ number: 9, url: "https://example.invalid/9", headRefName, headRefOid: tip, baseRefName: "main", isCrossRepository: false }] });
+      h.pullRequests = merged("feature/better-name");
+      assert.equal((await stateOf(entry.id)).merge, "merged");
+      h.pullRequests = merged(entry.branch);
+      assert.notEqual((await stateOf(entry.id)).merge, "merged");
+      h.pullRequests = { open: [], merged: [] };
+    });
+
+    await check("a new branch that only followed main has no work of its own", async () => {
+      const entry = worktree("follower", { createdAt: new Date(Date.now() - 60_000).toISOString() });
+      commitFile(repo, "moved-on.txt", "main\n", "main moved on");
+      git(repo, ["push", "-q", "origin", "main"]);
+      git(entry.dir, ["merge", "-q", "--ff-only", "main"]);
+      assert.equal((await stateOf(entry.id)).merge, "empty");
+    });
+
+    await check("a merged worktree with changes nobody committed says so, until they are gone", async () => {
+      const entry = mergedWorktree("with-draft");
+      assert.equal((await stateOf(entry.id)).uncommitted, undefined);
+      const draft = path.join(entry.dir, "draft.txt");
+      fs.writeFileSync(draft, "draft\n");
+      const state = await stateOf(entry.id);
+      assert.equal(state.merge, "merged");
+      assert.equal(state.uncommitted, true);
+      fs.rmSync(draft);
+      assert.equal((await stateOf(entry.id)).uncommitted, undefined);
+    });
+
     await check("a branch git could not read is not offered", async () => {
       if (process.platform === "win32") return; // The failing git is a shell script.
       const entry = mergedWorktree("unread-branch");

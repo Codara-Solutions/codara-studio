@@ -752,7 +752,7 @@ export interface MergeFacts {
   targetCommit?: string;
   ahead?: number;
   behind?: number;
-  pullRequest?: { number: number; url: string };
+  pullRequest?: { number: number; url: string; headRefName?: string };
   /** With a pull-request proof: the stacked pull requests that carried it into the base, nearest first. */
   via?: number[];
 }

@@ -217,7 +217,6 @@ function LaneRow({
                 merged={lane.merged}
                 pullRequest={lane.pullRequest?.number ?? null}
                 baseBranch={lane.changes?.base ?? undefined}
-                active={false}
               />
             </span>
             {hasLaneSize(lane.changes) ? (
@@ -362,23 +361,24 @@ export default function SourceLanesList({
           <button type="button" className="lane-more" onClick={onShowChanges}>View changes in this checkout</button>
         </LaneRow>
       )}
-      {lanes.merged.length > 0 && (
-        <div className="lane-merged">
-          <MergedFold
-            merged={{
-              count: lanes.merged.length,
-              open: mergedOpen,
-              onToggle: () => setRailFold(`lanes-merged:${projectKey}`, !mergedOpen),
-              cleanUps,
-              rows: lanes.merged.map((lane) => (
-                <LaneRow key={lane.id} lane={lane} entry={entryOf(lane)} foldKey={`lane:${lane.id}`} defaultOpen={false} faded>
-                  <LaneDetail lane={lane} actions={actions} onMerge={startMerge} />
-                </LaneRow>
-              )),
-            }}
-          />
-        </div>
-      )}
+      {/* Mounted with no merged lane too: its line about one that just left the group stays. */}
+      <div className="lane-merged">
+        <MergedFold
+          merged={{
+            count: lanes.merged.length,
+            targets: lanes.merged.map((lane) => lane.mergedInto),
+            open: mergedOpen,
+            onToggle: () => setRailFold(`lanes-merged:${projectKey}`, !mergedOpen),
+            cleanUps,
+            worktreeIds: [...lanes.others, ...lanes.merged].flatMap((lane) => lane.workspaceId ?? []),
+            rows: lanes.merged.map((lane) => (
+              <LaneRow key={lane.id} lane={lane} entry={entryOf(lane)} foldKey={`lane:${lane.id}`} defaultOpen={false} faded>
+                <LaneDetail lane={lane} actions={actions} onMerge={startMerge} />
+              </LaneRow>
+            )),
+          }}
+        />
+      </div>
       {newAgentOpen && actions.newAgent ? (
         <NewAgentDialog
           workspaceId={actions.newAgent.workspaceId}

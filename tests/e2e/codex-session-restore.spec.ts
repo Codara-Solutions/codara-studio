@@ -74,7 +74,7 @@ test("Codex captures a delayed transcript, follows a session switch, and resumes
     await expect(list.locator("summary")).toHaveAccessibleName("2 subagents", { timeout: 15_000 });
     await expect(list.locator('[data-agent-state="working"]')).toHaveCount(2);
     await expect(list.getByText("github_review")).toBeVisible();
-    await expect(list.getByText("gpt-6.3-astra xhigh")).toHaveCount(2);
+    await expect(list.getByText("Codex Astra · Extra high")).toHaveCount(2);
     if (process.env.CODARA_PROOF_DIR) await page.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "native.png") });
     await update("completed", "browser_sleep");
     await expect(list.locator("summary")).toHaveAccessibleName("1 subagent", { timeout: 12_000 });

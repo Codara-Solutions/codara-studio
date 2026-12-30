@@ -50,7 +50,7 @@ function childRow(base: Omit<ToolItem, "kind" | "title" | "status" | "session">,
   const { output: _output, exitCode: _exitCode, detail: _detail, endedAt: _endedAt, ...rest } = base;
   return {
     ...rest, kind: "subagent", title: child.title, status, background: true, session: child,
-    agent: { runtime: child.runtime, ...(child.model ? { model: child.model } : {}) },
+    agent: { runtime: child.runtime, ...(child.model ? { model: child.model } : {}), ...(child.effort ? { effort: child.effort } : {}) },
     ...(detail ? { detail } : {}), ...(child.answer ? { output: child.answer } : {}),
     ...(status !== "running" && child.endedAt ? { endedAt: child.endedAt } : {}),
   };
@@ -62,6 +62,7 @@ function plainRow({ item, input }: { item: ToolItem; input: Json }): ToolItem {
   const { output: _output, detail: _detail, ...rest } = item;
   const runtime = (text(said.runtime) || text(input.runtime)) as ChatChild["runtime"];
   const model = text(said.model) || text(input.model);
+  const effort = text(said.effort) || text(input.effort);
   const known = text(said.id) ? STATUS[said.status as AgentSessionStatus] : undefined;
   const output = text(said.id) ? text(said.finalMessage) : item.output;
   return {
@@ -69,7 +70,7 @@ function plainRow({ item, input }: { item: ToolItem; input: Json }): ToolItem {
     title: text(said.title) || text(input.title) || text(input.brief).trim().split("\n")[0].slice(0, TITLE_MAX) || "Subagent",
     // Nothing is left that could still work.
     status: item.status !== "done" ? item.status : known === "done" || known === "error" ? known : "stopped",
-    ...(runtime || model ? { agent: { ...(runtime ? { runtime } : {}), ...(model ? { model } : {}) } } : {}),
+    ...(runtime || model ? { agent: { ...(runtime ? { runtime } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) } } : {}),
     ...(output ? { output } : {}),
   };
 }
@@ -175,7 +176,7 @@ export function chatAgentRows(items: readonly ChatItem[], children: readonly Cha
   const own = items.flatMap((item): PaneAgentChild[] => item.type !== "tool" || item.kind !== "subagent" || item.parentId || item.mcp ? [] : [{
     id: "native-" + item.id, runtime: item.agent?.runtime ?? chat.runtime, title: item.title, summary: "", panel: true,
     status: item.status === "running" && chat.asking.has(item.id) ? "needs_you" : OWN_STATUS[item.status],
-    ...(item.at ? { startedAt: item.resumedAt ?? item.at } : {}), ...(item.status === "running" && doing.has(item.id) ? { activity: activityOf(doing.get(item.id)!) } : {}), ...(item.endedAt ? { endedAt: item.endedAt } : {}), ...(item.agent?.model ? { model: item.agent.model } : {}),
+    ...(item.at ? { startedAt: item.resumedAt ?? item.at } : {}), ...(item.status === "running" && doing.has(item.id) ? { activity: activityOf(doing.get(item.id)!) } : {}), ...(item.endedAt ? { endedAt: item.endedAt } : {}), ...(item.agent?.model ? { model: item.agent.model } : {}), ...(item.agent?.effort ? { effort: item.agent.effort } : {}),
     ...(item.status === "running" && item.background && chat.canStopBackground ? { canStop: true } : {}), ...(item.status === "stopped" ? { stopped: true } : {}),
   }]);
   return [...own, ...(children ?? []).map(sessionRow)].sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0));

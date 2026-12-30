@@ -50,6 +50,11 @@ function mapping({ items, limits, requests, settings }) {
   assert.deepEqual(ends({}, spawned), ["done", (start + 60) * 1000]);
   assert.deepEqual(ends({}, { ...spawned, completedAtMs: start * 1000 + 5 }), ["done", start * 1000 + 5]);
   assert.deepEqual(ends({ completedAt: null }, spawned), ["done", undefined]);
+  const engine = (...entries) => items.historyItems([{ ...old, items: entries }], { cwd: "/w" })[0].agent;
+  assert.deepEqual(engine({ ...spawned, model: "gpt-6.1-sol", reasoningEffort: "high" }, { type: "subAgentActivity", id: "j", kind: "completed", agentThreadId: "k", agentPath: "/root/look" }),
+    { runtime: "codex", model: "gpt-6.1-sol", effort: "high" }, "a later report without them keeps the model and effort");
+  assert.deepEqual(engine({ type: "subAgentActivity", id: "j", kind: "started", agentThreadId: "k", agentPath: "/root/look", reasoningEffort: "low" }), { runtime: "codex", effort: "low" });
+  assert.deepEqual(engine(spawned), { runtime: "codex" }, "an effort Codex does not tell is not guessed");
   const cut = { ...command, status: "inProgress", exitCode: null };
   assert.deepEqual(ends({}, cut), ["stopped", (start + 60) * 1000]);
   assert.deepEqual(ends({ completedAt: null }, cut), ["stopped", undefined]);

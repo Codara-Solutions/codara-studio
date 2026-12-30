@@ -10,10 +10,10 @@ import { takeScreenshot } from "./screenshot";
 // Worktrees in the rail (DESIGN.md, "Worktrees in the rail"), against real
 // git worktrees of one repository and a scripted `gh` that answers for one
 // pull request. The worktrees hang under their project, not in the top-level
-// list; each shows its branch with its PR mark, then its agent; the one an
+// list; each shows its short name with its PR mark, then its agent; the one an
 // agent works in comes first and the project's number counts that agent.
 // A click anywhere on the row opens the project, the chevron only folds it, and the
-// merged worktrees wait in their own fold until Clean up, after a confirm
+// merged worktrees wait in their own fold until Remove, after a confirm
 // that names them, removes them.
 // RAIL_WORKTREES_SHOTS=<dir> also saves the rail in dracula and daylight.
 
@@ -283,10 +283,13 @@ test("worktrees hang under their project with their PR and their agent", async (
         await expect(children(page, "ws-app").locator(`[data-workspace-id="${id}"]`)).toBeVisible();
       }
       await expect(row(page, "wt-pr").getByTestId("workspace-icon-tile")).toHaveCount(0);
-      await expect(row(page, "wt-pr").getByTestId("workspace-branch")).toHaveText("feat/widgets");
-      await expect(row(page, "wt-idle").getByTestId("worktree-agent-line")).toHaveText("No agent · from main");
+      await expect(row(page, "wt-pr").getByTestId("workspace-branch")).toHaveText("widgets");
+      await expect(row(page, "wt-pr").getByTestId("workspace-branch")).toHaveAttribute("title", /^feat\/widgets\nfrom main · /);
+      // No agent: one line with an empty ring, no second line.
+      await expect(row(page, "wt-idle").getByTestId("worktree-agent-line")).toHaveCount(0);
+      await expect(row(page, "wt-idle").locator(".rail-dot")).toHaveAttribute("data-mark", "none");
       // The background project first becomes eligible for a Git read after 30 seconds.
-      await expect(children(page, "ws-app").getByTestId("workspace-merged-fold")).toContainText("2 merged", { timeout: 45_000 });
+      await expect(children(page, "ws-app").getByTestId("workspace-merged-fold")).toContainText("2 already in main", { timeout: 45_000 });
       await expect(row(page, "wt-merged")).toHaveCount(0);
     });
 
@@ -317,6 +320,7 @@ test("worktrees hang under their project with their PR and their agent", async (
       const line = row(page, "wt-agent").getByTestId("worktree-agent-line");
       await expect(line).toHaveAttribute("data-state", "working", { timeout: 20_000 });
       await expect(line).toContainText("Parser rewrite, tests next", { timeout: 10_000 });
+      await expect(row(page, "wt-agent").locator(".rail-dot")).toHaveAttribute("data-mark", "working");
       // The project's census covers its worktrees' agents; its line does not
       // repeat a count (DESIGN.md, "One home for agent counts").
       await expect(row(page, "ws-app")).toHaveAttribute("data-agent-count", "1/1");
@@ -377,11 +381,11 @@ test("worktrees hang under their project with their PR and their agent", async (
       await expect(row(page, "ws-app")).toHaveAttribute("data-agent-count", "1/1");
       await expect(row(page, "ws-app")).toHaveAttribute("aria-busy", "true");
       await toggle.click();
-      await row(page, "wt-idle").getByTestId("worktree-agent-line").click();
+      await row(page, "wt-idle").getByTestId("workspace-branch").click();
       await expect(row(page, "wt-idle")).toHaveAttribute("data-active", "true");
     });
 
-    await test.step("the merged fold opens faded, and Clean up removes what it holds after naming it", async () => {
+    await test.step("the merged fold opens faded, and Remove removes what it holds after naming it", async () => {
       const fold = children(page, "ws-app").getByTestId("workspace-merged-fold");
       await fold.getByTestId("workspace-merged-toggle").click();
       await expect(row(page, "wt-merged")).toBeVisible();
@@ -392,7 +396,7 @@ test("worktrees hang under their project with their PR and their agent", async (
       const confirm = page.getByTestId("workspace-merged-clean-up-confirm");
       await fold.getByTestId("workspace-merged-clean-up").click();
       await expect(confirm).toBeVisible();
-      await expect(confirm).toContainText("Clean up 2 merged worktrees?");
+      await expect(confirm).toContainText("Remove 2 merged worktrees?");
       await expect(confirm.locator("li")).toHaveText(["widgets · feat/old", "widgets · feat/older"]);
       if (process.env.RAIL_WORKTREES_SHOTS) {
         await takeScreenshot(page, { path: join(process.env.RAIL_WORKTREES_SHOTS, "rail-worktrees-clean-up-confirm-dracula.png") });
@@ -401,7 +405,7 @@ test("worktrees hang under their project with their PR and their agent", async (
       await expect(confirm).toHaveCount(0);
       for (const dir of fixture.merged) expect(existsSync(dir)).toBe(true);
       await fold.getByTestId("workspace-merged-clean-up").click();
-      await confirm.getByRole("button", { name: "Clean up" }).click();
+      await confirm.getByRole("button", { name: "Remove" }).click();
       await expect(row(page, "wt-merged")).toHaveCount(0, { timeout: 30_000 });
       await expect(row(page, "wt-merged-too")).toHaveCount(0, { timeout: 30_000 });
       await expect(fold).toHaveCount(0);

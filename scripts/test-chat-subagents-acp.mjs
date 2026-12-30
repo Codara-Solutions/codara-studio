@@ -125,7 +125,7 @@ async function antigravity() {
 async function omp() {
   const chat = await Chat.open(drivers.ompDriver, setup("omp").options);
   await chat.run("agents");
-  assert.deepEqual(agents(chat).map((item) => [item.title, item.detail, item.status, item.background, item.agent]), ["One", "Two"].map((name) => [name, `${name} it`, "running", true, { runtime: "omp", model: "fake/small" }]));
+  assert.deepEqual(agents(chat).map((item) => [item.title, item.detail, item.status, item.background, item.agent]), ["One", "Two"].map((name) => [name, `${name} it`, "running", true, { runtime: "omp", model: "fake/small", effort: "high" }]));
   assert.deepEqual(chat.session.background().map((entry) => entry.title), ["One", "Two"]);
   // Another turn while they work: their reports still find their rows.
   await chat.run("hello");

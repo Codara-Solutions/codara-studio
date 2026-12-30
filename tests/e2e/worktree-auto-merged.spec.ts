@@ -200,7 +200,7 @@ test("a merged worktree with nothing left in it leaves on its own; what holds on
     expect(git(world.repo, ["for-each-ref", "--format=%(refname)", "refs/codara/removed-worktrees"], world.gitEnv)).toContain("ws-gone");
     await expect(page.locator('[data-workspace-id="ws-gone"]')).toHaveCount(0);
 
-    // An untracked file holds its row in the merged group, one click away.
+    // An untracked file keeps its folder, and its row out of the merged group.
     expect(existsSync(join(notes, "todo.txt"))).toBe(true);
 
     // Open a terminal in the workspace on screen, then leave it: its tab holds it.
@@ -238,17 +238,18 @@ test("a merged worktree with nothing left in it leaves on its own; what holds on
     expect(existsSync(cold), "a saved editor tab keeps it").toBe(true);
     expect(existsSync(shown), "an editor tab of another workspace on a file in it keeps it").toBe(true);
     const fold = page.locator('[data-rail-children-of="ws-repo"]').getByTestId("workspace-merged-fold");
-    await expect(fold).toContainText("4 merged", { timeout: 15_000 });
+    await expect(fold).toContainText("3 already in main", { timeout: 15_000 });
     await fold.getByTestId("workspace-merged-toggle").click();
-    await expect(row("ws-notes").getByTestId("workspace-merged")).toBeVisible();
+    await expect(row("ws-notes")).toBeVisible();
+    await expect(row("ws-notes").getByTestId("workspace-merged")).toHaveCount(0);
     await expect(row("ws-tabbed").getByTestId("workspace-merged")).toBeVisible();
     await shoot(page, "merged-held-back");
 
-    // Clean up is one click away for what is held back by a file it would not
-    // force: it refuses and says why, and the file stays.
+    // Work nobody committed is nowhere else: the row offers no Remove and its
+    // tooltip says why it is not called merged.
     await row("ws-notes").hover();
-    await row("ws-notes").getByTestId("workspace-clean-up").click();
-    await expect(page.getByText(/uncommitted work/).first()).toBeVisible({ timeout: 15_000 });
+    await expect(row("ws-notes").getByTestId("workspace-clean-up")).toHaveCount(0);
+    await expect(row("ws-notes").getByTestId("workspace-branch")).toHaveAttribute("title", /changes that are not committed/);
     expect(existsSync(join(notes, "todo.txt"))).toBe(true);
 
     // Close its last tab: with nothing holding it, it goes on its own.
@@ -292,7 +293,7 @@ test("with the setting off a merged worktree stays in the merged group, and turn
   const { app, page } = await launch(world);
   try {
     const fold = page.locator('[data-rail-children-of="ws-repo"]').getByTestId("workspace-merged-fold");
-    await expect(fold).toContainText("1 merged", { timeout: 30_000 });
+    await expect(fold).toContainText("1 already in main", { timeout: 30_000 });
     await reread(page);
     await page.waitForTimeout(3_000);
     expect(existsSync(dir)).toBe(true);
@@ -336,7 +337,7 @@ test("with the window away an agent's merged worktree still goes, and one the us
   const { app, page } = await launch(world, { CODARA_E2E_WORKTREE_SWEEP_MS: "1500" });
   try {
     const fold = page.locator('[data-rail-children-of="ws-repo"]').getByTestId("workspace-merged-fold");
-    await expect(fold).toContainText("2 merged", { timeout: 30_000 });
+    await expect(fold).toContainText("2 already in main", { timeout: 30_000 });
     expect(existsSync(agents)).toBe(true);
     await page.evaluate(() => window.dispatchEvent(new Event("blur")));
     await page.evaluate(() => window.spark.preferences.set("worktreeAutoRemoveMerged", true));

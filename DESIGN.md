@@ -1026,25 +1026,29 @@ parent folder read "Not a Git repository" and an agent's repository never showed
 
 ## Worktrees in the rail (2026-10)
 
-**Chosen:** variant A, a tree, with variant B's folded merged group. A
-project's worktrees hang under its row on a thin tree line. Each worktree row
-has no tile: line 1 is its branch with the pull request mark right-aligned
-(#42 with ✕, ✓ or a dot for its checks), line 2 is its most urgent agent's
-state dot and word, its age and " · note", or "No agent · from main". The
-project row keeps its tile and name and rolls everything up in one line ("1
-needs you · 5 working"). Merged worktrees fold into one "▸ N merged · Clean up"
-line at the bottom. Picked from four variants built on the real rail (tree,
-dense branch list, agent threads, lifecycle pockets); Etienne chose A with B's
-fold.
+**Chosen:** F, dots on one line (2026-12-29), from drawings of three
+connected looks (soft branches, dots on one line, one card). One straight line
+goes down from the middle of the project's icon through every worktree and
+ends at the last one, so they read as connected to it. Each worktree is a dot
+on that line: full, in its agent's state colour, or a small empty ring with no
+agent. A row with an agent has two lines: its name with the time, or the pull
+request (#42 with ✕, ✓ or a dot for its checks), at the right; then "Needs you
+· question", what it is doing, or "Done · ...". A row without an agent is one
+dim line. The project row keeps its tile and name and rolls everything up in
+one line. Merged worktrees fold into one "2 already in main · Remove" line at
+the bottom. It replaces the tree of 2026-10 (branch ticks, a spark for agent
+worktrees, "No agent · from main"), whose tree and fold rules below still hold.
 
 **Why:** worktree rows used to sit flat in the rail, indented 14px, each as
 tall as a project, so a busy repository pushed everything else off screen and
-nothing said which agent worked where. The summary under a row toggled a list
+nothing said which agent worked where. The tree that came first gave a
+worktree nobody works in as much room as one that waits for an answer, and
+its faint ticks did not look connected to the project. The summary under a row toggled a list
 instead of opening the row, so a click on the most visible text did the
 unexpected thing.
 
-**References:** VS Code's explorer and Linear's sidebar (a thin tree line, the
-child row lighter than its parent), GitHub's PR list for the check glyphs.
+**References:** a metro map (stops on one line), VS Code's explorer and
+Linear's sidebar (the child row lighter than its parent), GitHub's PR list for the check glyphs.
 
 **Rules:**
 
@@ -1061,20 +1065,48 @@ child row lighter than its parent), GitHub's PR list for the check glyphs.
   repository, which has no pane there) shows on the worktree it made with
   codara_worktree_create and `workspace`, or wrote a note on with
   codara_workspace_status and `worktree`. The row gains one muted line above
-  the state line, "Claude subagent · from <workspace> › <its tab>" (runtime name, tab only when known), since the rail is
-  too narrow for both on one line; the state line is unchanged. It stays
+  what it is doing, "Claude subagent · from <workspace> › <its tab>" (runtime name, tab only when known), since the rail is
+  too narrow for both on one line. It stays
   until the branch merges or the worktree goes. It is not counted at the
   right edge: its coordinator's pane already is, in its own workspace.
 - A worktree git lists that Codara did not make (plain `git worktree add`)
-  is listed under its project as "External worktree", no tile, with the note
-  an agent left on it. Clicking it opens it as one of the project's worktrees.
+  is listed under its project with an empty ring and "External" at the right;
+  a note an agent left on it is its second line. Clicking it opens it as one of the project's worktrees.
 - Order under a project: needs you, working, done, idle, no agent; rail order
   among equals. A sleeping agent counts as idle ("Sleeping agents in the
   rail"). Merged worktrees always go last, in their fold, folded by
-  default and faded (52%) when opened.
-- Colour only for state: the dot always, the state word only for needs you
-  (danger, semibold) and working (info). Everything else is muted ink. No new
-  tokens: `--rule` for the tree line, the existing agent state tones.
+  default and faded (60%, the line itself not) when opened.
+- Names: "feat/", "fix/", "chore/" and similar prefixes and an agent's own
+  ("codex/") are dropped (`shared/worktree-names.ts`); two names that would
+  read the same keep theirs, and any other prefix ("release/") stays. A long
+  name is cut in the middle, so its end stays readable. The full branch name,
+  its base and who made it for what are in the row's tooltip and its
+  accessible description. No icon marks an agent's worktree.
+- Colour only for state: the dot always, words only for needs you (danger,
+  semibold). Everything else is muted ink. State is never only a colour: the
+  second line starts with "Needs you", "Done", "Idle" or "Asleep"; a working
+  row shows what it does and says "Working" to a screen reader. A sleeping
+  agent's dot is the moon. No new tokens: the line is the ink at 28%.
+- Each row draws its own piece of the line and leaves a gap around its dot,
+  so the line needs no background to hide behind: it holds on every theme,
+  on glass and on folder tints. A selected or hovered row's fill starts right
+  of the line. The merged group's chevron is its dot.
+- One dim word at the right says what else a row without an agent is: "This
+  app" (this Codara runs from it, so nothing can remove it), "Folder gone"
+  (name struck through), "Unused" (nothing committed, untouched for a week;
+  Remove on hover), "Merged" (in the open fold), "External".
+- Several agents in one worktree: the row speaks for the most urgent and ends
+  its second line with "+2"; the tooltip names each.
+- The group says "2 already in main" when git proved all of them in one base
+  (its real name), else "2 merged". Remove acts as Clean up did: the same
+  checks, the same question. On a row it stands where the time or number was,
+  so nothing moves.
+- A worktree is not merged while it holds uncommitted work, or while the
+  branch it is on has no commit of its own. The second counts for a folder
+  used again for a new branch too: the branch's start is asked, not only the
+  folder's age.
+- Under about 230px of rail, the name comes first: the time and "+2" are only
+  in the tooltip.
 - A worktree stays attached to its project (asked for on 2026-12-03: "if we
   close that little triangle the worktrees should hide as well, and we
   shouldn't let a random workspace be put in between them"). Three rules:
@@ -1091,7 +1123,7 @@ child row lighter than its parent), GitHub's PR list for the check glyphs.
     worktree row cannot be dragged on its own. An order saved by an older
     build with a workspace in between is put right on load (only the order
     changes; it is written with the next save).
-  - Connected: worktree rows are children of the project, on its tree line,
+  - Connected: worktree rows are children of the project, on its line,
     lighter and without a tile, never drawn like a project.
 - The project is the workspace whose folder is the worktree's repository or,
   when none is, the nearest workspace whose folder holds it (a workspace
@@ -1107,16 +1139,16 @@ child row lighter than its parent), GitHub's PR list for the check glyphs.
   workspaces) count as before: each top-level entry in the saved top-level
   order, a worktree at its own entry right after its project, a folder's
   members in list order; a project's fold does not change them.
-- Clean up on the fold removes one merged worktree at once; for more, it
+- Remove on the fold removes one merged worktree at once; for more, it
   first shows the explorer's confirm with their names.
-- Clean up never ends silently (2026-10-25: Etienne pressed it on a worktree
+- Remove (Clean up until 2026-12-29) never ends silently (2026-10-25: Etienne pressed it on a worktree
   holding only `test-results/` and saw nothing). Its answer shows next to the
   button that asked, not only in a toast: the rows go (with a toast), the same
   confirm asks "<name> holds .env. Remove anyway?" for ignored files a fresh
   checkout won't bring back, or a short line under the fold or row says what
   holds it back. That line starts with what to do ("Close the tab “x” in Repo
   first: …"), is muted ink with a warn dot (danger for a failure), wraps to
-  at most three lines, and goes on ×, on the next Clean up, or once the
+  at most three lines, and goes on ×, on the next Remove, or once the
   worktree leaves the rail. Test and build output never counts as something
   a worktree holds.
 
@@ -1143,6 +1175,9 @@ work is open.
   a shell running a command (shell integration's OSC 133/633 C, until D).
   An agent pane follows its agent only: its shell is busy for as long as the
   CLI is open. Browsers and editors never run.
+- On a worktree row the number ends the first line, after the time or pull
+  request. In a rail under about 230px it cannot fit beside a pull request
+  and a readable name, so there, and only there, it gives way.
 - Each row counts its own workspace's tabs; a project does not add its
   worktrees' tabs. The tooltip and accessible name say it in words: "1 of 3
   tabs running", "3 tabs open", plus ", 1 agent sleeping" while an agent of
@@ -1177,7 +1212,9 @@ none of its code.
   while its menu or the status or icon picker it opens is open
   (`aria-expanded`, `data-pinned`), and while renaming, where it is the Done
   check.
-- Counts and badges at a row's right edge ("2", "1/3") stay visible always.
+- Counts and badges at a row's right edge ("2", "1/3") stay visible always,
+  except on a worktree row that offers Remove, which stands in their place
+  while it is pointed at.
 - On a device with no hover (`@media (hover: none)`) it is always visible.
   The fade is 100 ms; with reduced motion there is none.
 - One class pair carries the rule: `.spark-rail-row` on the row,
@@ -1224,8 +1261,8 @@ finished.
   never reads as idle.
 - The rail variant lives in `summarizeWorkspace(..., { variant: "rail" })`;
   other callers keep the full line.
-- Worktree rows under a project keep their own agent line (state dot and
-  word): it names one agent, it is not a count.
+- Worktree rows under a project keep their own agent line: it speaks for
+  one agent, it is not a count.
 
 ## Agents tab (2026-12-18)
 
@@ -1334,7 +1371,7 @@ Worktrees, Remove merged worktrees on their own** turns it off (on by default).
 **Rules it implies:**
 
 - Two tiers. What passes every rule goes on its own; everything else stays in
-  the merged fold, one click from Clean up, and goes on its own once what held
+  the merged fold, one click from Remove, and goes on its own once what held
   it is gone. Nothing new is drawn for the second tier.
 - Unattended means fail closed: what could not be read counts as in use, and
   only a removal nobody needs to confirm may run. Dirty, untracked, ignored
@@ -1348,7 +1385,7 @@ Worktrees, Remove merged worktrees on their own** turns it off (on by default).
 - A row with a tab stays, whatever the tab holds. Main cannot see an editor
   buffer or a draft, so the rail decides this one.
 - An empty worktree (nothing ever committed) is never removed on its own. After
-  a week untouched with no agent, its row offers Clean up on hover, with a
+  a week untouched with no agent, its row offers Remove on hover, with a
   tooltip that says nothing was committed there.
 - Ignored data never holds merged work back (2026-11-06, "4 merged · Clean up"
   sat for days on `data/` folders): it is copied to the archive
@@ -1356,10 +1393,10 @@ Worktrees, Remove merged worktrees on their own** turns it off (on by default).
   counted before anything is deleted. The maker's tab holds merged work only
   while its shell is inside and it was active in the last 30 minutes. Clean up
   is left for what needs a human: unmerged and stale, dirty or detached.
-- The fold's count is what its Clean up acts on (2026-11-12, "cleanup is
+- The fold's count is what its Remove acts on (2026-11-12, "cleanup is
   still not working": "3 merged" held the worktree Studio itself ran from,
   which no press can take). That worktree stays among the active rows and says
-  "Codara runs from here". Every press leaves a line in the worktree audit log,
+  "This app". Every press leaves a line in the worktree audit log,
   also when it only asked or was turned down.
 - One toast per pass, not one per worktree: "Removed 4 merged worktrees" with
   "1.6 GB freed, data archived for 30 days (click to open it)". The existing

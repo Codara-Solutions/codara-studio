@@ -110,6 +110,15 @@ test("the answer is the last message of the turn, handed to the parent once, wit
   assert.equal(row.tabId, undefined);
 });
 
+test("the list shows the model and effort it runs with now, not those it was started with", async () => {
+  const it = await child({ runs: { model: "gpt-6.1-sol", effort: "medium" } });
+  const engine = () => sessions.childrenFor(PARENT, "ws", () => null).filter((entry) => entry.id === it.id).map((entry) => [entry.model, entry.effort])[0];
+  assert.deepEqual(engine(), ["gpt-6.1-sol", "medium"]);
+  it.agent.emit({ type: "patch", patch: { settings: { model: "gpt-6.1-sol", effort: "xhigh" } } });
+  await clock.advance(1000);
+  assert.deepEqual(engine(), ["gpt-6.1-sol", "xhigh"]);
+});
+
 test("its process ends after a while and a follow-up from the agent continues the conversation", async () => {
   const it = await child();
   await it.turn("t1", "One");
