@@ -47,7 +47,9 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
         SPARK_USER_DATA_DIR: home, CODARA_HOME_DIR: home, SPARK_HOME_DIR: home,
         SPARK_SKIP_LEGACY_MIGRATION: "1", SPARK_NO_SHELL_INTEGRATION: "1", SPARK_ALLOW_MULTI: "1",
         HOME: root, USERPROFILE: root, PATH: `${bin}:${process.env.PATH ?? ""}`, CLAUDE_CONFIG_DIR: join(root, "claude"), CODEX_HOME: join(root, "codex"),
-        CODARA_CHROME_LINK: "1", CODARA_CHROME_LINK_PORTS: String(await freePort()),
+        CODARA_CHROME_LINK: "1",
+        // Several, because another process can take a free port before Codara opens it.
+        CODARA_CHROME_LINK_PORTS: (await Promise.all([freePort(), freePort(), freePort()])).join(","),
       },
     });
     try {
