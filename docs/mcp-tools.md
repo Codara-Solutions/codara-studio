@@ -1278,8 +1278,9 @@ Studio, files, cookies or logins, and cannot navigate, open windows, download,
 nest frames or ask for permissions.
 
 - **Where it shows.** In a Chat, in the conversation. Beside a terminal, it opens
-  over the output and stays until you close it; the button with its title in the
-  pane's corner brings it back. Settings, Browser, **Let agents show visuals**
+  over the output. It folds into the button with its title in the pane's corner
+  once the text it came with has scrolled away, but not while you use it; the
+  button brings it back. Settings, Browser, **Let agents show visuals**
   turns all of this off, `codara_present` included.
 - **When an agent draws.** In a Chat it is told to draw without being asked when
   seeing or trying beats reading, and to keep facts, short answers, code edits
