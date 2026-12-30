@@ -318,18 +318,29 @@ export class ComputerHost {
   }
 
   /** The other side connects again by itself and learns its new level then. */
-  setAccess(key: string, access: ComputerAccess): void {
-    if (this.accessOf(key) === access || !this.devices.setAccess(key, access)) return;
+  setAccess(key: string, access: ComputerAccess): ChatResult {
+    if (this.accessOf(key) === access) return { ok: true, value: undefined };
+    let saved = true;
+    try {
+      if (!this.devices.setAccess(key, access)) return { ok: true, value: undefined };
+    } catch {
+      saved = false;
+    }
     for (const session of [...this.sessions]) if (session.key === key) session.end();
     this.options.changed();
+    return saved ? { ok: true, value: undefined }
+      : { ok: false, error: "This could not be saved, so the old choice is back after the next start. Check that the disk is not full, and change it again." };
   }
 
-  async remove(key: string): Promise<void> {
+  /** Cut off at once, whatever the disk says. */
+  async remove(key: string): Promise<ChatResult> {
     const revoked = this.devices.revokeDevice(key);
     for (const session of [...this.sessions]) if (session.key === key) session.end({ event: "removed" });
     this.limiter.forget(key);
-    await revoked;
+    const saved = await revoked.then(() => true, () => false);
     this.options.changed();
+    return saved ? { ok: true, value: undefined }
+      : { ok: false, error: "It is cut off now, but this could not be saved: after the next start it may connect again. Check that the disk is not full, then remove it again." };
   }
 
   // ---- What happens here ----------------------------------------------------------

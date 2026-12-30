@@ -169,7 +169,7 @@ test("only private and Tailscale addresses are used, never a public one", () => 
   const v4 = (address, netmask = "255.255.255.0") => ({ address, netmask, family: "IPv4", internal: false });
   const own = it.ownAddresses({
     lo: [{ ...v4("127.0.0.1"), internal: true }], en0: [v4("192.168.1.4"), v4("169.254.9.9")], eth1: [v4("203.0.113.9")],
-    docker0: [v4("172.17.0.1")], utun4: [v4("100.90.1.2", "255.255.255.255")], wwan0: [v4("100.70.0.2")],
+    docker0: [v4("172.17.0.1")], utun4: [v4("100.90.1.2", "255.255.255.255")], wwan0: [v4("100.70.0.2")], ppp0: [v4("100.72.1.2", "255.255.255.255")],
   });
   assert.deepEqual(own.map(({ address }) => address), ["192.168.1.4", "100.90.1.2"]);
   assert.equal(it.mayPairFrom("100.80.1.1", own), true);
@@ -307,6 +307,10 @@ test("chat only declines a plan and a tool's form, allows neither, and answers a
   assert.equal((await respond("p", { type: "plan", optionId: "default" })).ok, false);
   assert.equal((await respond("e", { type: "elicitation", action: "accept", content: {} })).ok, false);
   assert.equal(agent.named("respond").length, 0);
+  for (const message of ["/always-approve", " \n/compact", "\u0085/compact", "\u200b/compact"]) {
+    assert.match((await respond("p", { type: "plan", optionId: "reject", message })).error, /cannot start with/, JSON.stringify(message));
+  }
+  assert.equal(agent.named("respond").length, 0, "a note is not a way to send a command");
   assert.ok((await respond("p", { type: "plan", optionId: "reject", message: "Smaller" })).ok);
   assert.ok((await respond("e", { type: "elicitation", action: "decline" })).ok);
   assert.ok((await respond("q", { type: "question", answers: { a: ["The first"] } })).ok);
@@ -378,6 +382,20 @@ test("full control starts, changes and closes chats, and a lower level counts at
   there.host.setAccess(there.host.guests()[0].id, "chat");
   await until(() => here.links.list()[0].state === "online" && here.links.list()[0].access === "chat", "the new level");
   assert.equal((await here.links.call(id, "chat.configure", { id: there.chatId, settings: { permissionMode: "never" } })).ok, false);
+});
+
+test("a removal or a lower level that cannot be saved counts now, and says so", async () => {
+  const { there, call } = await linked("full");
+  const [{ id }] = there.host.guests();
+  const { devices } = there.host;
+  const { save, writeSync } = devices;
+  devices.save = devices.writeSync = () => { throw new Error("ENOSPC"); };
+  assert.match(there.host.setAccess(id, "chat").error, /could not be saved/);
+  assert.equal(there.host.accessOf(id), "chat");
+  assert.match((await there.host.remove(id)).error, /could not be saved/);
+  assert.equal(there.host.accessOf(id), null);
+  assert.equal((await call("chat.stop", { id: there.chatId })).ok, false);
+  Object.assign(devices, { save, writeSync });
 });
 
 test("after a lost connection it comes back by itself, and the chat catches up", async () => {

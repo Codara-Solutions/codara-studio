@@ -17,14 +17,24 @@ const version = option("--version") ?? app.version;
 if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw new Error(`not a version: ${version}`);
 const out = resolve(option("--out") ?? join(root, "out", "server-package"));
 
+// Everything a package brings, at the versions of our lock file: npm would
+// otherwise take whatever is newest on the day of the install.
+const locked = read("package-lock.json").packages;
+function pinned(name, all = {}) {
+  if (all[name]) return all;
+  const { version, dependencies, optionalDependencies } = locked[`node_modules/${name}`];
+  all[name] = version;
+  for (const next of Object.keys({ ...dependencies, ...optionalDependencies })) pinned(next, all);
+  return all;
+}
+
 rmSync(join(out, "cli.cjs"), { force: true });
 mkdirSync(out, { recursive: true });
 const result = await build({
   entryPoints: [join(root, "src/main/computers/server/cli.ts")],
   bundle: true, platform: "node", format: "cjs", target: "node22", outfile: join(out, "cli.cjs"), minifySyntax: true, legalComments: "eof",
   alias: { "@shared": join(root, "src/shared") },
-  // The only native part. Everything else is in the file, so an install
-  // brings no other package that could change.
+  // The only native part. Everything else is in the file.
   external: ["sodium-native", "bufferutil", "utf-8-validate"],
   define: { __VERSION__: JSON.stringify(version), "import.meta.url": "__moduleUrl" },
   banner: { js: '#!/usr/bin/env node\nconst __moduleUrl = require("node:url").pathToFileURL(__filename).href;' },
@@ -42,7 +52,7 @@ writeFileSync(join(out, "package.json"), `${JSON.stringify({
   files: ["cli.cjs", "THIRD_PARTY_NOTICES.txt"],
   os: ["linux", "darwin"],
   engines: app.engines,
-  dependencies: { "sodium-native": read("package-lock.json").packages["node_modules/sodium-native"].version },
+  dependencies: pinned("sodium-native"),
   ...(app.license ? { license: app.license } : {}),
   homepage: app.homepage, repository: app.repository,
 }, null, 2)}\n`);

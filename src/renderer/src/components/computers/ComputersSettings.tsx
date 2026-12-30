@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { ChatResult } from "@shared/chat-engine";
 import { COMPUTER_LINK_PREFIX, SERVER_COMMAND, type ComputerAccess, type ComputerInvite, type LinkedComputer } from "@shared/computers";
 import { ConfirmButton, InlineMessage, RadioRows, Segmented, SettingRow, SettingsSection, ToggleRow } from "../settings/SettingsPrimitives";
 import { COMPUTER_STATE } from "./ComputersRail";
@@ -105,6 +106,12 @@ function LetIn() {
     const changed = await window.spark.computers.setHost(next).catch(() => null);
     if (!changed?.ok) setSwitchError(changed?.error ?? "This could not be changed. Try again.");
   };
+  const [guestError, setGuestError] = useState<string | null>(null);
+  const changeGuest = async (changing: Promise<ChatResult>) => {
+    setGuestError(null);
+    const changed = await changing.catch(() => null);
+    if (!changed?.ok) setGuestError(changed?.error ?? "This could not be changed. Try again.");
+  };
   const create = async () => {
     setError(null);
     setCopied(false);
@@ -133,8 +140,9 @@ function LetIn() {
       {error && <InlineMessage tone="danger" role="alert">{error}</InlineMessage>}
     </SettingRow>}
     {guests.map((guest) => <SettingRow key={guest.id} title={guest.name} desc={guest.online ? "Connected now" : seen(guest.lastSeenAt)} control={<span className="computers-guest">
-      <Segmented ariaLabel={`What ${guest.name} may do`} options={LEVELS} value={guest.access} onChange={(next) => void window.spark.computers.setAccess(guest.id, next)} />
-      <ConfirmButton confirmLabel="Remove it?" onConfirm={() => void window.spark.computers.removeGuest(guest.id)}>Remove</ConfirmButton>
+      <Segmented ariaLabel={`What ${guest.name} may do`} options={LEVELS} value={guest.access} onChange={(next) => void changeGuest(window.spark.computers.setAccess(guest.id, next))} />
+      <ConfirmButton confirmLabel="Remove it?" onConfirm={() => void changeGuest(window.spark.computers.removeGuest(guest.id))}>Remove</ConfirmButton>
     </span>} />)}
+    {guestError && <InlineMessage tone="danger" role="alert">{guestError}</InlineMessage>}
   </SettingsSection>;
 }

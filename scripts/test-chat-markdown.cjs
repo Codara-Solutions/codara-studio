@@ -386,6 +386,13 @@ async function main() {
     }
   });
 
+  test("a picture never points at another host's files", () => {
+    for (const url of ["//evil.example/a.png", "/\\\\evil.example/a.png", "\\\\\\\\evil.example\\\\a.png", "file://evil.example/a.png"]) {
+      assert.doesNotMatch(B.whole(`![x](${url})`), /src="[^"]*evil/, url);
+    }
+    assert.match(B.whole("[site](https://e.com/a//b)"), /href="https:\/\/e\.com\/a\/\/b"/);
+  });
+
   test("ordinary replies are cut at their blank lines", () => {
     assert.deepEqual(B.splitMarkdownBlocks("One.\n\nTwo.\n\n```ts\na\n\nb\n```\n\n- x\n- y\n\nEnd"), ["One.", "Two.", "```ts\na\n\nb\n```", "- x\n- y", "End"]);
     assert.deepEqual(B.splitMarkdownBlocks("- a\n\n- b\n\nc"), ["- a\n\n- b", "c"]);

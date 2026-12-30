@@ -75,7 +75,7 @@ export class HostSession {
       return;
     }
     if (method === "leave") {
-      void this.host.remove(this.key);
+      void this.host.remove(this.key).then((left) => { if (!left.ok) this.host.options.log("a computer that left could not be taken off the saved list"); });
       return;
     }
     if (!this.greeted || !isComputerMethod(method)) return reply({ ok: false, error: "That computer runs another version of Codara. Update both." });
@@ -150,6 +150,7 @@ export class HostSession {
       case "chat.respond": {
         const response = parseResponse(params.response);
         const requestId = parseId(params.requestId, "question");
+        if ("message" in response) refuseCommand(access, chat, response.message);
         return mayAnswer(access, chat, requestId, response) ? registry.respond(id, requestId, response) : DECLINE_ONLY;
       }
       case "chat.dismiss": return registry.dismiss(id, itemId());
@@ -219,12 +220,21 @@ function inputFor(access: ComputerAccess, chat: OpenChat, value: unknown, keepsP
   const wanted = skill as { name?: unknown; path?: unknown } | undefined;
   const known = wanted && chat.current.commands?.find(({ name, path, kind }) => kind === "skill" && name === wanted.name && (!wanted.path || path === wanted.path));
   if (wanted && !known) throw new ChatInputError("That computer does not have this skill.");
-  // An agent reads such a text as one of its commands, "/compact" or "/model" among them.
-  const command = access === "full" || typeof raw.text !== "string" ? null : /^\s*\/(\S*)/.exec(raw.text);
+  refuseCommand(access, chat, raw.text);
+  return parseInput({ text: raw.text, ...pictures, ...(known ? { skill: { name: known.name, ...(known.path ? { path: known.path } : {}) } } : {}) }, keepsPictures);
+}
+
+/**
+ * An agent reads a text that starts with "/" as one of its commands, "/compact"
+ * or "/model" among them. For every text a chat-only computer sends: some
+ * agents get the note on a declined request as a message of its own. What an
+ * agent may trim before it looks for the "/" does not hide it.
+ */
+function refuseCommand(access: ComputerAccess, chat: OpenChat, text: unknown): void {
+  const command = access === "full" || typeof text !== "string" ? null : /^[\p{White_Space}\p{Cc}\p{Cf}]*\/(\S*)/u.exec(text);
   if (command && !chat.current.commands?.some(({ name, kind }) => kind === "skill" && name === command[1])) {
     throw new ChatInputError("That computer lets you chat only, so a message cannot start with “/”, except for a skill.");
   }
-  return parseInput({ text: raw.text, ...pictures, ...(known ? { skill: { name: known.name, ...(known.path ? { path: known.path } : {}) } } : {}) }, keepsPictures);
 }
 
 const onceOf = ({ once }: Params): string | null => (once === undefined ? null : parseId(once, "request"));

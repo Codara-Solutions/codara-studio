@@ -11,7 +11,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
@@ -30,7 +30,11 @@ const folder = (...parts) => { const path = join(temp, ...parts); mkdirSync(path
 // As npm lays it out: the package, and what it needs next to it.
 const modules = folder("npm", "node_modules");
 execFileSync(process.execPath, [join(root, "scripts/build-server-package.mjs"), "--out", join(modules, "codara-studio"), "--version", "9.8.7"]);
-symlinkSync(join(root, "node_modules", "sodium-native"), join(modules, "sodium-native"));
+const { dependencies } = require(join(modules, "codara-studio", "package.json"));
+for (const name of Object.keys(dependencies)) {
+  mkdirSync(dirname(join(modules, name)), { recursive: true });
+  symlinkSync(join(root, "node_modules", name), join(modules, name));
+}
 const cli = join(modules, "codara-studio", "cli.cjs");
 
 await build({

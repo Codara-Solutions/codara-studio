@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { AGENT_SESSION_RUNTIMES, isSessionPane, type AgentSessionRuntime } from "@shared/agent-sessions";
 import type { ChatOpenRequest, ChatResult, ChatSnapshot } from "@shared/chat-engine";
 import type { ComputerChat, ComputerChatTab, ComputerOverview, ComputersState } from "@shared/computers";
@@ -18,7 +19,8 @@ import { getTrustedMainWindow } from "../main-window-trust";
 import { notePointedAgents } from "../pointed-agents";
 import { loadState, onStateSaved } from "../storage";
 import { terminalPanePlacement } from "../terminal-agent-notify";
-import { cachedStudioTerminalInventory, onStudioTerminalInventoryChanged, requestTerminalOp } from "../terminal-bridge";
+import { onRendererNotReady } from "../renderer-readiness";
+import { cachedStudioTerminalInventory, onStudioTerminalInventoryChanged, requestTerminalOp, type StudioTerminalInventoryEntry } from "../terminal-bridge";
 import { computersDir, ComputerHost, type ComputerBackend } from "./host";
 import { HostSwitch } from "./host-switch";
 import { ComputerLinks } from "./links";
@@ -26,9 +28,13 @@ import { ownName } from "./names";
 
 const PUSH_DELAY_MS = 100;
 const WAKE_MS = 60_000;
+/** For so long after a window starts to load, a chat it does not list may still come. */
+const TABS_MS = 15_000;
+const TABS_POLL_MS = 250;
 /** An agent the user installs shows up this late at most. */
 const AGENTS_MS = 60_000;
 
+const NOT_STARTED = "This chat did not start. Open it on that computer.";
 const GONE = { ok: false, error: "This chat is no longer open." } as const;
 
 /** The pane outlives each process of its chat. */
@@ -47,8 +53,10 @@ export class StudioComputers {
   private pushing: NodeJS.Timeout | null = null;
   private listening: (() => void)[] = [];
   private started: Promise<void> | null = null;
+  private windowLoadedAt = Date.now();
 
   constructor() {
+    onRendererNotReady(() => { this.windowLoadedAt = Date.now(); });
     const changed = () => this.push();
     const log = (line: string) => logMain("computers", line);
     this.links = new ComputerLinks({
@@ -132,10 +140,10 @@ export class StudioComputers {
     });
   }
 
-  private resting(): RestingChat[] {
+  private resting(panes = cachedStudioTerminalInventory() ?? []): RestingChat[] {
     const known = new Set(this.shown().map(({ id }) => id));
     const running = new Set(this.chats().map(({ chat }) => chat.paneId));
-    return (cachedStudioTerminalInventory() ?? []).flatMap(({ paneId, workspaceId, title, chat, resting }) => {
+    return panes.flatMap(({ paneId, workspaceId, title, chat, resting }) => {
       const runtime = (resting as { runtime?: AgentSessionRuntime } | undefined)?.runtime;
       return chat === true && runtime && known.has(workspaceId) && !running.has(paneId)
         ? [{ paneId, workspaceId, runtime, ...(typeof title === "string" ? { title } : {}) }] : [];
@@ -148,6 +156,17 @@ export class StudioComputers {
         .then((found) => found.flat()) };
     }
     return this.agents.list;
+  }
+
+  /** A window that reloads never answers what it was asked before. Null then. */
+  private async untilReload<T>(answer: Promise<T>): Promise<T | null> {
+    let stop = () => {};
+    const reloaded = new Promise<null>((resolve) => { stop = onRendererNotReady(() => resolve(null)); });
+    try {
+      return await Promise.race([answer, reloaded]);
+    } finally {
+      stop();
+    }
   }
 
   private backend(): ComputerBackend {
@@ -172,13 +191,26 @@ export class StudioComputers {
       key: keyOf,
       registry: chatRegistry,
       open: async (id): Promise<ChatResult<ChatSnapshot>> => {
-        const running = this.chats().find(({ chat }) => keyOf(chat) === id)?.chat;
-        if (running) return { ok: true, value: running.snapshot() };
-        if (!this.resting().some(({ paneId }) => paneId === id)) return GONE;
-        // The window starts it, with the account and settings its tab holds.
-        const { refused } = await requestTerminalOp<{ refused: string | null }>("wakeAgent", { paneId: id }, { timeoutMs: WAKE_MS });
-        const chat = chatInPane(id);
-        return chat ? { ok: true, value: chat.snapshot() } : { ok: false, error: refused ?? "This chat did not start. Open it on that computer." };
+        const running = () => this.chats().find(({ chat }) => keyOf(chat) === id)?.chat;
+        for (let wakes = 0; wakes < 3;) {
+          // Held until the window has started.
+          const panes = running() ? [] : await requestTerminalOp<StudioTerminalInventoryEntry[]>("list");
+          const chat = running();
+          if (chat) return { ok: true, value: chat.snapshot() };
+          if (!this.resting(panes).some(({ paneId }) => paneId === id)) {
+            // A window says it is ready before it has read its tabs.
+            if (Date.now() - this.windowLoadedAt > TABS_MS) return GONE;
+            await delay(TABS_POLL_MS);
+            continue;
+          }
+          wakes++;
+          // The window starts it, with the account and settings its tab holds.
+          const woken = await this.untilReload(requestTerminalOp<{ refused: string | null }>("wakeAgent", { paneId: id }, { timeoutMs: WAKE_MS }));
+          const started = chatInPane(id);
+          if (started) return { ok: true, value: started.snapshot() };
+          if (woken) return { ok: false, error: woken.refused ?? NOT_STARTED };
+        }
+        return { ok: false, error: NOT_STARTED };
       },
       start: async ({ workspaceId, runtime, settings }) => {
         const cwd = folderOf(workspaceId);

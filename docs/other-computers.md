@@ -42,7 +42,9 @@ cd ~/my-project
 codara-studio
 ```
 
-It shows a link. Paste it in **Add a computer** on your computer. To add more
+It shows a link with **full control**. For a link that can only chat, start it
+with `codara-studio --chat-only`. Paste the link in **Add a computer** on your
+computer. To add more
 folders, open **Settings, Machines** there and use **Add folder**.
 
 | Command | What it does |
@@ -91,8 +93,11 @@ That does not help for a chat
 that already may work without asking: it does what the message says. Commands
 such as `/compact` are refused too; skills work.
 
+With **Chat only** a computer can also change, reorder and take back messages
+that wait in a chat, yours included.
+
 Remove a computer on either side in **Settings, Machines**. It is cut off at
-once.
+once. Messages it already sent that still wait in a chat are answered.
 
 What does not come over: terminals, files, git and browser tabs. For those,
 use an SSH workspace. Going on with another agent, and going on by itself when a

@@ -103,6 +103,8 @@ function mapping({ items, limits, requests, settings }) {
   assert.match(requests.elicitation(wipe, header).request.reason, /may come from the server itself/);
   const question = requests.userQuestions({ questions: [{ id: "q", header: "", question: "Key?", isOther: false, isSecret: true, options: null }] }, header);
   assert.equal(question.request.fromAgent, true);
+  const allow = requests.userQuestions({ questions: [{ id: "mcp_tool_call_approval_1", header: "", question: "Run it?", isOther: false, isSecret: false, options: [{ label: "Allow", description: "" }] }] }, header);
+  assert.equal(allow.request.fromAgent, undefined, "a permission is not the agent's own question");
   assert.deepEqual([question.request.questions[0].allowOther, question.request.questions[0].secret], [true, true]);
   assert.deepEqual(question.answer({ type: "question", answers: {}, declined: true }), { answers: {} });
   assert.deepEqual(question.answer({ type: "question", answers: { q: [] } }), { answers: {} });

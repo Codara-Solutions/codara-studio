@@ -15,7 +15,7 @@ losing the network, stops nothing there.
 1. On the other computer:
    - with Studio: Settings, Machines, **Let other computers connect**, choose
      **Chat only** or **Full control**, **Create a link**;
-   - without a screen: `npx codara-studio`.
+   - without a screen: `npx codara-studio`, once it is on npm.
 2. Copy the link it shows. It works once, for 10 minutes.
 3. In your Studio: **+** in the sidebar, **Add a computer**, paste, **Connect**.
 

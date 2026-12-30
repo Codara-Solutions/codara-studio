@@ -249,6 +249,18 @@ for (const theme of ["dark", "light"]) test(`another Studio's chats are seen and
     await chat.getByRole("button", { name: "Try again" }).waitFor();
     await shot(near.page, "7-offline");
     far = await desk.launch();
+    // Its window reloads (seed) before it answers the request to start the chat.
+    await far.app.evaluate(({ BrowserWindow }) => {
+      const contents = BrowserWindow.getAllWindows()[0].webContents;
+      const send = contents.send.bind(contents);
+      contents.send = (channel: string, ...args: any[]) => {
+        if (channel === "terminal-bridge:request" && args[0].op === "wakeAgent") {
+          (globalThis as any).__lostWakes = ((globalThis as any).__lostWakes ?? 0) + 1;
+          contents.send = send;
+        } else send(channel, ...args);
+      };
+    });
+    await expect.poll(() => far.app.evaluate(() => (globalThis as any).__lostWakes ?? 0), { timeout: 15_000 }).toBe(1);
     await seed(far);
     await expect(place.getByText(/Offline|Connecting/)).toHaveCount(0, { timeout: 60_000 });
     await expect(chat.locator(".ce-root")).toHaveAttribute("data-chat-state", "idle", { timeout: 20_000 });

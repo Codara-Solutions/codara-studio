@@ -100,8 +100,8 @@ export interface ComputersApi {
   setHost(enabled: boolean): Promise<ChatResult>;
   invite(access: ComputerAccess): Promise<ChatResult<ComputerInvite>>;
   cancelInvite(): Promise<void>;
-  setAccess(guestId: string, access: ComputerAccess): Promise<void>;
-  removeGuest(guestId: string): Promise<void>;
+  setAccess(guestId: string, access: ComputerAccess): Promise<ChatResult>;
+  removeGuest(guestId: string): Promise<ChatResult>;
   onOpenTab(listener: (tab: ComputerChatTab) => void): () => void;
 }
 

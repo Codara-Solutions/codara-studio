@@ -127,8 +127,10 @@ export function userQuestions(params: UserInputRequest, header: Header): Pending
     allowOther: question.isOther || !question.options?.length,
     ...(question.isSecret ? { secret: true } : {}),
   }));
+  // An older way of Codex to ask whether a tool may run: a permission, not its own question.
+  const permission = params.questions.some(({ id }) => id.startsWith("mcp_tool_call_approval"));
   return {
-    request: { ...header, type: "question", questions, fromAgent: true },
+    request: { ...header, type: "question", questions, ...(permission ? {} : { fromAgent: true }) },
     answer(response) {
       if (response.type !== "question") throw new Error("Codex asked a question.");
       if (response.declined) return { answers: {} };

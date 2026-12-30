@@ -15,6 +15,8 @@ const MAX_ADDRESSES = 6;
 // Containers and virtual machines on this computer: nobody else is there.
 const INNER = /^(?:docker|br-|veth|virbr|vmnet|vboxnet|podman|cni|flannel|lxc|lxd|bridge\d)/i;
 
+const CARRIER = /^(?:ppp|wwan|wwp|rmnet|pdp_ip)/i;
+
 /** This computer's own private and Tailscale IPv4 addresses, Tailscale last. */
 export function ownAddresses(interfaces = networkInterfaces()): OwnAddress[] {
   const found: OwnAddress[] = [];
@@ -22,9 +24,9 @@ export function ownAddresses(interfaces = networkInterfaces()): OwnAddress[] {
     if (INNER.test(name)) continue;
     for (const entry of entries ?? []) {
       if (entry.internal || entry.family !== "IPv4" || found.some(({ address }) => address === entry.address)) continue;
-      // On a carrier's network 100.64/10 is the carrier's. Tailscale's own
-      // interface has a single address: a /32 on every system.
-      const tailscale = isTailscaleAddress(entry.address) && (/tailscale|^utun|^ts/i.test(name) || entry.netmask === "255.255.255.255");
+      // On a carrier's network 100.64/10 is the carrier's, on a dialled link as
+      // a /32 too. Tailscale's own interface is a /32 on every system.
+      const tailscale = isTailscaleAddress(entry.address) && !CARRIER.test(name) && (/tailscale|^utun|^ts/i.test(name) || entry.netmask === "255.255.255.255");
       if (tailscale || isPrivateOrLocalAddress(entry.address) && !entry.address.startsWith("169.254.")) {
         found.push({ address: entry.address, tailscale });
       }
