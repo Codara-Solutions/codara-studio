@@ -16,7 +16,7 @@ import { gitChangeCount, type GitStatus } from "@shared/types";
 import { ChevronIcon } from "../icons";
 import GitHubWorkQueue from "./GitHubWorkQueue";
 import FixWithAgentButton from "./fix/FixWithAgentButton";
-import { RefreshIcon, SparkleIcon, Spinner } from "./git-ui";
+import { SparkleIcon, Spinner } from "./git-ui";
 
 interface Props {
   cwd: string;
@@ -31,14 +31,15 @@ interface Props {
     refreshKey: number;
     onOpenItem: (item: GitHubWorkQueueItem) => Promise<boolean>;
   } | null;
-  /** The block's one refresh affordance — re-reads status and queue. */
-  onRefresh: () => void;
+  /** A read the user asked for, or a first one, is under way. */
+  onLoading: (loading: boolean) => void;
   onPublished: () => void;
-  view: "issues" | "pull-request";
-  onView: (view: "issues" | "pull-request") => void;
+  view: "issues" | "pull-requests";
   onSnapshot: (snapshot: GitHubSnapshot | null) => void;
-  /** Switches Source Control to its Changes tab (the journey's "commit" link). */
-  onShowChanges?: () => void;
+  /** The repository-wide list, for the tab counts and the tree's branches. */
+  onItems: (items: readonly GitHubWorkQueueItem[] | null) => void;
+  /** Opens the panel's one merge dialog. */
+  onMerge: (repository: string, pullRequest: GitHubPullRequestSummary) => void;
 }
 
 export interface GitHubSnapshot {
@@ -62,53 +63,33 @@ export default function GitHubSection({
   refreshKey,
   userRefreshKey,
   queue,
-  onRefresh,
+  onLoading,
   onPublished,
   view,
-  onView,
   onSnapshot,
-  onShowChanges,
+  onItems,
+  onMerge,
 }: Props): React.ReactElement {
   const [snapshot, setSnapshot] = useState<GitHubSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
-  const [refreshHover, setRefreshHover] = useState(false);
-  // Background/initial reads are intentionally invisible in the header. Only
-  // an explicit click earns a progress label; otherwise a slow `gh` command
-  // looked like the section was stuck in a permanent refresh loop.
-  const [manualRefresh, setManualRefresh] = useState(false);
-  const [queueSummary, setQueueSummary] = useState<{
-    loading: boolean;
-    total: number | null;
-  }>({ loading: false, total: null });
+  const [queueLoading, setQueueLoading] = useState(false);
+  const [items, setItems] = useState<readonly GitHubWorkQueueItem[] | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishResult, setPublishResult] = useState<GitHubPublishResult | null>(null);
   const [markReadyResult, setMarkReadyResult] = useState<GitHubMarkReadyResult | null>(null);
   const [markingReady, setMarkingReady] = useState(false);
-  const [mergeOpen, setMergeOpen] = useState(false);
-  const [queueMerge, setQueueMerge] = useState<{
-    repository: string;
-    pullRequest: GitHubPullRequestSummary;
-  } | null>(null);
-  const [mergeResult, setMergeResult] = useState<GitHubMergeResult | null>(null);
   const requestId = useRef(0);
   const markReadyRequestId = useRef(0);
   // When the status was last read successfully — the focus throttle's clock.
   const lastReadAt = useRef(0);
   const { branch: currentBranch } = gitStatus;
 
-  const handleQueueSummary = useCallback(
-    (summary: { loading: boolean; total: number | null }): void => {
-      setQueueSummary(summary);
-    },
-    [],
-  );
-
-  // A new workspace context starts the block fresh, with any stale
-  // per-workspace state dropped.
+  // A new workspace drops the list it had.
   useEffect(() => {
-    setQueueMerge(null);
-    setQueueSummary({ loading: false, total: null });
+    setQueueLoading(false);
+    setItems(null);
   }, [cwd]);
+  useEffect(() => onItems(queue ? items : null), [items, queue, onItems]);
 
   useEffect(() => {
     // A mark-ready response belongs to the exact workspace/branch that issued
@@ -272,19 +253,10 @@ export default function GitHubSection({
     }
   };
 
-  const busySignal = loading || queueSummary.loading;
-  useEffect(() => {
-    if (!manualRefresh || busySignal) return;
-    const timer = window.setTimeout(() => setManualRefresh(false), 160);
-    return () => window.clearTimeout(timer);
-  }, [busySignal, manualRefresh]);
+  const reading = loading || queueLoading;
+  useEffect(() => onLoading(reading), [reading, onLoading]);
   const ready = status?.kind === "ready" ? status : null;
-  // The queue reports the rows it shows, which leave out this branch's own
-  // PR (that one is on Pull request). Without a queue the tab lists nothing.
-  const issuesCount = queue ? queueSummary.total : null;
-  const nothingOpen = Boolean(
-    ready && !ready.pullRequest && queue && queueSummary.total === 0,
-  );
+  const rows = items?.filter((item) => (item.kind === "issue") === (view === "issues")) ?? null;
   const blockReason = ready
     ? publishBlockReason(gitStatus, ready.repository.defaultBranch)
     : null;
@@ -292,75 +264,10 @@ export default function GitHubSection({
     ? `${ready.repository.url.replace(/\/+$/, "")}/issues`
     : null;
 
-  const dirtyCount = gitStatus ? gitChangeCount(gitStatus) : 0;
+  const unshared = gitChangeCount(gitStatus) > 0 || gitStatus.ahead > 0;
 
   return (
-    <section aria-label={view === "issues" ? "GitHub issues and pull requests" : "Pull request"}>
-      <div className="scm-tools" role="group" aria-label="GitHub views">
-        <button type="button" aria-pressed={view === "pull-request"} onClick={() => onView("pull-request")}>
-          Pull request
-        </button>
-        <button type="button" aria-pressed={view === "issues"} onClick={() => onView("issues")}>
-          Issues &amp; PRs{issuesCount ? ` · ${issuesCount}` : ""}
-        </button>
-      </div>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "flex-end",
-          gap: 6,
-          padding: "6px 10px 0",
-        }}
-      >
-        {view === "issues" && issuesUrl ? (
-          <button
-            type="button"
-            title="Open this repository's issues on GitHub"
-            onClick={() => openLink(issuesUrl)}
-            style={linkButtonStyle}
-          >
-            View all issues
-          </button>
-        ) : null}
-        <button
-          type="button"
-          title="Refresh GitHub issues and pull requests"
-          aria-label="Refresh GitHub issues and pull requests"
-          disabled={manualRefresh}
-          onClick={() => {
-            setManualRefresh(true);
-            onRefresh();
-          }}
-          onMouseEnter={() => setRefreshHover(true)}
-          onMouseLeave={() => setRefreshHover(false)}
-          style={{
-            appearance: "none",
-            height: 24,
-            minWidth: manualRefresh ? 76 : 65,
-            padding: "0 7px",
-            border: "1px solid var(--rule-soft)",
-            borderRadius: 6,
-            background: refreshHover && !manualRefresh ? "var(--hover)" : "transparent",
-            color: manualRefresh ? "var(--muted-2)" : "var(--muted)",
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 5,
-            cursor: "default",
-            fontFamily: "var(--font-sans)",
-            fontSize: 10.5,
-            fontWeight: 600,
-            opacity: manualRefresh ? 0.78 : 1,
-            transition:
-              "background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)",
-          }}
-        >
-          {manualRefresh ? <Spinner size={10} /> : <RefreshIcon />}
-          <span>{manualRefresh ? "Updating" : "Refresh"}</span>
-        </button>
-      </div>
-
+    <section aria-label={view === "issues" ? "Issues" : "Pull requests"}>
       <div style={{ display: "flex", flexDirection: "column", gap: 7, padding: "8px 10px 10px" }}>
         {!status ? (
           <MutedText>Checking GitHub…</MutedText>
@@ -368,91 +275,62 @@ export default function GitHubSection({
           <Guidance status={status} />
         ) : (
           <>
-            {view === "pull-request" ? (
-              <>
-                {status.pullRequest ? (
-                  <PullRequestView
-                    cwd={cwd}
-                    status={status}
-                    markingReady={markingReady}
-                    markReadyResult={markReadyResult}
-                    onMarkReady={() => void markReady()}
-                    onMerge={() => {
-                      setMergeResult(null);
-                      setMergeOpen(true);
-                    }}
-                  />
-                ) : null}
-                <JourneyTimeline
-                  gitStatus={gitStatus}
-                  pullRequest={status.pullRequest ?? null}
-                  blockReason={blockReason}
-                  onShowChanges={onShowChanges}
-                  onShare={() => {
+            {view === "pull-requests" && status.pullRequest ? (
+              <PullRequestView
+                cwd={cwd}
+                status={status}
+                markingReady={markingReady}
+                markReadyResult={markReadyResult}
+                onMarkReady={() => void markReady()}
+                onMerge={() => onMerge(status.repository.nameWithOwner, status.pullRequest!)}
+              />
+            ) : null}
+            {view === "pull-requests" && !status.pullRequest && unshared ? (
+              blockReason === null ? (
+                <ShareButton
+                  onClick={() => {
                     setPublishResult(null);
                     setPublishOpen(true);
                   }}
                 />
-              </>
-            ) : nothingOpen && dirtyCount === 0 && gitStatus?.ahead === 0 ? (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  padding: "7px 9px",
-                  borderRadius: 7,
-                  border: "1px dashed var(--rule)",
-                  color: "var(--muted)",
-                  fontSize: 10.5,
-                  lineHeight: 1.4,
-                }}
-              >
-                <span
-                  aria-hidden
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: 999,
-                    background: "var(--ok)",
-                    opacity: 0.7,
-                    flex: "0 0 auto",
-                  }}
-                />
-                All clear. No open pull requests or issues.
-              </div>
+              ) : (
+                <MutedText>{blockReason}</MutedText>
+              )
             ) : null}
-            {/* Hidden, never unmounted, on the Pull request tab: the list keeps
-                its cached snapshot and the Issues count, and its visible-only
-                refresh stops while it is off screen. */}
+            {queue && rows?.length === 0 && !status.pullRequest ? (
+              <MutedText>{view === "issues" ? "No open issues." : "No open pull requests."}</MutedText>
+            ) : null}
+            {/* One list for both tabs, so GitHub is read once for them. */}
             {queue ? (
-              <div style={{ display: view === "issues" ? "block" : "none" }}>
-                <GitHubWorkQueue
-                  key={queue.sourceWorkspaceId}
-                  cwd={cwd}
-                  sourceWorkspaceId={queue.sourceWorkspaceId}
-                  refreshKey={queue.refreshKey}
-                  onOpenItem={queue.onOpenItem}
-                  onReviewMerge={(repository, pullRequest) => {
-                    setMergeResult(null);
-                    setQueueMerge({ repository, pullRequest });
-                  }}
-                  omitPullRequest={
-                    status.pullRequest
-                      ? {
-                          repository: status.repository.nameWithOwner,
-                          number: status.pullRequest.number,
-                        }
-                      : null
-                  }
-                  onSummary={handleQueueSummary}
-                />
-              </div>
+              <GitHubWorkQueue
+                key={queue.sourceWorkspaceId}
+                cwd={cwd}
+                kind={view === "issues" ? "issue" : "pull-request"}
+                sourceWorkspaceId={queue.sourceWorkspaceId}
+                refreshKey={queue.refreshKey}
+                onOpenItem={queue.onOpenItem}
+                onReviewMerge={onMerge}
+                omitPullRequest={
+                  status.pullRequest
+                    ? {
+                        repository: status.repository.nameWithOwner,
+                        number: status.pullRequest.number,
+                      }
+                    : null
+                }
+                onLoading={setQueueLoading}
+                onItems={setItems}
+              />
             ) : view === "issues" ? (
-              <MutedText>Issues are listed for local workspaces only.</MutedText>
+              <MutedText>Issues show for projects on this computer only.</MutedText>
             ) : null}
           </>
         )}
+        {view === "issues" && issuesUrl ? (
+          <button type="button" title="Open this repository's issues on GitHub" onClick={() => openLink(issuesUrl)} style={linkButtonStyle}>
+            See all issues on GitHub
+          </button>
+        ) : null}
       </div>
       {publishOpen && status?.kind === "ready" ? (
         <ShareForReviewDialog
@@ -465,39 +343,6 @@ export default function GitHubSection({
           onPublished={() => {
             setPublishOpen(false);
             setPublishResult(null);
-            onPublished();
-          }}
-        />
-      ) : null}
-      {mergeOpen && status?.kind === "ready" && status.pullRequest ? (
-        <MergePullRequestDialog
-          cwd={cwd}
-          repository={status.repository.nameWithOwner}
-          pullRequest={status.pullRequest}
-          previousResult={mergeResult}
-          onResult={setMergeResult}
-          onClose={() => setMergeOpen(false)}
-          onMerged={() => {
-            setMergeOpen(false);
-            setMergeResult(null);
-            onPublished();
-          }}
-        />
-      ) : null}
-      {queueMerge ? (
-        <MergePullRequestDialog
-          cwd={cwd}
-          repository={queueMerge.repository}
-          pullRequest={queueMerge.pullRequest}
-          previousResult={mergeResult}
-          onResult={setMergeResult}
-          onClose={() => {
-            setQueueMerge(null);
-            setMergeResult(null);
-          }}
-          onMerged={() => {
-            setQueueMerge(null);
-            setMergeResult(null);
             onPublished();
           }}
         />
@@ -1365,209 +1210,8 @@ function MutedText({ children }: { children: React.ReactNode }): React.ReactElem
   );
 }
 
-// THE button of the section: one accent-filled action that runs the whole
-// share ceremony. Deliberately the only filled button in Source Control so
-// the panel keeps a single obvious next step.
-// The section's spine: the journey a change travels, drawn as a vertical
-// timeline anyone can read — Saved → Shared → Checks → Merge. The current
-// stage glows and carries its single action; everything else is context.
-// Non-technical users see WHERE THEY ARE instead of a wall of git nouns.
-function JourneyTimeline({
-  gitStatus,
-  pullRequest,
-  blockReason,
-  onShare,
-  onShowChanges,
-}: {
-  gitStatus: GitStatus | null;
-  pullRequest: GitHubPullRequestSummary | null;
-  blockReason: string | null;
-  onShare: () => void;
-  onShowChanges?: () => void;
-}): React.ReactElement {
-  const dirty = gitStatus ? gitChangeCount(gitStatus) : 0;
-  const ahead = gitStatus?.ahead ?? 0;
-
-  type Step = {
-    key: string;
-    state: "done" | "failed" | "now" | "idle";
-    title: string;
-    detail: React.ReactNode;
-    action?: React.ReactNode;
-  };
-
-  let steps: Step[];
-  if (pullRequest) {
-    const checksDone =
-      pullRequest.checks.total > 0 &&
-      pullRequest.checks.pending === 0 &&
-      pullRequest.checks.failed === 0;
-    const checksFailed = pullRequest.checks.failed > 0;
-    const checksRunning = pullRequest.checks.pending > 0;
-    steps = [
-      {
-        key: "saved",
-        state: dirty > 0 ? "now" : "done",
-        title: dirty > 0 ? "New edits not shared yet" : "Work saved",
-        detail:
-          dirty > 0
-            ? `${dirty} file${dirty === 1 ? "" : "s"} changed since sharing. Save and push to update the PR`
-            : "everything is committed",
-      },
-      {
-        key: "shared",
-        state: "done",
-        title: `Shared as PR #${pullRequest.number}`,
-        detail: pullRequest.isDraft ? "draft, mark it ready below" : "open for review",
-      },
-      {
-        key: "checks",
-        state: checksFailed ? "failed" : checksRunning ? "now" : checksDone ? "done" : "idle",
-        title: checksFailed
-          ? "Checks found problems"
-          : checksRunning
-            ? "GitHub is testing your changes"
-            : checksDone
-              ? "All checks passed"
-              : "Checks",
-        detail: checkLabel(pullRequest.checks),
-      },
-      {
-        key: "merge",
-        state: checksDone && !pullRequest.isDraft ? "now" : "idle",
-        title: "Merge",
-        detail:
-          checksDone && !pullRequest.isDraft
-            ? "ready, review and merge below"
-            : "after checks pass",
-      },
-    ];
-  } else if (dirty > 0 || ahead > 0) {
-    steps = [
-      {
-        key: "saved",
-        state: dirty > 0 ? "now" : "done",
-        title: dirty > 0 ? "Save your work" : "Work saved",
-        detail:
-          dirty > 0
-            ? (
-                <>
-                  {dirty} file{dirty === 1 ? "" : "s"} changed.{" "}
-                  {onShowChanges ? (
-                    <button type="button" className="scm-link" onClick={onShowChanges}>
-                      Commit them on the Changes tab
-                    </button>
-                  ) : (
-                    "Commit them on the Changes tab"
-                  )}
-                </>
-              )
-            : `${ahead} commit${ahead === 1 ? "" : "s"} ready to share`,
-      },
-      {
-        key: "share",
-        state: dirty === 0 || blockReason === null ? "now" : "idle",
-        title: "Share for review",
-        detail: blockReason ?? "Codara drafts the summary for you",
-        action:
-          blockReason === null ? <ShareButton onClick={onShare} /> : undefined,
-      },
-      { key: "checks", state: "idle", title: "Checks", detail: "GitHub tests your changes" },
-      { key: "merge", state: "idle", title: "Merge", detail: "the work lands in main" },
-    ];
-  } else {
-    // Nothing in flight — the timeline collapses to a single quiet line
-    // instead of parading four empty stages.
-    return (
-      <div style={{ fontSize: 11, lineHeight: 1.45, color: "var(--muted)" }}>
-        Everything is shared. New edits will start the journey again.
-      </div>
-    );
-  }
-
-  return (
-    <div role="list" aria-label="Review journey" style={{ display: "flex", flexDirection: "column" }}>
-      {steps.map((step, index) => {
-        const last = index === steps.length - 1;
-        const numberColor =
-          step.state === "done"
-            ? "var(--ok)"
-            : step.state === "failed"
-              ? "var(--danger)"
-              : step.state === "now"
-                ? "var(--accent-text)"
-                : "var(--muted-2)";
-        return (
-          <div key={step.key} role="listitem" data-state={step.state} style={{ display: "flex", gap: 9, minWidth: 0 }}>
-            {/* rail */}
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 15, flex: "0 0 15px" }}>
-              <span
-                aria-hidden
-                className="pr-step-mark"
-                style={{
-                  width: 14,
-                  height: 14,
-                  borderRadius: 999,
-                  flex: "0 0 14px",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  fontSize: 8,
-                  fontWeight: 800,
-                  fontFamily: "var(--font-mono)",
-                  color: step.state === "now" ? "var(--bg)" : numberColor,
-                  background: step.state === "now" ? "var(--accent)" : "transparent",
-                  border: `1.5px solid ${step.state === "now" ? "var(--accent)" : step.state === "done" ? "var(--ok)" : step.state === "failed" ? "var(--danger)" : "var(--rule)"}`,
-                }}
-              >
-                {step.state === "done" ? "✓" : step.state === "failed" ? "✕" : index + 1}
-              </span>
-              {!last ? (
-                <span
-                  aria-hidden
-                  style={{
-                    width: 1.5,
-                    flex: 1,
-                    minHeight: 8,
-                    background:
-                      step.state === "done"
-                        ? "color-mix(in oklab, var(--ok) 40%, transparent)"
-                        : "var(--rule-soft)",
-                  }}
-                />
-              ) : null}
-            </div>
-            {/* body */}
-            <div style={{ flex: 1, minWidth: 0, paddingBottom: last ? 0 : 9 }}>
-              <div
-                style={{
-                  fontSize: 11,
-                  fontWeight: 650,
-                  color:
-                    step.state === "failed"
-                      ? "var(--danger)"
-                      : step.state === "now"
-                        ? "var(--ink)"
-                        : step.state === "done"
-                          ? "var(--ink-dim)"
-                          : "var(--muted)",
-                  lineHeight: 1.35,
-                }}
-              >
-                {step.title}
-              </div>
-              <div style={{ fontSize: 10, color: "var(--muted)", lineHeight: 1.4, marginTop: 1 }}>
-                {step.detail}
-              </div>
-              {step.action ? <div style={{ marginTop: 7 }}>{step.action}</div> : null}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
+// The one filled button of the page: it runs the whole way from changed files
+// to a pull request.
 function ShareButton({ onClick }: { onClick: () => void }): React.ReactElement {
   const [hover, setHover] = useState(false);
   const [pressed, setPressed] = useState(false);

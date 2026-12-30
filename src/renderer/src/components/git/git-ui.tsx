@@ -234,33 +234,12 @@ export function RefreshIcon(): React.ReactElement {
   );
 }
 
-export function PushIcon(): React.ReactElement {
-  return svg(
-    <>
-      <path d="M7 11V3.4" />
-      <path d="M3.6 6.4 7 3l3.4 3.4" />
-      <path d="M3.4 12.2h7.2" />
-    </>,
-  );
-}
-
 export function PullIcon(): React.ReactElement {
   return svg(
     <>
       <path d="M7 2.6v7.6" />
       <path d="M3.6 6.8 7 10.2l3.4-3.4" />
       <path d="M3.4 12.4h7.2" />
-    </>,
-  );
-}
-
-export function SyncIcon(): React.ReactElement {
-  return svg(
-    <>
-      <path d="M2.6 6a4.4 4.4 0 0 1 7.6-2.4" />
-      <path d="M10.6 1.6v2.6H8" />
-      <path d="M11.4 8a4.4 4.4 0 0 1-7.6 2.4" />
-      <path d="M3.4 12.4V9.8H6" />
     </>,
   );
 }

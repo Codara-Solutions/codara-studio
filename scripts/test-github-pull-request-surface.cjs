@@ -114,16 +114,13 @@ function main() {
     /void load\(\{ refresh: refreshKey > 0, silent: false \}\)/,
     "a bumped refresh key must force a fresh read",
   );
-  const unified = source(
-    "src/renderer/src/components/git/GitHubSection.tsx",
-  );
+  const panel = source("src/renderer/src/components/git/GitPanel.tsx");
+  assert.match(panel, /<IconButton title="Reload" onClick=\{handleRefresh\}/, "the panel must keep one explicit refresh control");
   assert.match(
-    unified,
-    /title="Refresh GitHub issues and pull requests"/,
-    "the unified GitHub block must keep one explicit refresh control",
+    panel,
+    /const handleRefresh = useCallback\(\(\) => \{[\s\S]{0,120}setGitHubRefreshNonce\(/,
+    "Reload must read GitHub again, not only git",
   );
-  assert.match(unified, /onClick=\{\(\) => \{[\s\S]{0,120}onRefresh\(\);/);
-  assert.doesNotMatch(unified, /How this works/);
 
   assert.match(
     ipc,

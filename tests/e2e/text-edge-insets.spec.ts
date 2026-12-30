@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { chooseMore, openCommitBox } from "./source-control-fixture";
 import { measure, offenderKey, table, type Area, type Offender } from "./text-edge";
 
 // Room around text (DESIGN.md): on the main surfaces, in a dark and a light
@@ -22,7 +23,7 @@ import { measure, offenderKey, table, type Area, type Offender } from "./text-ed
 
 const AREAS: Area[] = [
   { name: "Agents list", selector: ".agent-inbox" },
-  { name: "Source Control lanes", selector: '[data-testid="source-lanes"]' },
+  { name: "Source Control tree", selector: '[data-testid="source-tree"]' },
   { name: "Source Control", selector: '[data-panel-section="graph"]' },
   { name: "Explorer", selector: '[data-panel-section="explorer"]' },
   { name: "Catch-up", selector: '[data-panel-section="catchUp"]' },
@@ -361,16 +362,18 @@ test("text keeps its room from the edge of its surface", async () => {
       await page.reload();
       await expect.poll(() => panelWidth("left"), { timeout: 20_000 }).toBe(width.left);
       await expect.poll(() => panelWidth("right")).toBe(width.right);
-      await page.locator("#source-control-tab-agents").click({ timeout: 45_000 });
-      await expect(page.getByTestId("source-lanes")).toBeVisible({ timeout: 45_000 });
-      await expect(lane("feat/idle").getByTestId("source-lane-size")).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByTestId("source-tree")).toBeVisible({ timeout: 45_000 });
       await expect(page.getByText("README.md", { exact: true })).toBeVisible();
       // No agent pane was focused in this window: the panel is its header line.
       await expect(page.locator('[data-testid="catch-up-panel"]')).toContainText("Nothing new", { timeout: 10_000 });
-      await expect(lane("feat/dark-charts").getByTestId("workspace-pull-request")).toHaveAttribute("data-checks", "passing", { timeout: 30_000 });
-      const idleRow = lane("feat/idle").locator('.lane-row[aria-expanded="false"]');
-      if (await idleRow.count()) await idleRow.click();
-      await expect(lane("feat/idle").getByTestId("source-lane-file").first()).toBeVisible();
+      await expect(lane("feat/dark-charts")).toContainText("Needs you", { timeout: 30_000 });
+      await expect(lane("feat/dark-charts")).toContainText("Dark chart colours", { timeout: 30_000 });
+      const changes = page.getByTestId("source-changes").getByRole("button");
+      if ((await changes.getAttribute("aria-expanded")) === "true") await changes.click();
+      const idleRow = lane("feat/idle").getByTestId("source-lane-row");
+      if ((await idleRow.getAttribute("aria-expanded")) !== "true") await idleRow.click();
+      await expect(page.getByTestId("source-lane-detail").getByTestId("source-lane-file").first()).toBeVisible();
+      await expect(page.getByTestId("source-lane-detail").getByTestId("source-lane-size")).toBeVisible({ timeout: 20_000 });
       const src = page.locator('[data-panel-section="explorer"]').getByText("src", { exact: true });
       if (!(await page.locator('[data-panel-section="explorer"]').getByText("theme.ts", { exact: true }).count())) await src.click();
       await expect(page.locator('[data-panel-section="explorer"]').getByText("theme.ts", { exact: true })).toBeVisible();
@@ -378,18 +381,19 @@ test("text keeps its room from the edge of its surface", async () => {
       await both(`${width.name} panels`, "body");
       // Each view with what shows it has loaded.
       const views = [
-        ["GitHub", page.locator("#source-control-tab-github"), "Share for review"],
-        ["Issues", page.getByRole("button", { name: /^Issues & PRs/ }), "Chart legend overlaps"],
-        ["Changes", page.locator("#source-control-tab-changes"), ""],
-        ["Stashes", page.getByRole("button", { name: /^Stashes/ }), ""],
+        ["Pull requests", () => page.locator("#source-control-tab-pull-requests").click(), "Share for review"],
+        ["Issues", () => page.locator("#source-control-tab-issues").click(), "Chart legend overlaps"],
+        ["Changes", () => openCommitBox(page), ""],
+        ["Stashes", () => chooseMore(page, "Stashes"), ""],
       ] as const;
-      for (const [view, target, loaded] of views) {
-        await target.click();
+      for (const [view, open, loaded] of views) {
+        if (view === "Changes") await page.locator("#source-control-tab-tree").click();
+        await open();
         if (loaded) await expect(page.locator('[data-panel-section="graph"]').getByText(loaded).first()).toBeVisible({ timeout: 10_000 });
         await page.waitForTimeout(150);
         await both(`${width.name} source control ${view}`, '[data-panel-section="graph"]');
       }
-      await page.getByRole("tablist", { name: "Source Control views" }).getByRole("tab", { name: /^Changes(,|$)/ }).click();
+      await page.locator("#source-control-tab-tree").click();
       await railView("Agents").click();
       await expect(page.locator("[data-agent-card]").first()).toBeVisible({ timeout: 15_000 });
       await both(`${width.name} agents`, '[data-panel-section="workspaces"]');
@@ -428,8 +432,8 @@ test("text keeps its room from the edge of its surface", async () => {
       if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
     });
     await overlay("explorer menu", () => page.getByText("README.md", { exact: true }).click({ button: "right" }), '.spark-glass[style*="position: fixed"]');
-    await page.locator("#source-control-tab-agents").click();
-    await overlay("new agent", () => page.getByTestId("source-lanes").getByRole("button", { name: "New agent", exact: true }).click());
+    await overlay("source control menu", () => page.getByRole("button", { name: "More", exact: true }).click());
+    await overlay("new agent", () => chooseMore(page, "New agent"), '[data-testid="new-agent-dialog"]');
     await overlay("session picker", () => page.getByTestId("rail-sessions-button").click());
 
     await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });

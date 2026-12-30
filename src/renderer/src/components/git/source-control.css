@@ -1,6 +1,6 @@
 /* Source Control's text tab strip (DESIGN.md, "Source Control"): VS Code's
    panel tabs in Studio's tokens. The selected tab is ink with an accent rule
-   under it. The GitHub count is reserved for failing checks. */
+   under it. */
 .scm-tabs {
   position: relative;
   container-type: inline-size;
@@ -44,7 +44,7 @@
 .scm-tab[aria-selected="true"] {
   color: var(--ink);
   font-weight: 500;
-  border-bottom-color: var(--accent);
+  border-bottom-color: var(--ink);
 }
 
 .scm-tab:focus-visible {
@@ -62,16 +62,15 @@
   text-align: center;
 }
 
-.scm-tab[data-tab="github"] .scm-tab-count,
-.scm-pr [data-check="failed"], .scm-check [data-check="failed"] {
+.scm-check [data-check="failed"] {
   color: var(--danger);
 }
 
-.scm-pr [data-check="passed"], .scm-check [data-check="passed"] {
+.scm-check [data-check="passed"] {
   color: var(--ok);
 }
 
-.scm-pr [data-check="pending"], .scm-check [data-check="pending"] {
+.scm-check [data-check="pending"] {
   color: var(--warn);
 }
 
@@ -97,67 +96,12 @@
   }
 }
 
-.scm-pr, .scm-tools, .scm-check {
+.scm-check {
   display: flex;
   align-items: center;
   gap: 6px;
   font: 11.5px/1.45 var(--font-sans);
   color: var(--muted);
-}
-
-.scm-tools {
-  flex-wrap: wrap;
-  justify-content: space-between;
-  padding: 5px 8px;
-}
-
-.scm-pr, .scm-tools button {
-  appearance: none;
-  background: transparent;
-  border: none;
-  border-radius: var(--radius-control);
-  text-align: left;
-  padding: 4px 7px;
-}
-
-.scm-pr {
-  margin: 0 6px;
-  width: calc(100% - 12px);
-}
-
-.scm-tools button {
-  font: inherit;
-  color: inherit;
-}
-
-.scm-tools button[aria-pressed] {
-  flex: 1;
-  text-align: center;
-}
-
-.scm-tools .scm-review-staged {
-  color: var(--ink-dim);
-  border: 1px solid var(--rule-strong);
-}
-
-.scm-tools button[aria-pressed=true] {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-
-.scm-pr:hover, .scm-tools button:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-
-.scm-pr:focus-visible, .scm-tools button:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-.scm-overlap {
-  color: var(--warn);
-  overflow-wrap: anywhere;
 }
 
 .scm-truncate {
@@ -180,14 +124,6 @@
 
 .scm-check [data-check] {
   text-transform: capitalize;
-}
-
-@container (max-width: 82px) {
-  .scm-unpublished { display: none; }
-}
-
-@container (max-width: 54px) {
-  .scm-synced { display: none; }
 }
 
 /* Quiet text that acts, inside a sentence or under a list. */
@@ -365,22 +301,9 @@
   box-shadow: 0 0 0 1px var(--accent);
 }
 
-/* A file row inside a commit opened in place. */
-.scm-row:hover {
-  background: var(--hover);
-}
-.scm-row:focus-visible, .scm-branch-trigger:focus-visible {
+.scm-branch-trigger:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-/* A .scm-link that is a whole line of its own (the footer of a commit
-   opened in place): it truncates, and shows its underline on hover only. */
-.scm-link-line {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-decoration-color: transparent;
 }
 
 /* The repository the panel shows, when there is a choice (DESIGN.md,
@@ -509,29 +432,6 @@
   background: var(--hover);
 }
 
-/* The checkout's branch line, message box and commit button: the second and
-   last surface of the panel (DESIGN.md, "Soft depth, edge to edge"). Drawn
-   4px in from the panel's edges like the lanes surface, and 5px down inside
-   the box's own top space, which parts it from the lanes above without
-   adding room. */
-.scm-own-commit {
-  position: relative;
-  /* The commit actions popover must paint above the translucent history labels. */
-  z-index: 1;
-  isolation: isolate;
-}
-
-.scm-own-commit::before {
-  content: "";
-  position: absolute;
-  inset: 5px 4px 0;
-  z-index: -1;
-  border-radius: var(--radius-surface);
-  background: var(--group-surface);
-  box-shadow: var(--group-shadow);
-  pointer-events: none;
-}
-
 /* Keep the 32px line, with the controls 2px inside the raised surface.
    The branch icon keeps its 12px offset from the panel's left edge. */
 .scm-branch-row {
@@ -567,4 +467,29 @@
 .scm-branch-trigger:enabled:hover,
 .scm-branch-trigger[aria-expanded="true"] {
   background: var(--hover);
+}
+
+.scm-head-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  gap: 2px;
+  padding-right: 8px;
+}
+
+.scm-more-menu {
+  min-width: 208px;
+}
+
+.scm-more-menu .spark-menu-item:disabled {
+  opacity: 0.5;
+}
+
+.scm-menu-line {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--rule);
+}
+
+.scm-back {
+  margin: 6px 12px 2px;
 }

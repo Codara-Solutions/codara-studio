@@ -9,6 +9,7 @@ import { Spinner } from "./git-ui";
 
 interface Props {
   cwd: string;
+  kind: GitHubWorkQueueItem["kind"];
   sourceWorkspaceId: string;
   refreshKey: number;
   onOpenItem: (item: GitHubWorkQueueItem) => Promise<boolean>;
@@ -18,8 +19,9 @@ interface Props {
   ) => void;
   /** The branch's own PR is rendered above the list, so its row is omitted. */
   omitPullRequest: { repository: string; number: number } | null;
-  /** Reports load state and the unfiltered item count to the section header. */
-  onSummary: (summary: { loading: boolean; total: number | null }) => void;
+  onLoading: (loading: boolean) => void;
+  /** Everything the list read, of both kinds. */
+  onItems: (items: readonly GitHubWorkQueueItem[] | null) => void;
 }
 
 // The queue reads github.com through `gh`, so it never refreshes on its own
@@ -39,12 +41,14 @@ const RESUME_REFRESH_MIN_INTERVAL_MS = 60_000;
 // GitHubSection, so the panel shows exactly one GitHub area.
 export default function GitHubWorkQueue({
   cwd,
+  kind,
   sourceWorkspaceId,
   refreshKey,
   onOpenItem,
   onReviewMerge,
   omitPullRequest,
-  onSummary,
+  onLoading,
+  onItems,
 }: Props): React.ReactElement {
   const [status, setStatus] = useState<GitHubWorkQueueStatus | null>(null);
   const [loading, setLoading] = useState(false);
@@ -177,15 +181,8 @@ export default function GitHubWorkQueue({
     };
   }, [load, surface]);
 
-  // The Issues tab owns the count for the whole block: the rows this list
-  // shows, so the branch's own pull request (on its own tab) is not counted.
-  const shownCount =
-    status?.kind === "ready"
-      ? status.items.filter((item) => !isOmitted(item, omitPullRequest)).length
-      : null;
-  useEffect(() => {
-    onSummary({ loading, total: shownCount });
-  }, [onSummary, loading, shownCount]);
+  useEffect(() => onLoading(loading), [onLoading, loading]);
+  useEffect(() => onItems(status?.kind === "ready" ? status.items : null), [onItems, status]);
 
   const open = useCallback(
     async (item: GitHubWorkQueueItem) => {
@@ -210,7 +207,7 @@ export default function GitHubWorkQueue({
   );
 
   const ready = status?.kind === "ready" ? status : null;
-  const items = ready ? ready.items.filter((item) => !isOmitted(item, omitPullRequest)) : [];
+  const items = ready ? ready.items.filter((item) => item.kind === kind && !isOmitted(item, omitPullRequest)) : [];
   const partial = ready
     ? ready.errors.length > 0 ||
       ready.truncated.errorsOmitted > 0 ||
@@ -229,7 +226,7 @@ export default function GitHubWorkQueue({
   return (
     <div
       ref={setSurface}
-      aria-label="Open GitHub issues and pull requests"
+      aria-label={kind === "issue" ? "Open issues" : "Open pull requests"}
       style={{
         display: "flex",
         flexDirection: "column",

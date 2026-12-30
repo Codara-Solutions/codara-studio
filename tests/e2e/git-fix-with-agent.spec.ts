@@ -5,6 +5,7 @@ import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
+import { openCommitBox } from "./source-control-fixture";
 
 const execFileAsync = promisify(execFile);
 
@@ -52,7 +53,7 @@ test("Fix with agent hands checks, a hook failure, conflicts and reviews to agen
     // ── Failing checks, to a new Claude Code ────────────────────────────────
     const sourceTab = (name: RegExp) =>
       page.getByRole("tablist", { name: "Source Control views" }).getByRole("tab", { name });
-    await sourceTab(/^GitHub/).click({ timeout: 45_000 });
+    await sourceTab(/^Pull requests/).click({ timeout: 45_000 });
     const fixChecks = page.locator('[data-git-fix="checks"]');
     await expect(fixChecks).toBeVisible({ timeout: 45_000 });
     await expect(fixChecks).toHaveText(/Fix checks with agent/);
@@ -70,7 +71,7 @@ test("Fix with agent hands checks, a hook failure, conflicts and reviews to agen
     // A refresh that shows the checks running again hides the button, but
     // the dialog the user is reading stays open.
     await writeFile(join(fixture.ghDir, "pr.json"), pullRequestJson(fixture.head, "running"), "utf8");
-    await page.getByRole("button", { name: "Refresh" }).first().dispatchEvent("click");
+    await page.getByRole("button", { name: "Reload" }).dispatchEvent("click");
     await expect(fixChecks).toHaveCount(0, { timeout: 20_000 });
     await expect(checksDialog).toBeVisible();
     // No agent runs yet, so plain shells are not offered and a new CLI is.
@@ -90,15 +91,16 @@ test("Fix with agent hands checks, a hook failure, conflicts and reviews to agen
 
     // ── A commit the pre-commit hook rejected, to that agent's pane ─────────
     await writeFile(join(fixture.workspaceDir, "src", "widget.ts"), "const unused = 1;\n", "utf8");
-    await sourceTab(/^Changes/).click();
-    const message = page.getByRole("textbox", { name: "Commit message" });
-    await expect(message).toBeVisible({ timeout: 15_000 });
-    await message.fill("Add widget");
-    // The background window does not poll. Refresh past the status cache.
+    await sourceTab(/^Tree/).click();
+    // The background window does not poll. Reload past the status cache.
     await expect(async () => {
-      await page.getByTitle("Refresh", { exact: true }).click();
-      await expect(page.getByTestId("commit-box").getByRole("button", { name: /^Commit/ })).toBeEnabled({ timeout: 2_000 });
+      await page.getByRole("button", { name: "Reload" }).click();
+      await expect(page.getByTestId("source-changes")).toContainText("not saved yet", { timeout: 2_000 });
     }).toPass({ timeout: 20_000 });
+    await openCommitBox(page);
+    const message = page.getByRole("textbox", { name: "Commit message" });
+    await message.fill("Add widget");
+    await expect(page.getByTestId("commit-box").getByRole("button", { name: /^Commit/ })).toBeEnabled();
     await message.press("Control+Enter");
     await expect(page.getByText("lint: src/widget.ts:1 'unused' is never read")).toBeVisible({ timeout: 20_000 });
     const fixHook = page.locator('[data-git-fix="hook"]');
@@ -126,7 +128,7 @@ test("Fix with agent hands checks, a hook failure, conflicts and reviews to agen
     await git(fixture.workspaceDir, ["merge", "other"]).catch(() => undefined);
     const banner = page.locator('[data-git-fix-banner="conflicts"]');
     await expect(async () => {
-      await page.getByRole("button", { name: "Refresh" }).first().dispatchEvent("click");
+      await page.getByRole("button", { name: "Reload" }).dispatchEvent("click");
       await expect(banner).toBeVisible({ timeout: 3_000 });
     }).toPass({ timeout: 30_000 });
     await expect(banner).toContainText("1 file has conflicts.");
@@ -144,7 +146,7 @@ test("Fix with agent hands checks, a hook failure, conflicts and reviews to agen
     await expect(page.getByText("Waiting in the agent inbox")).toBeVisible({ timeout: 10_000 });
 
     // ── Review threads: read, then closed with Escape ───────────────────────
-    await sourceTab(/^GitHub/).click();
+    await sourceTab(/^Pull requests/).click();
     await page.locator('[data-git-fix="review"]').dispatchEvent("click");
     const reviewDialog = page.getByRole("dialog", { name: "Address review comments on #42" });
     await expect(reviewDialog).toBeVisible({ timeout: 15_000 });

@@ -137,8 +137,17 @@ keyboardTests(HARNESS, true, async (run) => {
     assert.equal(await row.getByTitle("Discard changes").count(), 0, "leaving the row hides them");
   });
 
-  await scenario("discarding a row moves on to the next one, and a held Enter discards one", async (t) => {
+  await scenario("discarding a row asks first, moves on to the next one, and a held Enter discards one", async (t) => {
     await t.move("Discard changes", "Tab", "Tab", "Tab", "Tab", "Tab");
+    const confirm = t.page.getByRole("button", { name: "Discard?", exact: true });
+    await t.press("Enter");
+    await confirm.waitFor();
+    await t.move("file:a.ts", "Escape");
+    assert.equal(await confirm.count(), 0, "Escape takes the question back");
+    await t.move("Discard changes", "Tab", "Tab");
+    await t.press("Enter");
+    await confirm.waitFor();
+    await t.page.waitForTimeout(450);
     await t.page.keyboard.down("Enter");
     await t.at("file:a.ts");
     await t.row("a.ts").waitFor({ state: "detached" });

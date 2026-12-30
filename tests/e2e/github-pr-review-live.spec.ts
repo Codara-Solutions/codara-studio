@@ -55,10 +55,7 @@ test("a real PR opens as a review before any local copy or merge action", async 
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
 
-    await page.locator("#source-control-tab-github").click({ timeout: 30_000 });
-    const issuesTab = page.getByRole("button", { name: /^Issues & PRs/ });
-    await expect(issuesTab).toBeVisible({ timeout: 30_000 });
-    await issuesTab.click();
+    await page.locator("#source-control-tab-pull-requests").click({ timeout: 30_000 });
 
     const readyRow = page.getByRole("button", {
       name: /Add an agent-friendly merge review checklist/,
