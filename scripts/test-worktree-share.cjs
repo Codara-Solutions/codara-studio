@@ -455,7 +455,8 @@ async function deciding(service) {
       const du = async () => ({ bytes: 900, complete: true });
       const size = (spaceUse, platform = "darwin") => space.measureDirectory(dir, { platform, du, spaceUse, now: () => 1 });
       assert.deepEqual(await size(async () => ({ bytes: 100, sharedBytes: 800 })), { bytes: 100, sharedBytes: 800, complete: true, measuredAt: 1 });
-      assert.deepEqual(await size(async () => null), { bytes: 900, complete: true, measuredAt: 1 });
+      assert.equal((await size(async () => ({ bytes: 100, sharedBytes: 800, complete: false }))).complete, false, "at least");
+    assert.deepEqual(await size(async () => null), { bytes: 900, complete: true, measuredAt: 1 });
       assert.deepEqual(await size(async () => assert.fail("macOS only"), "linux"), { bytes: 900, complete: true, measuredAt: 1 });
     });
     console.log(`${passed} tests passed`);

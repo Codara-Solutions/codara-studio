@@ -44,6 +44,8 @@ export interface SpaceUse {
   bytes: number;
   /** What it shares with other folders. */
   sharedBytes: number;
+  /** False when some folders could not be read. */
+  complete?: boolean;
 }
 
 const BRIDGE = `
@@ -160,18 +162,16 @@ function walk(root: string, dev: number, visit: (found: Found) => void, skip?: (
   let names: string[];
   try {
     names = fs.readdirSync(root);
-  } catch {
-    return false;
+  } catch (error) {
+    // Deleted meanwhile, as a build does: nothing is missing from the count.
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
   }
   let all = true;
   for (const name of names) {
     if (skip?.(name)) continue;
     const path = join(root, name);
     const stat = lstat(path);
-    if (!stat) {
-      all = false;
-      continue;
-    }
+    if (!stat) continue;
     visit({ path, stat });
     if (stat.isDirectory() && stat.dev === dev && !walk(path, dev, visit)) all = false;
   }
@@ -320,7 +320,7 @@ export async function shareFiles(
   return result;
 }
 
-/** What deleting `root` would free, and what it shares with others. Null where that cannot be said. */
+/** What deleting `root` would free, and what it shares with others. Null where the disk cannot say. */
 export async function spaceUse(root: string): Promise<SpaceUse | null> {
   const top = realFolder(root);
   if (!top) return null;
@@ -335,8 +335,6 @@ export async function spaceUse(root: string): Promise<SpaceUse | null> {
     total += stat.blocks * 512;
     if (stat.isFile() && stat.size >= MIN_SHARED_BYTES) large.push({ path, bytes: stat.blocks * 512 });
   });
-  // du says "at least" there.
-  if (!all) return null;
   const looks = await look(large.map((file) => file.path));
   if (large.length && !looks.some(Boolean)) return null;
   let sharedBytes = 0;
@@ -344,5 +342,5 @@ export async function spaceUse(root: string): Promise<SpaceUse | null> {
     const found = looks[index];
     if (found) sharedBytes += Math.max(0, file.bytes - found.privateBytes);
   });
-  return { bytes: total - sharedBytes, sharedBytes };
+  return { bytes: total - sharedBytes, sharedBytes, ...(all ? {} : { complete: false }) };
 }

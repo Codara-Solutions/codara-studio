@@ -125,7 +125,7 @@ export async function measureDirectory(
     signal?: AbortSignal;
     du?: DuRunner;
     /** Counts apart what other folders share; null when it cannot. */
-    spaceUse?: (dir: string, signal?: AbortSignal) => Promise<{ bytes: number; sharedBytes: number } | null>;
+    spaceUse?: (dir: string, signal?: AbortSignal) => Promise<{ bytes: number; sharedBytes: number; complete?: boolean } | null>;
     duTimeoutMs?: number;
     walkTimeoutMs?: number;
     walkMaxEntries?: number;
@@ -136,7 +136,7 @@ export async function measureDirectory(
   const platform = options.platform ?? process.platform;
   if (platform === "darwin") {
     const use = await options.spaceUse?.(dir, options.signal);
-    if (use) return { ...use, complete: true, measuredAt: now() };
+    if (use) return { complete: true, ...use, measuredAt: now() };
     if (options.signal?.aborted) return { bytes: 0, complete: false, measuredAt: now() };
   }
   if (platform !== "win32") {

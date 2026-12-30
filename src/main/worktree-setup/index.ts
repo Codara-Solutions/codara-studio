@@ -201,8 +201,10 @@ export function worktreeSetupService(): WorktreeSetupService {
   // no longer writes there, so its links are on record and nothing lands in
   // a folder being deleted.
   setBeforeWorktreeRemoval(async (worktreePath) => {
+    const stopped = await current.quiesce(worktreePath);
+    // After it: a setup that ends just now would start sharing.
     await shareHooks()?.release(worktreePath);
-    return current.quiesce(worktreePath);
+    return stopped;
   });
   return service;
 }
