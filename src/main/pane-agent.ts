@@ -384,11 +384,11 @@ export async function agentAtPrompt({ paneId, runtime, conversationId }: { paneI
  * Submit one line the user chose in Studio, such as an answer on a card
  * beside the terminal. Returns why it was not sent, or null.
  */
-export async function replyToPaneAgent(target: PaneAgentTarget, message: string): Promise<string | null> {
+export async function replyToPaneAgent(target: PaneAgentTarget, message: string, max = 32_000): Promise<string | null> {
   if (!valid(target)) return CHANGED;
   const { paneId, runtime } = target;
   const text = typeof message === "string" ? plainTerminalText(message).trim() : "";
-  if (!text || text.length > 32_000) return "Send between 1 and 32,000 characters.";
+  if (!text || text.length > max) return `Send between 1 and ${max.toLocaleString("en-US")} characters.`;
   // A slash or an exclamation mark at the start is a command to these CLIs.
   if (/^[!/]/.test(text)) return "Type commands in the terminal.";
   if (pending.has(paneId)) return "A message is already on its way.";

@@ -5,14 +5,14 @@ import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { openChanges } from "./source-control-fixture";
 
 const execFileAsync = promisify(execFile);
 
 // Covers the two discard affordances in the Source Control panel: the per-row
-// button (one click, no arming step) and the "Discard all changes" header
-// action that clears the whole working tree in one shot — the mirror of
-// "Stage all changes" sitting beside it.
-test("source control discards one file in a single click and all changes from the header", async () => {
+// button and the "Discard all changes" header action beside "Stage all
+// changes". Both throw work away, so both ask once more before they do.
+test("source control discards one file, or all of them, only on a second click", async () => {
   test.setTimeout(120_000);
   const root = await mkdtemp(join(tmpdir(), "codara-git-discard-e2e-"));
   const userDataDir = join(root, "user-data");
@@ -73,6 +73,7 @@ test("source control discards one file in a single click and all changes from th
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
 
+    await openChanges(page);
     const changesHeader = page.getByText("Unstaged", { exact: true });
     // First boot in a pristine isolated home does one-time work before the git
     // panel settles — allow for it.
@@ -88,8 +89,13 @@ test("source control discards one file in a single click and all changes from th
     const rowDiscard = page.getByTitle("Discard changes");
     await expect(rowDiscard).toBeVisible();
 
-    // ONE click must discard — no "Click again to discard" arming step.
+    // The first click only asks.
     await rowDiscard.dispatchEvent("click");
+    const confirmOne = page.getByRole("button", { name: "Discard?" });
+    await expect(confirmOne).toBeVisible();
+    expect(await isDirty()).toContain("scratch.txt");
+    await page.waitForTimeout(450);
+    await confirmOne.dispatchEvent("click");
     await expect(scratchRow).toHaveCount(0, { timeout: 15_000 });
     expect(await isDirty()).toBe("M README.md");
 
@@ -98,10 +104,14 @@ test("source control discards one file in a single click and all changes from th
     const discardAll = page.getByTitle("Discard all changes");
     await expect(discardAll).toBeVisible();
     await discardAll.dispatchEvent("click");
+    const confirmAll = page.getByRole("button", { name: "Discard 1 file?" });
+    await expect(confirmAll).toBeVisible();
+    expect(await isDirty()).toBe("M README.md");
+    await page.waitForTimeout(450);
+    await confirmAll.dispatchEvent("click");
 
-    await expect(page.getByText("No changes, working tree clean.")).toBeVisible({
-      timeout: 15_000,
-    });
+    // Nothing left to save: the row goes with its files.
+    await expect(page.getByTestId("source-changes")).toHaveCount(0, { timeout: 15_000 });
     expect(await isDirty()).toBe("");
   } finally {
     await app?.close();

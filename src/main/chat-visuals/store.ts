@@ -62,6 +62,14 @@ export function readVisualContent(id: string): Promise<string | null> {
   return store().content(id);
 }
 
+export function readVisualState(id: string): Promise<string | null> {
+  return store().state(id);
+}
+
+export function saveVisualState(id: string, json: string): Promise<void> {
+  return store().saveState(id, json);
+}
+
 export function listVisuals(owner: VisualOwner): Promise<ChatVisual[]> {
   return store().list(owner);
 }

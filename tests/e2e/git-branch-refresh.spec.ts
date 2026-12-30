@@ -80,7 +80,7 @@ test("branch picker refreshes refs changed outside Codara when opened", async ()
     // compositor frames, leaving Playwright's geometry-stability gate waiting
     // forever for an otherwise stationary button.
     await trigger.dispatchEvent("click");
-    const filter = page.getByPlaceholder("Filter branches…");
+    const filter = page.getByPlaceholder("Find a branch");
     await expect(filter).toBeVisible();
     const branchPopup = filter.locator("xpath=ancestor::div[contains(@class, 'spark-glass')]");
     await expect(branchPopup.getByText("doomed-worktree-branch", { exact: true })).toHaveCount(0);

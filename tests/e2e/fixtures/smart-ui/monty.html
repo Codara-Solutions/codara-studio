@@ -1,0 +1,25 @@
+<p>A prize is behind one of three doors. You pick one, the host opens another that is empty. Should you switch?</p>
+<div v-scope="{ stage: 0, prize: 0, mine: 0, open: 0, stay: 0, swap: 0, games: 0 }">
+<div class="controls"><button v-for="d in 3" @click="choose(d)" :disabled="stage == 1 && d == open" :class="{ primary: stage && d == mine }">Door {{ d }}{{ stage && d == open ? ': empty' : stage == 2 && d == prize ? ': prize' : '' }}</button><button v-if="stage == 2" @click="stage = 0">New game</button></div>
+<p v-if="stage == 0">Pick a door.</p>
+<p v-else-if="stage == 1">Door {{ open }} is empty. Click door {{ mine }} to stay, or door {{ 6 - mine - open }} to switch.</p>
+<p v-else><b>{{ mine == prize ? 'You won.' : 'You lost.' }}</b> The prize was behind door {{ prize }}.</p>
+<h3>Let the computer play</h3>
+<div class="controls"><button @click="run(100)">Play 100</button><button @click="run(10000)">Play 10,000</button><span class="muted">{{ num(games) }} games</span></div>
+<div v-if="games" chart="bar" unit="%" :data="{ x: ['Stay', 'Switch'], Wins: [Math.round(stay / games * 100), Math.round(swap / games * 100)] }"></div>
+</div>
+<details><summary>Why switching wins</summary><p>Your first pick is right one time in three. So two times in three the prize is behind the other two doors, and the host has just shown you which of them it is not.</p></details>
+<script>
+const roll = () => 1 + Math.floor(Math.random() * 3);
+function choose(d) {
+  if (state.stage == 0) {
+    state.mine = d; state.prize = roll();
+    do state.open = roll(); while (state.open == d || state.open == state.prize);
+    state.stage = 1;
+  } else if (state.stage == 1) { state.mine = d; state.stage = 2; }
+}
+function run(n) {
+  for (let i = 0; i < n; i++) roll() == roll() ? state.stay++ : state.swap++;
+  state.games += n;
+}
+</script>

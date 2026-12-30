@@ -9,9 +9,9 @@
 // output, file contents, reviewers' comments. It is redacted for secrets,
 // capped in size, fenced, and labelled untrusted in every prompt.
 
-export type GitFixKind = "checks" | "hook" | "conflicts" | "review";
+export type GitFixKind = "checks" | "hook" | "conflicts" | "review" | "behind" | "commit";
 
-export const GIT_FIX_KINDS: readonly GitFixKind[] = ["checks", "hook", "conflicts", "review"];
+export const GIT_FIX_KINDS: readonly GitFixKind[] = ["checks", "hook", "conflicts", "review", "behind", "commit"];
 
 export interface GitFixPrepareInput {
   cwd: string;
@@ -158,6 +158,19 @@ export interface GitFixReviewContext {
   omittedThreads: number;
   /** GitHub has review threads beyond the pages Codara read. */
   moreOnGitHub?: boolean;
+}
+
+/** "behind": the pull request conflicts with its base branch on GitHub. */
+export interface GitFixBehindContext {
+  pullRequest: GitFixPullRequestRef;
+}
+
+/** "commit": work in the checkout that is not committed yet. */
+export interface GitFixCommitContext {
+  branch?: string;
+  /** `git status --short` lines. */
+  files: string[];
+  omittedFiles: number;
 }
 
 // ── Check runs ──────────────────────────────────────────────────────────────
@@ -603,6 +616,52 @@ export function buildReviewPrompt(context: GitFixReviewContext): string {
   ]);
 }
 
+export function buildBehindPrompt({ pullRequest }: GitFixBehindContext): string {
+  const base = oneLine(pullRequest.baseBranch);
+  return assemble(
+    [
+      `Pull request #${pullRequest.number} conflicts with its base branch, so GitHub cannot merge it. Bring the branch up to date and resolve the conflicts.`,
+      "",
+      ...pullRequestLines(pullRequest),
+    ],
+    [],
+    [
+      UNTRUSTED_RULE,
+      `Fetch, check that this checkout is on ${oneLine(pullRequest.headBranch)} with nothing uncommitted, then merge the latest ${base} from the remote into it. Stop and tell me if something is uncommitted.`,
+      "For each conflicted file, read what each side changed so you understand both intents, then write a version that keeps both. If a conflict needs a product decision, stop and ask me.",
+      "Make sure the code still builds, and run the most relevant tests.",
+      "Commit the merge and push the branch. Never force push, never rewrite history, and never bypass a hook.",
+      "Finish with: each file that conflicted, how you resolved it, and how you checked it.",
+    ],
+  );
+}
+
+export function buildCommitPrompt(context: GitFixCommitContext): string {
+  const total = context.files.length + context.omittedFiles;
+  return assemble(
+    [
+      "Commit the work in this checkout that is not committed yet.",
+      "",
+      ...(context.branch ? [`Branch: ${oneLine(context.branch)}`] : []),
+    ],
+    [
+      [
+        `Changed files (${total}):`,
+        fence([...context.files, ...(context.omittedFiles ? [`... ${context.omittedFiles} more`] : [])].join("\n")),
+      ],
+    ],
+    [
+      UNTRUSTED_RULE,
+      "Read the changes first, and follow this repository's own rules for commits (AGENTS.md, CLAUDE.md, CONTRIBUTING.md and its recent history).",
+      "Put changes that belong together in one commit, with a message that says why.",
+      "Leave out secrets, build output and files that look left behind by accident, and tell me which ones you left.",
+      "If the work looks half done, or another agent is still working on it, stop and ask me.",
+      "Never bypass a hook. Do not push and do not rewrite history unless I ask.",
+      "Finish with: each commit you made and anything you left out.",
+    ],
+  );
+}
+
 // ── Commit failures ─────────────────────────────────────────────────────────
 
 // Commit failures that are git's own, not a hook's: nothing to fix with an agent.
@@ -672,5 +731,32 @@ export function reviewRequest(context: GitFixReviewContext): GitFixRequest {
       `Pull request #${context.pullRequest.number} ${oneLine(context.pullRequest.title, 80)}`,
     ],
     prompt: buildReviewPrompt(context),
+  };
+}
+
+export function behindRequest(context: GitFixBehindContext): GitFixRequest {
+  const { pullRequest } = context;
+  return {
+    kind: "behind",
+    title: `Resolve the conflicts of #${pullRequest.number}`,
+    summary: [
+      `${oneLine(pullRequest.headBranch, 80)} conflicts with ${oneLine(pullRequest.baseBranch, 80)}`,
+      "The agent merges the latest base branch, resolves the conflicts and pushes",
+      `Pull request #${pullRequest.number} ${oneLine(pullRequest.title, 80)}`,
+    ],
+    prompt: buildBehindPrompt(context),
+  };
+}
+
+export function commitRequest(context: GitFixCommitContext): GitFixRequest {
+  const total = context.files.length + context.omittedFiles;
+  return {
+    kind: "commit",
+    title: "Commit this work",
+    summary: [
+      `${plural(total, "changed file")}${context.branch ? ` on ${oneLine(context.branch, 80)}` : ""}`,
+      "The agent reads the changes, writes the message and commits. It does not push",
+    ],
+    prompt: buildCommitPrompt(context),
   };
 }

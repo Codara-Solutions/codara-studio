@@ -193,6 +193,22 @@ function git(cwd, ...args) {
     const clean = await api.computeLaneChanges(repo, deps);
     assert.equal(clean.fileCount, 0);
 
+    // One file's lines, compared the way its counts are.
+    const linesOf = async (cwd, file) => {
+      const diff = await api.readLaneFileDiff(cwd, file, deps);
+      return diff.error ?? diff.lines.filter((line) => line.kind === "add" || line.kind === "del").map((line) => line.text);
+    };
+    const listed = (await api.computeLaneChanges(tree, deps)).files;
+    for (const file of listed.filter((entry) => !entry.binary && entry.additions + entry.deletions > 0)) {
+      const lines = await linesOf(tree, file.path);
+      assert.equal(lines.length, file.additions + file.deletions, `${file.path} shows as many lines as it counts`);
+    }
+    fs.writeFileSync(path.join(tree, "*.ts"), "star\n");
+    assert.equal((await linesOf(tree, "*.ts")).length, 1, "a name is a name, never a pattern");
+    fs.rmSync(path.join(tree, "*.ts"));
+    assert.deepEqual(await linesOf(tree, "../outside.txt").then((lines) => (Array.isArray(lines) ? lines : [])), [], "nothing outside the checkout is read");
+    assert.equal(typeof await linesOf("ssh://host/x", "a.txt"), "string", "an SSH folder is not read here");
+
     const empty = path.join(root, "empty");
     execFileSync("git", ["init", "-q", "-b", "main", empty]);
     fs.writeFileSync(path.join(empty, "first.txt"), "x\n");

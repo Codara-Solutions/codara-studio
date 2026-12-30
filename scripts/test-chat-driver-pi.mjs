@@ -57,6 +57,10 @@ try {
   await until(() => chat.snapshot.usage.contextTokens === 20, "usage");
   assert.equal(chat.snapshot.usage.contextWindow, 1000);
 
+  // Only the call that draws a page is passed on while it is written.
+  await (await chat.send("draw")).ended();
+  assert.deepEqual(chat.events.filter((event) => event.type === "drawing"), [{ type: "drawing", itemId: "tool:d1", json: '{"title":"T","html":"<p>hi"}' }]);
+
   // Approvals: once, denied with a reason, and always for that very command.
   for (const [response, reply, status] of [
     [{ optionId: "allow" }, "allow", "done"], [{ optionId: "deny", message: "keep it" }, "deny:The user did not allow this: keep it", "declined"], [{ optionId: "always" }, "allow", "done"],

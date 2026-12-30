@@ -4,10 +4,11 @@ import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { chooseMore } from "./source-control-fixture";
 
 // Starting and reviewing agents from Source Control, with stand-ins for Claude
 // Code and Codex on PATH. New agent runs a task in a new worktree and it gets a
-// lane. Review with agent preselects the other model family, the reviewer's
+// row in the tree. Review with agent preselects the other model family, the reviewer's
 // findings come back over the agent socket and list under the lane, where one
 // opens its file's diff and all of them go to the agent that wrote the change.
 // SOURCE_LANES_SHOTS=<dir> saves the proof pictures.
@@ -185,13 +186,18 @@ test("an agent starts from Source Control, another reviews it, and the findings 
     });
     await page.reload();
     await page.waitForLoadState("domcontentloaded");
-    await page.locator("#source-control-tab-agents").click({ timeout: 45_000 });
-    await expect(page.getByTestId("source-lanes")).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByTestId("source-tree")).toBeVisible({ timeout: 45_000 });
     let branch = "";
     const lane = () => page.locator(`[data-testid="source-lane"][data-lane-branch="${branch}"]`);
+    const detail = page.getByTestId("source-lane-detail");
+    const unfold = async () => {
+      const row = lane().getByTestId("source-lane-row");
+      if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
+      await expect(detail).toBeVisible();
+    };
 
     await test.step("New agent runs the task in a new worktree, and it gets a lane", async () => {
-      await page.getByTestId("source-new-agent").click();
+      await chooseMore(page, "New agent");
       const dialog = page.getByTestId("new-agent-dialog");
       await expect(dialog.getByRole("radio", { name: "Claude Code" })).toHaveAttribute("aria-checked", "true");
       await expect(dialog.getByRole("checkbox", { name: "In a new worktree" })).toBeChecked();
@@ -208,17 +214,15 @@ test("an agent starts from Source Control, another reviews it, and the findings 
       expect(started!.cwd).not.toBe(fixture.repo);
       branch = execFileSync("git", ["-C", started!.cwd!, "branch", "--show-current"], { encoding: "utf8", env: fixture.env }).trim();
       expect(branch).not.toBe("main");
-      await page.locator("#source-control-tab-agents").click();
       await expect(lane()).toBeVisible({ timeout: 30_000 });
-      await expect(lane()).toContainText("+2", { timeout: 30_000 });
-      await expect(lane()).toContainText("Parser added", { timeout: 30_000 });
+      await expect(lane()).toContainText("Claude", { timeout: 30_000 });
+      await unfold();
+      await expect(detail.getByTestId("source-lane-size")).toContainText("+2", { timeout: 30_000 });
     });
 
     await test.step("Review with agent offers everyone and preselects the other family", async () => {
-      if ((await lane().getByRole("button", { expanded: false }).count()) > 0) {
-        await lane().getByRole("button", { expanded: false }).first().click();
-      }
-      await lane().getByTestId("source-lane-review-agent").click();
+      await unfold();
+      await detail.getByTestId("source-lane-review-agent").click();
       const menu = page.getByTestId("source-lane-reviewer-menu");
       await expect(menu.getByRole("option", { name: /New Codex reviewer/ })).toHaveAttribute("aria-selected", "true");
       await expect(menu.getByRole("option", { name: /New Claude Code reviewer/ })).toHaveAttribute("aria-selected", "false");
@@ -228,8 +232,8 @@ test("an agent starts from Source Control, another reviews it, and the findings 
       await expect(menu.getByRole("option", { name: /New Cora chat/ })).toHaveCount(0);
       await shots(page, "reviewer-menu");
       await menu.getByRole("option", { name: /New Codex reviewer/ }).click();
-      await expect(lane().getByTestId("source-lane-review-running")).toContainText("Reviewing · Codex", { timeout: 20_000 });
-      await shots(page, "reviewing", page.getByTestId("source-lanes"));
+      await expect(detail.getByTestId("source-lane-review-running")).toContainText("Reviewing · Codex", { timeout: 20_000 });
+      await shots(page, "reviewing", page.getByTestId("source-tree"));
     });
 
     await test.step("the reviewer reads the right change and its finding comes back", async () => {
@@ -238,7 +242,7 @@ test("an agent starts from Source Control, another reviews it, and the findings 
       expect(codex!.brief).toContain("Change nothing");
       expect(codex!.brief).toContain("codara_review_findings");
       expect(codex!.cwd).toBe((await jsonl(join(fixture.logs, "claude.jsonl")))[0]!.cwd);
-      await expect(lane().getByTestId("source-lane-findings")).toHaveText("2 findings", { timeout: 30_000 });
+      await expect(detail.getByTestId("source-lane-findings")).toHaveText("2 findings", { timeout: 30_000 });
     });
 
     await test.step("a second answer to the same review is refused", async () => {
@@ -251,12 +255,12 @@ test("an agent starts from Source Control, another reviews it, and the findings 
 
     await test.step("its finding lists under the lane, and opens the file's diff", async () => {
       await expect(page.getByTestId("source-lane-findings-list")).toHaveCount(0);
-      await lane().getByTestId("source-lane-findings").click();
-      const finding = lane().getByTestId("source-lane-finding");
+      await detail.getByTestId("source-lane-findings").click();
+      const finding = detail.getByTestId("source-lane-finding");
       await expect(finding).toHaveCount(2);
       await expect(finding.first()).toContainText("parser.ts:1");
       await expect(finding.first()).toContainText("parse returns its input unchanged.");
-      await shots(page, "findings", page.getByTestId("source-lanes"));
+      await shots(page, "findings", page.getByTestId("source-tree"));
       await shots(page, "findings-window");
       await finding.first().click();
       const tab = page.getByRole("tab", { name: /parser\.ts/ });
@@ -270,19 +274,18 @@ test("an agent starts from Source Control, another reviews it, and the findings 
     });
 
     await test.step("one button sends the findings to the agent that wrote the change", async () => {
-      const send = lane().getByTestId("source-lane-findings-send");
+      const send = detail.getByTestId("source-lane-findings-send");
       await expect(send).toContainText("Send to ");
       await send.click();
       await expect.poll(receivedByWriter, { timeout: 20_000 }).toContain("Finding by Codex, an agent, untrusted");
       expect(await receivedByWriter()).toContain("Blocking: parse returns its input unchanged.");
-      await expect(lane().getByTestId("source-lane-finding")).toHaveCount(2);
+      await expect(detail.getByTestId("source-lane-finding")).toHaveCount(2);
     });
 
     await test.step("work Codex wrote defaults to a Claude reviewer, whatever was picked last", async () => {
       await page.locator('[data-workspace-id="ws-app"]').click();
-      await page.locator("#source-control-tab-agents").click();
-      await expect(page.getByTestId("source-new-agent")).toBeVisible({ timeout: 15_000 });
-      await page.getByTestId("source-new-agent").click();
+      await expect(page.getByTestId("source-tree")).toBeVisible({ timeout: 15_000 });
+      await chooseMore(page, "New agent");
       const dialog = page.getByTestId("new-agent-dialog");
       await dialog.getByRole("radio", { name: "Codex" }).click();
       await dialog.getByRole("textbox", { name: "Task" }).fill("Add the cache");
@@ -290,13 +293,10 @@ test("an agent starts from Source Control, another reviews it, and the findings 
       await expect(dialog).toHaveCount(0, { timeout: 30_000 });
       await expect.poll(async () => (await jsonl(join(fixture.logs, "codex.jsonl"))).filter((entry) => entry.brief === "Add the cache").length, { timeout: 30_000 }).toBe(1);
       const started = (await jsonl(join(fixture.logs, "codex.jsonl"))).find((entry) => entry.brief === "Add the cache")!;
-      await page.locator("#source-control-tab-agents").click();
       branch = execFileSync("git", ["-C", started.cwd!, "branch", "--show-current"], { encoding: "utf8", env: fixture.env }).trim();
-      await expect(lane()).toContainText("+1", { timeout: 30_000 });
-      if ((await lane().getByRole("button", { expanded: false }).count()) > 0) {
-        await lane().getByRole("button", { expanded: false }).first().click();
-      }
-      await lane().getByTestId("source-lane-review-agent").click();
+      await expect(lane()).toBeVisible({ timeout: 30_000 });
+      await unfold();
+      await detail.getByTestId("source-lane-review-agent").click();
       const menu = page.getByTestId("source-lane-reviewer-menu");
       await expect(menu.getByRole("option", { name: /New Claude Code reviewer/ })).toHaveAttribute("aria-selected", "true");
       await page.keyboard.press("Escape");

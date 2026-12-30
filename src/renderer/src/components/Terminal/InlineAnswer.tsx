@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import type { Terminal } from "@xterm/xterm";
 import type { ChatVisual } from "@shared/chat-visuals";
 import type { InlineAnswer, PaneAnswer } from "@shared/inline-answer";
@@ -24,6 +24,8 @@ interface Card {
 
 // One conversation's cards, oldest first. Main keeps more than this.
 const SHOWN = 50;
+/** A card the user opened with its button stays at least this long. */
+const OPENED_MS = 10_000;
 
 function toCard({ answer, visual }: Pick<PaneAnswer, "answer" | "visual">): Card | null {
   const numbers = visual?.kind === "card" && visual.card.type === "numbers" ? visual.card.answer : visual ? undefined : answer;
@@ -41,6 +43,8 @@ interface Scope {
   update: (card: Card) => void;
   open: boolean;
   setOpen: (open: boolean) => void;
+  /** The user opened it with the button; it did not come by itself. */
+  byHand: MutableRefObject<boolean>;
   /** The card on show. */
   card: Card;
   show: (id: string) => void;
@@ -58,6 +62,7 @@ export function AnswerScope({ paneId, session, runtime, children }: {
 }) {
   const [cards, set] = useState<Card[]>([]);
   const [open, setOpen] = useState(false);
+  const byHand = useRef(false);
   const [shown, show] = useState<string | null>(null);
   const card = cards.find(item => item.id === shown) ?? cards.at(-1);
   const previous = useRef({ paneId, session });
@@ -73,6 +78,7 @@ export function AnswerScope({ paneId, session, runtime, children }: {
       if (!card) return;
       set(items => [...items.filter(item => item.id !== card.id).slice(1 - SHOWN), card]);
       show(card.id);
+      byHand.current = false;
       setOpen(true);
     });
     unsubscribe ??= window.spark.paneAgent?.onAnswer?.(event => listeners.get(event.paneId)?.(event));
@@ -99,7 +105,7 @@ export function AnswerScope({ paneId, session, runtime, children }: {
     return () => { live = false; };
   }, [paneId, session]);
   const update = (next: Card) => set(items => items.map(item => item.id === next.id ? next : item));
-  return <Context.Provider value={card ? { paneId, session, runtime, cards, update, open, setOpen, card, show } : null}>{children}</Context.Provider>;
+  return <Context.Provider value={card ? { paneId, session, runtime, cards, update, open, setOpen, byHand, card, show } : null}>{children}</Context.Provider>;
 }
 
 export function AnswerToggle() {
@@ -108,7 +114,10 @@ export function AnswerToggle() {
   const { card } = scope;
   return <button type="button" className="answer-toggle" aria-pressed={scope.open}
     aria-label={(card.answer ? "Show comparison: " : "Show visual: ") + card.title} title={card.title}
-    onClick={() => scope.setOpen(!scope.open)}>
+    onClick={() => {
+      scope.byHand.current = !scope.open;
+      scope.setOpen(!scope.open);
+    }}>
     <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" fill="none" strokeWidth="2" aria-hidden>
       <path d="M2 3h7M2 8h12M2 13h5" />
     </svg>
@@ -124,16 +133,20 @@ export function TerminalAnswers({ paneId, terminal }: { paneId: string; terminal
 
 // The CLI owns every cell, including its prompt. The card floats over the
 // output it came with and never sends bytes or resizes the PTY. Moving the
-// mouse over a CLI that tracks it counts as terminal input, so only the user's
-// own close hides the card.
+// mouse over a CLI that tracks it counts as terminal input, so typing or
+// pointing elsewhere does not hide the card. It folds into its button once the
+// line it came with has scrolled away.
 function TerminalAnswer({ scope, card, terminal }: { scope: Scope; card: Card; terminal: RefObject<Terminal | null> }) {
   const ref = useRef<HTMLDivElement>(null);
+  const { setOpen, byHand } = scope;
   useLayoutEffect(() => {
     const box = ref.current;
     const term = terminal.current;
     if (!box || !term) return;
     const marker = term.registerMarker(0);
+    const keepUntil = byHand.current ? performance.now() + OPENED_MS : 0;
     let frame = 0;
+    let timer = 0;
     const place = () => {
       frame = 0;
       const screen = term.element?.querySelector(".xterm-screen");
@@ -142,26 +155,39 @@ function TerminalAnswer({ scope, card, terminal }: { scope: Scope; card: Card; t
       const rect = screen.getBoundingClientRect();
       if (!rect.height || !rect.width) return;
       const buffer = term.buffer.active;
+      const using = box.contains(document.activeElement);
+      // A cleared terminal drops the marker, which says nothing about the text.
+      if (marker && !marker.isDisposed && marker.line < buffer.viewportY && !using && !box.matches(":hover")) {
+        const wait = keepUntil - performance.now();
+        if (wait <= 0) return setOpen(false);
+        window.clearTimeout(timer);
+        timer = window.setTimeout(schedule, wait);
+      }
       const rowHeight = rect.height / term.rows;
       const height = box.offsetHeight;
       const top = rect.top - pane.getBoundingClientRect().top;
       const last = Math.floor((rect.height - height) / rowHeight);
       const first = Math.max(0, Math.ceil((32 - top) / rowHeight));
       const target = marker && !marker.isDisposed ? marker.line - buffer.viewportY : buffer.cursorY;
-      if (!box.contains(document.activeElement)) box.style.top = top + Math.max(first, Math.min(last, target)) * rowHeight + "px";
+      if (!using) box.style.top = top + Math.max(first, Math.min(last, target)) * rowHeight + "px";
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(place); };
     const events = [term.onScroll(schedule), term.onResize(schedule), term.onWriteParsed(schedule)];
     const observer = new ResizeObserver(schedule);
     observer.observe(box);
+    box.addEventListener("pointerleave", schedule);
+    box.addEventListener("focusout", schedule);
     place();
     return () => {
       events.forEach(event => event.dispose());
       marker?.dispose();
       observer.disconnect();
+      box.removeEventListener("pointerleave", schedule);
+      box.removeEventListener("focusout", schedule);
+      window.clearTimeout(timer);
       cancelAnimationFrame(frame);
     };
-  }, [terminal]);
+  }, [terminal, setOpen, byHand]);
   return <div ref={ref} className="inline-answer-terminal">
     <AnswerView card={card} scope={scope} onReply={terminalReply(scope)} />
   </div>;

@@ -73,7 +73,7 @@ export default function LaneReviewButton({ lane }: { lane: SourceLane }): React.
       {answered && count > 0 ? (
         <button
           type="button"
-          className="lane-action"
+          className="tree-do"
           data-testid="source-lane-findings"
           aria-expanded={listed}
           onClick={() => setFindingsUnfolded(answered.id, !listed)}
@@ -84,7 +84,7 @@ export default function LaneReviewButton({ lane }: { lane: SourceLane }): React.
       {review?.status === "running" ? (
         <button
           type="button"
-          className="lane-action"
+          className="tree-do"
           data-testid="source-lane-review-running"
           title={`${review.reviewer} is reviewing this. Click to stop waiting for it; the agent keeps its tab.`}
           onClick={() => dismissAgentReview(review)}
@@ -95,7 +95,7 @@ export default function LaneReviewButton({ lane }: { lane: SourceLane }): React.
         <button
           type="button"
           ref={buttonRef}
-          className="lane-action"
+          className="tree-do"
           data-testid="source-lane-review-agent"
           aria-haspopup="listbox"
           aria-expanded={open}

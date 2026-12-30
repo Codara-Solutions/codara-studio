@@ -10,6 +10,7 @@ import { visibleRequest } from "./approval";
 import { AGENT_NAMES, ChatEngineError, FolderTrustError, DeliveryUncertainError, type ChatDriver, type ChatDriverSession, type ChatMcpHost, type ChatMcpServer } from "./driver";
 import { AgentChildren } from "./engine-children";
 import { DeltaCoalescer } from "./engine-deltas";
+import { DrawingInput } from "./drawing";
 import { placeVisuals, visualItemId, visualPosition } from "./engine-visuals";
 import { handOverNote, NOTE_KEY, type Past, type PastStore } from "./past";
 import { emptyStoredChat, type ChatStore, type ContinuedChat, type StoredChat, type StoredMessage, type VisualPosition } from "./store";
@@ -179,6 +180,8 @@ export class OpenChat {
   private readonly agentIds = new Map<string, string>();
   private readonly unmatched = new Set<string>();
   private readonly capturedApps = new Set<string>();
+  /** Pages the agent is writing, by the call that will show them. */
+  private readonly drawings = new Map<string, { id: string; input: DrawingInput; claimed?: boolean }>();
 
   constructor(
     private readonly request: ChatOpenRequest,
@@ -504,7 +507,12 @@ export class OpenChat {
         return this.receiveDelta(this.engineId(event.itemId), event.text);
       case "item":
         if (event.item.type === "tool" && event.item.status === "running" && this.phase === "live") this.children.watch();
-        return this.receiveItem(this.adopt(event.item));
+        this.receiveItem(this.adopt(event.item));
+        // The call ended without showing its page.
+        if (event.item.type === "tool" && event.item.status !== "running") this.dropDrawing(event.item.id);
+        return;
+      case "drawing":
+        return this.receiveDrawing(event.itemId, event.json);
       case "remove-items":
         return this.removeItems(event.ids.map((id) => this.engineId(id)));
       case "request":
@@ -599,6 +607,7 @@ export class OpenChat {
     if (unseen) this.asked = false;
     this.turnSeen();
     this.compacting = null;
+    for (const callId of [...this.drawings.keys()]) this.dropDrawing(callId);
     // Nothing can answer these any more.
     for (const request of this.view.requests.filter((entry) => entry.turnId === event.turnId)) {
       this.commit({ type: "request-closed", id: request.id });
@@ -1212,10 +1221,38 @@ export class OpenChat {
       visualPosition(this.all(), this.view.turnId, visual.at, (itemId) => this.agentId(itemId));
     delete position.removed;
     // An MCP App is announced by the store that saved it and returned by its capture.
-    if (known?.type === "visual" && JSON.stringify(known.visual) === JSON.stringify(visual)) return true;
+    for (const [callId, drawing] of this.drawings) if (drawing.id === visual.id) this.drawings.delete(callId);
+    if (known?.type === "visual" && known.draft === undefined && JSON.stringify(known.visual) === JSON.stringify(visual)) return true;
     this.receiveItem({ id, type: "visual", turnId: known?.turnId ?? position.turnId, at: known?.at ?? visual.at, visual });
     this.persist();
     return true;
+  }
+
+  private receiveDrawing(callId: string, json: string): void {
+    if (this.phase !== "live") return;
+    let drawing = this.drawings.get(callId);
+    if (!drawing) this.drawings.set(callId, drawing = { id: randomUUID(), input: new DrawingInput() });
+    const html = drawing.input.push(json);
+    if (!html) return;
+    const id = visualItemId(drawing.id);
+    if (this.find(id)) return this.receiveDelta(id, html);
+    const at = Date.now();
+    this.receiveItem({
+      id, type: "visual", turnId: this.view.turnId, at, draft: html,
+      visual: { id: drawing.id, title: drawing.input.title || "Visual", at, kind: "html" },
+    });
+  }
+
+  private dropDrawing(callId: string): void {
+    const drawing = this.drawings.get(callId);
+    if (this.drawings.delete(callId) && drawing) this.removeItems([visualItemId(drawing.id)]);
+  }
+
+  /** The id under which the page with this title is already on screen, so the finished one takes its place. */
+  claimDrawing(title: string): string | undefined {
+    const drawing = [...this.drawings.values()].find((entry) => !entry.claimed && entry.input.title.trim() === title && this.find(visualItemId(entry.id)));
+    if (drawing) drawing.claimed = true;
+    return drawing?.id;
   }
 
   private captureApp(item: ChatItem): void {

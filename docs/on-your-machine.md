@@ -208,6 +208,7 @@ CLIs, hooks and the MCP server, and keep the legacy `SPARK_` prefix.
 | Variable | Meaning |
 |---|---|
 | `SPARK_PANE_ID`, `SPARK_AGENT_PANE_ID` | The Codara pane the process runs in. The hook script tags its events with it. |
+| `SPARK_IN_CHAT` | `1` for an agent Studio runs in its Chat, so its tools suggest drawing there and hold back in a terminal. |
 | `SPARK_HOOK_URL`, `SPARK_HOOK_TOKEN` | Where agents in the pane report hook events. |
 | `SPARK_HOME_DIR` | The Codara home, for hooks and MCP children (the same folder as `CODARA_HOME_DIR`). |
 | `SPARK_MCP_MODE`, `SPARK_RUN_ID` | In worker panes: which MCP tool set to expose, and which run the worker belongs to. |

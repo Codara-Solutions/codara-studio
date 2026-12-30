@@ -4,9 +4,8 @@ import type { AgentLine } from "@shared/agent-status";
 import type { SourceLane } from "@shared/source-lanes";
 import { unwrapIpcError } from "../../../lib/ipc-error";
 import { emitLocalToast } from "../../../notifications/local-toast";
-import { setRailFold } from "../../rail/railFolds";
 import { splitPath } from "../git-ui";
-import { writeView } from "../sourceControlMemory";
+import { rememberRepo, writeView } from "../sourceControlMemory";
 import { openLaneFile } from "./lane-file-open";
 import { findingsWriter } from "./reviewer-targets";
 
@@ -60,8 +59,8 @@ export default function LaneFindings({ lane, review }: { lane: SourceLane; revie
             title={`${finding.path}${finding.line ? `:${finding.line}` : ""}\n${finding.text}`}
             onClick={() => {
               // Opening it can switch to the lane's workspace: this list is there too.
-              writeView(lane.path, "agents");
-              setRailFold(`lane-own:${workspaceId}`, true);
+              writeView(lane.path, "tree");
+              rememberRepo(lane.path, { openRow: lane.branch ? `branch:${lane.branch}` : `checkout:${lane.id}` });
               void openLaneFile({ workspaceId, path: lane.path }, finding.path, { line: finding.line });
             }}
           >
@@ -81,7 +80,7 @@ export default function LaneFindings({ lane, review }: { lane: SourceLane; revie
       })}
       <button
         type="button"
-        className="lane-action lane-findings-send"
+        className="tree-do is-main lane-findings-send"
         data-testid="source-lane-findings-send"
         disabled={sending || asking}
         title={

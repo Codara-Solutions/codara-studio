@@ -13,6 +13,10 @@ export function registerChatVisualFramesIpc(handle: IpcHandle): void {
     (await import("./html-open")).openVisual(event.sender, text(id), theme));
   handle("chatVisualFrames:close", async (_event, token: unknown): Promise<void> =>
     (await import("./html-frame")).closeVisualDocument(text(token)));
+  handle("chatVisualFrames:openDrawing", async (event, theme: unknown): Promise<ChatVisualFrame> =>
+    (await import("./html-open")).openDrawing(event.sender, theme));
+  handle("chatVisualFrames:saveState", async (_event, id: unknown, state: unknown): Promise<void> =>
+    (await import("./store")).saveVisualState(text(id), text(state)));
   handle("chatVisualFrames:callTool", async (_event, chatId: unknown, id: unknown, name: unknown, args: unknown, approved: unknown) =>
     (await apps()).callMcpAppTool(text(chatId), text(id), text(name), record(args), approved === true));
   handle("chatVisualFrames:readResource", async (_event, chatId: unknown, id: unknown, uri: unknown) =>

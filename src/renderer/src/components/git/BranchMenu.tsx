@@ -2,14 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { GitBranch, GitBranchList, GitOpResult } from "@shared/types";
 import AnchoredMenu from "../chat/composer/AnchoredMenu";
 import { InlineInput } from "../file-icons/InlineInput";
-import { BranchIcon, Caret, Count, Empty, GroupLabel, IconButton, Spinner } from "./git-ui";
+import { BranchIcon, Caret, Count, Empty, IconButton, Spinner } from "./git-ui";
 import "./source-control.css";
 
 interface Props {
   /** Sits on the trigger's row, right of it. */
   trailing?: React.ReactNode;
-  /** A quiet word on the branch's sync state, after its name ("in sync"). */
-  note?: React.ReactNode;
   fallbackBranch?: string;
   cwd: string;
   /** Called after any branch mutation so the panel re-reads git state. */
@@ -27,7 +25,6 @@ interface Props {
 // of the panel re-reads git state.
 export default function BranchMenu({
   trailing,
-  note,
   fallbackBranch,
   cwd,
   onChanged,
@@ -195,11 +192,21 @@ export default function BranchMenu({
   }, [filter, local, remote]);
 
   if (!list || !list.isRepo) {
-    return fallbackBranch ? <div className="scm-pr"><BranchIcon /><span className="scm-truncate">{fallbackBranch}</span></div> : null;
+    return fallbackBranch || trailing ? (
+      <div className="scm-branch-row">
+        <span className="scm-branch-trigger">
+          <BranchIcon />
+          <span className="scm-truncate">{fallbackBranch}</span>
+        </span>
+        {trailing}
+      </div>
+    ) : null;
   }
 
   const label = list.detached ? "detached HEAD" : fallbackBranch ?? currentName ?? "no branch";
   const locked = disabled || busy !== null;
+  // A search looks everywhere, also in the part that is folded away.
+  const showRemotes = remotesOpen || (filter.trim() !== "" && filtered.remote.length > 0);
 
   return (
     <div
@@ -255,8 +262,6 @@ export default function BranchMenu({
         >
           {label}
         </span>
-        {currentName && <CurrentTrack branch={local.find((b) => b.current)} />}
-        {note}
         <span style={{ flex: 1 }} />
         {(loading || busy) && <Spinner size={11} />}
         <Caret open={open} />
@@ -281,9 +286,9 @@ export default function BranchMenu({
           <div style={{ padding: 8, borderBottom: "1px solid var(--rule)" }}>
             <input
               data-menu-autofocus
-              aria-label="Filter branches"
+              aria-label="Find a branch"
               value={filter}
-              placeholder="Filter branches…"
+              placeholder="Find a branch"
               spellCheck={false}
               disabled={locked}
               onChange={(e) => setFilter(e.target.value)}
@@ -314,7 +319,6 @@ export default function BranchMenu({
 
           <div style={{ overflowY: "auto", overflowX: "hidden", flex: 1, minHeight: 0 }}>
             {/* Local branches */}
-            <GroupLabel text="Local" count={local.length} />
             {filtered.local.length === 0 ? (
               <Empty text={filter ? "No matches." : "No local branches."} />
             ) : (
@@ -355,6 +359,7 @@ export default function BranchMenu({
               <>
                 <button
                   type="button"
+                  aria-expanded={showRemotes}
                   onClick={() => setRemotesOpen((v) => !v)}
                   style={{
                     appearance: "none",
@@ -362,33 +367,25 @@ export default function BranchMenu({
                     display: "flex",
                     alignItems: "center",
                     gap: 5,
-                    height: 24,
+                    height: 28,
                     padding: "0 10px",
-                    marginTop: 2,
+                    marginTop: 4,
                     border: "none",
                     borderTop: "1px solid var(--rule)",
                     background: "transparent",
-                    color: "var(--muted)",
+                    color: "var(--ink-dim)",
+                    fontFamily: "var(--font-sans)",
+                    fontSize: 12,
                     cursor: "default",
                     textAlign: "left",
                   }}
                 >
-                  <Caret open={remotesOpen} />
-                  <span
-                    style={{
-                      fontFamily: "var(--font-sans)",
-                      fontSize: 10,
-                      letterSpacing: "0.1em",
-                      fontWeight: 800,
-                      textTransform: "uppercase",
-                    }}
-                  >
-                    Remote
-                  </span>
+                  <Caret open={showRemotes} />
+                  Remote branches
                   <span style={{ flex: 1 }} />
                   <Count value={remote.length} />
                 </button>
-                {remotesOpen &&
+                {showRemotes &&
                   (filtered.remote.length === 0 ? (
                     <Empty text={filter ? "No matches." : "No remote branches."} />
                   ) : (
@@ -430,7 +427,7 @@ export default function BranchMenu({
                 }}
               >
                 <PlusGlyph />
-                <span>Create branch…</span>
+                <span>New branch</span>
               </FooterButton>
             )}
           </div>
@@ -598,11 +595,6 @@ const BranchRow = React.memo(function BranchRow({
 });
 
 // ── Small presentational pieces ───────────────────────────────────────────────
-
-function CurrentTrack({ branch }: { branch?: GitBranch }): React.ReactElement | null {
-  if (!branch || (branch.ahead === 0 && branch.behind === 0)) return null;
-  return <TrackBadges ahead={branch.ahead} behind={branch.behind} />;
-}
 
 function TrackBadges({ ahead, behind }: { ahead: number; behind: number }): React.ReactElement | null {
   if (ahead === 0 && behind === 0) return null;

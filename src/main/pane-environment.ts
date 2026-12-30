@@ -126,6 +126,8 @@ export function applyPaneIdentity(
   // Lets the MCP server place the terminals an agent opens beside its own
   // pane (terminal.create callerPaneId).
   env.SPARK_AGENT_PANE_ID = paneId;
+  // From a Studio started by an agent in another Studio's Chat.
+  delete env.SPARK_IN_CHAT;
   // The pane's `claude` and `codex` shell functions read Codara's per-launch
   // flags from this folder, replacing one inherited from another Studio's
   // pane. Exported even while the boot pass is still writing the files: the
