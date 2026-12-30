@@ -1111,6 +1111,23 @@ async function main() {
     assert.deepEqual(await painted(page), []);
   });
 
+  test("Enter right after typing steps through what was typed", async page => {
+    await start(page, { items: [user("a", "One needle"), user("b", "Two needles"), user("c", "Three needles")] });
+    await expectSoon(box(page)).toBeFocused();
+    await page.keyboard.press(FIND);
+    const field = page.getByRole("textbox", { name: "Find" });
+    await field.waitFor();
+    await field.evaluate(async (input) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "needle");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await Promise.resolve();
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    await expectSoon(count(page)).toHaveText("2 of 3");
+    await page.waitForTimeout(150);
+    await expectSoon(count(page)).toHaveText("2 of 3");
+  });
+
   test("typing in find renders no row, and a running reply is counted", async page => {
     const items = Array.from({ length: 80 }, (_, i) => [user("u" + i, "Question " + i), say("a" + i, "Answer **" + i + "**")]).flat();
     items[159] = { ...items[159], streaming: true };

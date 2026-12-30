@@ -54,6 +54,8 @@ export const ChatFind = memo(function ChatFind({ client, root, scroller, content
   const [older, setOlder] = useState<"none" | "waiting" | "loading">("none");
   const highlights = useMemo(() => new FindHighlights(), []);
   const state = useRef({ matches: [] as Match[], current: -1, compiled: null as CompiledFind | null, openToken: 0 }).current;
+  /** Runs the search that waits for the typing to end. */
+  const waiting = useRef<(() => void) | null>(null);
 
   const paint = useCallback((): Range | null => {
     const { compiled, matches } = state;
@@ -125,8 +127,17 @@ export const ChatFind = memo(function ChatFind({ client, root, scroller, content
       return highlights.clear();
     }
     setStatus(now => ({ ...now, pending: true }));
-    const timer = setTimeout(() => run(true), TYPING_MS);
-    return () => clearTimeout(timer);
+    const search = () => {
+      clearTimeout(timer);
+      waiting.current = null;
+      run(true);
+    };
+    const timer = setTimeout(search, TYPING_MS);
+    waiting.current = search;
+    return () => {
+      clearTimeout(timer);
+      waiting.current = null;
+    };
   }, [open, active, run, highlights, state]);
 
   // While the bar is open, new words count and rows drawn again are painted again.
@@ -179,7 +190,11 @@ export const ChatFind = memo(function ChatFind({ client, root, scroller, content
     setOlder(client.getView().snapshot?.earlier ? "waiting" : "none");
   };
 
-  const step = (delta: number) => { if (state.matches.length) goTo(stepMatch(state.current, delta, state.matches.length)); };
+  const step = (delta: number) => {
+    // Run later, it would take back this step.
+    waiting.current?.();
+    if (state.matches.length) goTo(stepMatch(state.current, delta, state.matches.length));
+  };
   const next = () => step(1);
   const previous = () => step(-1);
   keys.current = useFindKeys(open, next, previous, session.close);
