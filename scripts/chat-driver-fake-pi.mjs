@@ -1,5 +1,6 @@
-// A scripted `pi --mode rpc` for test-chat-driver-pi.mjs.
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+// A scripted `pi --mode rpc` for test-chat-driver-pi.mjs and tests/e2e/chat-visual-stream.spec.ts.
+import { spawn } from "node:child_process";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const { FAKE_LOG, FAKE_MODE: mode, HOME } = process.env;
@@ -55,7 +56,43 @@ const tool = async (name, input) => {
   say(JSON.stringify(answer));
 };
 
+/** One call of Studio's MCP server, started by this process as Pi starts it. */
+const studioTool = (name, args) => new Promise((resolve, reject) => {
+  const server = spawn(process.execPath, [process.env.FAKE_MCP], { stdio: ["pipe", "pipe", "inherit"] });
+  let output = "";
+  server.on("error", reject);
+  server.stdout.on("data", (chunk) => {
+    output += chunk;
+    const answer = output.split("\n").slice(0, -1).map((line) => JSON.parse(line)).find((message) => message.id === 2);
+    if (!answer) return;
+    server.kill();
+    resolve(answer.result ?? answer.error);
+  });
+  for (const message of [
+    { id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "pi", version: "1" } } },
+    { method: "notifications/initialized" },
+    { id: 2, method: "tools/call", params: { name, arguments: args } },
+  ]) server.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+});
+
 const TURNS = {
+  /** Writes FAKE_PAGE as a model does, stops at the end until FAKE_GO exists, then makes the call. */
+  async page() {
+    const args = { title: "Dinner", html: readFileSync(process.env.FAKE_PAGE, "utf8") };
+    const toolName = "mcp__codara-studio__codara_html_render";
+    event({ type: "toolcall_start", contentIndex: 0, id: "page", toolName });
+    const json = JSON.stringify(args);
+    for (let at = 0; at < json.length; at += 23) {
+      if (at + 23 >= json.length) while (!existsSync(process.env.FAKE_GO)) await pause(50);
+      event({ type: "toolcall_delta", contentIndex: 0, delta: json.slice(at, at + 23) });
+      await pause(10);
+    }
+    write({ type: "tool_execution_start", toolCallId: "page", toolName, args });
+    const result = await studioTool("codara_html_render", args);
+    note({ rendered: result });
+    write({ type: "tool_execution_end", toolCallId: "page", isError: result.isError === true, result });
+    say("Enjoy the meal.");
+  },
   async draw() {
     for (const [index, toolName, delta] of [[0, "bash", '{"command":"ls"}'], [1, "mcp__codara-studio__codara_html_render", '{"title":"T","html":"<p>hi"}']]) {
       event({ type: "toolcall_start", contentIndex: index, id: `d${index}`, toolName });
