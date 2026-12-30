@@ -73,8 +73,8 @@ function sameNotListed(a: GitStatus["untrackedNotListed"], b: GitStatus["untrack
   return a.folders.every((folder, i) => folder.path === b.folders[i].path && folder.count === b.folders[i].count);
 }
 
-// Cheap shallow equality on git log. Commit shas are the identity here — if
-// every row hash + ref decoration is unchanged, the graph view models can be
+// Cheap shallow equality on git log. Commit shas are the identity here: if
+// every row's hash, refs and age are unchanged, the graph view models can be
 // reused and the memoized commit rows skip re-rendering.
 function sameLog(a: GitLog | null, b: GitLog | null): boolean {
   if (a === b) return true;
@@ -89,6 +89,8 @@ function sameLog(a: GitLog | null, b: GitLog | null): boolean {
       x.hash !== y.hash ||
       x.subject !== y.subject ||
       x.isHead !== y.isHead ||
+      // The rows show it as an age ("9h"), which moves while the commit does not.
+      x.relativeDate !== y.relativeDate ||
       x.graph !== y.graph
     ) {
       return false;

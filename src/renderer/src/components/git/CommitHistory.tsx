@@ -386,7 +386,7 @@ const CommitRowView = React.memo(function CommitRowView({
             {row.subject || "(no message)"}
           </span>
           {refs.map((ref) => (
-            <RefBadge key={ref} refName={ref} />
+            <RefBadge key={ref} refName={ref} remote={row.refKinds?.[ref] === "remote"} />
           ))}
           <span style={{ flex: 1 }} />
           <span
@@ -783,8 +783,7 @@ function GraphLane({
   );
 }
 
-function RefBadge({ refName }: { refName: string }): React.ReactElement {
-  const remote = refName.includes("/");
+function RefBadge({ refName, remote }: { refName: string; remote: boolean }): React.ReactElement {
   const tint = remote ? REMOTE_REF_COLOR : LOCAL_REF_COLOR;
   // Strip noisy prefixes: "origin/HEAD" → "origin", "origin/main" → "main".
   const label =

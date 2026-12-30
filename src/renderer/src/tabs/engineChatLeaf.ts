@@ -140,6 +140,7 @@ export function leafInChat(leaf: TerminalLeaf, chat: TerminalLeafEngineChat, wor
   const {
     autorun: _autorun, agentSession: _agentSession, hibernation: _hibernation, bootResume: _bootResume,
     agentPermission: _agentPermission, restoreAsleep: _restoreAsleep, scrollback: _scrollback, delegated: _delegated,
+    agentView: _agentView,
     nativeClaudeProfileId: _claude, nativeGrokProfileId: _grok, detectedUrl: _url, ...rest
   } = leaf;
   const { handoff: _handoff, ...engineChat } = chat;
@@ -155,6 +156,25 @@ export function mayOpenInChat(leaf: TerminalLeaf): boolean {
   return !leaf.engineChat && !leaf.content && !isRemotePath(leaf.cwd) &&
     !leaf.machineAttachment && !leaf.guestSession && !leaf.origin && !leaf.openedBy && !leaf.agentOwner &&
     !leaf.delegated && leaf.worker?.source !== "spark";
+}
+
+/**
+ * A pane saved while its Chat was a view over the terminal, now that the
+ * session to bring back is known (null: none). Without one it is a terminal.
+ */
+export function savedChatLeaf(leaf: TerminalLeaf, session: TerminalAgentSession | null | undefined): TerminalLeaf {
+  if (!leaf.agentView) return leaf;
+  const { agentView: _agentView, ...terminal } = leaf;
+  if (!session?.sessionId || session.sessionId === ANTIGRAVITY_CONTINUE_SESSION_ID || !mayOpenInChat(leaf)) return terminal;
+  const account = sessionAccount(session, session.runtime);
+  const kept = leaf.agentPermission?.runtime === session.runtime ? leaf.agentPermission : null;
+  const chat = savedEngineChat({
+    runtime: session.runtime, nativeSessionId: session.sessionId, cwd: session.cwd ?? leaf.cwd,
+    ...(account ? { accountProfileId: account } : {}),
+    ...(kept?.mode ? { settings: { permissionMode: kept.mode } } : {}),
+    ...(kept?.asksFirst ? { asksFirst: true } : {}),
+  });
+  return chat ? leafInChat(terminal, chat) : terminal;
 }
 
 /**

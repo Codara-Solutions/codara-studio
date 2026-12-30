@@ -143,15 +143,25 @@ async function main() {
     assert.equal(mod.stripTransientPaneState(node, true), node);
   });
 
-  test("a pane saved in the Chat that read the terminal comes back as its terminal", () => {
-    const blob = () => leaf({ agentView: "chat", agentSession: pointer(), chatDraft: { runtime: "claude", current: "old", images: [] } });
-    const first = blob();
-    mod.cleanupTransientTerminalState(first);
-    for (const back of [first, relaunch(first, true)]) {
-      for (const key of ["agentView", "chatDraft", "engineChat"]) assert.ok(!(key in back), key);
-      assert.equal(back.agentSession.sessionId, SESSION);
-      assert.equal(mod.mayOpenInChat(back), true);
+  test("a pane saved in the Chat that read the terminal comes back in Chat", () => {
+    const back = relaunch(leaf({ agentView: "chat", agentSession: pointer({ nativeClaudeProfileId: "personal" }), scrollback: "x", chatDraft: { runtime: "claude", current: "old" } }), true);
+    assert.ok(back.agentView === "chat" && !back.chatDraft, "the mark waits for the session");
+    const opened = mod.savedChatLeaf(back, back.agentSession);
+    assert.deepEqual(opened.engineChat, chat({ accountProfileId: "personal" }));
+    for (const key of ["agentView", "agentSession", "bootResume", "scrollback"]) assert.ok(!(key in opened), key);
+    assert.deepEqual(relaunch(opened, true).engineChat, opened.engineChat);
+    const asks = mod.savedChatLeaf({ ...back, agentPermission: { runtime: "claude", mode: "default", asksFirst: true } }, back.agentSession);
+    assert.deepEqual(asks.engineChat, chat({ accountProfileId: "personal", settings: { permissionMode: "default" }, asksFirst: true }));
+  });
+  test("without a session to bring back, or driven by someone else, it is a terminal", () => {
+    const saved = leaf({ agentView: "chat" });
+    for (const [node, session] of [[saved, null], [saved, pointer({ sessionId: "" })], [saved, pointer({ sessionId: "a; rm -rf /" })], [leaf({ agentView: "chat", agentOwner: {} }), pointer()]]) {
+      const back = mod.savedChatLeaf(node, session);
+      assert.ok(!back.engineChat && !("agentView" in back));
     }
+    const plain = leaf({ agentSession: pointer() });
+    assert.equal(mod.savedChatLeaf(plain, pointer()), plain);
+    assert.ok(!("agentView" in relaunch(leaf({ agentView: "terminal" }), true)));
   });
   test("the view last picked for new sessions is kept, except where Chat cannot run", () => {
     mod.store.set("codara.sessions.launchView", "terminal");
