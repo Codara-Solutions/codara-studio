@@ -21,7 +21,9 @@ import {
   GIT_FIX_KINDS,
   GIT_FIX_LIMITS,
   capText,
+  behindRequest,
   checksRequest,
+  commitRequest,
   conflictExcerpt,
   conflictsRequest,
   hookRequest,
@@ -34,7 +36,9 @@ import {
   sliceLogTail,
   tailText,
   type GitFixAgentsAvailable,
+  type GitFixBehindContext,
   type GitFixChecksContext,
+  type GitFixCommitContext,
   type GitFixConflictContext,
   type GitFixConflictFile,
   type GitFixConflictOperation,
@@ -320,6 +324,50 @@ export async function readChecksContext(cwd: string, deps: GitFixContextDeps): P
     pullRequest,
     checks: listed.map(({ jobId: _jobId, ...check }) => check),
     omittedChecks: failing.length - listed.length,
+  };
+}
+
+// ── A pull request that conflicts with its base ─────────────────────────────
+
+export async function readBehindContext(cwd: string, deps: GitFixContextDeps): Promise<GitFixBehindContext> {
+  await requireGh(deps);
+  let summary: Awaited<ReturnType<GitHubCliAdapter["getCurrentPullRequest"]>>;
+  try {
+    summary = await deps.github.getCurrentPullRequest(cwd, await deps.github.resolveRepository(cwd));
+  } catch (cause) {
+    throw githubFailure(cause);
+  }
+  if (!summary) throw new GitFixError("This branch has no pull request on GitHub yet.");
+  if (summary.state !== "OPEN") throw new GitFixError(`Pull request #${summary.number} is no longer open.`);
+  if (summary.mergeStateStatus !== "DIRTY") throw new GitFixError(`#${summary.number} has no conflicts right now.`);
+  return {
+    pullRequest: {
+      number: summary.number,
+      title: oneLine(summary.title),
+      url: oneLine(summary.url, 500),
+      headBranch: oneLine(summary.headBranch),
+      baseBranch: oneLine(summary.baseBranch),
+      ...(summary.headCommitOid ? { headCommitOid: summary.headCommitOid } : {}),
+    },
+  };
+}
+
+// ── Work that is not committed yet ──────────────────────────────────────────
+
+export async function readCommitContext(cwd: string, deps: GitFixContextDeps): Promise<GitFixCommitContext> {
+  const branch = await gitOrEmpty(deps, cwd, ["branch", "--show-current"]);
+  let status: string;
+  try {
+    status = await git(deps, cwd, ["--no-optional-locks", "-c", "core.quotepath=off", "status", "--short", "--untracked-files=all"]);
+  } catch (cause) {
+    throw new GitFixError(cause instanceof Error ? cause.message : "Git could not read this folder.");
+  }
+  const files = status.split("\n").filter((line) => line.trim()).map((line) => line.slice(0, 3) + oneLine(line.slice(3), 300));
+  if (!files.length) throw new GitFixError("There is nothing to commit right now.");
+  return {
+    ...(branch ? { branch } : {}),
+    files: files.slice(0, GIT_FIX_LIMITS.stagedFiles),
+    omittedFiles: Math.max(0, files.length - GIT_FIX_LIMITS.stagedFiles),
   };
 }
 
@@ -631,6 +679,10 @@ export async function prepareGitFix(raw: unknown, deps: GitFixContextDeps = prod
         return { ok: true, request: conflictsRequest(await readConflictContext(input.cwd, deps)) };
       case "review":
         return { ok: true, request: reviewRequest(await readReviewContext(input.cwd, deps)) };
+      case "behind":
+        return { ok: true, request: behindRequest(await readBehindContext(input.cwd, deps)) };
+      case "commit":
+        return { ok: true, request: commitRequest(await readCommitContext(input.cwd, deps)) };
     }
   } catch (cause) {
     if (cause instanceof GitFixError) return { ok: false, error: cause.message };

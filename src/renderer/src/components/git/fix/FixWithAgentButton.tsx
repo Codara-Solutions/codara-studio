@@ -23,6 +23,8 @@ export interface FixWithAgentButtonProps {
    * hides, but a dialog already open stays until the user closes it.
    */
   hidden?: boolean;
+  /** A button that takes its look from its place, with no spark of its own. */
+  className?: string;
 }
 
 export default function FixWithAgentButton({
@@ -34,6 +36,7 @@ export default function FixWithAgentButton({
   commitMessage,
   tone = "default",
   hidden = false,
+  className,
 }: FixWithAgentButtonProps): React.ReactElement | null {
   const [open, setOpen] = useState(false);
   const [hover, setHover] = useState(false);
@@ -58,7 +61,8 @@ export default function FixWithAgentButton({
           onClick={() => setOpen(true)}
           onMouseEnter={() => setHover(true)}
           onMouseLeave={() => setHover(false)}
-          style={{
+          className={className}
+          style={className ? undefined : {
             appearance: "none",
             alignSelf: "flex-start",
             display: "inline-flex",
@@ -77,7 +81,7 @@ export default function FixWithAgentButton({
             cursor: "default",
           }}
         >
-          <SparkGlyph />
+          {className ? null : <SparkGlyph />}
           {label}
         </button>
       )}
