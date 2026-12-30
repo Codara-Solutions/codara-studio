@@ -84,7 +84,7 @@ export async function prepareChatLaunch(request: ChatOpenRequest, chatId: string
     const childEnv: Record<string, string> = {};
     for (const [key, value] of Object.entries(account.env)) if (typeof value === "string") childEnv[key] = value;
     if (request.paneId !== null) {
-      const revoke = applyPaneSocketAccess(childEnv, request.paneId);
+      const revoke = applyPaneSocketAccess(childEnv, request.paneId, { keepEarlier: true });
       if (revoke) releases.push(revoke);
     }
     return { binary, env: childEnv, launchArgs: account.args, ...(account.mcpServer ? { mcpServer: account.mcpServer } : {}), accountProfileId: account.accountProfileId, release };

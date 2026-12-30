@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { ASKS_MODE, chatLimit, exceedsLimit, modeLimit, modeWithin } from "@shared/agent-permission";
 import type { ChatContinued, ChatEngineApi, ChatEngineRuntime, ChatItem, ChatOpenRequest, ChatResult, ChatSettings, ChatSnapshot } from "@shared/chat-engine";
 import type { ChatVisual } from "@shared/chat-visuals";
 import type { ChatMcpHost } from "./driver";
@@ -88,7 +89,14 @@ export class ChatRegistry implements Omit<ChatEngineApi, "onEvent" | "trustFolde
     try {
       const { items, complete } = await old.whole();
       const pastId = `past-${randomUUID()}`;
-      const { nativeSessionId, settings: used, turns } = old.current;
+      const { nativeSessionId, settings: used, turns, capabilities } = old.current;
+      // An agent that failed before it ran named no modes.
+      const limit = capabilities.permissionModes.length ? chatLimit(old.current)
+        : used.permissionMode ? modeLimit(old.runtime, used.permissionMode) : null;
+      const within = (wanted: ChatSettings = {}): ChatSettings => {
+        const permissionMode = modeWithin(limit, runtime, wanted.permissionMode);
+        return permissionMode === undefined ? wanted : { ...wanted, permissionMode };
+      };
       const sessions = (old.before?.sessions ?? []).filter((session) => session.runtime !== old.runtime);
       if (nativeSessionId) sessions.push({ runtime: old.runtime, nativeSessionId, settings: used, ...(old.account ? { accountProfileId: old.account } : {}) });
       const line: ChatItem = { id: `${pastId}:switch`, type: "agent-switch", turnId: null, at: Date.now(), from: old.runtime, to: runtime };
@@ -99,9 +107,9 @@ export class ChatRegistry implements Omit<ChatEngineApi, "onEvent" | "trustFolde
       });
 
       const back = sessions.find((session) => session.runtime === runtime);
-      let opened = back ? await this.beside(old, past(true), back) : null;
+      let opened = back ? await this.beside(old, past(true), { ...back, settings: within(back.settings) }) : null;
       // Its session was deleted or cannot be read. A new one gets the whole note.
-      if (!opened || !opened.result.ok && !opened.result.needsTrust) opened = await this.beside(old, past(false), { runtime, settings: settings ?? {} });
+      if (!opened || !opened.result.ok && !opened.result.needsTrust) opened = await this.beside(old, past(false), { runtime, settings: within(settings) });
       const { chat, record, result } = opened;
       if (!result.ok) return result;
 
@@ -111,6 +119,10 @@ export class ChatRegistry implements Omit<ChatEngineApi, "onEvent" | "trustFolde
       };
       const changed = this.chats.get(id) !== old ? "This chat closed meanwhile." : old.leaveRefusal();
       if (changed) return await undo(changed);
+      const asksInPi = runtime === "pi" && chat.current.settings.permissionMode === ASKS_MODE.pi;
+      if (!asksInPi && exceedsLimit(chatLimit(chat.current), limit)) {
+        return await undo("The other agent did not take a permission mode as strict as this chat's.");
+      }
       try {
         if (record) await this.deps.past.save(record);
       } catch {

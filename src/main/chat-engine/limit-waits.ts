@@ -21,8 +21,8 @@ interface LimitWait {
 export interface LimitWaitDeps {
   file: string;
   chat(paneId: string): OpenChat | null;
-  /** Opens the pane's resting chat out of sight. */
-  wake(paneId: string): Promise<unknown>;
+  /** Opens the pane's resting chat out of sight. `refused`: why it did not. */
+  wake(paneId: string): Promise<{ refused?: string | null } | void>;
   login(runtime: ChatEngineRuntime): Promise<string | null>;
   send(chat: OpenChat): Promise<string | null>;
   changed(): void;
@@ -33,6 +33,8 @@ export interface LimitWaitDeps {
 const LONGEST_TIMER_MS = 2 ** 31 - 1;
 /** A pane that never came back in this long is gone. */
 const FORGET_AFTER_MS = 7 * 24 * 3600_000;
+const WAKE_TRIES = 5;
+const WAKE_AGAIN_MS = 60_000;
 
 const isWait = (value: unknown): value is LimitWait => {
   const wait = value as LimitWait | null;
@@ -42,8 +44,8 @@ const isWait = (value: unknown): value is LimitWait => {
 
 export class LimitWaits {
   private readonly waits = new Map<string, LimitWait>();
-  /** Due, and their chats asked to open once. The chat's own idle state goes on from there. */
-  private readonly woken = new Set<string>();
+  /** Due, and how often their chats were asked to open. Once open, the chat's own idle state goes on from there. */
+  private readonly woken = new Map<string, number>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private saving: Promise<void> = Promise.resolve();
 
@@ -150,16 +152,15 @@ export class LimitWaits {
     const { paneId } = wait;
     const chat = this.chatOf(wait);
     if (!chat) {
-      if (this.woken.has(paneId)) return;
-      this.woken.add(paneId);
-      await this.deps.wake(paneId).catch(() => this.deps.log("a waiting chat could not be opened yet"));
+      if (!this.woken.has(paneId)) await this.wake(wait, 1);
       return;
     }
     if (this.of(chat) !== wait) return this.cancel(paneId);
     // The end of its turn decides.
     if (chat.current.state !== "idle") return;
     if (await this.otherLogin(wait)) return this.cancel(paneId);
-    if (this.waits.get(paneId) !== wait || wait.at > Date.now()) return;
+    // If the other agent does not start, this one still goes on.
+    if (this.waits.get(paneId) !== wait || wait.at > Date.now() || chat.changingAgents) return;
     // Off the disk before the agent hears of it: after a crash here it is
     // lost, and the user sees the notice again. It never goes out twice.
     try {
@@ -169,8 +170,26 @@ export class LimitWaits {
       return;
     }
     if (chat.phase !== "live" || chat.current.state !== "idle") return;
+    if (chat.changingAgents) {
+      this.waits.set(paneId, wait);
+      this.show(chat, wait.at);
+      await this.save().catch(() => this.deps.log("a wait could not be saved again"));
+      return;
+    }
     const problem = await this.deps.send(chat);
     if (problem) this.deps.log("a chat did not take the message to continue");
+  }
+
+  private async wake(wait: LimitWait, tries: number): Promise<void> {
+    const { paneId } = wait;
+    this.woken.set(paneId, tries);
+    const failed = await this.deps.wake(paneId).then((answer) => !!answer?.refused, () => true);
+    if (!failed) return;
+    this.deps.log("a waiting chat could not be opened yet");
+    if (tries >= WAKE_TRIES) return;
+    setTimeout(() => {
+      if (this.waits.get(paneId) === wait && this.woken.get(paneId) === tries && !this.chatOf(wait)) void this.wake(wait, tries + 1);
+    }, WAKE_AGAIN_MS).unref?.();
   }
 
   private async otherLogin(wait: LimitWait): Promise<boolean> {

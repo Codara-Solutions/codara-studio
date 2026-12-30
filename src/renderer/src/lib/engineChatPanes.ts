@@ -580,6 +580,7 @@ export class EngineChatPanes {
     let force = false;
     let queueAccepted = false;
     let modeAccepted: string | null = null;
+    let emptyAccepted = false;
     for (;;) {
       this.opening(paneId, "terminal", started.runtime);
       const snapshot = (await api?.forPane(paneId)) ?? null;
@@ -610,6 +611,17 @@ export class EngineChatPanes {
             const now = await api.snapshot(snapshot.id);
             return now !== null && busy(now.state);
           });
+        continue;
+      }
+      // What was said before is told with the first message sent in Chat.
+      if (chat.continues && !snapshot.nativeSessionId && !emptyAccepted) {
+        await this.ask(paneId, {
+          to: "terminal",
+          text: `${name} has not been told about this chat yet.`,
+          details: [`In Terminal it would start without it. Send ${name} a message here first to keep the conversation.`],
+          choices: [{ id: "cancel", label: "Stay in Chat", kind: "primary" }, { id: "go", label: "Start empty in Terminal", kind: "danger" }],
+        });
+        emptyAccepted = true;
         continue;
       }
       if (snapshot.queue.length > 0 && !queueAccepted) {

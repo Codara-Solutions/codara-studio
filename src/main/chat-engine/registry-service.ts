@@ -41,7 +41,7 @@ export function createChatRegistry(waitsFile: string): { registry: ChatRegistry;
   const waits: LimitWaits = new LimitWaits({
     file: waitsFile,
     chat: (paneId) => registry.peekPane(paneId),
-    wake: (paneId) => requestTerminalOp("wakeAgent", { paneId }, { timeoutMs: 60_000 }),
+    wake: (paneId) => requestTerminalOp<{ refused?: string | null }>("wakeAgent", { paneId }, { timeoutMs: 60_000 }),
     login: activeLogin,
     send: (chat) => studio.send(chat, CONTINUE_TEXT, "studio"),
     changed: signalAgentBoardChanged,

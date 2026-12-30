@@ -1168,6 +1168,8 @@ export class OpenChat {
 
   stay(): void { this.leaving = false; }
 
+  get changingAgents(): boolean { return this.leaving; }
+
   /** The agent began to work by itself since leave(). */
   leaveRefusal(): string | null { return this.phase === "failed" || this.phase === "closed" ? null : this.closeRefusal(); }
 

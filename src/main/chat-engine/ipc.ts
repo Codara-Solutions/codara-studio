@@ -125,7 +125,10 @@ export function registerChatEngineIpc(handle: IpcHandle): void {
   call("continueWith", async (registry, [id, runtime, settings]) => {
     const result = await registry.continueWith(parseId(id), parseRuntime(runtime), settings === undefined || settings === null ? undefined : parseSettings(settings));
     // The limit was the other agent's: nothing is left to wait for.
-    if (result.ok) (await engine()).waits.cancel(result.value.paneId);
+    const { waits } = await engine();
+    if (result.ok) waits.cancel(result.value.paneId);
+    // Its time may have come while the other agent was starting.
+    else waits.check();
     return result;
   });
   call("close", async (registry, [id, options]) =>

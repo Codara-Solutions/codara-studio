@@ -122,12 +122,13 @@ export function setAgentSocketCapabilityEndpoint(value: string | null): void {
 /**
  * A terminal pane's own socket credential, exported into that pane only.
  * Null while the socket is not listening: the pane then has no helper
- * access. Minting again for a pane id replaces its earlier token.
+ * access. Minting again for a pane id replaces its earlier token, unless its
+ * holder still runs: a chat that changes agents has two until one ends.
  */
-export function mintPaneSocketCapability(paneId: string): MintedPaneSocketCapability | null {
+export function mintPaneSocketCapability(paneId: string, options: { keepEarlier?: boolean } = {}): MintedPaneSocketCapability | null {
   if (!endpoint || !validIdentity(paneId)) return null;
   const previous = paneTokenHashByPaneId.get(paneId);
-  if (previous) paneIdByTokenHash.delete(previous);
+  if (previous && !options.keepEarlier) paneIdByTokenHash.delete(previous);
   if (paneIdByTokenHash.size >= MAX_ACTIVE_PANE_CAPABILITIES) return null;
   const token = randomBytes(32).toString("hex");
   const hash = tokenHash(token);
