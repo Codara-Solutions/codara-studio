@@ -10,6 +10,10 @@ import { join } from "node:path";
 // Shift+Enter and F3 (wrapping), honours the match case / whole word / regex
 // toggles, and on Escape gives focus back to where it was.
 
+const MAC = process.platform === "darwin";
+// Option alone types a character on macOS, so the find toggles take Cmd too.
+const OPTION = MAC ? "Meta+Alt" : "Alt";
+
 // Seven "needle"s ignoring case, five in lower case, five whole words, four
 // both.
 const CODE = [
@@ -165,8 +169,8 @@ test("Ctrl+F finds in the editor, Markdown preview, PDF and CSV views", async ()
     const editor = page.locator(".cm-content:visible");
     await expect(editor).toBeVisible({ timeout: 15_000 });
     await editor.click();
-    await page.keyboard.press("Control+Home");
-    await page.keyboard.press("Control+f");
+    await page.keyboard.press("ControlOrMeta+Home");
+    await page.keyboard.press("ControlOrMeta+f");
     await expect(bar).toHaveCount(1);
     await expect(bar).toHaveAttribute("aria-label", "Find in file");
     await expect(field).toBeFocused();
@@ -181,42 +185,42 @@ test("Ctrl+F finds in the editor, Markdown preview, PDF and CSV views", async ()
     await expect(count).toHaveText("7 of 7");
     await page.keyboard.press("F3");
     await expect(count).toHaveText("1 of 7");
-    await page.keyboard.press("Alt+c");
+    await page.keyboard.press(`${OPTION}+c`);
     await expect(toggle("Match case")).toHaveAttribute("aria-pressed", "true");
     await expect(count).toHaveText(/ of 5$/);
-    await page.keyboard.press("Alt+w");
+    await page.keyboard.press(`${OPTION}+w`);
     await expect(count).toHaveText(/ of 4$/);
-    await page.keyboard.press("Alt+c");
+    await page.keyboard.press(`${OPTION}+c`);
     await expect(count).toHaveText(/ of 5$/);
-    await page.keyboard.press("Alt+w");
+    await page.keyboard.press(`${OPTION}+w`);
     await expect(count).toHaveText(/ of 7$/);
-    await page.keyboard.press("Alt+r");
+    await page.keyboard.press(`${OPTION}+r`);
     await expect(toggle("Use regular expression")).toHaveAttribute("aria-pressed", "true");
     await field.fill("need(");
     await expect(count).toHaveText("Invalid pattern");
     await expect(field).toHaveAttribute("aria-invalid", "true");
     await field.fill("need\\w+");
     await expect(count).toHaveText(/ of 7$/);
-    await page.keyboard.press("Alt+r");
+    await page.keyboard.press(`${OPTION}+r`);
     await field.fill("needle");
     await expect(count).toHaveText(/ of 7$/);
     // Ctrl+F from the document again focuses the field with its text selected.
     await editor.click();
-    await page.keyboard.press("Control+f");
+    await page.keyboard.press("ControlOrMeta+f");
     await expect(field).toBeFocused();
     expect(await fieldFullySelected(page)).toBe(true);
     await page.keyboard.press("Escape");
     await expect(bar).toHaveCount(0);
     expect(await activeDescription(page)).toBe("editor");
     // Replace all, in the editor only.
-    await page.keyboard.press("Control+h");
+    await page.keyboard.press(MAC ? "Meta+Alt+f" : "Control+h");
     await expect(bar.getByRole("textbox", { name: "Replace with" })).toBeFocused();
     await page.keyboard.type("pin");
-    await page.keyboard.press("Control+Alt+Enter");
+    await page.keyboard.press("ControlOrMeta+Alt+Enter");
     await expect(count).toHaveText("No results");
     await expect(editor).toContainText("export const pin = ");
     await page.keyboard.press("Escape");
-    await page.keyboard.press("Control+z");
+    await page.keyboard.press("ControlOrMeta+z");
     await expect(editor).toContainText("export const needle = ");
 
     // Markdown preview: the search starts at the selection.
@@ -240,7 +244,7 @@ test("Ctrl+F finds in the editor, Markdown preview, PDF and CSV views", async ()
         return;
       }
     });
-    await page.keyboard.press("Control+f");
+    await page.keyboard.press("ControlOrMeta+f");
     await expect(bar).toHaveCount(1);
     await expect(bar).toHaveAttribute("aria-label", "Find in Markdown preview");
     await expect(field).toHaveValue("haystack");
@@ -277,7 +281,7 @@ test("Ctrl+F finds in the editor, Markdown preview, PDF and CSV views", async ()
     await open("report.pdf");
     await expect(page.locator(".codara-pdf-text-layer span").first()).toBeAttached({ timeout: 20_000 });
     await page.locator("[data-pdf-page]").first().click();
-    await page.keyboard.press("Control+f");
+    await page.keyboard.press("ControlOrMeta+f");
     await expect(bar).toHaveAttribute("aria-label", "Find in PDF");
     await expect(field).toBeFocused();
     await field.fill("needle");
@@ -287,10 +291,10 @@ test("Ctrl+F finds in the editor, Markdown preview, PDF and CSV views", async ()
     await page.keyboard.press("Enter");
     await expect(count).toHaveText("3 of 3");
     await expect.poll(async () => (await highlightSizes(page))[1]).toBe(1);
-    await page.keyboard.press("Alt+w");
+    await page.keyboard.press(`${OPTION}+w`);
     await field.fill("need");
     await expect(count).toHaveText("No results");
-    await page.keyboard.press("Alt+w");
+    await page.keyboard.press(`${OPTION}+w`);
     await expect(count).toHaveText(/ of 3$/);
     await page.keyboard.press("Escape");
     await expect(bar).toHaveCount(0);
@@ -301,7 +305,7 @@ test("Ctrl+F finds in the editor, Markdown preview, PDF and CSV views", async ()
     const firstCell = page.locator('.grid-view [data-cell="0:0"]');
     await expect(firstCell).toBeVisible({ timeout: 15_000 });
     await firstCell.click();
-    await page.keyboard.press("Control+f");
+    await page.keyboard.press("ControlOrMeta+f");
     await expect(bar).toHaveAttribute("aria-label", "Find in table");
     await field.fill("needle park");
     await expect(count).toHaveText("1 of 1");

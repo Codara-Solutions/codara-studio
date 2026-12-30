@@ -1,4 +1,5 @@
 // test-runner: heavy
+// test-runner: built (the packaged launcher is checked too)
 "use strict";
 
 // Drive Studio's actual shell wrappers in a PTY. The fake Pi observes the

@@ -42,7 +42,9 @@ interface Fixture {
 }
 
 async function prepare(): Promise<Fixture> {
-  const root = await mkdtemp(join(tmpdir(), "codara-open-file-paths-"));
+  // A path is one link only while it fits on one terminal row, and macOS's
+  // tmpdir() is long enough to wrap it.
+  const root = await mkdtemp(join(process.platform === "darwin" ? "/private/tmp" : tmpdir(), "codara-open-file-paths-"));
   const home = join(root, "home");
   // Folders with spaces, as in ~/Documents/Codara SL.
   const cwd = join(root, "Codara SL", "My Project");

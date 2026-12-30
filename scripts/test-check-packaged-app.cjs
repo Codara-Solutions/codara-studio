@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { finished } = require("node:stream/promises");
 const yaml = require("js-yaml");
 const asar = require("@electron/asar");
 const { checkArchive, findArchives, requiredPackages, main } = require("./check-packaged-app.cjs");
@@ -57,7 +58,8 @@ async function packApp(name, { omit = [] } = {}) {
   }
   const archive = path.join(temporary, name, "resources", "app.asar");
   fs.mkdirSync(path.dirname(archive), { recursive: true });
-  await asar.createPackage(root, archive);
+  // It hands back the archive's stream before the last files are on disk.
+  await finished(await asar.createPackage(root, archive));
   return archive;
 }
 

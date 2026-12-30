@@ -241,15 +241,17 @@ export function startPageActivity(session: CdpSession): void {
     const first = typeof args[0]?.value === "string" ? (args[0].value as string) : "";
     const rest = args.slice(1).map((arg) => (typeof arg.value === "string" ? arg.value : "")).join(" ");
     // A dev client reports a failed update by logging the error object
-    // itself ("SyntaxError: ..."), then a line of its own.
-    if (params.type === "error" && args[0]?.subtype === "error" && Date.now() - activity.lastHmrAt <= 2_000) {
-      const description = (args[0].description ?? "").split("\n")[0];
+    // itself ("SyntaxError: ..."), then a line of its own. Vite passes its
+    // "[vite]" prefix as an argument of its own.
+    const thrown = first === "[vite]" ? args[1] : args[0];
+    if (params.type === "error" && thrown?.subtype === "error" && Date.now() - activity.lastHmrAt <= 2_000) {
+      const description = (thrown.description ?? "").split("\n")[0];
       if (description && firstSeen(params, description)) hmr("error", description);
       return;
     }
-    const kind = classifyHmrConsole(first);
-    if (!kind) return;
     const detail = `${first.replace(/%c/g, "")} ${rest}`.trim();
+    const kind = classifyHmrConsole(detail);
+    if (!kind) return;
     if (firstSeen(params, detail)) hmr(kind, detail);
   });
   session.on("Runtime.exceptionThrown", (params) => {

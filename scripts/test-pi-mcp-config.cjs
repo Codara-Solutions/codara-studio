@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// test-runner: built (the bundled MCP SDK)
 "use strict";
 
 const assert = require("node:assert/strict");

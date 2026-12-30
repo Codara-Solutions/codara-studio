@@ -11,6 +11,7 @@ const fs = require("node:fs");
 const assert = require("node:assert");
 const { spawn, spawnSync } = require("node:child_process");
 const esbuild = require("esbuild");
+const { waitUntil } = require("./wait-until.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const ENTRY = path.join(ROOT, "src", "main", "owned-process-tree.ts");
@@ -43,8 +44,8 @@ async function main() {
   const root = spawn("sh", ["-c", "sleep 2.5; sleep 4; exit 0"], { stdio: "ignore" });
   await sleep(300);
   const anchor = Date.now();
-  await sleep(3500); // the second sleep is up by now
-  const found = mod.descendantsStartedAfter(root.pid, anchor);
+  let found = null;
+  await waitUntil(() => (found = mod.descendantsStartedAfter(root.pid, anchor))?.length, "the second sleep", 6_000).catch(() => undefined);
   if (!(Array.isArray(found) && found.length === 1)) {
     const all = mod.captureOwnedProcessTree(root.pid);
     console.error(
@@ -68,8 +69,10 @@ async function main() {
     // The parent sleeps in the foreground, so the child it started is not reaped.
     const holder = spawn("perl", ["-e", "if (!fork) { exit 0 } sleep 30"], { stdio: "ignore" });
     try {
-      await sleep(500);
-      const under = (await mod.listProcessesWithCommands(0)).filter((entry) => entry.parentPid === holder.pid || entry.pid === holder.pid);
+      const under = await waitUntil(async () => {
+        const rows = (await mod.listProcessesWithCommands(0)).filter((entry) => entry.parentPid === holder.pid || entry.pid === holder.pid);
+        return rows.some((entry) => entry.zombie) && rows;
+      }, "the child's exit");
       check("the macOS listing marks an unreaped child as a zombie and nothing else",
         under.length === 2 && under.every((entry) => (entry.zombie === true) === (entry.pid !== holder.pid)));
     } finally {
@@ -80,29 +83,33 @@ async function main() {
   // output, an unknown pane or an exact read (0) lists again. Linux reads
   // the pane's own subtree each time.
   if (process.platform !== "linux") {
-    const quiet = spawn("sh", ["-c", "sleep 0.8; sleep 30 & wait"], { stdio: "ignore", detached: true });
-    await sleep(150);
-    const names = async (maxAgeMs) => (await mod.descendantProcessesWithCommands(quiet.pid, maxAgeMs)).map((m) => m.command);
+    const quiet = spawn("sh", ["-c", "sleep 60; sleep 30 & wait"], { stdio: "ignore", detached: true });
+    const names = async (maxAgeMs) => (await mod.descendantProcessesWithCommands(quiet.pid, maxAgeMs))?.map((m) => m.command) ?? [];
+    // Read apart from the module, whose last listing is what this checks.
+    const psRow = (command) => spawnSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8" }).stdout.split("\n")
+      .map((line) => line.trim().split(/\s+/)).find(([, ppid, ...args]) => ppid === String(quiet.pid) && args.join(" ") === command);
     try {
+      const [firstPid] = await waitUntil(() => psRow("sleep 60"), "the pane's first command");
       let activeAt = Date.now() - 60_000;
       mod.setPaneActivityReader(() => activeAt);
       const first = await names(0);
-      await sleep(1_200);
-      check("a quiet pane reuses the last listing", assert.deepEqual(await names(1), first) === undefined && first.includes("sleep 0.8"));
+      process.kill(Number(firstPid), "SIGKILL");
+      await waitUntil(() => psRow("sleep 30"), "the pane's second command");
+      check("a quiet pane reuses the last listing", assert.deepEqual(await names(1), first) === undefined && first.includes("sleep 60"));
       activeAt = null;
       check("an unknown pane is listed again", (await names(1)).includes("sleep 30"));
-      activeAt = Date.now();
       const child = (await mod.descendantProcessesWithCommands(quiet.pid, 0)).find((m) => m.command === "sleep 30");
       process.kill(child.pid, "SIGKILL");
-      await sleep(200);
-      check("a pane that just printed is listed again", (await mod.descendantProcessesWithCommands(quiet.pid, 1)) === null || !(await names(1)).includes("sleep 30"));
+      await waitUntil(() => !psRow("sleep 30"), "the second command's end");
+      activeAt = Date.now();
+      check("a pane that just printed is listed again", !(await names(1)).includes("sleep 30"));
     } finally {
       mod.setPaneActivityReader(null);
       try { process.kill(-quiet.pid, "SIGKILL"); } catch { /* it ended with its child */ }
     }
   }
   await new Promise((r) => (root.exitCode === null ? root.on("exit", r) : r()));
-  await sleep(300);
+  await waitUntil(() => mod.aliveProcesses(found).length === 0, "the sleep's exit").catch(() => undefined);
   check("exited processes drop out of the alive set", mod.aliveProcesses(found).length === 0);
 
   // `lstart` follows the locale's time format; the listing pins it to C so
@@ -131,8 +138,9 @@ async function main() {
       );
       const shell = spawn("sh", ["-c", "sleep 5; exit 0"], { stdio: "ignore" });
       try {
-        await sleep(200);
-        const below = mod.descendantsStartedAfter(shell.pid, Date.now() - 60_000);
+        const anchor = Date.now() - 60_000;
+        let below = null;
+        await waitUntil(() => (below = mod.descendantsStartedAfter(shell.pid, anchor))?.length, "the shell's child", 4_000).catch(() => undefined);
         check("a French locale still finds what started under a process", below?.length === 1);
         check("both listings name a process by the same start stamp", mod.aliveProcesses([entry]).length === 1);
       } finally {
@@ -186,10 +194,12 @@ async function main() {
       // A child that exited under a parent that never waits: `sh` forks one
       // and becomes a `sleep` that never reaps it. The census lets a prompt
       // worker's zombie through, so only a real zombie may read as one.
-      const holder = spawn("sh", ["-c", "true & exec sleep 6"], { stdio: "ignore" });
+      const holder = spawn("sh", ["-c", "true & exec sleep 60"], { stdio: "ignore" });
       try {
-        await sleep(400);
-        const listed = await mod.listProcessesWithCommands(0);
+        const listed = await waitUntil(async () => {
+          const rows = await mod.listProcessesWithCommands(0);
+          return rows?.some((entry) => entry.parentPid === holder.pid && entry.zombie) && rows;
+        }, "the child's exit");
         const parent = listed?.find((entry) => entry.pid === holder.pid);
         const dead = listed?.filter((entry) => entry.parentPid === holder.pid) ?? [];
         check(
@@ -215,7 +225,7 @@ async function main() {
     }
     const tree = spawn("sh", ["-c", "sleep 6 & sleep 6; wait"], { stdio: "ignore" });
     try {
-      await sleep(400);
+      await waitUntil(async () => (await mod.listProcessesWithCommands(0)).filter((row) => row.parentPid === tree.pid && /^sleep/.test(row.command)).length === 2, "both sleeps");
       const ps = spawnSync("ps", ["-axww", "-o", "pid=,ppid=,lstart=,args="], { encoding: "utf8", env: mod.psTimeEnvironment() });
       const psRows = new Map();
       for (const line of ps.stdout.split("\n")) {
@@ -351,8 +361,10 @@ async function main() {
     fs.chmodSync(agentPath, 0o755);
     const pane = spawn("sh", ["-c", `"${agentPath}" & sleep 2; setsid sleep 30 & wait`], { stdio: "ignore" });
     try {
-      await sleep(2_800);
-      const listed = await census.listCensusProcesses();
+      const listed = await waitUntil(async () => {
+        const rows = await census.listCensusProcesses();
+        return rows?.some((row) => row.parentPid === pane.pid && /^sleep 30$/.test(row.command)) && rows;
+      }, "the detached job");
       const job = listed.find((row) => row.parentPid === pane.pid && /^sleep 30$/.test(row.command));
       check("the census sees the pane's agent and its detached job", Boolean(job) && listed.some((row) => row.parentPid === pane.pid && /codex/.test(row.command)));
       check(

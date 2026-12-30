@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 "use strict";
+// test-runner: built
 
 // Built JavaScript stays pure ASCII (scripts/build/ascii-regexp.ts and the
 // `charset: "ascii"` options in electron.vite.config.ts), so V8 keeps each

@@ -15,6 +15,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const esbuild = require("esbuild");
+const { waitUntil } = require("./wait-until.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -401,8 +402,7 @@ test("review 5: a push moves the upstream ref and the watch hears it, loose or p
     let close = mod.watchUpstreamRef(read, repo, () => (heard += 1));
     await settle(300);
     commitAndPush(repo, "c.txt");
-    await settle(500);
-    assert.ok(heard > 0, "the push rewrote refs/remotes/origin/feat/x");
+    await waitUntil(() => heard > 0, "the push rewrote refs/remotes/origin/feat/x");
     close();
     const after = heard;
     commitAndPush(repo, "d.txt");
@@ -415,9 +415,8 @@ test("review 5: a push moves the upstream ref and the watch hears it, loose or p
     close = mod.watchUpstreamRef(read, repo, () => (heard += 1));
     await settle(300);
     commitAndPush(repo, "e.txt");
-    await settle(500);
+    await waitUntil(() => heard > 0, "the push recreated the loose ref under the watched folder");
     close();
-    assert.ok(heard > 0, "the push recreated the loose ref under the watched folder");
     // The watched folder itself goes away (git pack-refs): the watch moves up and still hears.
     heard = 0;
     close = mod.watchUpstreamRef(read, repo, () => (heard += 1));
@@ -427,9 +426,8 @@ test("review 5: a push moves the upstream ref and the watch hears it, loose or p
     await settle(500);
     heard = 0;
     commitAndPush(repo, "f.txt");
-    await settle(500);
+    await waitUntil(() => heard > 0, "re-armed after its folder disappeared");
     close();
-    assert.ok(heard > 0, "re-armed after its folder disappeared");
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

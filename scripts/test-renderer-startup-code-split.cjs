@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // test-runner: heavy (launches Chromium through Playwright)
+// test-runner: built
 "use strict";
 
 // The renderer's code split (src/renderer/src/lazyParts.tsx) must not change
