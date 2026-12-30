@@ -10,6 +10,9 @@
 // really has the id is untouched: its folder, its run.json, its artifacts,
 // its event journal, its cache entry, and no run-deleted notice for it.
 //
+// The same two ways to delete also keep a run whose worker changed files in a
+// worktree of its own that was never merged back: that is the only copy.
+//
 //   node scripts/test-run-store-delete-misnamed-folder.cjs
 
 const { completeStubExports } = require("./run-store-stub-exports.cjs");
@@ -243,6 +246,9 @@ async function waitFor(condition, what) {
 // be the first one to list runs.
 async function retentionPurgesOnlyTheMisnamedFolder(runStore) {
   const before = await realRunAndCopy(runStore, "run-e", "run-f", "complete");
+  // Between two folders the sweep removes, so it has looked at this one too.
+  const kept = writeRunFolder("run-unmerged", runWithUnmergedWork("run-unmerged", "2026-11-17T08:00:00.000Z"));
+  writeRunFolder("run-oldest", runFixture("run-oldest", "the oldest finished run", "complete", "2026-11-17T07:00:00.000Z"));
   for (let index = 0; index < RETENTION_FILLERS; index += 1) {
     const id = `run-filler-${String(index).padStart(2, "0")}`;
     writeRunFolder(id, runFixture(id, `finished filler ${index}`, "complete", `2026-11-18T09:${String(index).padStart(2, "0")}:00.000Z`));
@@ -257,12 +263,40 @@ async function retentionPurgesOnlyTheMisnamedFolder(runStore) {
       () => !fs.existsSync(runFolder("run-f")) || !fs.existsSync(runFolder("run-e")),
       "the retention sweep to purge a folder",
     );
+    await waitFor(() => !fs.existsSync(runFolder("run-oldest")), "the retention sweep to purge the oldest run");
   } finally {
     deleted.stop();
   }
   await assertRealRunUntouched(runStore, "run-e", before, deleted.notices);
   assert.equal(fs.existsSync(runFolder("run-f")), false, "the sweep removed the misnamed copy it picked");
+  assert.equal(fs.existsSync(kept), true, "the sweep keeps a run whose work was never merged back");
   assert.equal(fs.existsSync(runFolder("run-filler-00")), true, "the sweep kept the newest finished runs");
+}
+
+function runWithUnmergedWork(id, createdAt = AT) {
+  return {
+    ...runFixture(id, "finished, but its work was never merged back", "complete", createdAt),
+    workerAttempts: [{
+      id: `${id}-attempt`,
+      status: "succeeded",
+      sandboxWorktreePath: path.join(HOME, "sandboxes", id),
+      sandboxBranch: `codara/${id}`,
+      sandboxBaseRepo: HOME,
+    }],
+  };
+}
+
+async function unmergedWorkIsNeverDeleted(runStore) {
+  const file = writeRunFolder("run-m", runWithUnmergedWork("run-m"));
+  const before = fs.readFileSync(file, "utf8");
+  const deleted = recordDeletedNotices(runStore);
+  try {
+    await assert.rejects(runStore.deleteRun("run-m"), /not confirmed merged back \(codara\/run-m\).*Open or recover those worktrees/);
+  } finally {
+    deleted.stop();
+  }
+  assert.equal(fs.readFileSync(file, "utf8"), before, "nothing about the run changed");
+  assert.deepEqual(deleted.notices, []);
 }
 
 async function bundleRunStore() {
@@ -304,6 +338,7 @@ async function main() {
     ["a link named like a run removes only the link", linkNamedLikeARunRemovesOnlyTheLink],
     ["a name differing only in case deletes that run in full", caseOnlyDifferenceDeletesTheRunInFull],
     ["an empty name is not a run folder", emptyNameIsNotARunFolder],
+    ["a run with work that was never merged back is not deleted", unmergedWorkIsNeverDeleted],
   ];
   let failed = 0;
   for (const [name, fn] of cases) {
