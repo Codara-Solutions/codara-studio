@@ -261,6 +261,8 @@ export interface ChatSnapshot {
   turns?: Record<string, ChatTurn>;
   /** What was said before this chat changed agents; opens it with `ChatOpenRequest.continues`. */
   continues?: string;
+  /** The agent does not know yet what was said with the other one: the next message brings it. */
+  untold?: boolean;
   /** True when older items exist before items[0]. */
   earlier: boolean;
   /** Increases by one per event. A gap means: fetch the snapshot again. */
@@ -279,7 +281,7 @@ export type ChatEvent =
   /** The engine fills in `at` when the driver leaves it out. */
   | { type: "turn-ended"; turnId: string; status: "done" | "error" | "stopped"; at?: number }
   | { type: "patch"; patch: Partial<Pick<ChatSnapshot,
-      "state" | "error" | "nativeSessionId" | "title" | "capabilities" | "settings" | "models" | "commands" | "usage" | "queue" | "queueHeld" | "continuesAt" | "earlier">> };
+      "state" | "error" | "nativeSessionId" | "title" | "capabilities" | "settings" | "models" | "commands" | "usage" | "queue" | "queueHeld" | "continuesAt" | "untold" | "earlier">> };
 
 export interface ChatEventEnvelope { id: ChatEngineId; seq: number; event: ChatEvent }
 

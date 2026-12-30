@@ -64,6 +64,7 @@ export function savedEngineChat(value: unknown): TerminalLeafEngineChat | null {
     ...(chat.accountProfileId ? { accountProfileId: chat.accountProfileId } : {}),
     ...(settings ? { settings } : {}),
     ...(isPastId(chat.continues) ? { continues: chat.continues } : {}),
+    ...(chat.untold === true ? { untold: true } : {}),
     ...(chat.asksFirst === true ? { asksFirst: true } : {}),
   };
 }

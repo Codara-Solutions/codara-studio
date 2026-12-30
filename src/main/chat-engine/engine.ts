@@ -323,7 +323,7 @@ export class OpenChat {
         return;
       }
     }
-    this.view = { ...this.view, continues: this.past.id };
+    this.view = { ...this.view, continues: this.past.id, untold: !this.continued?.told };
   }
 
   /** An agent that has its old session again repeats what the past already shows. */
@@ -826,6 +826,7 @@ export class OpenChat {
     }
     if (note && delivery === "accepted" && this.continued) {
       this.continued.told = { clientId: message.clientId, text: message.input.text, at: message.at };
+      this.commit({ type: "patch", patch: { untold: false } });
       void this.persist();
     }
     if (how === "send" && this.turnsSeen === turnsBefore) this.expectTurn();
@@ -1137,7 +1138,10 @@ export class OpenChat {
         if (item.type === "user") {
           this.unmatched.delete(item.id);
           this.uncertain = this.uncertain.filter((message) => message.clientId !== item.clientId);
-          if (this.continued?.told && item.clientId === this.continued.told.clientId) this.continued.told = null;
+          if (this.continued?.told && item.clientId === this.continued.told.clientId) {
+            this.continued.told = null;
+            this.commit({ type: "patch", patch: { untold: true } });
+          }
         }
       }
       this.persist();

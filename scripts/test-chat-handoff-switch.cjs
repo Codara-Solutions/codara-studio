@@ -56,7 +56,7 @@ function world(mod, leaf) {
   const snapshot = () => w.chat && {
     id: w.chat.id, runtime: "claude", paneId: "p1", cwd: "/w", nativeSessionId: w.chat.native, title: null,
     state: w.chat.state, turnId: null, capabilities: { ...NO_CAPS, permissionModes: w.modes ?? MODES }, settings: w.chat.settings,
-    models: [], usage: {}, items: [], requests: [], queue: w.chat.queue, earlier: false, seq: w.seq,
+    models: [], usage: {}, items: [], requests: [], queue: w.chat.queue, untold: w.chat.untold, earlier: false, seq: w.seq,
   };
   w.emit = (event) => {
     w.seq += 1;
@@ -93,7 +93,7 @@ function world(mod, leaf) {
       w.calls.push(["continueWith", id, runtime, settings]);
       if (w.changeGate) await w.changeGate;
       if (w.changeError) return { ok: false, error: w.changeError };
-      w.chat = { id: `chat-${++ids}`, native: null, state: "idle", queue: [], settings: settings ?? {} };
+      w.chat = { id: `chat-${++ids}`, native: w.nextNative ?? null, state: "idle", queue: [], settings: settings ?? {}, untold: true };
       return { ok: true, value: { ...snapshot(), runtime, continues: PAST, accountProfileId: "personal" } };
     },
     onEvent(listener) { w.listeners.add(listener); return () => w.listeners.delete(listener); },
@@ -207,7 +207,7 @@ async function main() {
     await clock.advance(1);
     assert.equal((await going).ok, true);
     assert.equal(w.view().agentMount, agentMount + 1);
-    const saved = { runtime: "codex", nativeSessionId: null, cwd: "/w", accountProfileId: "personal", settings: { model: "gpt" }, continues: PAST };
+    const saved = { runtime: "codex", nativeSessionId: null, cwd: "/w", accountProfileId: "personal", settings: { model: "gpt" }, continues: PAST, untold: true };
     assert.deepEqual(mod.savedEngineChat({ ...saved, handoff: "to-terminal" }), saved);
     assert.equal(mod.chatOpenRequest(saved, "p1", "ws").continues, PAST);
     assert.equal(mod.savedEngineChat({ ...saved, continues: "../../x" }).continues, undefined);
@@ -410,17 +410,28 @@ async function main() {
     inTerminal(w);
   });
 
-  await test("an agent that was not told about the chat yet says so before it starts empty", async () => {
-    const w = await openChat(mod);
-    void w.panes.continueWith("p1", "codex");
-    await clock.advance(50);
-    void w.panes.toTerminal("p1");
-    await clock.advance(10);
-    assert.match(w.view().switching.text, /has not been told/);
-    w.answer("cancel");
-    await clock.advance(50);
-    assert.equal(w.leaf.engineChat.continues, PAST);
-    assert.ok(w.chat);
+  await test("an agent that was not told about the chat yet says so before Terminal opens, also asleep", async () => {
+    for (const asleep of [false, true]) {
+      const w = await openChat(mod);
+      // Most agents have a session id before the first message.
+      w.nextNative = "aaaaaaaa-2222-3333-4444-555555555555";
+      void w.panes.continueWith("p1", "grok");
+      await clock.advance(50);
+      if (asleep) w.chat = null;
+      void w.panes.toTerminal("p1");
+      await clock.advance(10);
+      assert.match(w.view().switching.text, /has not been told/);
+      w.answer("cancel");
+      await clock.advance(50);
+      assert.equal(w.leaf.engineChat.continues, PAST);
+      if (asleep) continue;
+      w.chat.untold = false;
+      w.emit({ type: "patch", patch: { untold: false } });
+      assert.equal(w.leaf.engineChat.untold, undefined);
+      void w.panes.toTerminal("p1");
+      await clock.advance(5_000);
+      assert.equal(w.leaf.engineChat, undefined, "told: no question");
+    }
   });
 
   await test("a chat that will not close never starts the terminal", async () => {
