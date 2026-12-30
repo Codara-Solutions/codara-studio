@@ -197,7 +197,8 @@ function openStudio(app) {
   }
   const pid = Number(lock.slice(lock.lastIndexOf("-") + 1));
   if (!Number.isInteger(pid) || pid <= 1 || !isRunning(pid)) return null;
-  const { stdout } = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+  // Without -ww, ps cuts the line at the width of the terminal.
+  const { stdout } = spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" });
   return /electron|codara/i.test(stdout ?? "") ? pid : null;
 }
 

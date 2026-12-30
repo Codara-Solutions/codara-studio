@@ -315,7 +315,8 @@ test("A chart and a mockup fit the chat, follow the theme and fill the screen", 
     app.evaluate((_electron, args) => (globalThis as unknown as Main).visualFrames[args.method](args.params), { method, params });
 
   const preview = await call("preview", { html: CHART_PAGE });
-  expect(preview).toMatchObject({ screenshots: ["light", "dark"], width: 728, console: [{ level: "log", text: "chart drawn" }] });
+  // Chromium on Linux also warns that it does not know one of the blocked features.
+  expect(preview).toMatchObject({ screenshots: ["light", "dark"], width: 728, console: expect.arrayContaining([{ level: "log", text: "chart drawn" }]) });
   const images = (preview as { images: string[] }).images;
   expect(images).toHaveLength(2);
   expect(images[0]).not.toBe(images[1]);
