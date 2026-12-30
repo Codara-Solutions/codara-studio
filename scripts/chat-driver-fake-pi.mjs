@@ -56,6 +56,14 @@ const tool = async (name, input) => {
 };
 
 const TURNS = {
+  async draw() {
+    for (const [index, toolName, delta] of [[0, "bash", '{"command":"ls"}'], [1, "mcp__codara-studio__codara_html_render", '{"title":"T","html":"<p>hi"}']]) {
+      event({ type: "toolcall_start", contentIndex: index, id: `d${index}`, toolName });
+      event({ type: "toolcall_delta", contentIndex: index, delta });
+      event({ type: "toolcall_end", contentIndex: index, toolCall: {} });
+    }
+    say("done");
+  },
   async hello() {
     event({ type: "thinking_delta", contentIndex: 0, delta: "hmm" });
     event({ type: "text_delta", contentIndex: 1, delta: "Hel" });

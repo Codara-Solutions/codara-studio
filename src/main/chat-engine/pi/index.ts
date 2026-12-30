@@ -10,6 +10,7 @@ import {
 } from "@shared/chat-engine";
 import { argumentText, completeApproval, lines, mcpCallText, otherArguments, REPLACES_FILE } from "../approval";
 import { DeliveryUncertainError, type ChatDriver, type ChatDriverContext, type ChatDriverSession } from "../driver";
+import { drawsPage } from "../drawing";
 import { agentCommand, agentOutput, AgentProcess, versionAtLeast } from "../acp/agent-process";
 import { answered } from "../acp/forms";
 import { filled, number, record, records, text, type Json } from "../acp/values";
@@ -503,6 +504,8 @@ class PiSession implements ChatDriverSession {
   }
 
   private write(event: Json): void {
+    if (event.type === "toolcall_start") this.drawing = drawsPage(event.toolName) ? `tool:${text(event.id)}` : null;
+    if (event.type === "toolcall_delta" && this.drawing) this.context.emit({ type: "drawing", itemId: this.drawing, json: text(event.delta) ?? "" });
     const type = event.type === "text_delta" ? "assistant" as const : event.type === "thinking_delta" ? "reasoning" as const : null;
     const said = text(event.delta);
     const index = number(event.contentIndex) ?? 0;
@@ -518,6 +521,9 @@ class PiSession implements ChatDriverSession {
     // A copy: this one keeps growing with the deltas.
     this.emitItem({ ...item });
   }
+
+  /** The call whose page is being written. */
+  private drawing: string | null = null;
 
   private closeWriting(): void {
     for (const item of this.writing.values()) this.emitItem({ ...item, streaming: false });
