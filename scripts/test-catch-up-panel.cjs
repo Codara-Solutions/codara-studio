@@ -414,6 +414,11 @@ test("a long line ends after a whole word, two lines at most and one under it, a
   for (const width of [360, 300, 283, 260]) {
     await page.evaluate((px) => { document.getElementById("root").style.width = px + "px"; }, width);
     await page.waitForTimeout(80);
+    // The panel fits its lines a frame after the resize, which a busy machine can draw late.
+    await page.waitForFunction(() => {
+      const fits = [...document.querySelectorAll("[data-testid=catch-up-done] .catch-up__line .catch-up__fit")];
+      return fits.length === 2 && fits.every((node) => node.scrollHeight === node.clientHeight);
+    }, undefined, { timeout: 10_000 });
     const parts = await line.locator(".catch-up__fit").evaluateAll((nodes) => nodes.map((node) => ({ text: node.textContent, lines: Math.round(node.clientHeight / parseFloat(getComputedStyle(node).lineHeight)), over: node.scrollHeight - node.clientHeight })));
     assert.deepEqual(parts.map((part) => [part.lines <= 2, part.over]), [[true, 0], [true, 0]], `${width}`);
     assert.equal(parts[1].lines, 1);
