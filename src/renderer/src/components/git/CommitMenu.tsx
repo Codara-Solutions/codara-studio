@@ -32,7 +32,7 @@ export default function CommitMenu({
   onClose,
 }: Props): React.ReactElement | null {
   // Tracks which destructive row is armed for its confirming second click.
-  const [confirm, setConfirm] = useState<"checkout" | "revert" | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   // Vertical position. First render uses a rough estimate; the layout effect
   // below re-clamps with the REAL rendered height before paint, so a menu
@@ -62,6 +62,8 @@ export default function CommitMenu({
   if (!row.hash) return null;
   const hash = row.hash;
   const refs = row.refs ?? [];
+  const parents = row.parentHashes?.length ?? 0;
+  const canUndo = row.isHead === true && parents > 0;
 
   const left = Math.max(8, Math.min(x, window.innerWidth - MENU_WIDTH - 8));
 
@@ -142,33 +144,51 @@ export default function CommitMenu({
       >
         Checkout Commit
       </MenuRow>
-      {/* Checking out a named ref is non-destructive — no confirm needed. */}
-      {refs.map((ref) => (
-        <MenuRow key={ref} icon={<BranchIcon />} onClick={() => run(() => onCheckout(ref))}>
-          Checkout {ref}
-        </MenuRow>
-      ))}
+      {/* A branch needs no confirm; a remote one opens its local branch, so it
+          is left out beside that branch. A tag detaches HEAD like a commit. */}
+      {refs.map((ref) => {
+        const kind = row.refKinds?.[ref];
+        if (kind === "remote" && refs.some((other) => !row.refKinds?.[other] && other === ref.replace(/^[^/]+\//, ""))) return null;
+        const armed = confirm === `tag:${ref}`;
+        return (
+          <MenuRow
+            key={ref}
+            icon={<BranchIcon />}
+            confirm={armed}
+            confirmLabel="Detach HEAD here?"
+            onClick={() => {
+              if (kind === "tag" && !armed) setConfirm(`tag:${ref}`);
+              else run(() => onCheckout(ref));
+            }}
+          >
+            Checkout {ref}
+          </MenuRow>
+        );
+      })}
 
       <Divider />
 
-      <MenuRow
-        icon={<RevertIcon />}
-        confirm={confirm === "revert"}
-        confirmLabel="Revert in a new commit?"
-        onClick={() => {
-          if (confirm === "revert") run(() => onRevert(hash));
-          else setConfirm("revert");
-        }}
-      >
-        Revert Commit
-      </MenuRow>
-      {row.isHead && (
+      {/* Git reverts a merge only when told which side to keep. */}
+      {parents < 2 && (
+        <MenuRow
+          icon={<RevertIcon />}
+          confirm={confirm === "revert"}
+          confirmLabel="Revert in a new commit?"
+          onClick={() => {
+            if (confirm === "revert") run(() => onRevert(hash));
+            else setConfirm("revert");
+          }}
+        >
+          Revert Commit
+        </MenuRow>
+      )}
+      {canUndo && (
         <MenuRow icon={<UndoIcon />} onClick={() => run(onUndoLastCommit)}>
           Undo Last Commit
         </MenuRow>
       )}
 
-      <Divider />
+      {(parents < 2 || canUndo) && <Divider />}
 
       <MenuRow
         icon={<CopyIcon />}

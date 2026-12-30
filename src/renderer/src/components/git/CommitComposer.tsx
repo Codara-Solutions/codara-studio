@@ -534,7 +534,7 @@ export function GitSyncNote({
   };
   if (!upstream) {
     return (
-      <span data-testid="git-sync-note" title="This branch is only on this computer. Push publishes it" style={style}>
+      <span data-testid="git-sync-note" title="The remote has no copy of this branch. Push publishes it" style={style}>
         <span className="scm-unpublished">not published</span>
       </span>
     );

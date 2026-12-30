@@ -687,7 +687,12 @@ state back, at most 64 entries, expired entries dropped on every write),
 `test-git-panel-repo-switch` (Source Control in headless Chromium: a commit,
 its failure or a generated message lands only in the repository it started
 in, a failed commit comes back with its message, Amend rewords a clean tree
-and unticks when HEAD moves),
+and unticks when HEAD moves; a conflict keeps Commit off, a git error is
+shown as one, counts, ages and stashes follow changes made elsewhere, and the
+commit menu leaves out what git refuses),
+`test-source-control-git` (stage all, commit, push, pull, undo and checkout
+against real git: conflicts, a branch that tracks main, new commits on both
+sides, the first commit, a remote branch),
 `test-source-control-keyboard-ui` (changed rows, their hover actions, folders
 and section toggles from the keyboard, and where focus is once a row or a
 section is gone),

@@ -65,6 +65,8 @@ const RESTORE_SETTLE_MS = 1_000;
 // The same for a repository opened again: its status is read anew first, and
 // a large repository's read takes longer than a commit's.
 const REPO_RESTORE_SETTLE_MS = 2_000;
+// Line counts while files are being written: read at most this often.
+const DIFF_STATS_THROTTLE_MS = 2_000;
 
 interface Props extends SourceLanesContext {
   /** The folder every action runs in: the repository shown (`sourceRepo`). */
@@ -313,27 +315,41 @@ export default function GitPanel({
     if (saved !== null && bodyRef.current) bodyRef.current.scrollTop = saved;
   }, [tab]);
 
-  // Per-file counts follow the shared status poll: every gitVersion bump
-  // re-reads the cached numstat (same 2s TTL as status, so this coalesces
-  // with the panel's normal polling instead of adding git traffic).
+  // Per-file counts are read again on every gitVersion bump, when the list of
+  // changed files moves, and while an agent edits files already in it: that
+  // changes neither of the two, only the files on disk.
   useEffect(() => {
     if (!cwd || !status?.isRepo) {
       setDiffStats(null);
       return;
     }
+    if (collapsed) return;
     let cancelled = false;
-    void window.spark.git.diffStats(cwd).then(
-      (stats) => {
-        if (!cancelled) setDiffStats(stats);
-      },
-      () => {
-        /* decoration only — keep the previous stats on a failed read */
-      },
-    );
+    const read = (): void => {
+      void window.spark.git.diffStats(cwd).then(
+        (stats) => {
+          if (!cancelled) setDiffStats((prev) => (JSON.stringify(prev) === JSON.stringify(stats) ? prev : stats));
+        },
+        () => {
+          /* decoration only: keep the previous stats on a failed read */
+        },
+      );
+    };
+    read();
+    let timer: number | null = null;
+    const unsubscribe = window.spark.fs.onChanged((event) => {
+      if (event.root !== cwd || timer !== null) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        read();
+      }, DIFF_STATS_THROTTLE_MS);
+    });
     return () => {
       cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+      unsubscribe();
     };
-  }, [cwd, status?.isRepo, gitVersion]);
+  }, [cwd, status, gitVersion, collapsed]);
 
   // Run one git mutation: block re-entrancy, surface failures, refresh after.
   // Returns false if skipped because another git action is already in flight.
@@ -371,7 +387,12 @@ export default function GitPanel({
   );
   const unstageOne = useCallback(
     (file: GitFileChange) => {
-      if (cwd) void runAction("unstage", () => window.spark.git.unstage(cwd, [file.path]));
+      if (!cwd) return;
+      // A rename is staged under both names. The old one has a row of its own
+      // only when the file was copied, and that row is not this one's.
+      const { path, oldPath } = file;
+      const both = oldPath && !statusRef.current?.staged.some((other) => other.path === oldPath);
+      void runAction("unstage", () => window.spark.git.unstage(cwd, both ? [path, oldPath] : [path]));
     },
     [cwd, runAction],
   );
@@ -693,14 +714,21 @@ export default function GitPanel({
       : null;
 
   const disabled = busy !== null;
-  const displayError = opError ?? status?.error ?? log?.error ?? readError ?? null;
+  const readFailure = status?.error ?? log?.error ?? readError ?? null;
+  // The read repeats, and its error with it: a dismissed one stays away until
+  // it changes or a read succeeds.
+  const [dismissedFailure, setDismissedFailure] = useState<string | null>(null);
+  useEffect(() => {
+    if (readFailure !== dismissedFailure) setDismissedFailure(null);
+  }, [readFailure, dismissedFailure]);
+  const displayError = opError ?? (readFailure === dismissedFailure ? null : readFailure);
   const staged = status?.staged ?? [];
   const unstaged = status?.unstaged ?? [];
   const stagedCount = staged.length;
   const notListed = status?.untrackedNotListed;
   const unstagedCount = unstaged.length + (notListed?.count ?? 0);
   const changeCount = stagedCount + unstagedCount;
-  const canCommit = message.trim().length > 0 && (amend || changeCount > 0);
+  const canCommit = message.trim().length > 0 && !status?.hasConflicts && (amend || changeCount > 0);
   const canGenerateMessage = changeCount > 0;
   const commitLabel = stagedCount === 0 && unstagedCount > 0 ? "Commit All" : "Commit";
   // Tabs only make sense over a repository; a folder that is not one keeps
@@ -716,6 +744,7 @@ export default function GitPanel({
           <ErrorStrip
             text={displayError}
             onDismiss={() => {
+              if (opError === null) setDismissedFailure(readFailure);
               setOpError(null);
               setCommitFailure(null);
             }}
@@ -864,6 +893,7 @@ export default function GitPanel({
               onChanged={handleGitChanged}
               refreshKey={gitVersion}
               disabled={disabled}
+              hasChanges={changeCount > 0}
               alwaysShow
               onCount={setStashCount}
             />
@@ -902,10 +932,15 @@ export default function GitPanel({
                   `gh` and flash the spinner — the same reason the GitHub
                   section hides its own queue rather than dropping it. */}
               <div ref={listRef} style={{ display: detailHash ? "none" : "block" }}>
-                {status === null ? (
+                {!status?.isRepo && readFailure ? (
+                  <ReadFailed text={readFailure} busy={disabled || loading} onRetry={handleRefresh} />
+                ) : status === null ? (
                   <PanelMessage text="" />
                 ) : !status.isRepo ? (
-                  <NonRepoState busy={disabled} onInit={handleInit} repoCount={sourceRepo?.choices.length ?? 0} />
+                  <>
+                    {opError && <ErrorStrip text={opError} onDismiss={() => setOpError(null)} />}
+                    <NonRepoState busy={disabled} onInit={handleInit} repoCount={sourceRepo?.choices.length ?? 0} />
+                  </>
                 ) : (
                   <>
                     <div className="scm-own-commit">
@@ -951,7 +986,8 @@ export default function GitPanel({
                                 checks.pending ? `${checks.pending} pending` : checks.successful ? "Checks passed" : "No checks"}
                             </span>
                           </>
-                        ) : !summary ? "Checking GitHub…" : summary.kind === "ready" ? "No pull request" : "GitHub unavailable"}
+                        ) : !summary ? "Checking GitHub…" : summary.kind === "ready" ? "No pull request" :
+                          summary.kind === "not-repository" ? "Not on GitHub" : "GitHub unavailable"}
                         <span aria-hidden>›</span>
                       </button>
                       {warning && (
@@ -1091,6 +1127,20 @@ function CleanState(): React.ReactElement {
         <CommitIcon />
       </span>
       No changes, working tree clean.
+    </div>
+  );
+}
+
+// Git could not say what this folder is (a lost SSH connection, a folder owned
+// by someone else): never offer to initialize a repository over it.
+function ReadFailed({ text, busy, onRetry }: { text: string; busy: boolean; onRetry: () => void }): React.ReactElement {
+  return (
+    <div role="alert" style={{ padding: "16px 14px", display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8 }}>
+      <div style={{ fontSize: 13, fontWeight: 600, color: "var(--ink-dim)" }}>Could not read this folder with Git</div>
+      <div style={{ fontSize: 11, lineHeight: 1.5, color: "var(--muted)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{text}</div>
+      <button type="button" className="lane-action" disabled={busy} onClick={onRetry}>
+        Try again
+      </button>
     </div>
   );
 }
