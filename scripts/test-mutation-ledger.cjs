@@ -208,7 +208,11 @@ async function main() {
       method: "automation.start",
       params: { automationId: "auto-1" },
     };
-    const stalled = reloaded.execute(stalledRequest, () => stalledGate);
+    let stalledStarted = false;
+    const stalled = reloaded.execute(stalledRequest, () => {
+      stalledStarted = true;
+      return stalledGate;
+    });
     await waitFor(
       () => reloaded.getRecord("phone-crash", "pending-at-crash")?.status === "pending",
       "the crash-simulation pending record",
@@ -218,6 +222,9 @@ async function main() {
       () => fs.readFileSync(reloaded.filePath, "utf8").includes("pending-at-crash"),
       "the crash-simulation receipt to reach disk",
     );
+    // The receipt is readable before its flush ends; nobody handles the gate's
+    // rejection until the operation has started.
+    await waitFor(() => stalledStarted, "the crash-simulation operation to start");
     const crashRecovery = await DurableMutationLedger.open({
       rootDir: root,
       maxCompletedEntries: 20,
