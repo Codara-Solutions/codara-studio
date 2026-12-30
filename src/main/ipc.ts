@@ -2851,6 +2851,8 @@ export function registerIpc(): void {
   handle("chatStudio:openSession", async (_e, sessionId: string) => (await import("./agent-session-actions")).openSessionForUser(sessionId));
   handle("paneAgent:reply", async (_e, target: PaneAgentTarget, text: string) =>
     (await paneAgent()).replyToPaneAgent(target, text));
+  handle("paneAgent:give", async (_e, paneId: unknown, text: unknown) =>
+    (await import("./agent-task-queue-live")).giveToAgent(paneId, text));
   handle("paneAgent:remoteBrief", async (_e, target: Pick<PaneAgentTarget, "paneId" | "runtime">) =>
     (await import("./remote/agent-brief")).readRemoteAgentBrief(pty, target));
   handle("pty:write", async (_e, args: { id: string; data: string; typed?: boolean }) => {

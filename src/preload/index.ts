@@ -1049,6 +1049,8 @@ const api = {
     delegateDefaults: (runtime: import("@shared/agent-sessions").AgentSessionRuntime): Promise<{ model?: string; effort?: AgentEffortLevel; permissionMode?: string }> =>
       ipcRenderer.invoke("paneAgent:delegateDefaults", runtime),
     reply: (target: PaneAgentTarget, text: string): Promise<string | null> => ipcRenderer.invoke("paneAgent:reply", target, text),
+    /** Now, or as soon as the agent waits at an empty prompt. */
+    give: (paneId: string, text: string): Promise<"sent" | "queued"> => ipcRenderer.invoke("paneAgent:give", paneId, text),
     remoteBrief: (target: Pick<PaneAgentTarget, "paneId" | "runtime">): Promise<RemoteAgentBrief | null> =>
       ipcRenderer.invoke("paneAgent:remoteBrief", target),
   },
