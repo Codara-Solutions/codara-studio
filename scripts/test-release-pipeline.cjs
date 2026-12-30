@@ -308,6 +308,7 @@ test("every branch-filtered push and pull request trigger covers main", () => {
 test("npm gets a version once, and only when the package exists", () => {
   const { npm } = yaml.load(fs.readFileSync(path.join(__dirname, "../.github/workflows/release.yml"), "utf8")).jobs;
   assert.match(npm.if, /needs\.publish\.result == 'success'/);
+  assert.equal(npm.environment, "npm");
   const check = npm.steps.find(({ id }) => id === "npm");
   const publishes = npm.steps.slice(npm.steps.indexOf(check) + 1);
   assert.ok(publishes.length && publishes.every((step) => step.if === "steps.npm.outputs.publish == 'true'"));

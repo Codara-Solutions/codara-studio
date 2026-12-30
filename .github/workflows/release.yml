@@ -227,6 +227,9 @@ jobs:
   npm:
     needs: [prepare, publish]
     if: always() && !cancelled() && needs.publish.result == 'success'
+    # Open to main only, and npm asks for it: without it, a branch with its own
+    # release.yml could publish.
+    environment: npm
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

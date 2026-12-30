@@ -131,9 +131,10 @@ npm account does this by hand, from an up to date `main`:
    can never be used again.
 3. On npmjs.com, in the package's Settings, Trusted publishing, GitHub Actions:
    organization `Codara-Solutions`, repository `codara-studio`, workflow
-   `release.yml`, no environment, and allow `npm publish`. npm drops this setup
-   when nothing is published with it within two days, so start a release then
-   (`gh workflow run Release`) if none is due.
+   `release.yml`, environment `npm`, and allow `npm publish`. The environment
+   is open to `main` only; without it any branch could publish. npm drops this
+   setup when nothing is published with it within two days, so do it when `main`
+   has a commit the next nightly release will ship.
 4. Only when `npm view codara-studio maintainers` shows Codara's account:
    set `SERVER_COMMAND` in `src/shared/computers.ts` to `"npx codara-studio"`
    and use that command in [other-computers.md](./other-computers.md). Before
