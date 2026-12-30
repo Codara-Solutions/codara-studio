@@ -815,8 +815,9 @@ is Pull. Everything for doing git by hand stays, one step further away.
 - **Quiet and grey.** Lines, dots and labels are greys mixed from `--ink`, main a
   little stronger. Red is only for what failed or conflicts, the accent only for an
   agent at work and the Pull arrow. No colour per branch, no filled buttons, no
-  avatars and no letters in circles: people are a name in text, an agent its name
-  with its own small mark in one colour. A state is always in words too.
+  avatars, no GitHub label colours and no letters in circles: people are a name in
+  text, an agent its name with its own small mark in one colour. A state is always in
+  words too.
 - **Rows have no buttons.** A click unfolds a row in place (`aria-expanded`), and
   what can be done is inside, as lines of text that are real buttons: the step the
   state asks for in ink, the others muted. Pull is the panel's only outlined button.
@@ -824,6 +825,16 @@ is Pull. Everything for doing git by hand stays, one step further away.
   fix it", a green pull request "Merge into main" (behind the confirm dialog, after
   GitHub is read again), an agent that asks "Open its chat to answer". Merge waits
   while an agent works on the branch or asks something.
+- **Pull requests and Issues are the same rows.** A pull request says its state and
+  age, an issue who wrote it, its age, its comments and one label. A pull request
+  opens to its text, who made it, its size, checks and branch, then the step and the
+  quiet lines. An issue opens to its first lines and the agents to give it to: the
+  open ones with free or working, a line, a new one of each kind installed, and a
+  note. Picking an agent sends it; there is no Start button. Then the row says who is
+  on it, for as long as that agent's tab is there.
+- **An agent is never interrupted.** What the user hands it waits until its prompt is
+  empty ("Given to Claude Code"). Text from GitHub is shown as plain text, and an
+  agent gets the link and the warning, not the text.
 - **What a row unfolds:** the facts, then the files with their counts, and a file's
   changed lines in place. An open branch shows everything since it left its base,
   committed or not; a commit shows itself. "Open in a tab" has the full diff.

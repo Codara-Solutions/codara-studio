@@ -548,9 +548,6 @@ crash.
 
 Source Control can hand a problem to an agent with what it needs to fix it:
 
-- **Fix checks with agent** on a pull request with failing checks: the
-  failing checks, and the end of each failed GitHub Actions job's log (the
-  last lines plus earlier error lines, up to three jobs).
 - **Fix with agent** under a commit a git hook rejected (`pre-commit`,
   `prepare-commit-msg` or `commit-msg`, `core.hooksPath` included): the
   hook's output, the staged files and the message you tried.
@@ -558,12 +555,24 @@ Source Control can hand a problem to an agent with what it needs to fix it:
   conflicts: the conflicted files with their conflict markers.
 - **Address review comments** on an open pull request: its unresolved review
   threads.
-- **Ask an agent to fix it** on a branch of the tree whose checks failed, or
-  whose pull request conflicts with its base: the same, or the two branches.
 - **Ask an agent to commit** under the files not saved yet: the list of
   changed files.
+- **Ask Claude Code to fix it** in an opened branch or pull request whose
+  checks failed or which conflicts with its base: the failing checks and the
+  end of each failed GitHub Actions job's log (the last lines plus earlier
+  error lines, up to three jobs), or the two branches. It goes straight to the
+  agent that works on the branch. With none there it says **Ask an agent to
+  fix it**, and you pick one from a list.
+- **Give it to** in an opened issue: the link to the issue, for an agent that
+  is open in the project or a new one in its own worktree. The row then says
+  who is on it.
 
-A dialog shows what the agent receives (open **Show the full prompt** to read
+The last two have no dialog: write a note first if you want one, then pick
+the agent. An agent that is busy, or has a message you have not sent yet at
+its prompt, gets it as soon as it is free. That waits only while its tab is
+open.
+
+For the others a dialog shows what the agent receives (open **Show the full prompt** to read
 it all), takes an optional note, and asks where to send it: an agent already
 running in a terminal of the workspace, the open Cora chat, a new Cora chat,
 a new Claude Code, Codex, Grok or Pi in its own terminal tab (the prompt goes
