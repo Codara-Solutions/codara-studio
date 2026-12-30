@@ -313,11 +313,12 @@ async function deciding(service) {
       ],
     }),
     onBattery: () => battery,
-    agentBusy: () => busy,
+    agentBusy: async () => busy,
     programsIn: async () => programs,
     onShared: () => undefined,
     log: () => undefined,
     settleMs: 5,
+    watchMs: 20,
   };
   const share = service.createWorktreeShare(deps);
   const settled = () => new Promise((next) => setTimeout(next, 400));
@@ -364,6 +365,51 @@ async function deciding(service) {
     assert.equal(jobs.length, 0);
   });
 
+  await test("one that waited its turn looks again before it starts", async () => {
+    install(trees[2], "third");
+    install(trees[1], "again");
+    hold = true;
+    share.setupSucceeded(trees[1]);
+    await settled();
+    share.setupSucceeded(trees[2]);
+    await settled();
+    assert.equal(jobs.splice(0).length, 1, "one at a time");
+    // Removing the one that waits must not wait for the one that runs.
+    const waited = Date.now();
+    await share.release(trees[2]);
+    assert.ok(Date.now() - waited < 200);
+    share.setupSucceeded(trees[2]);
+    busy = true;
+    hold = null;
+    await share.release(trees[1]);
+    await settled();
+    assert.equal(jobs.length, 0, "an agent began to work meanwhile");
+    busy = false;
+  });
+
+  await test("an install that begins during a share stops it, also one the user asked for", async () => {
+    hold = true;
+    const result = share.share(trees[2]);
+    await settled();
+    assert.equal(jobs.splice(0).length, 1);
+    programs = ["npm install left-pad"];
+    assert.equal((await result).stopped, true);
+    hold = null;
+    assert.equal(await share.share(trees[2]), null, "and none starts while it runs");
+    programs = ["npm run dev"];
+  });
+
+  await test("a removal also stops one that is still looking around", async () => {
+    let answer;
+    const slow = service.createWorktreeShare({ ...deps, programsIn: () => new Promise((next) => (answer = next)) });
+    slow.setupSucceeded(trees[2]);
+    while (!answer) await new Promise((next) => setTimeout(next, 5));
+    await slow.release(trees[2]);
+    answer([]);
+    await settled();
+    assert.equal(jobs.length, 0);
+  });
+
   await test("other systems do nothing", async () => {
     const linux = service.createWorktreeShare({ ...deps, platform: "linux" });
     assert.equal(linux.supported, false);
@@ -383,11 +429,16 @@ async function deciding(service) {
       "node /usr/lib/node_modules/npm/bin/npm-cli.js install",
       "pnpm add x",
       "node /x/yarn.js",
+      "yarn --frozen-lockfile",
+      "yarn workspace web add x",
+      "pnpm -r install",
+      "pnpm --filter web add x",
+      "npm --prefix web ci",
       "bun install",
       "node /x/node-gyp/bin/node-gyp.js rebuild",
     ])
       assert.equal(service.isInstaller(command), true, command);
-    for (const command of ["npm run dev", "npm test", "node server.js", "-zsh", "claude", "node vite.js"])
+    for (const command of ["npm run dev", "yarn --cwd web dev", "pnpm --filter web dev", "npm test", "node server.js", "-zsh", "claude", "node vite.js"])
       assert.equal(service.isInstaller(command), false, command);
   });
 }
