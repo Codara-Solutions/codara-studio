@@ -924,7 +924,7 @@ export async function checkoutRef(cwd: string, ref: string): Promise<GitOpResult
     }
     const made = await mutate(cwd, ["checkout", "-b", local, "--track", chosen]);
     // Fetched by hand, outside what the remote is set to fetch.
-    return made.ok || !/cannot set up tracking/i.test(made.error) ? made : mutate(cwd, ["checkout", "-b", local, "--no-track", chosen]);
+    return made.ok || !/cannot set ?up tracking/i.test(made.error) ? made : mutate(cwd, ["checkout", "-b", local, "--no-track", chosen]);
   }
   return mutate(cwd, ["checkout", ref]);
 }
