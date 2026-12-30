@@ -17,6 +17,7 @@ import {
   NETWORK_TIMEOUT_MS,
   errorText,
   isNotARepo,
+  readGitText,
   runGit,
 } from "./git-exec";
 import { limitUntracked } from "./git-untracked-limit";
@@ -400,6 +401,7 @@ export function parseStatus(stdout: string): GitStatus {
   let upstream: string | undefined;
   let ahead = 0;
   let behind = 0;
+  let counted = false;
   let hasConflicts = false;
 
   for (let i = 0; i < records.length; i++) {
@@ -415,6 +417,7 @@ export function parseStatus(stdout: string): GitStatus {
       } else if (record.startsWith(BRANCH_AB)) {
         const m = record.slice(BRANCH_AB.length).match(/\+(-?\d+)\s+-(-?\d+)/);
         if (m) {
+          counted = true;
           ahead = Math.abs(Number(m[1]));
           behind = Math.abs(Number(m[2]));
         }
@@ -463,6 +466,11 @@ export function parseStatus(stdout: string): GitStatus {
     detached = true;
   }
 
+  // Git names a configured upstream even when its remote branch was deleted,
+  // and then prints no counts. Without this it would read as 0 and 0, "in
+  // sync", for a branch the remote no longer has.
+  if (!counted) upstream = undefined;
+
   const { listed, notListed } = limitUntracked(untracked);
   for (const path of listed) {
     unstaged.push({ path, status: "untracked", staged: false, untracked: true });
@@ -499,7 +507,8 @@ async function computeGitLog(cwd: string): Promise<GitLog> {
       "--remotes",
       "HEAD",
       "--topo-order",
-      "--decorate=short",
+      // Full names: a short "feat/x" does not say if it is local or on a remote.
+      "--decorate=full",
       "--color=never",
       `--max-count=${MAX_LOG_COMMITS}`,
       `--pretty=format:${LOG_FORMAT}`,
@@ -516,12 +525,19 @@ async function computeGitLog(cwd: string): Promise<GitLog> {
   }
 }
 
-// Turn `%D` ("HEAD -> main, origin/main, tag: v1") into clean ref names and a
-// HEAD flag. Tag prefixes are stripped; the `HEAD ->` arrow is unwrapped.
-function parseDecoration(value: string): { refs: string[]; isHead: boolean } {
-  if (!value) return { refs: [], isHead: false };
+// Turn a full `%D` ("HEAD -> refs/heads/main, refs/remotes/origin/main, tag:
+// refs/tags/v1") into short ref names, which of them are remote branches or
+// tags, and a HEAD flag.
+function parseDecoration(value: string): Required<Pick<GitLogRow, "refs" | "refKinds" | "isHead">> {
   let isHead = false;
   const refs: string[] = [];
+  const refKinds: Record<string, "remote" | "tag"> = {};
+  const add = (full: string): void => {
+    const name = full.replace(/^refs\/(?:heads|remotes|tags)\//, "");
+    refs.push(name);
+    if (full.startsWith("refs/remotes/")) refKinds[name] = "remote";
+    else if (full.startsWith("refs/tags/")) refKinds[name] = "tag";
+  };
   for (const raw of value.split(",")) {
     const item = raw.trim();
     if (!item) continue;
@@ -532,12 +548,12 @@ function parseDecoration(value: string): { refs: string[]; isHead: boolean } {
     if (item.includes(" -> ")) {
       isHead = true;
       const target = item.split(" -> ")[1]?.trim();
-      if (target) refs.push(target);
+      if (target) add(target);
       continue;
     }
-    refs.push(item.replace(/^tag:\s*/, ""));
+    add(item.replace(/^tag:\s*/, ""));
   }
-  return { refs, isHead };
+  return { refs, refKinds, isHead };
 }
 
 function parseLog(stdout: string): GitLogRow[] {
@@ -554,7 +570,7 @@ function parseLog(stdout: string): GitLogRow[] {
     const [hash, parents, shortHash, subject, author, relativeDate, decoration] = line
       .slice(sep + 1)
       .split(FIELD_SEP);
-    const { refs, isHead } = parseDecoration(decoration ?? "");
+    const { refs, refKinds, isHead } = parseDecoration(decoration ?? "");
     rows.push({
       graph,
       hash,
@@ -564,6 +580,7 @@ function parseLog(stdout: string): GitLogRow[] {
       author,
       relativeDate,
       refs,
+      refKinds,
       isHead,
     });
   }
@@ -715,12 +732,31 @@ export function unstageFiles(cwd: string, paths: string[]): Promise<GitOpResult>
   return mutate(cwd, ["reset", "-q", "HEAD", "--", ...paths.map(exactPath)]);
 }
 
-export function stageAll(cwd: string): Promise<GitOpResult> {
+/** Files in conflict, from the repository root. */
+async function conflictedPaths(cwd: string): Promise<string[]> {
+  const { stdout } = await runGit(cwd, ["-c", "diff.relative=false", "diff", "--name-only", "--diff-filter=U", "-z"]);
+  return stdout.split("\0").filter(Boolean);
+}
+
+export async function stageAll(cwd: string): Promise<GitOpResult> {
+  // `add -A` marks every conflict as solved, also a file that still holds
+  // both sides between its markers, and the next commit would save those.
+  try {
+    const paths = await conflictedPaths(cwd);
+    for (const part of chunks(paths)) {
+      const open = await readGitText(cwd, ["grep", "-lE", "^(<{7}|>{7})( |$)", "--", ...part.map(exactPath)]);
+      if (open) return { ok: false, error: "Some files are still in conflict. Fix them first, then try again." };
+    }
+  } catch (err) {
+    return { ok: false, error: errorText(err) };
+  }
   return mutate(cwd, ["add", "-A"]);
 }
 
+// No "HEAD": git takes the empty tree before the first commit, where the name
+// HEAD is an error.
 export function unstageAll(cwd: string): Promise<GitOpResult> {
-  return mutate(cwd, ["reset", "-q", "HEAD"]);
+  return mutate(cwd, ["reset", "-q"]);
 }
 
 // Discard working-tree changes. Tracked files are restored from the index;
@@ -746,36 +782,51 @@ export async function discardChanges(
   }
 }
 
-export function commitChanges(
+export async function commitChanges(
   cwd: string,
   message: string,
   opts: { amend?: boolean } = {},
 ): Promise<GitOpResult> {
   const trimmed = message.trim();
-  if (!trimmed) return Promise.resolve({ ok: false, error: "Commit message is empty." });
+  if (!trimmed) return { ok: false, error: "Commit message is empty." };
+  try {
+    if ((await conflictedPaths(cwd)).length > 0) {
+      return { ok: false, error: "Some files are in conflict. Fix and stage them before you commit." };
+    }
+  } catch (err) {
+    return { ok: false, error: errorText(err) };
+  }
   const args = ["commit", "-m", trimmed];
   if (opts.amend) args.push("--amend");
   return mutate(cwd, args);
 }
 
-// Push the current branch. The first push of a new branch has no upstream;
-// git refuses it, so we set `origin/<branch>` as the upstream and retry —
-// the same thing VS Code's "Publish Branch" does.
+// Push the current branch to the branch of the same name. The first push of a
+// new branch has no upstream, and a branch started from origin/main tracks
+// main: git refuses both, so we publish the branch under its own name and
+// track that. push.default=simple is what refuses the second: with the user's
+// push.default=upstream the same push would land on main.
 export async function push(cwd: string): Promise<GitOpResult> {
   try {
-    await runGit(cwd, ["push"], { timeout: NETWORK_TIMEOUT_MS });
+    await runGit(cwd, ["-c", "push.default=simple", "push"], { timeout: NETWORK_TIMEOUT_MS });
     invalidateGitCache(cwd);
     return { ok: true };
   } catch (err) {
     const message = errorText(err);
-    if (/no upstream|set the remote as upstream|--set-upstream/i.test(message)) {
+    if (/no upstream|no configured push destination|set the remote as upstream|--set-upstream|does not match\s+the name of your current branch/i.test(message)) {
       try {
         const branch = (await runGit(cwd, ["branch", "--show-current"])).stdout.trim();
         if (!branch) {
           invalidateGitCache(cwd);
           return { ok: false, error: message };
         }
-        await runGit(cwd, ["push", "-u", "origin", branch], { timeout: NETWORK_TIMEOUT_MS });
+        const remotes = (await readGitText(cwd, ["remote"])).split(/\r?\n/).filter(Boolean);
+        const tracked = await readGitText(cwd, ["config", "--get", `branch.${branch}.remote`]);
+        const remote = [tracked, "origin", ...(remotes.length === 1 ? remotes : [])].find((name) => remotes.includes(name));
+        if (!remote) {
+          return { ok: false, error: "This repository has no remote to push to yet." };
+        }
+        await runGit(cwd, ["push", "-u", remote, `refs/heads/${branch}:refs/heads/${branch}`], { timeout: NETWORK_TIMEOUT_MS });
         invalidateGitCache(cwd);
         return { ok: true };
       } catch (retryErr) {
@@ -788,21 +839,41 @@ export async function push(cwd: string): Promise<GitOpResult> {
   }
 }
 
-export function pull(cwd: string): Promise<GitOpResult> {
-  return mutate(cwd, ["pull", "--no-edit"], { timeout: NETWORK_TIMEOUT_MS });
+// Merging or rebasing is the user's choice. Git before 2.33 merges when no
+// choice is configured, so --ff-only is passed then.
+export async function pull(cwd: string): Promise<GitOpResult> {
+  const chosen = await readGitText(cwd, ["config", "--get-regexp", "^(pull\\.(rebase|ff)|branch\\..*\\.rebase)$"]);
+  const result = await mutate(cwd, ["pull", "--no-edit", ...(chosen ? [] : ["--ff-only"])], { timeout: NETWORK_TIMEOUT_MS });
+  if (result.ok || !/divergent branches|diverging branches|not possible to fast-forward/i.test(result.error)) return result;
+  return {
+    ok: false,
+    error:
+      "You and the remote both have new commits, so Studio did not pull. Your files did not change. To join them, ask an agent, or run git pull --no-rebase (merge) or git pull --rebase in a terminal.",
+  };
 }
 
 export function fetchRemote(cwd: string): Promise<GitOpResult> {
   return mutate(cwd, ["fetch", "--prune"], { timeout: NETWORK_TIMEOUT_MS });
 }
 
-export function undoLastCommit(cwd: string): Promise<GitOpResult> {
+export async function undoLastCommit(cwd: string): Promise<GitOpResult> {
+  if (!(await readGitText(cwd, ["rev-parse", "-q", "--verify", "HEAD~1"]))) {
+    return { ok: false, error: "This is the first commit, so it cannot be undone. You can amend it instead." };
+  }
   // Soft reset — the commit's changes drop back into the staging area intact.
   return mutate(cwd, ["reset", "--soft", "HEAD~1"]);
 }
 
-export function checkoutRef(cwd: string, ref: string): Promise<GitOpResult> {
-  if (!ref) return Promise.resolve({ ok: false, error: "No ref given." });
+export async function checkoutRef(cwd: string, ref: string): Promise<GitOpResult> {
+  if (!ref) return { ok: false, error: "No ref given." };
+  // Checking out a remote branch itself detaches HEAD: use the local branch
+  // of that name, made to track it when there is none.
+  const full = await readGitText(cwd, ["rev-parse", "-q", "--verify", "--symbolic-full-name", ref]);
+  const local = /^refs\/remotes\/[^/]+\/(.+)$/.exec(full)?.[1];
+  if (local) {
+    const exists = await readGitText(cwd, ["rev-parse", "-q", "--verify", `refs/heads/${local}`]);
+    return mutate(cwd, exists ? ["checkout", local, "--"] : ["checkout", "-b", local, "--track", full.slice("refs/remotes/".length)]);
+  }
   return mutate(cwd, ["checkout", ref]);
 }
 

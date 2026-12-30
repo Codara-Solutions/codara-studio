@@ -21,6 +21,7 @@ const GIT_EXEC_STUB = `
   export const NETWORK_TIMEOUT_MS = 90000;
   export function errorText(err) { return String(err?.message || err); }
   export function isNotARepo() { return false; }
+  export const readGitText = (cwd, args) => runGit(cwd, args).then((r) => r.stdout.trim(), () => "");
   export function runGit() { throw new Error("no git in this suite"); }
 `;
 

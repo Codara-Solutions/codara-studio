@@ -2857,6 +2857,8 @@ export interface GitLogRow {
   relativeDate?: string;
   /** Branch / tag ref names decorating this commit. */
   refs?: string[];
+  /** Which of `refs` are remote branches or tags; the others are local branches. */
+  refKinds?: Record<string, "remote" | "tag">;
   /** True when this commit is the current HEAD. */
   isHead?: boolean;
 }
