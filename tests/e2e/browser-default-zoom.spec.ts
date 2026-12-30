@@ -123,7 +123,7 @@ async function choose(page: Page, setting: string, option: string, pref: string,
   const control = dialog.locator(`[data-setting="${setting}"]`);
   await control.scrollIntoViewIfNeeded();
   await control.getByRole("button").click();
-  await control.getByRole("option", { name: option, exact: true }).click();
+  await page.getByRole("option", { name: option, exact: true }).click();
   await expect(control.getByRole("button")).toHaveText(new RegExp(option));
   await expect
     .poll(async () => ((await page.evaluate(() => window.spark.preferences.load())) as unknown as Record<string, unknown>)[pref])
@@ -212,7 +212,6 @@ test("a browser tab opens at the default zoom, resets to it, and a zoom can belo
     const viewWidth = (await webview.boundingBox())!.width;
     const cssWidth = await inGuest<number>(app, "Page /a", "window.innerWidth");
     expect(Math.abs(cssWidth * 1.1 - viewWidth)).toBeLessThan(2);
-    await expect(chipOf(page, a)).toHaveAttribute("title", /Click to reset to 110%$/);
 
     // The agent's tools at 110%: a screenshot shows the button where the page
     // has it, and a click at that point lands on it (the button is narrow
@@ -279,7 +278,12 @@ test("a browser tab opens at the default zoom, resets to it, and a zoom can belo
     await choose(page, "browser-default-zoom", "125%", "browserDefaultZoom", 1.25);
     await expect(chipOf(page, b)).toHaveText("100%");
     await expect.poll(() => guestZoom(app, "Page /b")).toBe(1);
-    await expect(chipOf(page, b)).toHaveAttribute("title", /Click to reset to 125%$/);
+    // Its reset goes to the new default.
+    await page.locator(`[data-tab-content="${b}"]`).getByPlaceholder("http://localhost:3000").click();
+    await page.keyboard.press("ControlOrMeta+0");
+    await expect(chipOf(page, b)).toHaveText("125%");
+    await zoomIn(page, b, "110%", "Zoom out");
+    await zoomIn(page, b, "100%", "Zoom out");
     const h = await openBrowserTab(app, page, `${siteTwo}/h`, "Page /h");
     await expect(chipOf(page, h)).toHaveText("125%");
     await expect.poll(() => guestZoom(app, "Page /h")).toBe(1.25);

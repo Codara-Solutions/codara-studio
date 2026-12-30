@@ -214,7 +214,7 @@ test("Find in files keeps its query after a restart", async () => {
     // Locators of the window on screen: a restart opens a new one.
     const dialog = () => page.getByRole("dialog", { name: "Search in files" });
     const input = () => page.getByPlaceholder("Search in files…");
-    await page.keyboard.press("Control+Shift+F");
+    await page.keyboard.press("ControlOrMeta+Shift+F");
     await input().fill("export const needle");
     await expect(dialog()).toContainText("file4.ts");
     await shot(page, "search-before-restart");
@@ -224,7 +224,7 @@ test("Find in files keeps its query after a restart", async () => {
     await app.close();
     app = null;
     ({ app, page } = await fixture.launch());
-    await page.keyboard.press("Control+Shift+F");
+    await page.keyboard.press("ControlOrMeta+Shift+F");
     await expect(input()).toBeVisible();
     await settle(async () => (await dialog().textContent())?.includes("file4.ts") ?? false, true);
     await shot(page, "search-after-restart");
