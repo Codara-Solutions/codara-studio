@@ -150,7 +150,7 @@ export class HostSession {
       case "chat.respond": {
         const response = parseResponse(params.response);
         const requestId = parseId(params.requestId, "question");
-        if ("message" in response) refuseCommand(access, chat, response.message);
+        if ("message" in response) refuseCommand(access, response.message);
         return mayAnswer(access, chat, requestId, response)
           ? registry.respond(id, requestId, access === "full" ? response : answerWithoutMentions(chat, requestId, response)) : DECLINE_ONLY;
       }
@@ -220,30 +220,29 @@ function inputFor(access: ComputerAccess, chat: OpenChat, value: unknown, keepsP
   // A skill is a file its agent reads. Only the ones the agent listed itself.
   const wanted = skill as { name?: unknown; path?: unknown } | undefined;
   const known = wanted && chat.current.commands?.find(({ name, path, kind }) => kind === "skill" && name === wanted.name && (!wanted.path || path === wanted.path));
+  if (wanted && access !== "full") throw new ChatInputError(NO_COMMANDS);
   if (wanted && !known) throw new ChatInputError("That computer does not have this skill.");
-  refuseCommand(access, chat, raw.text);
+  refuseCommand(access, raw.text);
   const text = access === "full" || typeof raw.text !== "string" ? raw.text : withoutMentions(raw.text);
   return parseInput({ text, ...pictures, ...(known ? { skill: { name: known.name, ...(known.path ? { path: known.path } : {}) } } : {}) }, keepsPictures);
 }
 
 /**
  * An agent reads a text that starts with "/" as one of its commands, "/compact"
- * or "/model" among them. For every text a chat-only computer sends: some
+ * or "/model" among them, or as a skill, which can be allowed beforehand to run
+ * programs, the text after its name included. For every text a chat-only computer sends: some
  * agents get the note on a declined request as a message of its own. What an
  * agent may trim before it looks for the "/" does not hide it.
  */
-function refuseCommand(access: ComputerAccess, chat: OpenChat, text: unknown): void {
-  const command = access === "full" || typeof text !== "string" ? null : /^[\p{White_Space}\p{Cc}\p{Cf}]*\/(\S*)/u.exec(text);
-  if (command && !chat.current.commands?.some(({ name, kind }) => kind === "skill" && name === command[1])) {
-    throw new ChatInputError("That computer lets you chat only, so a message cannot start with “/”, except for a skill.");
-  }
+function refuseCommand(access: ComputerAccess, text: unknown): void {
+  if (access !== "full" && typeof text === "string" && /^[\p{White_Space}\p{Cc}\p{Cf}]*\//u.test(text)) throw new ChatInputError(NO_COMMANDS);
 }
 
 /**
  * Claude Code, Oh My Pi and others read the file behind "@path" into the
  * message themselves, without asking anyone. Hiding a character beside the "@"
- * does not stop "@x/../../file", nor what a skill's name leaves when it is cut
- * out, so no "@" goes through at all: the wide one reads the same.
+ * does not stop "@x/../../file", so no "@" goes through at all: the wide one
+ * reads the same.
  */
 const withoutMentions = (text: string): string => text.replaceAll("@", "\uFF20");
 
@@ -256,6 +255,8 @@ function answerWithoutMentions(chat: OpenChat, requestId: string, response: Chat
   return { ...response, answers: Object.fromEntries(Object.entries(response.answers).map(([question, answers]) =>
     [question, answers.map((answer) => offered.has(answer) ? answer : withoutMentions(answer))])) };
 }
+
+const NO_COMMANDS = "That computer lets you chat only, so a message cannot start with “/” or use a skill.";
 
 const onceOf = ({ once }: Params): string | null => (once === undefined ? null : parseId(once, "request"));
 

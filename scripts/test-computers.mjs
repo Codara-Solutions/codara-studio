@@ -344,17 +344,17 @@ test("chat only declines a question that can be an extension's permission, and f
   }
 });
 
-test("chat only sends no commands, also not by changing a queued message, and may use a skill", async () => {
+test("chat only sends no commands, and no skills, also not by changing a queued message", async () => {
   const { there, call } = await linked("chat", { driver: { auto: ["open", "close", "configure", "stop", "respond"] } });
   const { chatId } = there;
   there.agent().emit({ type: "patch", patch: { commands: [{ name: "compact", kind: "command" }, { name: "review", kind: "skill" }] } });
   there.agent().turn("t1");
   const send = (text, clientId) => call("chat.send", { id: chatId, input: { text }, options: { clientId } });
-  for (const text of ["/compact", " \n/model opus", "/"]) assert.match((await send(text, `no${text}`)).error, /cannot start with “\/”/, text);
-  assert.ok((await send("/review the login", "c1")).ok);
+  for (const text of ["/compact", " \n/model opus", "/", "/review the login"]) assert.match((await send(text, `no${text}`)).error, /cannot start with “\/”/, text);
+  assert.match((await call("chat.send", { id: chatId, input: { text: "the login", skill: { name: "review" } }, options: { clientId: "c1" } })).error, /use a skill/);
   assert.ok((await send("either / or", "c2")).ok);
   const { value } = await call("chat.snapshot", { id: chatId });
-  assert.deepEqual(value.commands.map(({ name }) => name), ["review"], "and it is not offered them");
+  assert.deepEqual(value.commands, [], "and it is not offered them");
   const queued = value.queue.at(-1);
   assert.equal(queued.text, "either / or");
   assert.match((await call("chat.editQueued", { id: chatId, itemId: queued.id, input: { text: "/compact" } })).error, /cannot start with/);

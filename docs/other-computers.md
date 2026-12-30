@@ -91,7 +91,8 @@ ask for a permission that way, so there every question can only be declined.
 Claude Code, Codex and Grok mark their own questions, and those stay answerable.
 That does not help for a chat
 that already may work without asking: it does what the message says. Commands
-such as `/compact` are refused too; skills work. An `@` arrives as `＠`, because
+such as `/compact` and skills are refused too: a skill can be allowed beforehand
+to run programs. An `@` arrives as `＠`, because
 agents read the file named after an `@` without asking.
 
 With **Chat only** a computer can also change, reorder and take back messages

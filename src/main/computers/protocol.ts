@@ -205,9 +205,9 @@ export function requestFor(access: ComputerAccess, request: ChatRequest): ChatRe
   return request;
 }
 
-/** Commands change the chat itself, which chat only does not allow. A skill is a message. */
+/** Commands change the chat itself, and a skill can run programs: chat only gets neither. */
 const commandsFor = (access: ComputerAccess, commands: ChatSnapshot["commands"]): ChatSnapshot["commands"] =>
-  (access === "full" ? commands : commands?.filter(({ kind }) => kind === "skill"));
+  (access === "full" ? commands : commands && []);
 
 function capabilitiesFor(access: ComputerAccess, capabilities: ChatSnapshot["capabilities"]): ChatSnapshot["capabilities"] {
   // Files are paths on the guest's own computer. A fork would open as a tab there.
