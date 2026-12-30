@@ -98,7 +98,7 @@ jobs:
         run: npm run test:all
       - name: Unit suites that read the changed documentation
         if: needs.scope.outputs.docs == 'true'
-        run: npm run test:changed -- HEAD^1
+        run: npm run test:changed -- --direct HEAD^1
 
   test-mac:
     name: test (macOS ${{ matrix.shard }}/${{ strategy.job-total }})

@@ -10,7 +10,7 @@ const path = require("node:path");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "changed-tests-"));
 const run = (command, ...args) => execFileSync(command, args, { cwd: dir, encoding: "utf8" });
 const write = (file, text) => fs.writeFileSync(path.join(dir, file), text);
-const selected = () => run(process.execPath, "scripts/run-changed-tests.cjs", "--list", "HEAD")
+const selected = (...flags) => run(process.execPath, "scripts/run-changed-tests.cjs", "--list", ...flags, "HEAD")
   .trim().split(/\r?\n/).slice(1);
 
 try {
@@ -23,6 +23,11 @@ try {
   write("scripts/test-view.cjs", 'for (const name of ["first.ts", "second.ts"]) read(name);');
   write("scripts/test-entry.cjs", 'bundle(path.join(root, "src", "entry.ts"));');
   write("scripts/test-extra.mjs", 'import "../src/unrelated.js";');
+  write("docs-guide.md", "guide");
+  write("scripts/guide-helper.cjs", 'read("docs-guide.md");');
+  write("scripts/test-guide.cjs", 'read("docs-guide.md");');
+  write("scripts/test-guide-built.cjs", '// test-runner: built\nread("docs-guide.md");');
+  write("scripts/test-indirect.cjs", 'require("./guide-helper.cjs");');
   write("src/first.ts", "export const x = 1;");
   write("src/second.ts", "export const y = 2;");
   write("src/entry.ts", 'export { value } from "./dependency";');
@@ -31,6 +36,11 @@ try {
   run("git", "add", ".");
   run("git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture");
   assert.deepEqual(selected(), []);
+
+  write("docs-guide.md", "new guide");
+  assert.deepEqual(selected(), ["test-guide-built.cjs", "test-guide.cjs", "test-indirect.cjs"]);
+  assert.deepEqual(selected("--direct"), ["test-guide.cjs"], "a documentation run has no build and skips suites that only share a helper");
+  write("docs-guide.md", "guide");
 
   write("src/second.ts", "export const y = 5;");
   assert.deepEqual(selected(), ["test-view.cjs"], "a list of source names is not a single joined path");

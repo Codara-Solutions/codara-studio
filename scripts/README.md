@@ -19,7 +19,7 @@ The code map for the rest of the repository is
 |---|---|
 | `npm test` | Runs every `scripts/test-*.cjs` and `test-*.mjs`, a few at a time (see below). About 2 minutes. |
 | `npm test -- <regex>` | Runs only the files whose name matches the regex, for example `npm test -- step-lifecycle` or `npm test -- "^test-(claude\|codex)-"`. A filter matching no files exits with code 2. |
-| `npm run test:changed` | Runs only the suites that can see a file changed since the merge base with `origin/main`, committed or not. `npm run test:changed -- <ref>` picks another base, and `-- --list` prints the selection without running it. Use it in the inner loop; `npm test` stays the gate before landing. |
+| `npm run test:changed` | Runs only the suites that can see a file changed since the merge base with `origin/main`, committed or not. `npm run test:changed -- <ref>` picks another base, and `-- --list` prints the selection without running it, and `-- --direct` keeps only suites that name a changed file themselves and need no build (CI uses it when only documentation changed). Use it in the inner loop; `npm test` stays the gate before landing. |
 | `CODARA_TEST_JOBS=1 npm test` | The old behavior: one suite at a time, in name order, with the name printed before it runs. |
 | `node scripts/test-notify-policy.cjs` | Runs one suite directly. Suites find the repository from their own file location, so you do not need to `cd` first. |
 | `npm run test:<name>` | Shortcuts for some suites or groups of suites, defined in `package.json`. You never need one: the runner already picks up every file. |

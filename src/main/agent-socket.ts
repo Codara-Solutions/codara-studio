@@ -1098,7 +1098,10 @@ async function handleTerminalRun(
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
       }
-      if (shellActivity(pty.readTail(paneId, TERMINAL_SHELL_STATE_BYTES)) === "running") {
+      if (
+        shellActivity(pty.readTail(paneId, TERMINAL_SHELL_STATE_BYTES)) === "running" ||
+        pty.shellBusyIds().includes(paneId)
+      ) {
         return errorResponse(
           id,
           ERR_INVALID_PARAMS,

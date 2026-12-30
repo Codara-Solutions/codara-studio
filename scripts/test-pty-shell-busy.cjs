@@ -116,6 +116,19 @@ async function main() {
       pane.emit(Buffer.from("\x1b[?2004h"));
       pane.emit(Buffer.from(`${D}$ `));
       assert.equal(sent("npm test"), atPrompt, "an agent that was killed left paste on");
+      // It prints no start marker, so a sent line counts as running until its
+      // D. The prompt's own markers may still arrive after the line was sent.
+      if (typing) {
+        const busy = () => pty.shellBusyIds().includes(exe);
+        assert.equal(busy(), true, "a line sent and not finished");
+        pane.emit(Buffer.from(D));
+        assert.equal(busy(), false);
+        pty.inject(exe, "npm run build");
+        pane.emit(Buffer.from("\x1b]133;A\x07\x1b]133;B\x07$ npm run build\r\nbuilding\r\n"));
+        assert.equal(busy(), true, "a second command must not read this one's exit code");
+        pane.emit(Buffer.from(`${D}$ `));
+        assert.equal(busy(), false);
+      }
       pty.killImmediate(exe);
     }
     console.log("PASS bash 3.2's prompt gets text without paste markers");

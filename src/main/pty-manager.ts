@@ -229,6 +229,8 @@ interface Session {
   // markers as text ("00~git: command not found"), and it has no PS0, so
   // bashrc.bash cannot report a command's start.
   oldBash?: boolean;
+  /** That bash runs our prompt hook, so a D will follow each command. */
+  oldBashReports?: boolean;
   // In such a pane: the program running now asked for bracketed paste (?2004h).
   takesPaste?: boolean;
   // The previous chunk's last bytes, so a marker split across two chunks
@@ -1934,7 +1936,15 @@ function enqueueData(id: string, data: string | Buffer): void {
   const seen = s.oldBash ? Buffer.concat([s.shellCarry ?? Buffer.alloc(0), chunk]) : null;
   const scan = scanShellChunk(chunk, s.shellCarry ?? null);
   s.shellCarry = scan.carry;
-  if (scan.activity !== null) setShellBusy(s, scan.activity === "running");
+  if (seen) {
+    // It never reports a start, so write() marks one and only D ends it: the
+    // prompt's own markers can still arrive after a command was sent.
+    const carried = seen.length - chunk.length;
+    if (seen.lastIndexOf("\x1b]133;D") + 8 > Math.max(carried, 7)) {
+      s.oldBashReports = true;
+      setShellBusy(s, false);
+    }
+  } else if (scan.activity !== null) setShellBusy(s, scan.activity === "running");
   if (seen) {
     const on = seen.lastIndexOf("\x1b[?2004h");
     // Back at the prompt (D), whatever a killed program left on is over.
@@ -2358,6 +2368,7 @@ export function write(id: string, data: string, opts?: { typed?: boolean }): voi
   // Moving focus away or answering a query must not look like the user
   // taking over a picker that Chat is driving.
   if (!isDeviceReply(data)) s.inputRevision = (s.inputRevision ?? 0) + 1;
+  if (s.oldBashReports && data.includes("\r")) setShellBusy(s, true);
   s.pty.write(data);
 }
 

@@ -6,6 +6,8 @@
 //   npm run test:changed               against the merge base with origin/main
 //   npm run test:changed -- <ref>      against the merge base with <ref>
 //   npm run test:changed -- --list     print the selection, run nothing
+//   npm run test:changed -- --direct   only suites that name a changed file
+//                                      themselves and need no build or extra tools
 //
 // "Changed" is the diff from the merge base to the working tree, plus
 // untracked files. A suite is selected when a changed file is reachable from
@@ -18,7 +20,7 @@
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { listTests, runTests } = require("./run-all-tests.cjs");
+const { listTests, partOf, runTests } = require("./run-all-tests.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const CODE = /\.(ts|tsx|mts|cts|js|jsx|cjs|mjs)$/;
@@ -111,7 +113,7 @@ function mentionedFiles(text, index) {
   return found;
 }
 
-function selectTests(changed) {
+function selectTests(changed, { direct = false } = {}) {
   const tracked = lines(git(["ls-files"]));
   const untracked = lines(git(["ls-files", "--others", "--exclude-standard"]));
   const all = [...new Set([...tracked, ...untracked, ...changed])].filter((f) => !f.startsWith("node_modules/"));
@@ -154,6 +156,17 @@ function selectTests(changed) {
     }
   }
 
+  // CI's documentation-only runs have no build. Through a shared helper a
+  // document reaches most suites, though none of those reads it.
+  if (direct) {
+    const naming = changed.flatMap((file) => [file, ...(readers.get(file) ?? [])]);
+    return [...new Set(naming)]
+      .filter((file) => tests.has(file))
+      .map((file) => file.slice("scripts/".length))
+      .filter((file) => partOf(file) !== "serial")
+      .sort();
+  }
+
   const selected = new Set();
   const changedSet = new Set(changed);
   const seen = new Set(changed);
@@ -179,10 +192,11 @@ function selectTests(changed) {
 async function main() {
   const args = process.argv.slice(2);
   const listOnly = args.includes("--list");
+  const direct = args.includes("--direct");
   const baseArg = args.find((a) => !a.startsWith("--")) ?? process.env.CODARA_TEST_BASE ?? null;
   const { base, files } = changedFiles(baseArg);
   const everything = files.filter((f) => EVERYTHING.test(f));
-  const tests = everything.length > 0 ? listTests() : selectTests(files);
+  const tests = everything.length > 0 ? listTests() : selectTests(files, { direct });
   console.log(
     `${files.length} changed file(s) since ${base.slice(0, 10)}` +
       (everything.length > 0 ? ` (including ${everything.join(", ")}, so every suite runs)` : "") +
