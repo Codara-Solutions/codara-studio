@@ -590,7 +590,7 @@ async function main() {
   const panel = page => page.getByRole("complementary");
 
   test("one of the agent's own subagents opens beside the chat with its task and live steps, and so do those inside it", async page => {
-    const docs = agent("a", "Docs", { background: true, agent: { runtime: "claude", model: "small", task: "Read every page of the docs." } });
+    const docs = agent("a", "Docs", { background: true, agent: { runtime: "claude", model: "claude-opus-5-6", effort: "medium", task: "Read every page of the docs." } });
     const inner = agent("b", "Links", { parentId: "a", status: "done", endedAt: 3, output: "All links work." });
     await start(page, { state: "working", turnId: "t", capabilities: { ...await page.evaluate(() => window.engine.base().capabilities), stopBackground: true },
       items: [user("u"), docs, step("s1", "a", "ls docs"), inner, step("s2", "b", "curl links")] });
@@ -598,7 +598,7 @@ async function main() {
     await expectSoon(panel(page)).toHaveAttribute("aria-label", "Subagent: Docs");
     await expectSoon(panel(page).getByText("Read every page of the docs.")).toBeVisible();
     await expectSoon(panel(page).getByText("ls docs")).toBeVisible();
-    await expectSoon(panel(page).locator("header")).toContainText("Claude small · Working");
+    await expectSoon(panel(page).locator("header")).toContainText("Claude Opus 5.6 · Medium · Working");
     await expectSoon(panel(page).getByText("Read only. This subagent cannot take messages.")).toBeVisible();
     await expectSoon(panel(page).getByRole("combobox")).toHaveCount(0);
     await emit(page, { type: "item", item: { id: "m", type: "assistant", turnId: "t", at: 4, text: "Page one is", streaming: true, parentId: "a" } });
@@ -621,7 +621,7 @@ async function main() {
 
   test("an idle chat lists the subagents that still work, what they do and those that ended", async page => {
     const at = Date.now() - 65_000;
-    const docs = agent("a", "Docs", { at, background: true });
+    const docs = agent("a", "Docs", { at, background: true, agent: { runtime: "claude", model: "claude-haiku-4-5-20251001", effort: "xhigh" } });
     const tests = agent("b", "Tests", { at, background: true });
     await start(page, { state: "idle", turnId: null, items: [user("u"), docs, tests, say("s", "Two agents are on it."), step("s1", "a", "ls docs", { detail: "List the docs" })] });
     const button = page.locator(".ce-strip .pane-subagents > summary");
@@ -639,6 +639,7 @@ async function main() {
     await button.click();
     const row = page.locator(".pane-subagents li").filter({ hasText: "Docs" });
     await expectSoon(row).toContainText("Run the tests");
+    await expectSoon(row).toContainText("Claude Haiku 4.5 · Extra high · Working");
     await expectSoon(row.locator("time")).toHaveText(/ · [5-9]s$/);
     await page.getByRole("button", { name: "Finished · 1" }).click();
     await expectSoon(page.locator('.pane-subagents li[data-agent-state="finished"]')).toContainText("Tests");

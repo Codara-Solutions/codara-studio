@@ -250,10 +250,11 @@ export async function readPaneChildren(target: PaneAgentTarget): Promise<PaneAge
   if (runtime === "codex" || runtime === "claude") {
     for (const hint of terminalAgentTaskHints(paneId, runtime, sessionId)) {
       if (hint.kind !== "agent") continue;
+      const [model, effort] = target.summaries === false ? [""] : redactCredentials(hint.model ?? "").split(" ");
       children.push({
         id: "native-" + hint.id, runtime, status: "working",
         title: agentStepLine(redactCredentials(hint.label ?? "")) || "Background agent",
-        summary: "", model: target.summaries === false ? "" : redactCredentials(hint.model ?? ""), startedAt: hint.since,
+        summary: "", model, ...(effort ? { effort } : {}), startedAt: hint.since,
         depth: runtime === "codex" ? (hint.label?.split("/").length ?? 1) - 1 : 0,
       });
     }

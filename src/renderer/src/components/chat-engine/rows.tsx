@@ -1,6 +1,5 @@
 import { isAgentInboxNotice } from "@shared/agent-sessions";
 import React, { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import type { ChatImage, ChatItem, ChatQueued } from "@shared/chat-engine";
 import { continueTime } from "@shared/chat-limit";
@@ -16,6 +15,7 @@ import ChangeCounts from "../Terminal/ChangeCounts";
 import RecordedPatch from "../Terminal/RecordedPatch";
 import "../Terminal/recorded-diff.css";
 import type { PendingSend } from "./chatClient";
+import { agentEngine } from "./agentMemory";
 import { useChatRows } from "./chatContext";
 import { canContinue } from "./continueAgents";
 import { AgentMark, Icon, Spinner, type IconName } from "./icons";
@@ -453,11 +453,11 @@ const Agent = React.memo(function Agent({ item, nested }: { item: ToolItem; nest
   let now: string | null = null;
   if (running) for (const child of nested) if (child.type === "tool") now = [child.title, child.detail].filter(Boolean).join(" ");
   // Another agent's row says whose it is before anything else.
-  const about = [session && [SESSION_SEARCH_AGENT_LABEL[session.runtime], !(needs && session.detail) && session.model].filter(Boolean).join(" "), now || item.detail].filter(Boolean).join(" · ");
+  const about = [session && (needs && session.detail ? agentEngine(session.runtime) : agentEngine(session.runtime, session.model, session.effort)), now || item.detail].filter(Boolean).join(" · ");
   const task = session ? (item.mcp?.arguments as { brief?: unknown } | undefined)?.brief : item.detail;
   const brief = typeof task === "string" && (session ? task.trim() !== item.title : task.length > 60) ? task.trim() : "";
   const output = item.output?.trim();
-  const expandable = blocks.length > 0 || !!output || !!item.agent?.model || !!brief || !!session?.detail;
+  const expandable = blocks.length > 0 || !!output || !!item.agent?.model || !!item.agent?.effort || !!brief || !!session?.detail;
   const label = session?.status === "closed" && !session.stopped ? "Closed" : AGENT_STATE[item.status];
   const run = (action: Promise<unknown>) => {
     setBusy(true);
@@ -488,7 +488,7 @@ const Agent = React.memo(function Agent({ item, nested }: { item: ToolItem; nest
         onClick={() => actions.openSession(item)}>{needs && session ? "Open" : <Icon name="external" size={14} />}</button>}
     </div>
     <div id={id} hidden={!open}>{open && <div className="ce-agent-body">
-      {(session ? session.workspace : item.agent?.model) && <p className="ce-quiet">{session ? "In " + session.workspace : item.agent?.model}</p>}
+      {(session ? session.workspace : item.agent?.model || item.agent?.effort) && <p className="ce-quiet">{session ? "In " + session.workspace : agentEngine(item.agent?.runtime ?? runtime, item.agent?.model, item.agent?.effort)}</p>}
       {brief && <p className="ce-quiet is-brief">{brief.length > BRIEF_SHOWN ? brief.slice(0, BRIEF_SHOWN).trimEnd() + "…" : brief}</p>}
       {session?.detail && <p>{session.detail}</p>}
       {blocks.map(block => <BlockView key={block.key} block={block} />)}

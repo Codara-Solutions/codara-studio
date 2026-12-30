@@ -24,6 +24,7 @@ import {
   agentSessionLive,
   agentSessionSettled,
   agentSessionState,
+  sessionEngine,
   type AgentSessionChat,
   type AgentSessionLive,
   type AgentSessionParent,
@@ -670,12 +671,13 @@ export class AgentSessions {
       const placed = record.chat ? !!place?.tabId : place?.workspaceId === record.workspaceId && place.tabId === record.tabId;
       const answer = (status === "finished" || record.chat) && record.turnEndedAt !== null && record.turnEndedAt >= record.promptAt
         ? record.finalMessage : null;
+      const { model, effort } = sessionEngine(record);
       children.push({
         id: record.id, runtime: record.runtime, status, title: preview(record.title, AGENT_SESSION_TITLE_MAX),
         summary: summaries ? preview(status === "working" ? live?.tool : answer ?? detail, 180) : "",
         startedAt: record.promptAt,
         ...((status === "finished" || status === "failed") && record.turnEndedAt ? { endedAt: record.turnEndedAt } : {}),
-        model: preview([record.model, record.effort].filter(Boolean).join(" "), 140),
+        model: preview(model, 140), ...(effort ? { effort } : {}),
         ...(ancestors.size > 1 ? { depth: ancestors.size - 1 } : {}),
         ...(record.chat && !placed ? { panel: true } : {}),
         ...(place && placed ? { tabId: place.tabId, workspaceId: place.workspaceId, paneId: record.paneId } : {}),

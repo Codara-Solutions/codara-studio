@@ -69,11 +69,13 @@ class OmpSession extends AcpSession {
     // Newest line first, and only the last few: the whole answer comes with a result, if one is given.
     const recent = Array.isArray(entry.recentOutput) ? entry.recentOutput.filter((line) => typeof line === "string").reverse().join("\n") : "";
     const output = filled(result?.output) ?? filled(result?.error) ?? filled(record(entry.retryFailure).errorMessage) ?? filled(recent);
-    const model = filled(entry.resolvedModelIdentity) ?? filled(entry.resolvedModel);
+    // "provider/model:high": only a known level is one, as a model's own name can hold a colon.
+    const [, resolved, effort] = /^(.+?)(?::(minimal|low|medium|high|xhigh|max))?$/.exec(filled(entry.resolvedModel) ?? "") ?? [];
+    const model = filled(entry.resolvedModelIdentity) ?? resolved;
     const detail = filled(entry.assignment) ?? filled(entry.task);
     this.agentRow(id, status, {
       kind: "subagent", title: filled(entry.description) ?? name, ...(detail ? { detail } : {}), ...(output ? { output } : {}),
-      agent: { runtime: "omp", ...(model ? { model } : {}) },
+      agent: { runtime: "omp", ...(model ? { model } : {}), ...(effort ? { effort } : {}) },
     });
   }
 

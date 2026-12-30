@@ -111,12 +111,19 @@ export interface AgentSessionRecord {
   closedAt: number | null;
 }
 
+/** What it runs on. The user can change both in a session that runs as a chat. */
+export function sessionEngine({ chat, model, effort }: Pick<AgentSessionRecord, "chat" | "model" | "effort">): { model: string | null; effort?: string } {
+  const level = chat?.settings ? chat.settings.effort : effort;
+  return { model: chat?.settings?.model ?? model, ...(level ? { effort: level } : {}) };
+}
+
 /** A session as the chat that started it shows it, closed ones included. */
 export interface ChatChild {
   id: string;
   runtime: AgentSessionRuntime;
   /** Null when the CLI chose it. */
   model: string | null;
+  effort?: string;
   title: string;
   status: AgentSessionStatus;
   /** What it asks, or why it failed or has no answer. */

@@ -7,9 +7,9 @@
   flex: 1; min-width: 0; display: flex; flex-direction: column; margin: var(--terminal-pane-pad) var(--terminal-pane-pad) var(--terminal-pane-pad) 0;
   background: var(--bg); border-radius: var(--terminal-pane-radius); box-shadow: 0 0 0 1px var(--rule-soft); overflow: hidden;
 }
-.subagent-panel header { flex: none; display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--rule-soft); }
+.subagent-panel header { flex: none; display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--rule-soft); }
 .subagent-panel header > div { flex: 1; min-width: 0; display: flex; flex-direction: column; margin-left: 2px; }
-.subagent-panel header :is(strong, small, select) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subagent-panel header :is(strong, select) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .subagent-panel header strong { font-weight: 550; }
 .subagent-panel header small { color: var(--ink-dim); font-size: 11.5px; }
 .subagent-panel header [data-needs-you] { color: var(--warn); }

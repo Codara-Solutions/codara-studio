@@ -45,6 +45,8 @@ export interface ChatPermissionMode {
   isDefault?: boolean;
 }
 
+export const effortLabel = (id: string): string => (id === "xhigh" ? "Extra high" : id.charAt(0).toUpperCase() + id.slice(1));
+
 export interface ChatModel {
   id: string;
   label: string;
@@ -149,7 +151,7 @@ export type ChatItem = ItemBase & (
       /** For `subagent`: when it was last told to go on after it had ended. */
       resumedAt?: number;
       /** For `subagent`: who does the work, when the agent says so. */
-      agent?: { runtime?: ChatEngineRuntime; model?: string; /** What it was told to do, when `detail` is something else. */ task?: string };
+      agent?: { runtime?: ChatEngineRuntime; model?: string; /** Only what the agent reported or was told to use, never the chat's own. */ effort?: string; /** What it was told to do, when `detail` is something else. */ task?: string };
       /** `output` is not all the tool printed. */
       outputTruncated?: boolean;
     }

@@ -297,13 +297,13 @@ export function settled(item: ChatItem, status: ChatStatus, endedAt: number | nu
 // Codex records a turn's end in whole seconds, which can fall before a step's start.
 const ended = (at: number, endedAt: number | null) => (endedAt === null ? {} : { endedAt: Math.max(at, endedAt) });
 
-export interface AgentEntry { threadId: string; title: string; status: ChatStatus; model?: string; detail?: string; output?: string }
+export interface AgentEntry { threadId: string; title: string; status: ChatStatus; model?: string; effort?: string; detail?: string; output?: string }
 
 /** The subagents a Codex item reports on, or null when it is about none. */
 export function agentEntries(item: CodexItem): AgentEntry[] | null {
   if (item.type === "subAgentActivity") {
     const status = item.kind === "completed" ? "done" : item.kind === "interrupted" ? "stopped" : "running";
-    return [{ threadId: item.agentThreadId, title: item.agentPath.split("/").filter(Boolean).at(-1) ?? "Subagent", status, ...(item.model ? { model: item.model } : {}) }];
+    return [{ threadId: item.agentThreadId, title: item.agentPath.split("/").filter(Boolean).at(-1) ?? "Subagent", status, ...(item.model ? { model: item.model } : {}), ...(item.reasoningEffort ? { effort: item.reasoningEffort } : {}) }];
   }
   if (item.type !== "collabAgentToolCall") return null;
   return item.receiverThreadIds.flatMap(threadId => {
@@ -313,7 +313,7 @@ export function agentEntries(item: CodexItem): AgentEntry[] | null {
       : state.status === "interrupted" ? "stopped" : "error";
     if (item.tool !== "spawnAgent" && !state) return [];
     return [{ threadId, title: item.tool === "spawnAgent" ? item.prompt?.split("\n")[0].slice(0, 120) || "Subagent" : "", status,
-      ...(item.model ? { model: item.model } : {}), ...(item.tool === "spawnAgent" && item.prompt ? { detail: item.prompt } : {}), ...(state?.message ? { output: state.message } : {}) }];
+      ...(item.model ? { model: item.model } : {}), ...(item.reasoningEffort ? { effort: item.reasoningEffort } : {}), ...(item.tool === "spawnAgent" && item.prompt ? { detail: item.prompt } : {}), ...(state?.message ? { output: state.message } : {}) }];
   });
 }
 
@@ -369,11 +369,12 @@ export function agentItem(agent: AgentEntry, context: ItemContext, prior: ToolIt
   const title = prior?.title && prior.title !== "Subagent" ? prior.title : agent.title || "Subagent";
   const detail = agent.detail ?? prior?.detail;
   const model = agent.model ?? prior?.agent?.model;
+  const effort = agent.effort ?? prior?.agent?.effort;
   const at = prior?.at ?? startedAt ?? context.at;
   return {
     id: agentItemId(agent.threadId), turnId: prior?.turnId ?? context.turnId, at,
     ...(prior?.parentId ?? context.parentId ? { parentId: prior?.parentId ?? context.parentId } : {}),
-    type: "tool", kind: "subagent", title, status: agent.status, agent: { runtime: "codex", ...(model ? { model } : {}) },
+    type: "tool", kind: "subagent", title, status: agent.status, agent: { runtime: "codex", ...(model ? { model } : {}), ...(effort ? { effort } : {}) },
     ...(detail && detail !== title ? { detail } : {}),
     ...(agent.status === "running" && prior?.background ? { background: true } : {}),
     ...(agent.output ?? prior?.output ? { output: agent.output ?? prior?.output } : {}),

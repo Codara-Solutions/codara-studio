@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatChild, SessionChatOpening } from "@shared/agent-sessions";
-import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import { getAgentBoardSources } from "../components/agent-board/agentBoardSources";
+import { agentEngine } from "../components/chat-engine/agentMemory";
 import AgentSteps from "../components/chat-engine/AgentSteps";
 import { canContinue } from "../components/chat-engine/continueAgents";
 import EngineChat from "../components/chat-engine/EngineChat";
@@ -19,6 +19,7 @@ interface Shown {
   title: string;
   runtime?: ChatChild["runtime"];
   model?: string | null;
+  effort?: string;
   state?: string;
   needsYou?: boolean;
   running: boolean;
@@ -90,7 +91,7 @@ export default function SubagentPanel({ paneId, view, visible, width, min, max, 
   const opening = opened?.id === sessionId ? opened : null;
   const actions = chat?.rows.actions;
   const shown: Shown = native ? {
-    title: item?.title ?? "Subagent", runtime: item?.agent?.runtime ?? parent.runtime, model: item?.agent?.model,
+    title: item?.title ?? "Subagent", runtime: item?.agent?.runtime ?? parent.runtime, model: item?.agent?.model, effort: item?.agent?.effort,
     ...(item ? {
       state: AGENT_STATE[item.status], running: item.status === "running", since: agentSince(item), endedAt: item.endedAt,
       ...(actions && item.status === "running" && item.background && chat.rows.canStopBackground ? { stop: () => actions.stopAgents([item]) } : {}),
@@ -99,7 +100,7 @@ export default function SubagentPanel({ paneId, view, visible, width, min, max, 
     } : { running: false }),
   } : {
     title: child?.title ?? opening?.title ?? "Subagent", runtime: child?.runtime ?? opening?.opening.runtime,
-    model: child?.model ?? opening?.opening.settings?.model, running: !!child && isLive(child),
+    model: child?.model ?? opening?.opening.settings?.model, effort: child ? child.effort : opening?.opening.settings?.effort, running: !!child && isLive(child),
     ...(child ? {
       state: child.stopped ? AGENT_STATE.stopped : CHILD_LABEL[child.status], needsYou: child.status === "needs_you",
       since: child.promptAt, endedAt: child.endedAt,
@@ -107,8 +108,8 @@ export default function SubagentPanel({ paneId, view, visible, width, min, max, 
       ...(child.stopped ? { resume: () => window.spark.chatStudio.continueChild(parent, id).catch(() => "Studio could not continue this agent.").then(setError) } : {}),
     } : {}),
   };
-  const { title, runtime, model, state, running, since, endedAt, stop, resume } = shown;
-  const about = [runtime && SESSION_SEARCH_AGENT_LABEL[runtime], model !== "default" && model].filter(Boolean).join(" ");
+  const { title, runtime, model, effort, state, running, since, endedAt, stop, resume } = shown;
+  const about = runtime && agentEngine(runtime, model, effort);
   const run = (action: () => Promise<unknown>) => {
     setBusy(true);
     void action().finally(() => {

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import "./pane-agents.css";
 import { agentAtWork, endedAgents, type PaneAgentChild } from "@shared/pane-agent";
-import { relativeAge, SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
+import { relativeAge } from "@shared/session-search";
+import { agentEngine } from "../chat-engine/agentMemory";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 
 const labels: Record<PaneAgentChild["status"], string> = {
@@ -78,7 +79,7 @@ export default function SubagentMenu({ rows, icon, className, open, stop, inspec
   }
 
   function item(row: PaneAgentChild) {
-    const { id, runtime, title, status, summary, tabId, workspace, workspaceId, model, panel, startedAt, endedAt, depth, stopped, activity } = row;
+    const { id, runtime, title, status, summary, tabId, workspace, workspaceId, model, effort, panel, startedAt, endedAt, depth, stopped, activity } = row;
     const atWork = agentAtWork(row);
     const at = atWork ? startedAt : endedAt;
     const own = !panel && (atWork || status === "available") && id.startsWith("native-");
@@ -87,7 +88,7 @@ export default function SubagentMenu({ rows, icon, className, open, stop, inspec
       <div>
         <strong>{title}</strong>
         <span>
-          {[SESSION_SEARCH_AGENT_LABEL[runtime] + (model ? " " + model : ""), workspace].filter(Boolean).join(" · ")}
+          {[agentEngine(runtime, model, effort), workspace].filter(Boolean).join(" · ")}
           {" · "}<span className={status === "needs_you" ? "needs-you" : undefined}>{row.parent ? "Parent" : stopped ? "Stopped" : labels[status]}</span>
           {!!at && <time title={new Date(at).toLocaleString()}> · {atWork ? elapsed(at) : relativeAge(at, Date.now())}</time>}
         </span>

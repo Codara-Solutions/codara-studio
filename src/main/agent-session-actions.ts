@@ -1,4 +1,4 @@
-import { agentSessionLive, type AgentSessionRecord, type ChatChild, type ChatParent, type SessionChatOpening } from "@shared/agent-sessions";
+import { agentSessionLive, sessionEngine, type AgentSessionRecord, type ChatChild, type ChatParent, type SessionChatOpening } from "@shared/agent-sessions";
 import type { PermissionLimit } from "@shared/agent-permission";
 import { agentSessions, sessionChats } from "./agent-session-store";
 import { sessionBusy, sessionCapMessage, sessionControlRefusal } from "./agent-sessions";
@@ -74,7 +74,7 @@ export async function readChatChildren(parent: ChatParent): Promise<ChatChild[]>
     const place = record.closedAt === null ? terminalPanePlacement(record.paneId) : null;
     const ended = status === "finished" || status === "failed" ? record.turnEndedAt : status === "closed" ? record.closedAt : null;
     return {
-      id: record.id, runtime: record.runtime, model: record.model, title: record.title, status,
+      id: record.id, runtime: record.runtime, ...sessionEngine(record), title: record.title, status,
       startedAt: record.startedAt, promptAt: record.promptAt,
       ...(detail ? { detail } : {}), ...(tool ? { activity: tool } : {}), ...(ended ? { endedAt: ended } : {}),
       ...(finalMessage ? { answer: finalMessage } : {}),

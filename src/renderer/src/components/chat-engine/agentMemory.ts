@@ -1,10 +1,12 @@
 import {
-  NO_CHAT_CAPABILITIES, type ChatCapabilities, type ChatCommand, type ChatEngineRuntime, type ChatModel, type ChatPermissionMode, type ChatSettings,
+  effortLabel, NO_CHAT_CAPABILITIES, type ChatCapabilities, type ChatCommand, type ChatEngineRuntime, type ChatModel, type ChatPermissionMode, type ChatSettings,
   type ChatSnapshot,
 } from "@shared/chat-engine";
 import {
   CLAUDE_PERMISSION_MODES, CODEX_PERMISSION_MODES, GROK_PERMISSION_MODES, PI_PERMISSION_MODES, claudeModelLabel, claudeStartMode,
 } from "@shared/chat-permission-modes";
+import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
+import { workerModelLabel } from "../../lib/worker-model-label";
 
 // What each agent offered the last time it ran in Chat, so Home can show its
 // models, modes and commands without starting it, and what the user chose
@@ -39,6 +41,7 @@ function write(key: string, value: unknown): void {
 
 export function rememberAgent({ runtime, cwd, models, capabilities, commands }: ChatSnapshot): void {
   if (!models.length) return;
+  names.delete(runtime);
   write(KEY + runtime, {
     cwd, models, capabilities,
     commands: (commands ?? []).slice(0, MAX_COMMANDS).map((command) => ({
@@ -54,6 +57,24 @@ function recall(runtime: ChatEngineRuntime): AgentMemory | null {
     .map((model) => (runtime === "claude" ? { ...model, label: claudeModelLabel(model.label, model.description) } : model));
   const commands = (Array.isArray(saved.commands) ? saved.commands : []).filter((command) => typeof command?.name === "string");
   return { cwd: String(saved.cwd), models, commands, capabilities: { ...NO_CHAT_CAPABILITIES, ...saved.capabilities } };
+}
+
+// Kept, as the subagent list draws every second and what is saved can be long.
+const names = new Map<ChatEngineRuntime, Map<string, string>>();
+
+function modelName(runtime: ChatEngineRuntime, model: string): string {
+  let known = names.get(runtime);
+  if (!known) names.set(runtime, known = new Map(recall(runtime)?.models.map(({ id, label }) => [id, label])));
+  return known.get(model) ?? (/^(claude|gpt)-/i.test(model) ? workerModelLabel(model, model) : model);
+}
+
+/** "Claude Opus 5.6 · Medium": who does the work, with what is known of its model and effort. */
+export function agentEngine(runtime: ChatEngineRuntime, model?: string | null, effort?: string): string {
+  const agent = SESSION_SEARCH_AGENT_LABEL[runtime];
+  const name = model && model !== "default" ? modelName(runtime, model) : "";
+  // Some models carry the agent's own name.
+  const engine = !name ? agent : name.toLowerCase().startsWith(agent.toLowerCase()) ? name : `${agent} ${name}`;
+  return effort ? `${engine} · ${effortLabel(effort)}` : engine;
 }
 
 const MODES: Partial<Record<ChatEngineRuntime, ChatPermissionMode[]>> = {

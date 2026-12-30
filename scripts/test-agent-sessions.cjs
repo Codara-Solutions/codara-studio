@@ -631,7 +631,7 @@ function tempDir() {
   }));
   assert.deepEqual(lookup(), [
     { id: "as-local", runtime: "claude", title: "Task", status: "working", summary: "Running tests", tabId: "tab-local",
-      workspaceId: "ws-caller", paneId: "local", startedAt: T0 + 2, model: "sample high" },
+      workspaceId: "ws-caller", paneId: "local", startedAt: T0 + 2, model: "sample", effort: "high" },
     { id: "as-remote", runtime: "claude", title: "Task", status: "needs_you", summary: "Approve?", workspace: "Target",
       startedAt: T0 + 1, model: "" },
   ]);

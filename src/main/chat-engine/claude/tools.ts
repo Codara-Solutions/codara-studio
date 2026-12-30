@@ -196,6 +196,8 @@ export function describeTool(name: string, input: Input, servers: McpServer[]): 
       kind: "subagent", title: oneLine(text(input.description)) || "Subagent", ...detail(input.subagent_type),
       agent: {
         runtime: "claude", ...(text(input.model) ? { model: text(input.model) } : {}),
+        // A fork runs at its parent's effort, whatever the call says.
+        ...(text(input.effort) && input.subagent_type !== "fork" ? { effort: text(input.effort) } : {}),
         ...(text(input.prompt) ? { task: text(input.prompt).slice(0, TASK_MAX) } : {}),
       },
     };

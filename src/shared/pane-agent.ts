@@ -25,6 +25,7 @@ export interface PaneAgentChild {
   workspaceId?: string;
   workspace?: string;
   model?: string;
+  effort?: string;
   startedAt?: number;
   endedAt?: number;
   depth?: number;
@@ -51,7 +52,7 @@ export function endedAgents(rows: readonly PaneAgentChild[]): PaneAgentChild[] {
 export function sessionRow(child: ChatChild): PaneAgentChild {
   return {
     id: child.id, runtime: child.runtime, title: child.title, status: child.status, summary: child.status === "needs_you" ? child.detail ?? "" : "",
-    startedAt: child.promptAt, ...(child.model ? { model: child.model } : {}), ...(child.endedAt ? { endedAt: child.endedAt } : {}),
+    startedAt: child.promptAt, ...(child.model ? { model: child.model } : {}), ...(child.effort ? { effort: child.effort } : {}), ...(child.endedAt ? { endedAt: child.endedAt } : {}),
     ...(child.workspace ? { workspace: child.workspace } : {}), ...(child.panel ? { panel: true } : {}), ...child.place,
     ...(child.canStop ? { canStop: true } : {}), ...(child.stopped ? { stopped: true } : {}),
     ...(child.status === "working" && child.activity ? { activity: child.activity } : {}),

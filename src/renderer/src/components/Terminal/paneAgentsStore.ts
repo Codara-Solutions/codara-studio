@@ -16,7 +16,7 @@ export function sameChildren(a: readonly PaneAgentChild[], b: readonly PaneAgent
     const next = b[i];
     return row.id === next.id && row.parent === next.parent && row.status === next.status && row.runtime === next.runtime && row.title === next.title &&
       row.summary === next.summary && row.activity === next.activity && row.tabId === next.tabId && row.workspace === next.workspace &&
-      row.paneId === next.paneId && row.workspaceId === next.workspaceId && row.depth === next.depth && row.model === next.model &&
+      row.paneId === next.paneId && row.workspaceId === next.workspaceId && row.depth === next.depth && row.model === next.model && row.effort === next.effort &&
       row.startedAt === next.startedAt && row.endedAt === next.endedAt && row.panel === next.panel &&
       row.canStop === next.canStop && row.stopped === next.stopped;
   });
