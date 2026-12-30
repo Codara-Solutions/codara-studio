@@ -136,6 +136,24 @@ const PROMPT = "\x1b]133;A\x07$ \x1b]133;B\x07";
     assert.equal(result.output, "hi");
   }
 
+  // macOS's bash 3.2 prints no C: what follows the drawn prompt is the
+  // command's echo and its output.
+  for (const drawn of [true, false]) {
+    const pane = fakePane();
+    pane.io.isOldBash = () => true;
+    const prompt = "\x1b]133;A\x07\x1b]133;B\x07$ ";
+    // A shell still starting reports its rc file, then the first prompt.
+    pane.emit(drawn ? `${D(0)}${prompt}` : D(0));
+    pane.respond((command) => {
+      if (!drawn) pane.emit(`${command}\r\n${D(0)}${prompt}`);
+      pane.emit(`${command}\r\n`);
+      setTimeout(() => pane.emit(`line one\r\nline two\r\n${D(3)}${prompt}`), options.quietMs * 2);
+    });
+    const result = await runInPane(pane.io, "p", "make test", options);
+    assert.deepEqual(pane.injected, [{ text: "make test", opts: { submit: true } }]);
+    assert.deepEqual([result.status, result.exitCode, result.output], ["exited", 3, "line one\nline two"]);
+  }
+
   // Without shell integration the run ends once output has been quiet.
   {
     const pane = fakePane();

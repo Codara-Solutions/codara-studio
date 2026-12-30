@@ -13,7 +13,7 @@ import type {
   Workspace,
 } from "@shared/types";
 import { isRemotePath, parseRemotePath } from "@shared/remote";
-import { bracketedPaste, isDeviceReply } from "../shared/terminal-text";
+import { bracketedPaste, isDeviceReply, pasteBody } from "../shared/terminal-text";
 import { applyPaneIdentity, applyPaneSocketAccess, inheritedPaneEnvironment } from "./pane-environment";
 import { injectEnrichedPath } from "./path-reconstruction";
 import { resolveBinary } from "./binary-resolver";
@@ -225,6 +225,12 @@ interface Session {
   // The shell last reported a running command (OSC 133/633 C, not yet D).
   // The rail counts the pane's tab as running while it is set.
   shellBusy?: boolean;
+  // macOS's own bash is 3.2. Its prompt knows no bracketed paste and keeps the
+  // markers as text ("00~git: command not found"), and it has no PS0, so
+  // bashrc.bash cannot report a command's start.
+  oldBash?: boolean;
+  // In such a pane: the program running now asked for bracketed paste (?2004h).
+  takesPaste?: boolean;
   // The previous chunk's last bytes, so a marker split across two chunks
   // is still seen.
   shellCarry?: Buffer;
@@ -1648,6 +1654,7 @@ function doSpawn(
     lastAttachAt: createdAt,
     agentFlagsReachCli: AGENT_WRAPPING_FAMILIES.has(opts.shell.family) || Boolean(opts.startupCommand),
     startupCommand: opts.startupCommand?.trim() || undefined,
+    oldBash: process.platform === "darwin" && opts.shell.exe === "/bin/bash",
     cwd,
     pty,
     webContents: opts.webContents ?? stranded?.webContents ?? null,
@@ -1924,9 +1931,16 @@ function enqueueData(id: string, data: string | Buffer): void {
   // advances tailHead (nulling the slot so the Buffer is released) instead of
   // shift()ing, which would re-index every one of the ~95k live entries; the
   // consumed prefix is compacted away in one slice once it grows large.
+  const seen = s.oldBash ? Buffer.concat([s.shellCarry ?? Buffer.alloc(0), chunk]) : null;
   const scan = scanShellChunk(chunk, s.shellCarry ?? null);
   s.shellCarry = scan.carry;
   if (scan.activity !== null) setShellBusy(s, scan.activity === "running");
+  if (seen) {
+    const on = seen.lastIndexOf("\x1b[?2004h");
+    // Back at the prompt (D), whatever a killed program left on is over.
+    const off = Math.max(seen.lastIndexOf("\x1b[?2004l"), seen.lastIndexOf("\x1b]133;D"));
+    if (on !== off) s.takesPaste = on > off;
+  }
   s.tail.push(chunk);
   s.tailBytes += chunk.length;
   while (tailLiveCount(s) > 1) {
@@ -2375,7 +2389,8 @@ export function publishOutput(id: string, data: string | Buffer): void {
 // and TUIs like claude/codex treat the escape pair as a no-op if they ignore
 // it. If a future caller targets a non-interactive shell that doesn't honor
 // bracketed paste, the escapes will be echoed verbatim and that's the bug to
-// fix at the call site, not here.
+// fix at the call site, not here. The exception is macOS's bash 3.2 (oldBash),
+// which gets the text typed unless a program in the pane asked for paste.
 //
 // stashDraft: Claude Code binds Ctrl+S (0x13) to `chat:stash`, which parks a
 // non-empty prompt aside and clears the input; once the next slash command has
@@ -2397,9 +2412,14 @@ export function inject(
   // submit:false and letting injected content force-submit. bracketedPaste
   // removes every marker (and NULs, which ConPTY corrupts), so the single
   // trailing CR below is the only way to submit.
-  write(id, bracketedPaste(text));
+  const typed = sessions.get(id)?.oldBash && !sessions.get(id)?.takesPaste;
+  write(id, typed ? pasteBody(text) : bracketedPaste(text));
   const submit = opts?.submit ?? true;
   if (submit) write(id, "\r");
+}
+
+export function isOldBash(id: string): boolean {
+  return sessions.get(id)?.oldBash === true;
 }
 
 const terminalRedraws = new WeakSet<Session>();

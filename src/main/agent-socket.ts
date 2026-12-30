@@ -938,6 +938,7 @@ const paneIo: PaneIo = {
   tap: (paneId, handler) => pty.tap(paneId, handler),
   onExit: (paneId, handler) => pty.onExit(paneId, () => handler()),
   inject: (paneId, text, opts) => pty.inject(paneId, text, opts),
+  isOldBash: (paneId) => pty.isOldBash(paneId),
 };
 const paneCursors = new PaneOutputCursors(paneIo);
 // The latest line terminal.write submitted per pane, for terminal.run.

@@ -13,6 +13,8 @@ export interface PaneIo {
   tap(paneId: string, handler: (chunk: Buffer) => void): () => void;
   onExit(paneId: string, handler: () => void): () => void;
   inject(paneId: string, text: string, opts: { submit: boolean }): void;
+  /** macOS's bash 3.2: it prints no marker when a command starts. */
+  isOldBash?(paneId: string): boolean;
 }
 
 /**
@@ -157,6 +159,7 @@ export interface RunInPaneResult {
 }
 
 const RUN_CAPTURE_MAX_CHARS = 1024 * 1024;
+const PROMPT_TAIL_BYTES = 16 * 1024;
 
 /**
  * Type `command` into an idle shell and wait for it to finish. With shell
@@ -180,6 +183,14 @@ export function runInPane(
     let commandStart: number | null = null;
     let settled = false;
     let quietTimer: NodeJS.Timeout | null = null;
+    // Without a start marker, whatever follows the drawn prompt (B) is the
+    // command. A shell still starting has printed a D but no B yet.
+    const oldBash = io.isOldBash?.(paneId) === true;
+    if (oldBash) {
+      const tail = io.readTail(paneId, PROMPT_TAIL_BYTES)?.toString("latin1") ?? "";
+      SHELL_MARKER.lastIndex = 0;
+      if ([...tail.matchAll(SHELL_MARKER)].at(-1)?.[1] === "B") commandStart = 0;
+    }
 
     const finish = (status: RunInPaneResult["status"], exitCode: number | null, end?: number) => {
       if (settled) return;
@@ -189,7 +200,9 @@ export function runInPane(
       clearTimeout(deadline);
       if (quietTimer) clearTimeout(quietTimer);
       options.signal?.removeEventListener("abort", onAbort);
-      const body = captured.slice(commandStart ?? 0, end ?? captured.length);
+      let body = captured.slice(commandStart ?? 0, end ?? captured.length);
+      // There the prompt's echo of the command comes first.
+      if (oldBash && commandStart !== null) body = body.slice(body.indexOf("\n") + 1);
       const all = cleanTerminalText(Buffer.from(body, "latin1"));
       const lines = all.slice(-options.maxLines);
       resolve({
@@ -224,7 +237,7 @@ export function runInPane(
       for (let match = SHELL_MARKER.exec(captured); match; match = SHELL_MARKER.exec(captured)) {
         const end = match.index + match[0].length;
         if (end <= scanFrom) continue;
-        if (match[1] === "C" && commandStart === null) {
+        if (match[1] === (oldBash ? "B" : "C") && commandStart === null) {
           commandStart = end;
         } else if (match[1] === "D" && commandStart !== null && match.index >= commandStart) {
           const code = Number.parseInt(match[2] ?? "", 10);
