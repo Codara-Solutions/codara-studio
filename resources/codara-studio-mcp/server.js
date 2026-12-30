@@ -295,26 +295,30 @@ const HTML_SOURCE_FIELDS = {
 };
 const HTML_TOOLS = [
   {
+    name: "codara_html_render",
+    description: "Draw in this conversation, above your reply: an interactive explanation, calculator, comparison, checklist, chart, diagram or mockup. Before your first one call it with guide=true: plain HTML and a few parts already look finished and work, with no CSS and little script. The user sees the page while you write it. It is checked first; if something is wrong you get the list, and send only edits. Do not announce or restate it. For numbers alone prefer codara_present.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        guide: { type: "boolean" },
+        title: { type: "string", maxLength: 200, description: "Needed to draw. Write it before html." },
+        ...HTML_SOURCE_FIELDS,
+        edits: { type: "array", maxItems: 40, description: "Instead of html: changes to your last page.", items: {
+          type: "object", required: ["find", "replace"], additionalProperties: false,
+          properties: { find: { type: "string" }, replace: { type: "string" } },
+        } },
+      },
+    },
+  },
+  {
     name: "codara_html_preview",
-    description: "Check a page before codara_html_render. Pass html or path. Returns light and dark screenshots, contentHeight and console output. Self-contained: inline <style> and <script>. Local images by absolute path are inlined; other local files need data: URIs, relative paths do not load. Public https URLs load unless the user blocked them. No iframes. Let content set height: vh, vb and vmax are rejected.",
+    description: "Optional: screenshots of a page in light and dark, with its height and console output, before codara_html_render. Worth it for drawings and your own CSS, not for pages made of the guide's parts. Pass html or path. Everything inline: local images by absolute path are read in, public https URLs load unless the user blocked them.",
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {
         ...HTML_SOURCE_FIELDS,
         width: { type: "integer", description: "240 to 1600, default 728. About 390 for phones." },
         appearance: { type: "string", enum: ["light", "dark"], description: "Only this one." },
-      },
-    },
-  },
-  {
-    name: "codara_html_render",
-    description: "Show a finished page (chart, diagram, mockup) in this conversation, above your reply. Do not announce or restate it. The frame is 728px wide on desktop and fits the page's height, on the chat background: give html, body and the outer element no background, card, banner title or side padding. Fluid widths, wide tables in overflow-x:auto, charts at fixed pixel heights. A box with its own background gets 16px padding and var(--radius). Use theme variables, not fixed colors: --background, --foreground, --muted, --card, --popover, --secondary, --border, --primary, --accent, --destructive, --warning, --success, --info (most with -foreground; accent, destructive and warning with -surface), --chart-1 to --chart-6, --radius, --font-sans, --font-mono. For numbers alone prefer codara_present.",
-    inputSchema: {
-      type: "object", required: ["title"], additionalProperties: false,
-      properties: {
-        ...HTML_SOURCE_FIELDS,
-        title: { type: "string", maxLength: 200 },
-        height: { type: "integer", description: "contentHeight from the preview." },
       },
     },
   },
@@ -1798,7 +1802,7 @@ function buildInstructions() {
     );
   }
   if (listed.has("codara_html_render")) {
-    parts.push("Show, not only tell: draw options, designs, flows or numbers in the chat, unasked: codara_html_preview, then codara_html_render with html. No tab, and no saved file unless asked. Plain answers stay text.");
+    parts.push("Show, not only tell: when seeing or trying beats reading (options, a flow, how it works, numbers), draw it in the chat, unasked, with codara_html_render. No tab, and no saved file unless asked. Plain answers stay text.");
   }
   if (listed.has("codara_home_widget")) parts.push("Asked for a widget? codara_home_widget.");
   if (listed.has("codara_session_start")) {

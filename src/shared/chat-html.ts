@@ -171,6 +171,37 @@ export const isVisualEscape = (data: unknown) => message(data, ESCAPE) !== undef
 
 export const isVisualFrameRemoved = (data: unknown) => message(data, FRAME_REMOVED) !== undefined;
 
+/** What the user set in a page, as JSON. The page sends it after they used a control. */
+const STATE = "codara/visual/state";
+/** A button asks to put text in the composer. */
+const ASK = "codara/visual/ask";
+/** To the page: the next piece of the HTML being written. */
+export const DRAW = "codara/visual/draw";
+export const MAX_VISUAL_STATE = 16 * 1024;
+export const MAX_VISUAL_ASK = 2_000;
+
+export function isVisualState(json: unknown): json is string {
+  if (typeof json !== "string" || json.length > MAX_VISUAL_STATE) return false;
+  try {
+    const state: unknown = JSON.parse(json);
+    return typeof state === "object" && state !== null && !Array.isArray(state);
+  } catch {
+    return false;
+  }
+}
+
+export function readVisualState(data: unknown): string | undefined {
+  const state = message(data, STATE)?.state;
+  return isVisualState(state) ? state : undefined;
+}
+
+export function readVisualAsk(data: unknown): string | undefined {
+  const text = message(data, ASK)?.text;
+  // Characters that show as nothing could hide words from the user who sends them.
+  return typeof text === "string" && text.length <= MAX_VISUAL_ASK
+    ? text.replace(/[^\P{C}\n\t]/gu, "").trim() || undefined : undefined;
+}
+
 const GROWTH_PAUSE_MS = 300;
 
 /**
@@ -500,10 +531,11 @@ const blankNonMarkup = (html: string) => {
  * Always the very start of the document, before anything the page wrote: a script that ran ahead
  * of the guard could keep what the guard removes. The parser merges the page's own `<html>` tag
  * into this one and ignores its doctype and `<head>` tag, so what follows is read as before.
+ * `kit` is Studio's own markup, for a page made of the kit's parts.
  */
-export function injectVisualBootstrap(html: string, theme: VisualTheme): string {
+export function injectVisualBootstrap(html: string, theme: VisualTheme, kit = ""): string {
   // A byte order mark that is no longer first would count as body text.
   const page = html.replace(/^\uFEFF/, "");
-  return `<!doctype html><head>${bootstrapMarkup(blankNonMarkup(page), theme)}${page}`;
+  return `<!doctype html><head>${bootstrapMarkup(blankNonMarkup(page), theme)}${kit}${page}`;
 }
 

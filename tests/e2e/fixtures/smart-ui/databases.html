@@ -1,0 +1,23 @@
+<div class="columns">
+<section pick="db=Postgres"><h3>Postgres <span class="tag ok">Best fit</span></h3><p>One database for accounts, orders and search. You can grow for years before you need another.</p></section>
+<section pick="db=SQLite"><h3>SQLite</h3><p>A single file inside the app. Nothing to run, but one writer at a time.</p></section>
+<section pick="db=MongoDB"><h3>MongoDB</h3><p>Flexible documents. You check the links between them in your own code.</p></section>
+</div>
+<label>What matters most <select name="need" class="tabs"><option>Everything<option>Setup<option>Growth<option>Safety</select></label>
+<table>
+<thead><tr><th><th>Postgres<th>SQLite<th>MongoDB
+<tbody>
+<tr v-for="[group, name, ...cells] in rows" v-if="need == 'Everything' || need == group"><th>{{ name }}<td v-for="c in cells" :class="{ ok: c[0] == '+', bad: c[0] == '-' }">{{ c.replace(/^[+-]/, '') }}
+</table>
+<button ask="Use {{ db }} for the app and set it up." :disabled="!db">Use {{ db }}</button>
+<script>
+const rows = [
+  ['Setup', 'To start', 'A server or a hosted plan', '+Nothing', 'A server or a hosted plan'],
+  ['Setup', 'Backups', '+Built in, to the second', 'Copy the file', 'Built in'],
+  ['Growth', 'Writes at once', '+Many', '-One', '+Many'],
+  ['Growth', 'More than one server', 'Read copies', '-No', '+Built in'],
+  ['Safety', 'Links between rows', '+Enforced', '+Enforced', '-Not enforced'],
+  ['Safety', 'Changes as one unit', '+Always', '+Always', 'Yes, slower'],
+];
+state.db = 'Postgres';
+</script>

@@ -45,7 +45,7 @@ const callsServer: ChatMcpHost = {
 const api = {
   log,
   preview: (params: Record<string, unknown>) => previewHtmlVisual(params, { paneId: "pane", folder: dir }),
-  render: (params: Record<string, unknown>) => renderHtmlVisual(params, { paneId: "pane", folder: dir }),
+  render: (params: Record<string, unknown>, drawing?: string) => renderHtmlVisual(params, { paneId: "pane", folder: dir, drawing: () => drawing }),
   save: (html: string, title: string, height = 200): Promise<ChatVisual> =>
     saveVisual({ chatId: null, paneId: "pane", visual: { id: randomUUID(), title, at: 0, kind: "html", height }, content: html }),
   captureApp: (html: string): Promise<ChatVisual | null> => {

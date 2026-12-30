@@ -1,0 +1,22 @@
+<div class="controls">
+<label>Show <select name="metric" class="tabs"><option value="p50">Typical<option value="p95">Slowest 5%</select></label>
+<label>Region <select name="region"><option>All regions<option>Europe<option>America<option>Asia</select></label>
+</div>
+<div chart="line" unit="ms" aria-label="Response time by day" :data="pick(metric, region)"></div>
+<p>The new cache went live on <b>Thursday</b>. {{ region == 'Asia' ? 'Asia gained the least: its requests still cross the ocean once.' : 'Response times fell by about half the same day.' }}</p>
+<table>
+<thead><tr><th>Region<th>Before<th>After<th>Change
+<tbody><tr v-for="(d, name) in days" v-if="region == 'All regions' || region == name"><th>{{ name }}<td>{{ d[metric][0] }} ms<td>{{ d[metric][6] }} ms<td class="ok">{{ num((d[metric][6] / d[metric][0] - 1) * 100, 0) }}%
+</table>
+<script>
+const days = {
+  Europe: { p50: [118, 121, 117, 64, 58, 55, 54], p95: [390, 412, 401, 210, 188, 176, 171] },
+  America: { p50: [142, 139, 146, 78, 70, 69, 66], p95: [455, 470, 462, 244, 221, 214, 209] },
+  Asia: { p50: [231, 228, 236, 192, 181, 178, 174], p95: [690, 702, 711, 566, 540, 522, 518] },
+};
+function pick(metric, region) {
+  const data = { x: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] };
+  for (const name in days) if (region == 'All regions' || region == name) data[name] = days[name][metric];
+  return data;
+}
+</script>

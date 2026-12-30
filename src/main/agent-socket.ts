@@ -3226,7 +3226,10 @@ async function handleHtmlVisual(
   const { previewHtmlVisual, renderHtmlVisual } = await import("./chat-visuals/html");
   const win = getTrustedMainWindow();
   const paneId = win && !win.webContents.isDestroyed() ? await resolveCallerPaneId(params) : null;
-  const caller = { paneId, folder: paneId ? chatInPane(paneId)?.current.cwd ?? pty.sessionCwd(paneId) : null };
+  const caller = {
+    paneId, folder: paneId ? chatInPane(paneId)?.current.cwd ?? pty.sessionCwd(paneId) : null,
+    drawing: (title: string) => paneId ? chatInPane(paneId)?.claimDrawing(title) : undefined,
+  };
   const result = await (method === "html.preview" ? previewHtmlVisual : renderHtmlVisual)(params, caller);
   return typeof result.error === "string"
     ? errorResponse(id, ERR_INVALID_PARAMS, result.error)

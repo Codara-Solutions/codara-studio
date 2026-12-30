@@ -1,0 +1,21 @@
+<p>The cache was a plain object, so two requests for one path both missed it and loaded twice. Now the second waits for the first.</p>
+<pre class="diff">
+@@ router.ts, line 12 @@
+ export function createRouter() {
+-  const cache = {};
++  const cache = new Map();
++  const pending = new Map();
+   return {
+     async match(path) {
+-      return cache[path] ??= await load(path);
++      if (!pending.has(path)) pending.set(path, load(path));
++      return pending.get(path);
+</pre>
+<ol class="steps">
+<li><b>Store the promise, not the result.</b> The second caller finds it at once, before anything has loaded.
+<li><b>Use a Map.</b> A path called <code>constructor</code> would have found a function in the plain object.
+<li class="now"><b>Still open:</b> a load that fails stays in the map. Remove it on error, or every later request fails too.
+</ol>
+<div class="controls"><label>Requests at once <input type="number" name="n" value="6" min="1" max="50"></label></div>
+<div chart="bar" aria-label="Loads for one path" data="{ x: ['Before', 'After'], Loads: [n, 1] }"></div>
+<button ask="Also remove a failed load from the pending map.">Fix the open point too</button>
