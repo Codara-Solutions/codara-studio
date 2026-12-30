@@ -1,0 +1,45 @@
+// Wires worktree sharing (service.ts) into the app: when it runs by itself,
+// and what it may not disturb.
+
+import { app, powerMonitor } from "electron";
+import { scanProcessesUnderCwds } from "../agent-worktrees";
+import { logMain } from "../file-log";
+import * as pty from "../pty-manager";
+import { loadState } from "../storage";
+import { onTerminalAgentTurnEnded, terminalAgentLastTurnAt } from "../terminal-agent-notify";
+import { agentTurnIn } from "../worktree-cleanup/agent-turns";
+import { isAtOrUnder } from "../worktree-cleanup/inspect";
+import { setShareHooks } from "./hooks";
+import { createWorktreeShare, type WorktreeShareService } from "./service";
+import { runShareJob } from "./worker-client";
+
+let service: WorktreeShareService | null = null;
+let shared: (path: string) => void = () => undefined;
+
+export function worktreeShare(): WorktreeShareService {
+  service ??= createWorktreeShare({
+    run: runShareJob,
+    loadState,
+    onBattery: () => powerMonitor.isOnBatteryPower(),
+    agentBusy: (workspaceId, path) => {
+      const now = Date.now();
+      return terminalAgentLastTurnAt(agentTurnIn([workspaceId], [path]), now) === now;
+    },
+    programsIn: async (path) => {
+      // Studio itself runs from there (npm run dev).
+      if (isAtOrUnder(app.getAppPath(), path)) return null;
+      const scan = await scanProcessesUnderCwds([path], { appPid: process.pid, sessionPids: pty.sessionPids(), timeoutMs: 5_000 });
+      return scan ? (scan.get(path) ?? []).map((entry) => entry.command) : null;
+    },
+    onShared: (path) => shared(path),
+    log: (line) => logMain("worktree-share", line),
+  });
+  return service;
+}
+
+/** An agent's finished turn is when it may have installed in a worktree that has no setup file. */
+export function startWorktreeSharing(onShared: (path: string) => void): void {
+  shared = onShared;
+  setShareHooks(worktreeShare());
+  onTerminalAgentTurnEnded(() => worktreeShare().turnEnded());
+}

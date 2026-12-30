@@ -48,7 +48,12 @@ export function sizeText(row: WorktreeCleanupRow, measuring: boolean): { text: s
     const bytes = formatBytes(row.size.bytes);
     const when = new Date(row.size.measuredAt).toLocaleString();
     return row.size.complete
-      ? { text: bytes, title: `Measured ${when}` }
+      ? {
+          text: bytes,
+          title: row.size.sharedBytes
+            ? `${row.isMain ? `${bytes} only here` : `Removing it frees ${bytes}`}. Other worktrees share the rest. Measured ${when}`
+            : `Measured ${when}`,
+        }
       : { text: `${bytes}+`, title: `At least ${bytes}: ${row.size.error ?? "measuring stopped early"}. Measured ${when}` };
   }
   if (row.missing) return { text: "None", title: "The folder is gone." };
@@ -239,6 +244,7 @@ export const WorktreeRow = memo(function WorktreeRow({
       </span>
       <span role="gridcell" className={`wtc-cell-num${row.size ? "" : " is-muted"}`} title={size.title}>
         {size.text}
+        {row.size?.sharedBytes ? <span className="wtc-shared">{`+ ${formatBytes(row.size.sharedBytes)} shared`}</span> : null}
       </span>
     </div>
   );

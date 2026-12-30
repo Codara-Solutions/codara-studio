@@ -225,7 +225,7 @@ function backUp({ home, app }, to) {
       } else if (stat.isSymbolicLink()) {
         fs.symlinkSync(fs.readlinkSync(source), target);
       } else if (stat.isFile()) {
-        // Takes no space until either side changes, where the disk can do that.
+        // On Btrfs and XFS it takes no space until either side changes.
         fs.copyFileSync(source, target, fs.constants.COPYFILE_FICLONE);
         fs.utimesSync(target, stat.atime, stat.mtime);
       }
