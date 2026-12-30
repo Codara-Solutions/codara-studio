@@ -8,7 +8,7 @@ import { codaraHome } from "../codara-home";
 import type { IpcHandle } from "../ipc";
 import { logMain } from "../file-log";
 import { notePointedAgents } from "../pointed-agents";
-import { absolutePath, ChatInputError, parseId, parseIds, parseInput, parseOpenRequest, parseResponse, parseSendOptions, parseSettings } from "./ipc-input";
+import { absolutePath, ChatInputError, parseId, parseIds, parseInput, parseOpenRequest, parseResponse, parseRuntime, parseSendOptions, parseSettings } from "./ipc-input";
 import { trustFolder } from "./launch-trust";
 import type { LimitWaits } from "./limit-waits";
 import type { ChatRegistry } from "./registry";
@@ -121,6 +121,13 @@ export function registerChatEngineIpc(handle: IpcHandle): void {
   call("rewind", async (registry, [id, itemId]) => registry.rewind(parseId(id), parseId(itemId, "message")));
   call("fork", async (registry, [id, itemId]) =>
     registry.fork(parseId(id), itemId === undefined || itemId === null ? undefined : parseId(itemId, "message")));
+  handle("chatEngine:continueTargets", async () => (await import("./agent-choice")).agentsToContinueWith());
+  call("continueWith", async (registry, [id, runtime, settings]) => {
+    const result = await registry.continueWith(parseId(id), parseRuntime(runtime), settings === undefined || settings === null ? undefined : parseSettings(settings));
+    // The limit was the other agent's: nothing is left to wait for.
+    if (result.ok) (await engine()).waits.cancel(result.value.paneId);
+    return result;
+  });
   call("close", async (registry, [id, options]) =>
     registry.close(parseId(id), { force: (options as { force?: unknown } | null | undefined)?.force === true }));
 

@@ -1,6 +1,7 @@
 import { isAgentInboxNotice } from "@shared/agent-sessions";
 import React, { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
+import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import type { ChatImage, ChatItem, ChatQueued } from "@shared/chat-engine";
 import { continueTime } from "@shared/chat-limit";
 import { eachImageMark } from "@shared/image-marks";
@@ -186,7 +187,7 @@ export const UserMessage = React.memo(function UserMessage({ item }: { item: Use
       <div className="ce-actions">
       <Time at={item.at} />
       {item.text && <CopyMessageControl text={item.text} />}
-      {canRewind && <button type="button" className="ce-ghost" disabled={!settled} aria-label="Edit from here" title={settled ? "Edit from here" : "Available when the turn ends"}
+      {canRewind && !item.past && <button type="button" className="ce-ghost" disabled={!settled} aria-label="Edit from here" title={settled ? "Edit from here" : "Available when the turn ends"}
         onClick={() => setConfirm(true)}><Icon name="edit" size={14} /></button>}
       </div>
     </div>}
@@ -673,6 +674,7 @@ export const BlockView = React.memo(function BlockView({ block }: { block: Block
     case "plan": return <PlanCard item={item} />;
     case "notice": return <Notice item={item} />;
     case "compact": return <Compaction item={item} />;
+    case "agent-switch": return <p className="ce-agent-changed"><AgentMark runtime={item.to} size={14} /><span>Continued with {AGENT_CLI_LABELS[item.to]}</span></p>;
     case "visual": return <div className="ce-visual"><Suspense fallback={<div className="ce-visual-wait" role="status"><Spinner />Loading {item.visual.title}</div>}>
       <ChatVisualView visual={item.visual} chatId={chatId} onReply={actions.reply} />
     </Suspense></div>;

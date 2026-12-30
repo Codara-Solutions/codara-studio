@@ -54,7 +54,7 @@ import type {
 import { isRunOwnedTab } from "./types";
 import { createManualAgentLaunchWorker } from "./terminalAgentState";
 import type { AgentPermission } from "@shared/agent-permission";
-import { engineChatLaunch, leafInChat, restingAgent, savedAgentPermission, savedEngineChat, showsEngineChat } from "./engineChatLeaf";
+import { engineChatLaunch, leafInChat, restingAgent, savedAgentPermission, savedEngineChat, showsEngineChat, tabOfAgent } from "./engineChatLeaf";
 import { closeEngineChat } from "../lib/engineChatPanes";
 import type { ChatSettings } from "@shared/chat-engine";
 import type { ComposerDraft } from "../components/chat-engine/composerDraft";
@@ -3647,7 +3647,7 @@ export function useTabs(
           if (updated === leaf) return tab;
           const root = replaceLeafNode(tab.root, paneId, updated);
           changed = true;
-          return { ...tab, root };
+          return tabOfAgent({ ...tab, root }, leaf, updated);
         });
         return changed ? nextTabs : currentTabs;
       };

@@ -28,6 +28,8 @@ export const chatEngineApi: ChatEngineApi = {
   compact: call("compact"),
   rewind: call("rewind"),
   fork: call("fork"),
+  continueTargets: call("continueTargets"),
+  continueWith: call("continueWith"),
   close: call("close"),
   onEvent: subscribe<ChatEventEnvelope>("chatEngine:event"),
 };

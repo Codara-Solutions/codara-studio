@@ -1,5 +1,6 @@
 import type {
-  ChatEngineApi, ChatEngineState, ChatEventEnvelope, ChatHandoff, ChatOpenRequest, ChatSnapshot,
+  ChatContinued, ChatEngineApi, ChatEngineRuntime, ChatEngineState, ChatEventEnvelope, ChatHandoff, ChatOpenRequest, ChatResult, ChatSettings,
+  ChatSnapshot,
 } from "@shared/chat-engine";
 import type { AgentSessionRuntime } from "@shared/agent-sessions";
 import type { ChatHandoffApi, TerminalReleaseRisk } from "@shared/chat-handoff";
@@ -34,6 +35,8 @@ export interface EngineChatPaneView {
   /** Mount EngineChat. False while asleep: restored, or closed after being idle. */
   mounted: boolean;
   chatId: string | null;
+  /** Changes with the pane's agent: another chat is mounted then. */
+  agentMount: number;
   switching: SwitchView | null;
   /** Changes when the pane's terminal must start over in a clean view. */
   terminalMount: number;
@@ -79,7 +82,7 @@ const HELD_TIMEOUT_MS = 90_000;
 const HELD_RETRY_MS = 3_000;
 
 const CANCEL: SwitchChoice = { id: "cancel", label: "Cancel" };
-const IDLE_VIEW: EngineChatPaneView = { mounted: false, chatId: null, switching: null, terminalMount: 0 };
+const IDLE_VIEW: EngineChatPaneView = { mounted: false, chatId: null, agentMount: 0, switching: null, terminalMount: 0 };
 
 class Cancelled extends Error {}
 
@@ -207,6 +210,38 @@ export class EngineChatPanes {
 
   toChat(paneId: string): Promise<void> {
     return this.runSwitch(paneId, "chat", () => this.moveToChat(paneId));
+  }
+
+  /** The pane's chat goes on with another agent. Until that one runs, nothing here changes. */
+  async continueWith(paneId: string, runtime: ChatEngineRuntime, settings?: ChatSettings): Promise<ChatResult<ChatContinued>> {
+    const pane = this.pane(paneId);
+    const moving = { ok: false, error: "Its session is moving between Chat and Terminal." } as const;
+    let result: ChatResult<ChatContinued> = moving;
+    // In the queue: a switch, an open and a sleep each wait for the outcome.
+    await this.enqueue(pane, async () => {
+      const api = this.host.chat();
+      const live = pane.live;
+      if (!api || !live || pane.switching || this.panes.get(paneId) !== pane) return;
+      result = await api.continueWith(live.id, runtime, settings)
+        .catch((error: unknown) => ({ ok: false as const, error: errorText(error, `${NAMES[runtime]} could not start.`) }));
+      if (!result.ok) return;
+      const next = result.value;
+      if (this.panes.get(paneId) !== pane || !this.host.leaf(paneId)) {
+        await this.closeChat(paneId, next.id);
+        return;
+      }
+      this.host.update(paneId, (leaf) => ({
+        ...leaf,
+        engineChat: {
+          runtime, nativeSessionId: next.nativeSessionId, cwd: next.cwd, settings: next.settings,
+          ...(next.accountProfileId ? { accountProfileId: next.accountProfileId } : {}),
+          ...(next.continues ? { continues: next.continues } : {}),
+        },
+      }));
+      this.show(paneId, { mounted: true, chatId: next.id, agentMount: pane.view.agentMount + 1 });
+      this.attach(paneId, next);
+    });
+    return result;
   }
 
   /** A launch in Chat that takes over a pane holding an unused shell. */
@@ -374,6 +409,7 @@ export class EngineChatPanes {
       cwd: handoff.cwd,
       ...(account ? { accountProfileId: account } : {}),
       settings: { ...chat.settings, ...handoff.settings },
+      ...(chat.continues ? { continues: chat.continues } : {}),
       ...(asks ? { asksFirst: true } : {}),
     };
   }

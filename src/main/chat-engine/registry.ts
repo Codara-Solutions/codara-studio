@@ -1,7 +1,9 @@
-import type { ChatEngineApi, ChatEngineRuntime, ChatOpenRequest, ChatResult, ChatSnapshot } from "@shared/chat-engine";
+import { randomUUID } from "node:crypto";
+import type { ChatContinued, ChatEngineApi, ChatEngineRuntime, ChatItem, ChatOpenRequest, ChatResult, ChatSettings, ChatSnapshot } from "@shared/chat-engine";
 import type { ChatVisual } from "@shared/chat-visuals";
 import type { ChatMcpHost } from "./driver";
 import { OpenChat, type ChatEngineDeps } from "./engine";
+import { pastTurns, toPast, type Past, type PastSession } from "./past";
 import type { StoredChat } from "./store";
 
 const GONE = { ok: false, error: "This chat is no longer open." } as const;
@@ -17,7 +19,7 @@ const ownerKey = (runtime: ChatEngineRuntime, sessionId: string) => `${runtime}\
  * one owner: two processes writing one session split its history. Both claims
  * are taken before anything is awaited and given up once the process is gone.
  */
-export class ChatRegistry implements Omit<ChatEngineApi, "onEvent" | "trustFolder" | "continueAtReset" | "cancelContinue"> {
+export class ChatRegistry implements Omit<ChatEngineApi, "onEvent" | "trustFolder" | "continueTargets" | "continueAtReset" | "cancelContinue"> {
   private readonly chats = new Map<string, OpenChat>();
   private readonly panes = new Map<string, OpenChat>();
   private readonly owners = new Map<string, OpenChat>();
@@ -69,6 +71,83 @@ export class ChatRegistry implements Omit<ChatEngineApi, "onEvent" | "trustFolde
     }));
     if (opened.ok && leftKey !== null) this.leftovers.delete(leftKey);
     return opened;
+  }
+
+  /**
+   * The other agent starts beside the one the pane has. Only once it runs does
+   * the pane change hands and the old process end; until then every failure
+   * leaves the old chat as it was.
+   */
+  async continueWith(id: string, runtime: ChatEngineRuntime, settings?: ChatSettings): Promise<ChatResult<ChatContinued>> {
+    const old = this.chats.get(id);
+    if (!old || this.quitting) return GONE;
+    if (!this.deps.past) return { ok: false, error: "This chat cannot change agents." };
+    if (old.runtime === runtime) return { ok: false, error: "This chat already has that agent." };
+    const refusal = old.leave();
+    if (refusal) return { ok: false, error: refusal };
+    try {
+      const { items, complete } = await old.whole();
+      const pastId = `past-${randomUUID()}`;
+      const { nativeSessionId, settings: used, turns } = old.current;
+      const sessions = (old.before?.sessions ?? []).filter((session) => session.runtime !== old.runtime);
+      if (nativeSessionId) sessions.push({ runtime: old.runtime, nativeSessionId, settings: used, ...(old.account ? { accountProfileId: old.account } : {}) });
+      const line: ChatItem = { id: `${pastId}:switch`, type: "agent-switch", turnId: null, at: Date.now(), from: old.runtime, to: runtime };
+      // Nothing was said yet: the other agent just starts.
+      const past = (resumed: boolean): Past | null => !items.length ? null : ({
+        id: pastId, cwd: old.current.cwd, from: old.runtime, to: runtime, complete, sessions, resumed,
+        items: [...toPast(pastId, old.runtime, items), line], turns: pastTurns(pastId, turns),
+      });
+
+      const back = sessions.find((session) => session.runtime === runtime);
+      let opened = back ? await this.beside(old, past(true), back) : null;
+      // Its session was deleted or cannot be read. A new one gets the whole note.
+      if (!opened || !opened.result.ok && !opened.result.needsTrust) opened = await this.beside(old, past(false), { runtime, settings: settings ?? {} });
+      const { chat, record, result } = opened;
+      if (!result.ok) return result;
+
+      const undo = async (error: string): Promise<ChatResult<ChatContinued>> => {
+        await chat.close({ force: true });
+        return { ok: false, error };
+      };
+      const changed = this.chats.get(id) !== old ? "This chat closed meanwhile." : old.leaveRefusal();
+      if (changed) return await undo(changed);
+      try {
+        if (record) await this.deps.past.save(record);
+      } catch {
+        return await undo("The conversation could not be saved for the other agent.");
+      }
+      if (this.quitting || this.chats.get(id) !== old || chat.phase !== "live") return await undo("The other agent stopped again.");
+      if (chat.paneId !== null) this.panes.set(chat.paneId, chat);
+      this.deps.opened?.(chat);
+      chat.announce();
+      void old.close({ force: true }).then((closed) => {
+        if (!closed.ok) this.deps.log(`${old.runtime}: the chat before did not confirm that it ended`);
+      });
+      return { ok: true, value: { ...chat.snapshot(), ...(chat.account ? { accountProfileId: chat.account } : {}) } };
+    } finally {
+      old.stay();
+    }
+  }
+
+  /** Starts a chat that has no pane yet, next to the one that has it. */
+  private async beside(old: OpenChat, record: Past | null, session: Omit<PastSession, "nativeSessionId"> & { nativeSessionId?: string }):
+    Promise<{ chat: OpenChat; record: Past | null; result: ChatResult<ChatSnapshot> }> {
+    const key = session.nativeSessionId ? ownerKey(session.runtime, session.nativeSessionId) : null;
+    const owner = key ? this.owners.get(key) : undefined;
+    // The user went there and back at once: its process still ends.
+    if (owner?.phase === "closing") await owner.close();
+    const chat = new OpenChat({ ...old.folder, ...session }, this.deps, {
+      claim: (claimant, sessionId) => this.claim(claimant, sessionId),
+      released: (released) => this.release(released),
+      closed: (closed) => {
+        this.chats.delete(closed.id);
+        if (closed.paneId !== null && this.panes.get(closed.paneId) === closed) this.panes.delete(closed.paneId);
+      },
+    }, record);
+    if (key && this.owners.has(key)) return { chat, record, result: ALREADY_OPEN };
+    this.chats.set(chat.id, chat);
+    if (key) this.owners.set(key, chat);
+    return { chat, record, result: await chat.start() };
   }
 
   private keepLeftover(key: string | null, left: StoredChat): void {

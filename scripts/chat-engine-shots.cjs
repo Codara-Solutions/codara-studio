@@ -212,6 +212,14 @@ const states = {
     Object.assign(window.engine.chat, { state: "idle", turnId: null });
     window.engine.chat.capabilities.stopBackground = true;
   },
+  "agent-change": ({ make, DIFF, ANSWER }) => { states.conversation({ make, DIFF, ANSWER }); window.change = "Codex"; },
+  "agent-change-busy": ({ make }) => { states.streaming({ make }); window.change = "Grok"; },
+  "agent-changed": ({ make, DIFF, ANSWER }) => {
+    states.conversation({ make, DIFF, ANSWER });
+    const { chat } = window.engine;
+    chat.items = [...chat.items.map(item => ({ ...item, past: "claude" })), make.item("agent-switch", { from: "claude", to: "codex", turnId: null }),
+      { ...make.user("Now cover the pending set with a test"), turnId: "t2" }, { ...make.say("The test opens two tabs at once and checks that only one session is made."), turnId: "t2" }];
+  },
   untrusted: () => { window.engine.replies.open = { ok: false, error: "Claude has not worked in this folder yet, so it must ask you once if you trust it. Open it in Terminal to answer." }; },
   "approval-options": ({ make }) => { states.approval({ make }); window.click = [/More options/]; },
   "approval-feedback": ({ make }) => { states.approval({ make }); window.after = "Keep the coverage folder"; window.hold = true; },
@@ -247,6 +255,8 @@ const states = {
   permissions: () => { window.engine.set({ settings: { model: "large", effort: "high", permissionMode: "bypass" } }); window.click = [/^Permissions:/]; },
   usage: () => { window.engine.tight = 93; window.engine.set({}); window.click = [/^Context/]; },
   commands: () => { window.engine.set({}); window.after = "/"; window.hold = true; },
+  find: ({ make, DIFF, ANSWER }) => { states.conversation({ make, DIFF, ANSWER }); window.engine.chat.earlier = true; window.find = "session"; },
+  quote: ({ make, DIFF, ANSWER }) => { states.conversation({ make, DIFF, ANSWER }); window.quote = true; },
   files: () => { window.engine.set({}); window.after = "Look at @rou"; window.hold = true; },
 };
 
@@ -264,7 +274,7 @@ async function main() {
     const file = `${name}-${view.mode}-${view.width}`;
     try {
       await page.evaluate(`(() => { ${shared} const make = (${data})(); states[${JSON.stringify(name)}]({ make, DIFF, ANSWER }); if (window.terminalRows) { window.engine.agents = window.terminalRows; window.terminal(); } else window.show(window.engine.chat && window.engine.chat.state === "closed" ? { chatId: "chat-1" } : window.engine.chat ? (window.engine.live = true, {}) : {}); })()`);
-      const plan = await page.evaluate(() => ({ after: window.after, hold: window.hold, pictures: window.pictures, terminal: !!window.terminalRows, list: window.list, click: (window.click ?? []).map(item => item.source) }));
+      const plan = await page.evaluate(() => ({ after: window.after, hold: window.hold, pictures: window.pictures, terminal: !!window.terminalRows, list: window.list, find: window.find, change: window.change, quote: window.quote, click: (window.click ?? []).map(item => item.source) }));
       await page.waitForSelector(plan.terminal ? ".pane-subagents" : "textarea");
       await page.waitForTimeout(150);
       if (plan.after) {
@@ -290,6 +300,21 @@ async function main() {
       }
       if (plan.list) await page.locator(".pane-subagents summary").click();
       for (const source of plan.click) await page.getByRole("button", { name: new RegExp(source) }).first().click();
+      if (plan.change) {
+        await page.getByRole("button", { name: /^Model:/ }).click();
+        await page.getByRole("radio", { name: plan.change }).click();
+      }
+      if (plan.find) {
+        await page.keyboard.press(process.platform === "darwin" ? "Meta+F" : "Control+F");
+        await page.keyboard.type(plan.find);
+      }
+      if (plan.quote) {
+        const select = nth => page.locator(".ce-reply li").nth(nth).evaluate(node => getSelection().selectAllChildren(node));
+        await select(0);
+        await page.getByRole("button", { name: "Quote", exact: true }).click();
+        await page.keyboard.type("Why a Map?");
+        await select(2);
+      }
       await page.waitForTimeout(350);
       const wide = await page.evaluate(() => {
         const pane = document.querySelector(".ce-root") ?? document;

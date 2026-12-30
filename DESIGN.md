@@ -123,6 +123,20 @@ its name or logo. When a detail is open, use T3 Code's value.
   happen by itself.
 - Text written for a waiting approval declines it with that text, and the
   composer says so. A draft that was there first stays a message.
+- Find is the find bar of the editor, over the top right of the chat. It counts
+  the user's messages and the agent's replies, also folded and older ones, and
+  not commands or their output. A match opens what hides it. When older
+  messages are not loaded, a line under the field says so and loads them.
+- Selecting words in an agent's reply shows one small "Quote" button below
+  them. It adds them to the message as a Markdown quote, with their lines and
+  code, and puts the cursor after it. Several quotes follow each other.
+- A running chat changes its agent in the model menu, with the same rail of
+  logos as Home, holding only agents that are installed and signed in. A logo
+  there first shows what will happen; one button does it. While the agent
+  works, asks or has messages queued, the button is off and a line says why.
+- The old agent stays until the new one runs, with "Starting Codex…" over the
+  composer. Then one thin line, "Continued with Codex", marks the place. What
+  is above it stays in view but has no "Edit from here" and no fork.
 - Ours, not T3 Code's: send uses the workspace accent, permission and usage
   stay visible below the composer, and rewind asks first.
 

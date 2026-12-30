@@ -14,6 +14,7 @@ import { nativeCodexProfileStore } from "../orchestration/native-codex-profile-r
 import { onActiveAccountsChanged } from "../orchestration/unified-account-registry";
 import { requestTerminalOp } from "../terminal-bridge";
 import { LimitWaits } from "./limit-waits";
+import { PastFileStore } from "./past";
 import { ChatRegistry } from "./registry";
 import { ChatFileStore } from "./store";
 import { StudioChats } from "./studio-events";
@@ -49,6 +50,7 @@ export function createChatRegistry(waitsFile: string): { registry: ChatRegistry;
   providePaneChats(studio);
   const registry: ChatRegistry = new ChatRegistry({
     store,
+    past: new PastFileStore(join(codaraHome(), "chat-engine", "past")),
     loadDriver: loadChatDriver,
     prepare: prepareChatLaunch,
     awaiting: ({ paneId, runtime, current }) => paneId && chatAwaits(paneId, runtime, current.nativeSessionId),

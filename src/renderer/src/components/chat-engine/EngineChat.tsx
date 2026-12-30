@@ -1,10 +1,14 @@
 import { isAgentInboxNotice, isSessionPane, type ChatChild } from "@shared/agent-sessions";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { ChatInput, ChatItem, ChatOpenRequest, ChatRequest, ChatQueued, ChatSnapshot } from "@shared/chat-engine";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
+import type {
+  ChatEngineRuntime, ChatInput, ChatItem, ChatOpenRequest, ChatRequest, ChatQueued, ChatResult, ChatSettings, ChatSnapshot,
+} from "@shared/chat-engine";
 import { limitStop } from "@shared/chat-limit";
 import { withoutImageMarks } from "@shared/image-marks";
 import { plainMentions } from "@shared/tab-links";
 import { MarkdownWorkspaceContext } from "../chat/Markdown";
+import { DocumentFindContext } from "../find/useFindSession";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import { openSubagent } from "../../lib/subagentPanels";
 import type { PaneAgentChild } from "@shared/pane-agent";
@@ -12,20 +16,22 @@ import { openAgentRow, publishPaneAgents, sameChildren } from "../Terminal/paneA
 import SubagentMenu from "../Terminal/SubagentMenu";
 import { ChatClient, chatEngineApi, type ChatView } from "./chatClient";
 import { ChatRows, type ChatActions } from "./chatContext";
+import { ChatFind } from "./ChatFind";
 import { askedToContinue, continueText } from "./continueAgents";
 import { Composer, type ComposerHandle } from "./Composer";
 import {
   dataUrlBytes, draftInput, EMPTY_DRAFT, inputDraft, isEmptyDraft, mergeDraft, readDraft, recalledDraft, seedDraft, writeDraft, type ComposerDraft,
 } from "./composerDraft";
 import { collapseMentions } from "./draftMentions";
-import { rememberAgent, rememberChosenSettings } from "./agentMemory";
+import { chosenAgent, rememberAgent, rememberChosenSettings } from "./agentMemory";
 import { takeFirstMessage } from "./firstMessage";
 import { Icon, Spinner } from "./icons";
 import { publishChat } from "./openChats";
+import { QuoteButton } from "./QuoteButton";
 import { inTimeline, RequestPanel, requestTitle } from "./Requests";
 import { atTime, MarkedWords, PendingMessage, QueuedImages, TaskList, Time, type TodoItem } from "./rows";
 import { chatAgentRows, createSessionRows, useChatChildren } from "./sessions";
-import { Timeline } from "./Timeline";
+import { Timeline, type TimelineHandle } from "./Timeline";
 import { createTimeline, type Turn, type UserItem } from "./turns";
 import { useReveal } from "./useReveal";
 import { useStickToBottom } from "./useStickToBottom";
@@ -46,6 +52,8 @@ export interface EngineChatProps {
   onOpenInTerminal?(): void;
   /** Opens a forked session. Without it, chats offer no fork. */
   onForked?(nativeSessionId: string): void;
+  /** Puts another agent in this pane once it runs. Without it, the chat keeps its agent. */
+  onContinueWith?(runtime: ChatEngineRuntime, settings?: ChatSettings): Promise<ChatResult<unknown>>;
   draftKey: string;
   /** A subagent at rest: shown as it was. The next message starts its process. */
   saved?: ChatSnapshot;
@@ -173,6 +181,7 @@ export default function EngineChat(props: EngineChatProps) {
   const [stopping, setStopping] = useState(false);
   const [dragging, setDragging] = useState(false);
   const composer = useRef<ComposerHandle>(null);
+  const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const [client] = useState(() => {
@@ -245,8 +254,15 @@ export default function EngineChat(props: EngineChatProps) {
   const turns = useMemo(() => derive({
     items, active: working && !!snapshot?.turnId, turns: snapshot?.turns,
   }), [derive, items, snapshot?.turnId, snapshot?.turns, working]);
-  const { away, unseen, jump } = useStickToBottom(scroller, content, visible, snapshot?.items);
-  useEffect(() => client.follow(!away), [client, away]);
+  const { away, unseen, jump, unpin } = useStickToBottom(scroller, content, visible, snapshot?.items);
+  const [finding, setFinding] = useState(false);
+  const findingNow = useRef(finding);
+  findingNow.current = finding;
+  // Find counts what is loaded, so nothing goes while it is open.
+  useEffect(() => client.follow(!away && !finding), [client, away, finding]);
+  const timeline = useRef<TimelineHandle>(null);
+  const findKeys = useRef<((event: KeyboardEvent<HTMLElement>) => void) | null>(null);
+  const findScope = useMemo(() => ({ active: visible, focused: active }), [visible, active]);
   const itemsNow = useCallback(() => client.getView().snapshot?.items ?? [], [client]);
   useReveal(content, paneId, visible, itemsNow);
 
@@ -261,7 +277,7 @@ export default function EngineChat(props: EngineChatProps) {
     if (answer) void client.answer(input).then(answer);
     else client.send(input, steer);
     jump();
-    client.follow(true);
+    client.follow(!findingNow.current);
     const now = client.getView();
     if (!now.opening && (now.openError || now.snapshot?.state === "failed" || now.snapshot?.state === "closed")) void open(null, true);
   }, [client, jump, open]);
@@ -305,6 +321,29 @@ export default function EngineChat(props: EngineChatProps) {
     rememberChosenSettings(latest.current.opening.runtime, next);
     void client.configure(next);
   }, [client]);
+
+  const [next, setNext] = useState<{ runtime: ChatEngineRuntime; untrusted?: string } | null>(null);
+  const continueWith = useCallback(async (runtime: ChatEngineRuntime, trusted = false) => {
+    setError(null);
+    setNext({ runtime });
+    const problem = trusted ? await client.trust(latest.current.opening.cwd) : null;
+    const result = problem ? { ok: false as const, error: problem }
+      : await latest.current.onContinueWith!(runtime, chosenAgent().settings[runtime]).catch((reason: Error) => ({ ok: false as const, error: reason.message }));
+    if (!result.ok) {
+      if ("needsTrust" in result && result.needsTrust) return setNext({ runtime, untrusted: result.error });
+      setNext(null);
+      return setError(result.error);
+    }
+    // The other agent has no such skill to pick, but it can read which one was meant.
+    const { skill, ...draft } = readDraft(draftKey);
+    if (skill) writeDraft(draftKey, mergeDraft({ ...EMPTY_DRAFT, text: `Use the ${skill.name} skill.` }, draft));
+  }, [client, draftKey]);
+
+  const quote = useCallback((text: string) => {
+    const now = readDraft(draftKey);
+    writeDraft(draftKey, { ...now, text: (now.text.trim() ? now.text.trimEnd() + "\n\n" : "") + text + "\n\n" });
+    composer.current?.focusEnd();
+  }, [draftKey]);
 
   const intoComposer = useCallback((draft: ComposerDraft) => {
     writeDraft(draftKey, mergeDraft(draft, readDraft(draftKey)));
@@ -437,6 +476,19 @@ export default function EngineChat(props: EngineChatProps) {
   const nothing = !turns.length && !pending.length;
   const compacting = snapshot?.items.some(item => item.type === "compact" && item.status === "running") ?? false;
 
+  const canChange = !!props.onContinueWith;
+  const blocked = next ? `${AGENT_CLI_LABELS[next.runtime]} is starting.`
+    : view.opening || state === "starting" ? `${label} is still starting.`
+    : state === "waiting" ? `${label} is waiting for your answer.`
+    : working ? `${label} is working. Wait until it is done, or stop it.`
+    : state === "closed" || state === "closing" ? "Reopen this chat first."
+    : queue.length ? "Messages are still queued. Send or remove them first."
+    : pending.length ? "Your last message is not confirmed yet." : null;
+  const agentChange = useMemo(() => canChange ? {
+    load: async () => (await chatEngineApi().continueTargets()).filter(agent => agent !== opening.runtime),
+    blocked, run: (agent: ChatEngineRuntime) => void continueWith(agent),
+  } : undefined, [canChange, blocked, continueWith, opening.runtime]);
+
   const request = requests[0];
   const denial = request?.type === "approval" ? request.options.find(option => option.role === "deny") : undefined;
   // Text already half written when the approval arrives stays a message.
@@ -475,7 +527,8 @@ export default function EngineChat(props: EngineChatProps) {
   }, [label, request, working]);
 
   return <MarkdownWorkspaceContext.Provider value={opening.cwd}><ChatRows.Provider value={rows}>
-    <div className="ce-root cora-conversation" data-chat-state={state} data-dragging={dragging || undefined}
+    <div ref={root} className="ce-root cora-conversation" data-chat-state={state} data-dragging={dragging || undefined}
+      onKeyDown={event => findKeys.current?.(event)}
       onDragOver={event => {
         if (!event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();
@@ -503,7 +556,7 @@ export default function EngineChat(props: EngineChatProps) {
                 : view.opening || state === "starting" ? <><h2>Starting {label}</h2><p>You can already write. Your message goes out as soon as {label} is ready.</p></>
                 : <h2 title={opening.cwd}>What should we work on in {opening.cwd.split(/[\\/]/).filter(Boolean).pop() ?? opening.cwd}?</h2>}
             </div>}
-            <Timeline turns={turns} earlier={!!snapshot?.earlier} loadEarlier={() => client.loadEarlier()} scroller={scroller}
+            <Timeline handle={timeline} turns={turns} earlier={!!snapshot?.earlier} loadEarlier={() => client.loadEarlier()} scroller={scroller}
               state={state} stopping={stopping} stop={stop} tail={<>{pending.map(item => <PendingMessage key={item.clientId} item={item} label={label}
                 dismiss={() => client.dismiss(item.clientId)} again={() => {
                   client.dismiss(item.clientId);
@@ -516,8 +569,12 @@ export default function EngineChat(props: EngineChatProps) {
                   remove={queued => void takeQueued(queued, () => {})}
                   reorder={async ids => !!await client.run((api, chat) => api.reorderQueue(chat, ids))} />}
               </>} />
+            {visible && <QuoteButton content={content} scroller={scroller} onQuote={quote} />}
           </div>
         </div>
+        <DocumentFindContext.Provider value={findScope}>
+          <ChatFind client={client} root={root} scroller={scroller} content={content} timeline={timeline} unpin={unpin} keys={findKeys} onOpenChange={setFinding} />
+        </DocumentFindContext.Provider>
         {away && <button type="button" className="ce-jump" onClick={jump}><Icon name="down" size={14} />Scroll to end{waitsBelow && <span> · {waitsBelow}</span>}</button>}
       </div>
       <div className="ce-dock">
@@ -527,6 +584,12 @@ export default function EngineChat(props: EngineChatProps) {
         {continuesAt && paneId && <div className="ce-alert ce-banner" data-level="info" role="status"><Icon name="waiting" />
           <p>{label} continues {continuesAt > Date.now() ? atTime(continuesAt) : "soon"}.</p>
           <button type="button" className="ce-btn" onClick={() => void client.run(api => api.cancelContinue(paneId))}>Cancel</button>
+        </div>}
+        {next && !next.untrusted && <p className="ce-reconnect ce-banner" role="status"><Spinner />Starting {AGENT_CLI_LABELS[next.runtime]}…</p>}
+        {next?.untrusted && <div className="ce-alert ce-banner" data-level="info" role="alert"><Icon name="info" />
+          <p>{next.untrusted}</p>
+          <button type="button" className="ce-btn" onClick={() => setNext(null)}>Cancel</button>
+          <button type="button" className="ce-btn is-primary" onClick={() => void continueWith(next.runtime, true)}>Trust and start</button>
         </div>}
         {ended && view.needsTrust && <div className="ce-alert ce-banner" data-level="info" role="alert"><Icon name="info" />
           <p>{nothing ? `${label} starts once you trust this folder. Chat remembers your answer.` : view.openError}</p>
@@ -543,6 +606,7 @@ export default function EngineChat(props: EngineChatProps) {
         <Composer ref={composer} draftKey={draftKey} cwd={opening.cwd} label={label} runtime={opening.runtime} history={history} decline={decline} snapshot={snapshot} settings={settings}
           working={working} stopping={stopping} compacting={compacting} visible={visible} paneControls={props.paneControls}
           submit={submit} stop={stop} configure={configure} compact={compact} openInTerminal={props.onOpenInTerminal} report={setError}
+          agentChange={agentChange} hold={next && !next.untrusted ? `Wait until ${AGENT_CLI_LABELS[next.runtime]} has started, then send.` : null}
           subagents={parent && <SubagentMenu rows={agentRows} className="ce-strip-btn" icon={<Icon name="subagent" size={14} />}
             open={row => openAgentRow(parent, row)} stop={stopRow} />} />
       </div>

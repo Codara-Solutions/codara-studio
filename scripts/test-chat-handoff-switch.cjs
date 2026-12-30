@@ -18,6 +18,7 @@ const NO_CAPS = {
   fastMode: false, modelChange: false, effortChange: false, permissionModes: [], mcpApps: false,
 };
 const MODES = [{ id: "default", label: "Ask" }, { id: "bypassPermissions", label: "Bypass", dangerous: true }];
+const PAST = "past-11111111-2222-3333-4444-555555555555";
 const SESSION = "11111111-2222-3333-4444-555555555555";
 
 async function load() {
@@ -87,6 +88,13 @@ function world(mod, leaf) {
       const { native, settings } = w.chat;
       w.chat = null;
       return { ok: true, value: { runtime: "claude", nativeSessionId: native, cwd: "/w", settings } };
+    },
+    async continueWith(id, runtime, settings) {
+      w.calls.push(["continueWith", id, runtime, settings]);
+      if (w.changeGate) await w.changeGate;
+      if (w.changeError) return { ok: false, error: w.changeError };
+      w.chat = { id: `chat-${++ids}`, native: null, state: "idle", queue: [], settings: settings ?? {} };
+      return { ok: true, value: { ...snapshot(), runtime, continues: PAST, accountProfileId: "personal" } };
     },
     onEvent(listener) { w.listeners.add(listener); return () => w.listeners.delete(listener); },
   };
@@ -181,6 +189,49 @@ async function main() {
     await clock.advance(10);
     assert.equal(w.count("open"), 1);
     assert.equal(w.leaf.worker.runtimeState, "idle");
+  });
+
+  await test("another agent takes the pane once it runs, and a relaunch opens that one", async () => {
+    const w = await openChat(mod, { settings: { model: "opus" }, accountProfileId: "personal" });
+    let start;
+    w.changeGate = new Promise((done) => { start = done; });
+    const { chatId, agentMount } = w.view();
+    const going = w.panes.continueWith("p1", "codex", { model: "gpt" });
+    await clock.advance(1);
+    void w.panes.toTerminal("p1");
+    await clock.advance(1_000);
+    assert.equal(w.leaf.engineChat.runtime, "claude");
+    assert.equal(w.view().chatId, chatId);
+    assert.equal(w.count("close"), 0, "the way to Terminal waits");
+    start();
+    await clock.advance(1);
+    assert.equal((await going).ok, true);
+    assert.equal(w.view().agentMount, agentMount + 1);
+    const saved = { runtime: "codex", nativeSessionId: null, cwd: "/w", accountProfileId: "personal", settings: { model: "gpt" }, continues: PAST };
+    assert.deepEqual(mod.savedEngineChat({ ...saved, handoff: "to-terminal" }), saved);
+    assert.equal(mod.chatOpenRequest(saved, "p1", "ws").continues, PAST);
+    assert.equal(mod.savedEngineChat({ ...saved, continues: "../../x" }).continues, undefined);
+    await clock.advance(5_000);
+    assert.equal(w.leaf.engineChat, undefined);
+    assert.match(w.leaf.autorun, /^codex/);
+  });
+
+  await test("an agent that does not start changes nothing in the pane", async () => {
+    const w = await openChat(mod);
+    const leaf = w.leaf;
+    const view = w.view();
+    w.changeError = "Codex is not signed in.";
+    assert.deepEqual(await w.panes.continueWith("p1", "codex"), { ok: false, error: "Codex is not signed in." });
+    assert.equal(w.leaf, leaf);
+    assert.deepEqual(w.view(), view);
+    inChat(w);
+  });
+
+  await test("a tab named after its agent takes the new name, one the user named keeps its own", async () => {
+    const before = { engineChat: { runtime: "claude" } };
+    const after = { engineChat: { runtime: "codex" } };
+    assert.deepEqual(mod.tabOfAgent({ title: "Claude Code", color: "var(--agent-claude)" }, before, after), { title: "Codex", color: "var(--agent-codex)" });
+    assert.deepEqual(mod.tabOfAgent({ title: "Login" }, before, after), { title: "Login" });
   });
 
   await test("Chat to Terminal resumes the same session with Chat's settings", async () => {

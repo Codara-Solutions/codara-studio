@@ -107,6 +107,7 @@ const PAGE = `
       }),
       rewind: call("rewind", async (id, item) => ({ ok: true, value: { text: engine.chat.items.find(entry => entry.id === item).text } })),
       fork: call("fork", async () => ({ ok: true, value: { nativeSessionId: "forked" } })), close: call("close"),
+      trustFolder: call("trustFolder"), continueTargets: call("continueTargets", async () => engine.targets ?? ["claude", "codex", "grok"]),
       onEvent: listener => { listeners.add(listener); return () => listeners.delete(listener); },
     },
     fs: {
@@ -146,7 +147,8 @@ const PAGE = `
     mount?.unmount();
     mount = createRoot(document.getElementById("pane"));
     props = { chatId: null, opening: { runtime: "claude", cwd, paneId: "pane-1" }, visible: true, active: true, draftKey: "pane-1",
-      onOpened: snapshot => window.opened.push(snapshot.id), onOpenInTerminal: () => engine.calls.push(["terminal"]), onForked: id => engine.calls.push(["forked", id]), ...patch };
+      onOpened: snapshot => window.opened.push(snapshot.id), onOpenInTerminal: () => engine.calls.push(["terminal"]), onForked: id => engine.calls.push(["forked", id]),
+      onContinueWith: call("continueWith", async () => ({ ok: false, error: "No agent here." })), ...patch };
     render();
   };
   // The same list over a terminal, in the controls TerminalStack draws there.

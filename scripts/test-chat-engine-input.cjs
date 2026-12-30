@@ -47,6 +47,12 @@ async function input() {
     assert.throws(() => open(bad), parse.ChatInputError, JSON.stringify(bad));
   }
   assert.throws(() => parse.parseOpenRequest(null), parse.ChatInputError);
+  const continues = "past-11111111-2222-3333-4444-555555555555";
+  assert.equal(open({ continues }).continues, continues);
+  // It names a file.
+  assert.equal(open({ continues: "past-../../secret" }).continues, undefined);
+  assert.equal(parse.parseRuntime("codex"), "codex");
+  for (const bad of ["bash", undefined, {}]) assert.throws(() => parse.parseRuntime(bad), parse.ChatInputError);
 
   const image = (more) => ({ name: "a.png", mime: "image/png", bytes: PNG, ...more });
   const message = parse.parseInput({ text: "hi", images: [image({ extra: 1 })], files: [path.join(ROOT, "a")], skill: { name: "s", x: 1 },
@@ -148,6 +154,8 @@ async function ipc() {
     "../main-window-trust": `export const getTrustedMainWindow = () => (globalThis.__chat.trusted
       ? { webContents: { isDestroyed: () => false, send: (channel, value) => { globalThis.__chat.sent.push(channel); globalThis.__chat.listener?.({}, structuredClone(value)); } } } : null);`,
     // What Studio does with these events is test-chat-studio.cjs.
+    // It asks every CLI and account on this computer.
+    "./agent-choice": "export const agentsToContinueWith = async () => ['codex'];",
     "./studio-events": "export class StudioChats { opened() {} event() {} }",
     "../agent-hibernation": "export const chatAwaits = (...args) => { globalThis.__chat.asked = args; return globalThis.__chat.awaits ?? null; };",
     "../agent-board-signal": "export const signalAgentBoardChanged = () => {};",

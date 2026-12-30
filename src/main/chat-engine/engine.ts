@@ -11,7 +11,8 @@ import { AGENT_NAMES, ChatEngineError, FolderTrustError, DeliveryUncertainError,
 import { AgentChildren } from "./engine-children";
 import { DeltaCoalescer } from "./engine-deltas";
 import { placeVisuals, visualItemId, visualPosition } from "./engine-visuals";
-import { emptyStoredChat, type ChatStore, type StoredChat, type StoredMessage, type VisualPosition } from "./store";
+import { handOverNote, NOTE_KEY, type Past, type PastStore } from "./past";
+import { emptyStoredChat, type ChatStore, type ContinuedChat, type StoredChat, type StoredMessage, type VisualPosition } from "./store";
 
 /** What a chat runs with, resolved before its agent starts (launch.ts). */
 export interface ChatLaunch {
@@ -36,6 +37,8 @@ export interface ChatEngineDeps {
     chatId: string; paneId: string | null; item: Extract<ChatItem, { type: "tool" }>; host: ChatMcpHost;
   }): Promise<ChatVisual | null>;
   appContext?(chatId: string): Promise<ChatInput["appContext"]>;
+  /** What was said before a chat changed agents. */
+  past?: PastStore;
   /** Why closing now would lose something the agent still waits for, or null. */
   awaiting?(chat: OpenChat): string | null;
   /** When this chat goes on by itself after a usage limit (limit-waits.ts). */
@@ -129,6 +132,13 @@ export class OpenChat {
   private markGone!: () => void;
   private readonly processGone = new Promise<void>((done) => { this.markGone = done; });
 
+  /** What was said with the agent before this one. Attached once this agent's own history is all here. */
+  private past: Past | null = null;
+  private pastShown = false;
+  private continued: ContinuedChat | undefined;
+  /** Set while this chat goes to another agent: it takes nothing new. */
+  private leaving = false;
+
   private readonly children = new AgentChildren(
     () => this.session?.pid,
     () => this.all().some((item) => item.type === "tool" && item.status === "running"),
@@ -180,7 +190,12 @@ export class OpenChat {
       released(chat: OpenChat): void;
       closed(chat: OpenChat): void;
     },
+    past: Past | null = null,
   ) {
+    if (past) {
+      this.past = past;
+      this.continued = { id: past.id, told: null };
+    }
     this.paneId = request.paneId;
     this.accountId = request.accountProfileId;
     this.view = {
@@ -258,6 +273,8 @@ export class OpenChat {
     this.uncertain = joined(inherited?.uncertain, saved?.uncertain);
     this.positions = { ...inherited?.visuals, ...saved?.visuals };
     this.held = this.queue.length > 0;
+    await this.readPast(saved?.continues);
+    this.stillWanted();
 
     const opening = this.driver.open({
       request: { ...this.request, accountProfileId: this.accountId },
@@ -295,14 +312,54 @@ export class OpenChat {
       });
   }
 
-  private ready(session: ChatDriverSession, visuals: ChatVisual[]): void {
+  private async readPast(saved: ContinuedChat | undefined): Promise<void> {
+    if (!this.past) {
+      this.continued = saved ?? (this.request.continues ? { id: this.request.continues, told: null } : undefined);
+      if (!this.continued) return;
+      this.past = await this.deps.past?.load(this.continued.id).catch(() => null) ?? null;
+      if (!this.past) {
+        this.deps.log(`${this.runtime}: what was said with the agent before could not be read`);
+        this.continued = undefined;
+        return;
+      }
+    }
+    this.view = { ...this.view, continues: this.past.id };
+  }
+
+  /** An agent that has its old session again repeats what the past already shows. */
+  private sinceSwitch(items: ChatItem[]): ChatItem[] {
+    if (!this.past?.resumed || this.pastShown) return items;
+    const told = this.continued?.told;
+    const from = told ? items.findIndex((item) => item.type === "user" && !item.parentId && (item.clientId === told.clientId ||
+      (item.text.trim() === told.text.trim() && (item.timeUnknown || item.at >= told.at - 60_000)))) : items.length;
+    // Not here, or not to be told apart: shown twice is better than not at all.
+    if (from < 0) return items;
+    this.agentEarlier = false;
+    return items.slice(from);
+  }
+
+  private showPast(): void {
+    if (!this.past || this.pastShown || this.agentEarlier) return;
+    this.pastShown = true;
+    const { items, turns } = this.past;
+    this.front -= items.length;
+    for (const [index, item] of items.entries()) this.order.set(item.id, this.front + index);
+    this.older = [...items, ...this.older];
+    this.view = { ...this.view, turns: { ...turns, ...this.view.turns } };
+  }
+
+  private ready(session: ChatDriverSession, listed: ChatVisual[]): void {
     this.deltas.flush();
-    const history = this.history!.items;
+    const history = this.sinceSwitch(this.history!.items);
+    // The pane may still list those of the agent before.
+    const shown = new Set(this.past?.items.flatMap((item) => item.type === "visual" ? [item.visual.id] : []));
+    const visuals = listed.filter((visual) => !shown.has(visual.id));
     this.history = null;
     const placed = placeVisuals(history, visuals, this.positions, this.agentEarlier);
     this.unplaced = placed.left;
     // A snapshot handed out while starting held no items. The gap in seq makes its holder read again.
     this.view = { ...this.view, items: this.withUncertain(placed.items), seq: this.view.seq + 1 };
+    this.showPast();
     this.trim();
     this.phase = "live";
     this.commit({ type: "patch", patch: {
@@ -384,13 +441,16 @@ export class OpenChat {
       const known = new Set(this.all().map((item) => item.id));
       this.agentEarlier = page.earlier;
       const placed = placeVisuals(
-        page.items.filter((item) => !known.has(item.id)).map((item) => clipOutput(item)), this.unplaced, this.positions, page.earlier,
+        this.sinceSwitch(page.items.filter((item) => !known.has(item.id))).map((item) => clipOutput(item)), this.unplaced, this.positions, this.agentEarlier,
       );
       this.unplaced = placed.left;
       this.front -= placed.items.length;
       for (const [index, item] of placed.items.entries()) this.order.set(item.id, this.front + index);
       this.older = [...placed.items.map(clipOlder), ...this.older];
+      const before = this.pastShown;
+      this.showPast();
       this.trim();
+      if (this.pastShown && !before) return this.earlier(first.id);
       return ok({ items: placed.items, earlier: this.hasEarlier() });
     } catch (error) {
       return refuse(messageOf(error, "Earlier messages could not be loaded."));
@@ -552,7 +612,7 @@ export class OpenChat {
 
   private receivePatch(patch: Extract<ChatEvent, { type: "patch" }>["patch"]): void {
     const { state, error, queue: _queue, earlier, nativeSessionId, ...rest } = patch;
-    if (earlier !== undefined) {
+    if (earlier !== undefined && !this.pastShown) {
       this.agentEarlier = earlier;
       if (!this.history && this.hasEarlier() !== this.view.earlier) this.commit({ type: "patch", patch: { earlier: this.hasEarlier() } });
     }
@@ -578,12 +638,12 @@ export class OpenChat {
     const previous = this.view.nativeSessionId;
     this.commit({ type: "patch", patch: { nativeSessionId: sessionId } });
     // The agent moved to a new session; the old one must not offer the same queue.
-    if (previous && this.loaded) this.save(previous, { ...emptyStoredChat(), visuals: this.positions });
+    if (previous && this.loaded) this.save(previous, { ...emptyStoredChat(), visuals: this.positions, continues: this.continued });
     if (this.phase !== "live") return true;
     this.persist();
     void this.savedVisuals().then((visuals) => {
       if (this.phase !== "live") return;
-      const shown = new Set(this.all().map((item) => item.id));
+      const shown = new Set(this.all().map((item) => item.type === "visual" ? visualItemId(item.visual.id) : item.id));
       for (const visual of visuals) {
         if (!shown.has(visualItemId(visual.id)) && !this.positions[visual.id]?.removed) this.showVisual(visual);
       }
@@ -670,7 +730,7 @@ export class OpenChat {
   }
 
   private async accept(message: StoredMessage, steer: boolean): Promise<SendResult> {
-    const refusal = this.notReady() ?? this.unsupportedInput(message.input);
+    const refusal = this.notReady() ?? (this.leaving ? "This chat is changing agents." : this.unsupportedInput(message.input));
     if (refusal) return refuse(refusal);
     if (!this.busy && !this.drainTimer) return this.sendNow(message);
     if (steer && this.view.turnId && this.view.capabilities.steer && this.session?.steer) {
@@ -743,7 +803,9 @@ export class OpenChat {
     await saved;
     await this.configured;
     const appContext = await this.deps.appContext?.(this.id).catch(() => undefined);
-    const input = appContext?.length ? { ...message.input, appContext } : message.input;
+    const note = how === "send" ? this.noteFor(message.input) : null;
+    const notes = [...(note ? [note] : []), ...(appContext ?? [])];
+    const input = notes.length ? { ...message.input, appContext: notes } : message.input;
     const session = this.session;
     if (this.phase !== "live" || this.gone || !session) throw new ChatEngineError(this.notReady() ?? `${this.agent} stopped.`);
     const turnsBefore = this.turnsSeen;
@@ -757,12 +819,25 @@ export class OpenChat {
         throw error;
       }
       delivery = "uncertain";
+      // Told again rather than never told.
       if (!this.uncertain.includes(message)) this.uncertain.push(message);
       this.held = true;
       this.persist();
     }
+    if (note && delivery === "accepted" && this.continued) {
+      this.continued.told = { clientId: message.clientId, text: message.input.text, at: message.at };
+      void this.persist();
+    }
     if (how === "send" && this.turnsSeen === turnsBefore) this.expectTurn();
     return delivery;
+  }
+
+  /** The note about the agent before, until this one has it. */
+  private noteFor({ text, skill }: ChatInput): NonNullable<ChatInput["appContext"]>[number] | null {
+    if (!this.past || !this.deps.past || this.continued?.told) return null;
+    // A command reads all of the message as its own. Only Codex takes notes beside it.
+    if (this.runtime !== "codex" && (skill || text.trimStart().startsWith("/"))) return null;
+    return { key: NOTE_KEY, text: handOverNote(this.past, this.deps.past.file(this.past.id)) };
   }
 
   private sendQueued(): void {
@@ -1051,6 +1126,7 @@ export class OpenChat {
       if (this.agentEarlier && session.earlier && this.all()[0]?.id === itemId) await this.earlier(itemId);
       const all = this.all();
       const index = all.findIndex((item) => item.id === itemId);
+      if (all[index]?.past) throw new ChatEngineError(`${this.agent} did not get that message, so it cannot go back to it.`);
       if (all[index]?.type !== "user") throw new ChatEngineError("That message is no longer in this chat.");
       const input = await session.rewind!(this.agentId(itemId));
       // The agent does not know the items Studio added after that message.
@@ -1061,6 +1137,7 @@ export class OpenChat {
         if (item.type === "user") {
           this.unmatched.delete(item.id);
           this.uncertain = this.uncertain.filter((message) => message.clientId !== item.clientId);
+          if (this.continued?.told && item.clientId === this.continued.told.clientId) this.continued.told = null;
         }
       }
       this.persist();
@@ -1070,8 +1147,48 @@ export class OpenChat {
 
   fork(itemId?: string): Promise<ChatResult<{ nativeSessionId: string }>> {
     return this.alone(this.view.capabilities.fork && !!this.session?.fork, "branch the conversation",
-      (session) => session.fork!(itemId === undefined ? undefined : this.agentId(itemId)));
+      async (session) => {
+        const fork = await session.fork!(itemId === undefined ? undefined : this.agentId(itemId));
+        // The branch follows from the same earlier conversation.
+        if (this.continued) await this.save(fork.nativeSessionId, { ...emptyStoredChat(), continues: this.continued });
+        return fork;
+      });
   }
+
+  // ---- Going on with another agent ---------------------------------------
+
+  /** Why this chat cannot go to another agent now, or null. Until stay(), it then takes no message. */
+  leave(): string | null {
+    if (this.leaving) return "This chat is already changing agents.";
+    const refusal = this.phase === "failed" ? null : this.notReady() ?? this.closeRefusal() ??
+      (this.queue.length ? "Messages are still queued. Send or remove them first." : null);
+    if (!refusal) this.leaving = true;
+    return refusal;
+  }
+
+  stay(): void { this.leaving = false; }
+
+  /** The agent began to work by itself since leave(). */
+  leaveRefusal(): string | null { return this.phase === "failed" || this.phase === "closed" ? null : this.closeRefusal(); }
+
+  /** Everything said so far, read from the agent where needed. */
+  async whole(): Promise<{ items: ChatItem[]; complete: boolean }> {
+    this.deltas.flush();
+    while (this.agentEarlier && this.session?.earlier && this.phase === "live") {
+      const page = await (this.fetchingEarlier ??= this.fetchEarlier(this.session).finally(() => { this.fetchingEarlier = null; }));
+      if (!page.ok || !page.value.items.length) break;
+    }
+    return { items: this.all(), complete: !this.agentEarlier && (this.past?.complete ?? true) };
+  }
+
+  get before(): Past | null { return this.past; }
+  get folder(): Pick<ChatOpenRequest, "cwd" | "paneId" | "workspaceId"> {
+    const { cwd, paneId, workspaceId } = this.request;
+    return { cwd, paneId, ...(workspaceId ? { workspaceId } : {}) };
+  }
+
+  /** The pane is this chat's now. What was published before nobody heard. */
+  announce(): void { this.commit({ type: "patch", patch: { state: this.view.state } }); }
 
   // ---- Visuals -----------------------------------------------------------
 
@@ -1156,15 +1273,8 @@ export class OpenChat {
   close(options: { force?: boolean; stopMs?: number } = {}): Promise<ChatResult<ChatHandoff>> {
     if (this.closing) return this.closing;
     if (this.phase === "closed") return this.finish().then(() => ok(this.handoff()));
-    if (this.phase === "live" && !options.force) {
-      if (this.busy || this.drainTimer || this.view.requests.length) {
-        return Promise.resolve(refuse(`${this.agent} is still working. Wait for it to finish, or stop it first.`));
-      }
-      const running = this.background();
-      if (running.length) return Promise.resolve(refuse(`Still running: ${running.join(", ")}. Closing the chat stops it.`));
-      const awaited = this.deps.awaiting?.(this);
-      if (awaited) return Promise.resolve(refuse(awaited));
-    }
+    const refusal = this.phase === "live" && !options.force ? this.closeRefusal() : null;
+    if (refusal) return Promise.resolve(refuse(refusal));
     const closing = this.runClose(options.stopMs ?? ENGINE_LIMITS.stopBeforeCloseMs);
     this.closing = closing;
     void closing.then((result) => {
@@ -1172,6 +1282,13 @@ export class OpenChat {
       if (!result.ok) this.closing = null;
     });
     return closing;
+  }
+
+  private closeRefusal(): string | null {
+    if (this.busy || this.drainTimer || this.view.requests.length) return `${this.agent} is still working. Wait for it to finish, or stop it first.`;
+    const running = this.background();
+    if (running.length) return `Still running: ${running.join(", ")}. Closing the chat stops it.`;
+    return this.deps.awaiting?.(this) || null;
   }
 
   private background(): string[] {
@@ -1292,7 +1409,7 @@ export class OpenChat {
     const sessionId = this.view.nativeSessionId;
     // Without a session there is nothing to come back to yet; it is saved when one is known.
     if (!sessionId || this.history || !this.loaded) return Promise.resolve();
-    return this.save(sessionId, { queue: this.queue, uncertain: this.uncertain, visuals: this.positions });
+    return this.save(sessionId, { queue: this.queue, uncertain: this.uncertain, visuals: this.positions, continues: this.continued });
   }
 
   private save(sessionId: string, chat: StoredChat): Promise<void> {
