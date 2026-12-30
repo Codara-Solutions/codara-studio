@@ -918,7 +918,7 @@ export class CodexSession implements ChatDriverSession {
   private askLater(itemId: string, turnId: string, questions: { title: string; options: string[] | null }[]): void {
     this.ask({
       request: {
-        id: `async:${itemId}`, turnId, itemId, at: Date.now(), type: "question",
+        id: `async:${itemId}`, turnId, itemId, at: Date.now(), type: "question", fromAgent: true,
         questions: questions.map((question, index) => ({
           id: String(index), text: question.title, multiple: false, allowOther: true,
           options: (question.options ?? []).map(label => ({ id: label, label })),

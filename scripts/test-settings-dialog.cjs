@@ -95,7 +95,7 @@ check("every search result points at something the page renders", () => {
   const savedOutput = read(...components, "settings", "SavedTerminalOutputRow.tsx");
   const gpuDrawing = read(...components, "settings", "GpuDrawingRow.tsx");
   const feedbackAdmin = read(...components, "feedback", "FeedbackAdminTokenRow.tsx");
-  const machines = read(...components, "machines", "MachinesSettings.tsx");
+  const machines = read(...components, "machines", "MachinesSettings.tsx") + read(...components, "computers", "ComputersSettings.tsx");
   const crossWorkspace = read(...components, "cross-workspace", "CrossWorkspaceTerminalsSetting.tsx");
   const agentTools = read(...components, "agent-cli-updates", "AgentToolsSection.tsx") +
     settingsParts.filter(({ name }) => name.endsWith(".tsx")).map(({ source }) => source).join("\n");

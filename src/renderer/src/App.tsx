@@ -102,6 +102,8 @@ import {
 } from "./components/Terminal/terminalRegistry";
 import { setPaneOverlayHostLocator } from "./components/Terminal/paneOverlays";
 import { setAgentWaker, setTabFilesProbe, setWorkspaceHeldProbe, setWorkspaceActionHandler } from "./components/Terminal/terminalRpc";
+import { closeComputerChat, useShownChat } from "./components/computers/computersStore";
+import { useComputerChatTabs } from "./components/computers/useComputerChatTabs";
 import { normalizedWorkspaceRailOrder } from "./components/rail/workspaceAction";
 import { useWorkspaceReview } from "./components/rail/WorkspaceReview";
 import { flushSync } from "react-dom";
@@ -294,6 +296,7 @@ const SessionLauncher = lazy(() => import("./components/session-search/SessionLa
 const CrossWorkspacePrompt = lazy(() => import("./components/cross-workspace/CrossWorkspacePrompt"));
 const TabActionPrompt = lazy(() => import("./components/tab-actions/TabActionPrompt"));
 const JumpPalette = lazy(() => import("./components/jump/JumpPalette"));
+const ComputerChatView = lazy(() => import("./components/computers/ComputerChatView"));
 const HomePage = lazy(() => import("./components/home/HomePage"));
 const SessionPicker = lazy(() => import("./components/session-search/SessionPicker"));
 const CreateCopyDialog = lazy(() => import("./components/CreateCopyDialog"));
@@ -546,6 +549,7 @@ export default function App() {
   const [bootError, setBootError] = useState<string | null>(null);
   const [booted, setBooted] = useState(false);
   useGpuDrawingNotice(booted);
+  const computerChat = useShownChat();
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [createCopyDialogWs, setCreateCopyDialogWs] = useState<Workspace | null>(null);
   const [createCopyBusy, setCreateCopyBusy] = useState(false);
@@ -2669,9 +2673,19 @@ export default function App() {
   }, [booted, tabs.tabsWorkspaceId, applyTerminalFocus]);
 
   const handleActivateWorkspace = useCallback((id: string) => {
+    closeComputerChat();
     activeIdRef.current = id;
     setActiveId(id);
   }, []);
+
+  // Whatever brings a tab to the front brings the workspace back with it.
+  useEffect(() => { closeComputerChat(); }, [activeId, tabs.activeId]);
+  useComputerChatTabs(({ workspaceId, paneId, title, chat }) => {
+    tabs.newAgentTerminalTabInWorkspace(workspaceId, {
+      title, cwd: chat.cwd, color: workerTabBrandColor(chat.runtime),
+      chat: { paneId, engineChat: { runtime: chat.runtime, cwd: chat.cwd, nativeSessionId: null, settings: chat.settings } },
+    });
+  }, [tabs.tabs, tabs.inactiveWorkspaceLayouts]);
 
   // Teammate-push notification click: switch to the workspace and put its
   // Source Control section on screen. The "graph" section may sit on either
@@ -5318,6 +5332,7 @@ export default function App() {
               ...(leaf.agentOwner ? { agentOwner: leaf.agentOwner } : {}),
               ...(leaf.agentPermission ? { agentPermission: leaf.agentPermission } : {}),
               ...(resting ? { resting } : {}),
+              ...(leaf.engineChat ? { chat: true as const } : {}),
               ...(leaf.worker ? { agentPane: true as const } : {}),
               // An active agent session wins over a stale worker chip.
               profile:
@@ -5758,6 +5773,8 @@ export default function App() {
       "worker.ompSessions": () => offerWorkerPane("omp", OMP_LAUNCH_COMMAND),
       "worker.piSessions": () => offerWorkerPane("pi", PI_LAUNCH_COMMAND),
       "tab.close": () => {
+        // It lies over the tabs: closing one nobody sees would be a surprise.
+        if (closeComputerChat()) return;
         if (!activeVisibleTabId) return;
         const active = visibleWorkbenchTabs.find((t) => t.id === activeVisibleTabId);
         // Chat tabs close-and-stick through handleCloseChatTab — the SAME path
@@ -6684,6 +6701,7 @@ export default function App() {
             position: "relative",
           }}
         >
+          {computerChat && <Suspense fallback={null}><ComputerChatView /></Suspense>}
           {workspaces.length === 0 ? (
             <>
               <div className="empty-window-grip" onDoubleClick={() => void window.spark.windowControls.toggleMaximize().catch(() => undefined)} />

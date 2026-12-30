@@ -5,6 +5,7 @@ import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import {
   ANTIGRAVITY_LAUNCH_COMMAND, CLAUDE_LAUNCH_COMMAND, CODEX_LAUNCH_COMMAND, GROK_LAUNCH_COMMAND, OMP_LAUNCH_COMMAND, PI_LAUNCH_COMMAND,
 } from "../../workers/launch-commands";
+import ComputersSettings from "../computers/ComputersSettings";
 import WhereLaunch from "./WhereLaunch";
 import { usePreferences } from "../../preferences/usePreferences";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
@@ -81,6 +82,7 @@ export default function MachinesSettings({ onClose }: { onClose?: () => void }) 
 
   return (
     <>
+      <ComputersSettings />
       <SettingsSection title="Agents on machines">
         {hydrated ? (
           <ToggleRow

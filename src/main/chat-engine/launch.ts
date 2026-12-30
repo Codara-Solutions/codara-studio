@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import { delimiter, dirname } from "node:path";
-import type { ChatEngineRuntime, ChatOpenRequest } from "@shared/chat-engine";
+import type { ChatOpenRequest } from "@shared/chat-engine";
 import { isRemotePath } from "@shared/remote";
 import type { Workspace } from "@shared/types";
 import { beginToolLaunch } from "../agent-cli-updates/launch-guard";
@@ -25,13 +25,9 @@ import { assertManualAgentLaunchAllowed, workspaceProjectPolicyModeForTerminalCw
 import { applyPaneIdentity, applyPaneSocketAccess, inheritedPaneEnvironment } from "../pane-environment";
 import { claudeSkipAccountPrompt, loadPreferences } from "../preferences-store";
 import { loadState } from "../storage";
-import { AGENT_NAMES, ChatEngineError, type ChatMcpServer } from "./driver";
+import { AGENT_COMMANDS, AGENT_NAMES, ChatEngineError, type ChatMcpServer } from "./driver";
 import type { ChatLaunch } from "./engine";
 import { isOwnFolder, requireAntigravityTrust, requireClaudeTrust, requireOwnFolder } from "./launch-trust";
-
-const COMMANDS: Record<ChatEngineRuntime, string> = {
-  claude: "claude", codex: "codex", grok: "grok", pi: "pi", omp: "omp", antigravity: "agy",
-};
 
 interface Account {
   env: NodeJS.ProcessEnv;
@@ -69,7 +65,7 @@ export async function prepareChatLaunch(request: ChatOpenRequest, chatId: string
   try {
     // Held for the whole chat: an update must not swap the binary under it.
     releases.push(beginToolLaunch(runtime));
-    const command = COMMANDS[runtime];
+    const command = AGENT_COMMANDS[runtime];
     const binary = await resolveBinary(command);
     if (!binary) throw new ChatEngineError(`Cannot find ${AGENT_NAMES[runtime]} (${command}). Install it, then open the chat again.`);
 

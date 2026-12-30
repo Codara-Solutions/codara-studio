@@ -91,6 +91,7 @@ import { worktreeSetupApi } from "./areas/worktree-setup";
 import { workerFeedApi } from "./areas/worker-feed";
 import { portsApi } from "./areas/ports";
 import { chatEngineApi } from "./areas/chat-engine";
+import { computersApi } from "./areas/computers";
 import type { MarkdownImageRequest } from "@shared/markdown-image";
 import type { SshKeyImportResult, SshKeyInfo } from "@shared/ssh-keys";
 import type { MachineAgentTools, MachineAttachment, MachineFolder, MachinesSnapshot } from "@shared/machines";
@@ -1644,6 +1645,7 @@ const api = {
   terminalScrollback: terminalScrollbackApi,
   worktreeCleanup: worktreeCleanupApi,
   chatEngine: chatEngineApi,
+  computers: computersApi,
   crossWorkspace: crossWorkspaceApi,
   tabActions: tabActionsApi,
   featureTips: featureTipsApi,

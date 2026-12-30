@@ -33,6 +33,11 @@ export interface ChatClientOptions {
   key: string;
   /** Puts a message that was not delivered back in front of the user. */
   onReturned(clientId: string, input: ChatInput, error: string): void;
+  /**
+   * Set for a chat reached over a network: takes a message that may or may not
+   * have arrived, once this view is gone. Without it such a message goes with the view.
+   */
+  onUnsure?(input: ChatInput): void;
   onDelivered?(clientId: string): void;
   onError?(message: string): void;
   schedule?(run: () => void): void;
@@ -137,6 +142,17 @@ export class ChatClient {
     this.attempt++;
     // Nobody else knows a message that never left this view.
     this.returnHeld("");
+    this.returnUnsure();
+  }
+
+  /** One still being sent waits for its answer, which can come after the view went. */
+  private returnUnsure() {
+    const { onUnsure } = this.options;
+    if (!onUnsure || this.unsubscribe) return;
+    for (const item of this.view.pending) if (item.status === "uncertain") {
+      this.drop(item.clientId);
+      onUnsure(item.input);
+    }
   }
 
   /** Shows what a chat at rest held, without a process for it. */
@@ -364,6 +380,7 @@ export class ChatClient {
       if (result.value.delivery === "uncertain") {
         this.mark(clientId, "uncertain");
         this.settle();
+        this.returnUnsure();
       } else this.drop(clientId);
       this.options.onDelivered?.(clientId);
       this.answers.get(clientId)?.(null);

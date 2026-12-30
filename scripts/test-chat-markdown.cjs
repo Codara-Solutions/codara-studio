@@ -318,7 +318,8 @@ async function main() {
 
   test("native Chat provides its pane's workspace to Markdown", () => {
     const conversation = read("src/renderer/src/components/chat-engine/EngineChat.tsx");
-    assert.match(conversation, /<MarkdownWorkspaceContext\.Provider value=\{opening\.cwd\}>/);
+    // A chat of another computer gives none: its paths mean nothing here.
+    assert.match(conversation, /<MarkdownWorkspaceContext\.Provider value=\{props\.remote \? null : opening\.cwd\}>/);
   });
 
   test("code blocks, highlighting and tables are styled for chat", () => {

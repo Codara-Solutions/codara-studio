@@ -1,5 +1,6 @@
 import { resolve, sep } from "node:path";
 import { isSessionPane } from "@shared/agent-sessions";
+import type { ChatEventEnvelope } from "@shared/chat-engine";
 import type { OpenChat } from "./engine";
 
 // Which panes hold an agent in Chat, for the parts of Studio that reach an
@@ -48,6 +49,29 @@ export function onChatChanged(listener: (chatId: string) => void): () => void {
 
 export function announceChatChanged(chatId: string): void {
   for (const listener of listeners) listener(chatId);
+}
+
+const eventListeners = new Set<(envelope: ChatEventEnvelope) => void>();
+
+/** Every event as the window gets it, for a computer that shows the chat too. */
+export function onChatEvent(listener: (envelope: ChatEventEnvelope) => void): () => void {
+  eventListeners.add(listener);
+  return () => eventListeners.delete(listener);
+}
+
+/** Tells every listener. One that fails keeps neither the others nor the conversation from going on. */
+export function tellEach(listeners: readonly ((envelope: ChatEventEnvelope) => void)[], envelope: ChatEventEnvelope, log: (message: string) => void): void {
+  for (const listener of listeners) {
+    try {
+      listener(envelope);
+    } catch (error) {
+      log(`Studio did not take a ${envelope.event.type} event (${error instanceof Error ? error.name : "unknown"})`);
+    }
+  }
+}
+
+export function announceChatEvent(envelope: ChatEventEnvelope): void {
+  for (const listener of eventListeners) listener(envelope);
 }
 
 /** What happens in chats that have no tab, and so no watcher that reports it. */

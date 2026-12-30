@@ -114,6 +114,24 @@ The manual pipeline does not participate in Actions concurrency or the saved
 bundle protocol. Do not run it concurrently with CI or use it to retry a CI
 release. Prefer the recovery command above for publication failures.
 
+## The server package (`codara-studio` on npm)
+
+The server without a screen ([other-computers.md](./other-computers.md)) is
+not part of the nightly release, and nothing publishes it by itself. The first
+time, an owner of the npm account does this by hand:
+
+1. `node scripts/build-server-package.mjs --version X.Y.Z` writes
+   `out/server-package`. Look at it: one `cli.cjs`, one dependency.
+2. `npm publish ./out/server-package --access public --dry-run`, then without
+   `--dry-run`, signed in to npm with two-factor login on.
+3. Only when `npm view codara-studio maintainers` shows Codara's account:
+   set `SERVER_COMMAND` in `src/shared/computers.ts` to `"npx codara-studio"`
+   and use that command in [other-computers.md](./other-computers.md). Before
+   that, whoever takes the name would run code on our users' servers.
+
+Studio and the server must speak the same protocol version
+(`COMPUTERS_PROTOCOL`). Publish a new server when it changes.
+
 ## Verifying a release
 
 Installers and the update feed are served from

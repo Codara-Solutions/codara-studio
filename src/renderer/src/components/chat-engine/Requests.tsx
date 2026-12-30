@@ -24,6 +24,8 @@ interface PanelProps<T extends ChatRequest["type"]> {
   answer(response: ChatResponse): void;
   /** For an agent that offers no way to say no. */
   stop(): void;
+  /** Why this request can only be declined from here. */
+  declineOnly?: string;
 }
 
 function typingIn(target: EventTarget | null): boolean {
@@ -45,19 +47,19 @@ const APPROVAL_TITLE = {
 type Option = Of<"approval">["options"][number];
 
 /** Two buttons, as T3 Code has them; every other choice the agent offered waits in the menu. */
-function Choices({ options, busy, pick, stop }: { options: Option[]; busy: boolean; pick(option: Option): void; stop(): void }) {
+function Choices({ options, busy, pick, stop, declineOnly }: { options: Option[]; busy: boolean; pick(option: Option): void; stop(): void; declineOnly?: string }) {
   const allow = options.find(option => option.role === "allow") ?? options.find(option => option.role === "allow-always");
   const decline = options.find(option => option.role === "deny") ?? options.find(option => option.role === "stop");
   const rest = options.filter(option => option !== allow && option !== decline);
-  return <footer>
+  return <>{declineOnly && <p className="ce-request-text">{declineOnly}</p>}<footer>
     {rest.length > 0 && <MoreMenu label="More options" disabled={busy} actions={rest.map(option => ({ id: option.id, label: option.label, run: () => pick(option) }))} />}
     {decline ? <button type="button" className="ce-btn" disabled={busy} onClick={() => pick(decline)}>{decline.label}</button>
       : <button type="button" className="ce-btn" disabled={busy} onClick={stop}>Decline and stop</button>}
     {allow && <button type="button" className="ce-btn is-primary" disabled={busy} onClick={() => pick(allow)}>{allow.label}</button>}
-  </footer>;
+  </footer></>;
 }
 
-function Approval({ request, busy, answer, stop }: PanelProps<"approval">) {
+function Approval({ request, busy, answer, stop, declineOnly }: PanelProps<"approval">) {
   const files = recordedFiles(request.changes ?? []);
   return <>
     <div className="ce-request-head"><Icon name="shield" className="ce-warn" /><h3>{request.title || APPROVAL_TITLE[request.kind]}</h3></div>
@@ -68,7 +70,7 @@ function Approval({ request, busy, answer, stop }: PanelProps<"approval">) {
     </div>)}
     {request.reason && <p className="ce-request-text">{request.reason}</p>}
     {request.cwd && <p className="ce-quiet ce-path" title={request.cwd}>in {request.cwd}</p>}
-    <Choices options={request.options} busy={busy} stop={stop} pick={option => answer({ type: "approval", optionId: option.id })} />
+    <Choices options={request.options} busy={busy} stop={stop} declineOnly={declineOnly} pick={option => answer({ type: "approval", optionId: option.id })} />
   </>;
 }
 
@@ -174,7 +176,19 @@ function Questions({ request, busy, answer }: PanelProps<"question">) {
   </div>;
 }
 
-function PlanReview({ request, busy, answer, stop }: PanelProps<"plan">) {
+/** A question that may be a permission: read here, answered elsewhere. */
+function DeclinedQuestion({ request, busy, answer, declineOnly }: PanelProps<"question">) {
+  return <div>
+    {request.questions.map(({ id, header, text }) => <div key={id}>
+      <div className="ce-request-head"><Icon name="shield" className="ce-warn" /><h3>{header || text}</h3></div>
+      {header && header !== text && <p className="ce-request-text">{text}</p>}
+    </div>)}
+    <p className="ce-request-text">{declineOnly}</p>
+    <footer><button type="button" className="ce-btn" disabled={busy} onClick={() => answer({ type: "question", answers: {}, declined: true })}>Decline</button></footer>
+  </div>;
+}
+
+function PlanReview({ request, busy, answer, stop, declineOnly }: PanelProps<"plan">) {
   const [note, setNote] = useState("");
   const deny = request.options.some(option => option.role === "deny");
   return <>
@@ -182,7 +196,7 @@ function PlanReview({ request, busy, answer, stop }: PanelProps<"plan">) {
     <div className="ce-request-plan" tabIndex={0} role="group" aria-label="Plan"><Markdown text={request.text} /></div>
     <input className="ce-note" value={note} aria-label={deny ? "Optional: what should change?" : "Optional: add a comment"}
       placeholder={deny ? "Optional: what should change?" : "Optional: add a comment"} onChange={event => setNote(event.target.value)} />
-    <Choices options={request.options} busy={busy} stop={stop} pick={option => {
+    <Choices options={request.options} busy={busy} stop={stop} declineOnly={declineOnly} pick={option => {
       const message = note.trim();
       answer({ type: "plan", optionId: option.id, ...(message ? { message } : {}) });
     }} />
@@ -195,14 +209,17 @@ export function webUrl(value: string | undefined): URL | null {
   return url.protocol === "https:" || url.protocol === "http:" ? url : null;
 }
 
-function Elicitation({ request, busy, answer }: PanelProps<"elicitation">) {
+function Elicitation({ request, busy, answer, declineOnly }: PanelProps<"elicitation">) {
   const [opened, setOpened] = useState(false);
   const url = webUrl(request.url);
   const decline = () => answer({ type: "elicitation", action: "decline" });
   return <div>
     <div className="ce-request-head"><Icon name="mcp" /><h3>{request.server} asks for information</h3></div>
     <p className="ce-request-text">{request.message}</p>
-    {request.url ? <>
+    {declineOnly ? <>
+      <p className="ce-request-text">{declineOnly}</p>
+      <footer><button type="button" className="ce-btn" disabled={busy} onClick={decline}>Decline</button></footer>
+    </> : request.url ? <>
       {/* The whole address, so the user can judge where it leads. */}
       <pre className="ce-request-detail" tabIndex={0}>{url?.href ?? request.url}</pre>
       {!url && <p className="ce-field-error">Studio opens only web addresses. You can decline this request.</p>}
@@ -231,10 +248,11 @@ export function inTimeline(request: ChatRequest): boolean {
   return request.type === "approval" || request.type === "plan";
 }
 
-export function RequestPanel({ requests, respond, stop }: {
+export function RequestPanel({ requests, respond, stop, declineOnly }: {
   requests: ChatRequest[];
   respond(id: string, response: ChatResponse): Promise<boolean>;
   stop(): void;
+  declineOnly?: string;
 }) {
   const [answering, setAnswering] = useState<string | null>(null);
   const ref = useRef<HTMLElement>(null);
@@ -260,11 +278,11 @@ export function RequestPanel({ requests, respond, stop }: {
       if (!ok) setAnswering(current => current === request.id ? null : current);
     });
   };
-  const shared = { busy: answering === request.id, answer, stop };
+  const shared = { busy: answering === request.id, answer, stop, declineOnly };
   let body: ReactNode;
   switch (request.type) {
     case "approval": body = <Approval request={request} {...shared} />; break;
-    case "question": body = <Questions request={request} {...shared} />; break;
+    case "question": body = declineOnly && !request.fromAgent ? <DeclinedQuestion request={request} {...shared} /> : <Questions request={request} {...shared} />; break;
     case "plan": body = <PlanReview request={request} {...shared} />; break;
     case "elicitation": body = <Elicitation request={request} {...shared} />; break;
   }

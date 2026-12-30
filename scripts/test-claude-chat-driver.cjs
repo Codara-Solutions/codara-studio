@@ -529,6 +529,7 @@ async function emptyAnswers(built) {
   const header = { id: "r", at: 0, turnId: null };
   const asked = { questions: [{ question: "Which?", options: [{ label: "0" }, { label: "One" }] }] };
   const pending = built.question(asked, header);
+  assert.equal(pending.request.fromAgent, true);
   const decision = (response) => pending.answer({ type: "question", answers: {}, ...response });
   assert.equal(decision({ answers: { 0: ["  "] } }).behavior, "deny");
   assert.equal(decision({ declined: true, answers: { 0: ["One"] } }).behavior, "deny");

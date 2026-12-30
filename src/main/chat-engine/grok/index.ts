@@ -230,7 +230,7 @@ class GrokSession extends AcpSession {
         return label ? [{ id: label, label, ...(filled(option.description) ? { description: option.description as string } : {}) }] : [];
       }),
     }));
-    this.ask(id, { type: "question", questions }, (response) => {
+    this.ask(id, { type: "question", questions, fromAgent: true }, (response) => {
       if (response.type !== "question" || response.declined || !answered(response.answers)) return cancelled;
       // Grok looks an answer up by the words of its question.
       return { outcome: "accepted", answers: Object.fromEntries(questions.flatMap((question) => {

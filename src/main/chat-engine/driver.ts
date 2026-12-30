@@ -87,3 +87,7 @@ export class FolderTrustError extends ChatEngineError {}
 export const AGENT_NAMES: Record<ChatEngineRuntime, string> = {
   claude: "Claude Code", codex: "Codex", grok: "Grok", pi: "Pi", omp: "Oh My Pi", antigravity: "Antigravity",
 };
+
+export const AGENT_COMMANDS: Record<ChatEngineRuntime, string> = {
+  claude: "claude", codex: "codex", grok: "grok", pi: "pi", omp: "omp", antigravity: "agy",
+};

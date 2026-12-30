@@ -1344,6 +1344,8 @@ export interface AgentTerminalTabOptions {
   // The past session autorun resumes: the pane names it from the start, so
   // nothing resumes it a second time before its agent is detected.
   agentSession?: TerminalAgentSession;
+  // The tab shows this chat, which already runs for `paneId`.
+  chat?: { paneId: string; engineChat: TerminalLeafEngineChat };
   // A Chat the user started, with the message it sends by itself: `autorun`
   // is the agent's own launch command, and the tab is the one to show.
   chatStart?: { runtime: TerminalAgentSession["runtime"]; settings: ChatSettings; message: ComposerDraft };
@@ -1380,7 +1382,7 @@ export function appendAgentTerminalToWorkspaceLayout(
   group: TabGroup | null;
 } {
   const tabId = makeId("term");
-  const paneId = makeId("pane");
+  const paneId = options?.chat?.paneId ?? makeId("pane");
   const tab: TerminalTab = {
     id: tabId,
     kind: "terminal",
@@ -1398,6 +1400,7 @@ export function appendAgentTerminalToWorkspaceLayout(
         ? { nativeGrokProfileId: options.nativeGrokProfileId }
         : {}),
       ...(options?.agentSession ? resumedAgentFields(options.agentSession, paneId) : {}),
+      ...(options?.chat ? { engineChat: options.chat.engineChat } : {}),
     },
     activePaneId: paneId,
     ...(options?.origin?.kind === "phone" || (options?.requestedFromPane && !options.color)
@@ -2563,7 +2566,7 @@ export function useTabs(
   const newAgentTerminalTab = useCallback(
     (options?: AgentTerminalTabOptions): { tabId: TabId; paneId: string; group?: string } => {
       const id = makeId("term");
-      const paneId = makeId("pane");
+      const paneId = options?.chat?.paneId ?? makeId("pane");
       const root = {
         ...leaf(paneId, options?.cwd, options?.autorun, options?.origin),
         ...(options?.openedBy ? { openedBy: options.openedBy } : {}),
@@ -2577,6 +2580,7 @@ export function useTabs(
           ? { nativeGrokProfileId: options.nativeGrokProfileId }
           : {}),
         ...(options?.agentSession ? resumedAgentFields(options.agentSession, paneId) : {}),
+        ...(options?.chat ? { engineChat: options.chat.engineChat } : {}),
       };
       const title = options?.title?.trim() || "terminals";
       const color =

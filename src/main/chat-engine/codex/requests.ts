@@ -128,7 +128,7 @@ export function userQuestions(params: UserInputRequest, header: Header): Pending
     ...(question.isSecret ? { secret: true } : {}),
   }));
   return {
-    request: { ...header, type: "question", questions },
+    request: { ...header, type: "question", questions, fromAgent: true },
     answer(response) {
       if (response.type !== "question") throw new Error("Codex asked a question.");
       if (response.declined) return { answers: {} };

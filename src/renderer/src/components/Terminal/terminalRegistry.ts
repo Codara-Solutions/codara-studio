@@ -84,6 +84,8 @@ export interface ShareableStudioTerminal {
   agentPermission?: AgentPermission;
   // What the pane's agent resumes when it does not run (restingAgent).
   resting?: { runtime: AgentSessionRuntime; sessionId: string };
+  /** The pane shows Chat, not a terminal. */
+  chat?: true;
   // The pane carries a worker chip (the user runs an agent in it).
   agentPane?: true;
 }

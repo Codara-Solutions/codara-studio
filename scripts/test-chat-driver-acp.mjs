@@ -287,6 +287,7 @@ async function grok() {
 
   let turn = await chat.send("ask");
   let request = await chat.request("question");
+  assert.equal(request.fromAgent, true, "Grok's own tool");
   assert.deepEqual(request.questions[0], { id: "q0", text: "Which?", multiple: true, allowOther: true, options: [{ id: "A", label: "A", description: "first" }, { id: "B", label: "B" }] });
   await chat.session.respond(request.id, { type: "question", answers: { q0: ["A", "mine"] } });
   await turn.ended();
@@ -448,6 +449,7 @@ async function questions(chat) {
   ]) {
     const turn = await chat.send("ask");
     const request = await chat.request("question");
+    assert.equal(request.fromAgent, undefined, "a form can also be an extension's or a tool server's");
     assert.deepEqual(request.questions.map(({ id, text, multiple, allowOther }) => [id, text, multiple, allowOther]), [["one", "One?", false, true], ["many", "Many?", true, false]]);
     await chat.session.respond(request.id, { type: "question", answers });
     await turn.ended();

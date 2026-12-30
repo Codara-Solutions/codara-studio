@@ -46,7 +46,7 @@ export const SETTINGS_PAGE_GROUPS = [
   {
     label: "System",
     pages: [
-      { id: "machines", title: "Machines", description: "This computer and the ones you reach over SSH: their load, and the agents running there." },
+      { id: "machines", title: "Machines", description: "Other computers with Codara, and the ones you reach over SSH." },
       { id: "remote-access", title: "Remote access", description: "Reach this computer from the Codara phone app." },
       { id: "about", title: "About", description: "Version, platform, updates and diagnostics." },
     ],
