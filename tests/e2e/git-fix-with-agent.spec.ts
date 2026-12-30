@@ -40,6 +40,7 @@ test("Fix with agent hands checks, a hook failure, conflicts and reviews to agen
         GIT_CONFIG_NOSYSTEM: "1",
         GIT_CONFIG_GLOBAL: join(fixture.homeDir, ".gitconfig"),
         PATH: `${fixture.binDir}${delimiter}${process.env.PATH ?? ""}`,
+        SHELL: join(fixture.binDir, "bash"),
         SPARK_USER_DATA_DIR: fixture.userDataDir,
         CODARA_HOME_DIR: fixture.userDataDir,
         SPARK_HOME_DIR: fixture.userDataDir,
@@ -259,6 +260,11 @@ esac
 echo "unknown command: $*" >&2
 exit 1
 `,
+  );
+  // Codara reads PATH from a login shell; the fake gh must win there too.
+  await writeExecutable(
+    join(binDir, "bash"),
+    `#!/bin/sh\nexport PATH='${binDir}':"$PATH"\nexec /bin/bash --noprofile --norc "$@"\n`,
   );
   // Draws Claude Code's ready screen, then records everything it is sent.
   await writeExecutable(

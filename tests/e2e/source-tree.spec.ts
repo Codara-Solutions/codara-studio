@@ -164,7 +164,8 @@ test("the tree shows what each branch is doing and what Pull brings", async () =
       await page.evaluate(() =>
         window.spark.review.startAgent({ workspace: "ws-widgets", brief: "Make the order list faster", runtime: "claude", worktree: { base: "main", purpose: "Make the order list faster" } }));
       const working = tree.locator('[data-testid="source-lane"][data-tone="work"]');
-      await expect(working).toContainText("Working, 3 files so far", { timeout: 60_000 });
+      // A lane at work is read once a minute, and the first read can come before the files.
+      await expect(working).toContainText("Working, 3 files so far", { timeout: 90_000 });
       await expect(working).toContainText("Claude");
     });
 
