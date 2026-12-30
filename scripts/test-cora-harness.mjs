@@ -6,6 +6,11 @@
 // display, no network and no real credentials.
 //
 //   node scripts/test-cora-harness.mjs [name-filter]
+//
+// Almost all of the time is spent waiting for child processes, so the file
+// runs itself three times at once, each copy with its own stub and folders and
+// a third of the tests. The tests that bound how long something takes (`timed`)
+// run after that, with nothing beside them.
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -64,6 +69,16 @@ writeFileSync(
      }
      return connect.apply(this, args);
    };`,
+);
+// A process that loads this dies at its first fsync.
+const killAtSync = join(sandbox, "kill-at-sync.cjs");
+writeFileSync(
+  killAtSync,
+  `const fs = require("node:fs");
+const { syncBuiltinESMExports } = require("node:module");
+fs.fsyncSync = () => process.kill(process.pid, "SIGKILL");
+syncBuiltinESMExports();
+`,
 );
 let counter = 0;
 
@@ -134,6 +149,7 @@ const userTexts = (request) => request.events.filter((event) => event.kind === "
 
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
+const timed = (name, run) => tests.push({ name, run, timed: true });
 
 // ── runs on its own ─────────────────────────────────────────────────────────
 
@@ -758,7 +774,7 @@ test("a short ChatGPT rate limit is waited out and retried", async () => {
   }
 });
 
-test("a rate limit's wait replaces the backoff, and happens only before a real retry", async () => {
+timed("a rate limit's wait replaces the backoff, and happens only before a real retry", async () => {
   const body = { code: "rate_limit_exceeded", message: "slow down" };
   stub.control({ mode: "chatgpt429", count: 1, body, headers: { "retry-after": "2" } });
   const slowBackoff = makeWorld({ settings: { retry: { baseDelayMs: 3000 } } });
@@ -946,7 +962,7 @@ test("a Claude reset is read from the unified headers, then from retry-after", a
   }
 });
 
-test("with no known reset the run stops with the existing message and never polls", async () => {
+timed("with no known reset the run stops with the existing message and never polls", async () => {
   const claude = makeWorld({ settings: { ...WAIT_SETTINGS, retry: { baseDelayMs: 10, maxRetries: 1 } } });
   stub.control({ mode: "anthropic429", count: 9 });
   const unknown = await cora(claude, ["exec", "--model", "sonnet", "--json", "copy it"]);
@@ -997,7 +1013,7 @@ test("the wait can be turned off in settings", async () => {
   }
 });
 
-test("Ctrl+C during the wait stops cleanly, the lock stays held till then, and the session resumes", async () => {
+timed("Ctrl+C during the wait stops cleanly, the lock stays held till then, and the session resumes", async () => {
   const world = makeWorld({ settings: WAIT_SETTINGS });
   stub.control({ mode: "chatgpt429", count: 1, after: 1, body: usageLimit(3600) });
   const run = watch(world, ["exec", "--model", "terra", "--json", "copy it"]);
@@ -1037,7 +1053,7 @@ test("Ctrl+C in a plain exec ends with the same code and the resume command", as
   assert.match(run.stderr, /cora: stopped while waiting/);
 });
 
-test("SIGTERM during the wait ends the run and leaves the session free", async () => {
+timed("SIGTERM during the wait ends the run and leaves the session free", async () => {
   const world = makeWorld({ settings: WAIT_SETTINGS });
   stub.control({ mode: "chatgpt429", count: 1, body: usageLimit(3600) });
   const run = watch(world, ["exec", "--model", "terra", "--json", "copy it"]);
@@ -1070,7 +1086,7 @@ test("still limited after the reset ends the run with one request, not a retry l
 
 test("still limited with no reset this time stops too, with no retries", async () => {
   const world = makeWorld({ settings: WAIT_SETTINGS });
-  const headers = { "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": String(inSeconds(2)) };
+  const headers = { "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": String(inSeconds(5)) };
   stub.control({ mode: "anthropic429", count: 1, headers });
   const run = watch(world, ["exec", "--model", "sonnet", "--json", "copy it"]);
   await run.waiting();
@@ -1083,10 +1099,15 @@ test("still limited with no reset this time stops too, with no retries", async (
 
 test("a new limit after real progress is waited out again", async () => {
   const world = makeWorld({ settings: WAIT_SETTINGS });
-  stub.control({ mode: "chatgpt429", count: 1, after: 1, body: usageLimit(2) });
+  // The second limit is set as the first is answered: set after the wait was
+  // seen, a busy machine could have finished the run by then.
+  const second = { mode: "chatgpt429", count: 1, after: 1, body: () => usageLimit(3) };
+  const body = () => {
+    queueMicrotask(() => stub.control(second));
+    return usageLimit(2);
+  };
+  stub.control({ mode: "chatgpt429", count: 1, after: 1, body });
   const run = watch(world, ["exec", "--model", "terra", "--json", "copy it"]);
-  await run.waiting();
-  stub.control({ mode: "chatgpt429", count: 1, after: 1, body: usageLimit(3) });
   assert.equal(await run.closed, 0, run.stderr);
   assert.deepEqual(waitEvents(run.stdout), ["waiting", "resumed", "waiting", "resumed"]);
   assert.equal(resultOf(run.stdout).limitWaits, 2);
@@ -1264,7 +1285,7 @@ const isAlive = (pid) => {
   }
 };
 
-test("a hanging command returns at the timeout with its output, and the model is told what was skipped", async () => {
+timed("a hanging command returns at the timeout with its output, and the model is told what was skipped", async () => {
   const world = makeWorld({ settings: shortLimit });
   const started = Date.now();
   const command = "echo PARTIAL-OUTPUT; sleep 1000; touch restored.txt";
@@ -1280,7 +1301,7 @@ test("a hanging command returns at the timeout with its output, and the model is
   assert.equal(readFileSync(join(world.project, "output.txt"), "utf8"), "HELLO\n");
 });
 
-test("a background child holding the pipe is killed with the call", async () => {
+timed("a background child holding the pipe is killed with the call", async () => {
   const world = makeWorld({ settings: shortLimit });
   const command = "sleep 1000 & echo $! > child.pid; echo STARTED; sleep 1000";
   const started = Date.now();
@@ -1292,7 +1313,7 @@ test("a background child holding the pipe is killed with the call", async () => 
   assert.match(bashResult(stub.requests[1]), /STARTED[\s\S]*timed out after 1 seconds/);
 });
 
-test("a process that left the group and keeps writing cannot hold the call open", async () => {
+timed("a process that left the group and keeps writing cannot hold the call open", async () => {
   if (spawnSync("setsid", ["--version"]).status !== 0) return "SKIP: setsid is not installed";
   const world = makeWorld({ settings: shortLimit });
   const escaped = "setsid sh -c 'echo $$ > left.pid; while :; do echo noise; sleep 0.02; done' & sleep 1000";
@@ -1319,7 +1340,7 @@ test("a process that left the group and keeps writing cannot hold the call open"
   return undefined;
 });
 
-test("an explicit timeout is honoured up to the cap, and a bad one gets the default", async () => {
+timed("an explicit timeout is honoured up to the cap, and a bad one gets the default", async () => {
   const world = makeWorld({ settings: shortLimit });
   const longer = await cora(world, ["exec", "--model", "sonnet", "--json", "copy it BASH_TIMEOUT_3 BASH_COMMAND<<<sleep 2; echo FINISHED-LATE>>>"], { timeout: 15_000 });
   assert.equal(longer.status, 0, longer.stderr);
@@ -1510,7 +1531,7 @@ test("mid-run compaction continues the task with no new prompt and no re-reading
   assert.match(plain.stderr, /cora: compacted 410k -> \d+k\n/);
 });
 
-test("a session has one writer at a time, and a dead writer does not block it", async () => {
+test("a session has one writer at a time, and a killed writer does not block it", async () => {
   const world = makeWorld();
   const first = await cora(world, ["exec", "--model", "sonnet", "--json", "PLAIN_TEXT one"]);
   const { sessionId } = resultOf(first.stdout);
@@ -1545,6 +1566,11 @@ test("a session has one writer at a time, and a dead writer does not block it", 
   const third = await cora(world, ["exec", "--resume", sessionId, "--json", "PLAIN_TEXT five"]);
   assert.equal(third.status, 0, third.stderr);
   assert.deepEqual(readdirSync(join(world.home, "sessions")).filter((name) => !name.endsWith(".jsonl")), []);
+});
+
+timed("a lock nobody renews is taken over at once", async () => {
+  const world = makeWorld();
+  const { sessionId } = resultOf((await cora(world, ["exec", "--model", "sonnet", "--json", "PLAIN_TEXT one"])).stdout);
   mkdirSync(`${sessionFile(world)}.lock`);
   const old = new Date(Date.now() - 60_000);
   utimesSync(`${sessionFile(world)}.lock`, old, old);
@@ -2472,15 +2498,6 @@ test("an expired shared ChatGPT login is never spent, even with Studio running",
 test("a login write replaces the file whole, and a kill mid-write leaves the old one", async () => {
   const renewed = async (method) =>
     method === "app.info" ? { result: {} } : { result: { access: "sk-ant-oat01-renewed", refresh: "refresh-new", expires: FAR_FUTURE } };
-  const killAtSync = join(sandbox, "kill-at-sync.cjs");
-  writeFileSync(
-    killAtSync,
-    `const fs = require("node:fs");
-const { syncBuiltinESMExports } = require("node:module");
-fs.fsyncSync = () => process.kill(process.pid, "SIGKILL");
-syncBuiltinESMExports();
-`,
-  );
   const expired = () => studioWorld({ credential: claudeCredential({ expires: 1, refresh: "refresh-held" }) });
 
   const killedWorld = expired();
@@ -2537,7 +2554,7 @@ syncBuiltinESMExports();
   const authFile = join(own.home, "auth.json");
   const before = readFileSync(authFile, "utf8");
   const logout = await cora(own, ["logout", "claude"], {
-    env: { NODE_OPTIONS: `--require ${networkGuard} --require ${join(sandbox, "kill-at-sync.cjs")}` },
+    env: { NODE_OPTIONS: `--require ${networkGuard} --require ${killAtSync}` },
   });
   assert.equal(logout.signal, "SIGKILL", "logout wrote the file without an fsync");
   assert.equal(readFileSync(authFile, "utf8"), before);
@@ -2767,11 +2784,27 @@ test("an interactive resume of a session in use says so and leaves the terminal"
 
 // ── runner ──────────────────────────────────────────────────────────────────
 
+const COPIES = 3;
 const filter = process.argv[2];
+const copy = process.env.CORA_HARNESS_COPY;
 let failed = 0;
+let mine = [];
 try {
-  for (const { name, run } of tests) {
-    if (filter && !name.includes(filter)) continue;
+  if (!filter && copy === undefined) {
+    const codes = await Promise.all(Array.from({ length: COPIES }, (_, index) => new Promise((resolve) => {
+      spawn(process.execPath, [fileURLToPath(import.meta.url)], {
+        env: { ...process.env, CORA_HARNESS_COPY: String(index) },
+        stdio: ["ignore", "inherit", "inherit"],
+      }).on("exit", resolve);
+    })));
+    failed += codes.filter((code) => code !== 0).length;
+  }
+  mine = filter
+    ? tests.filter(({ name }) => name.includes(filter))
+    : copy === undefined
+      ? tests.filter((entry) => entry.timed)
+      : tests.filter((entry) => !entry.timed).filter((_, index) => index % COPIES === Number(copy));
+  for (const { name, run } of mine) {
     stub.reset();
     try {
       const note = await run();
@@ -2793,4 +2826,4 @@ if (failed > 0) {
   console.error(`test-cora-harness: ${failed} failed`);
   process.exit(1);
 }
-console.log("test-cora-harness: all assertions passed");
+console.log(`test-cora-harness: ${copy === undefined ? "all assertions passed" : `${mine.length} tests passed in copy ${copy}`}`);

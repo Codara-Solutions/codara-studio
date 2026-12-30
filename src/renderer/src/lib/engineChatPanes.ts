@@ -1,5 +1,6 @@
 import type {
-  ChatEngineApi, ChatEngineState, ChatEventEnvelope, ChatHandoff, ChatOpenRequest, ChatSnapshot,
+  ChatContinued, ChatEngineApi, ChatEngineRuntime, ChatEngineState, ChatEventEnvelope, ChatHandoff, ChatOpenRequest, ChatResult, ChatSettings,
+  ChatSnapshot,
 } from "@shared/chat-engine";
 import type { AgentSessionRuntime } from "@shared/agent-sessions";
 import type { ChatHandoffApi, TerminalReleaseRisk } from "@shared/chat-handoff";
@@ -34,6 +35,8 @@ export interface EngineChatPaneView {
   /** Mount EngineChat. False while asleep: restored, or closed after being idle. */
   mounted: boolean;
   chatId: string | null;
+  /** Changes with the pane's agent: another chat is mounted then. */
+  agentMount: number;
   switching: SwitchView | null;
   /** Changes when the pane's terminal must start over in a clean view. */
   terminalMount: number;
@@ -79,12 +82,12 @@ const HELD_TIMEOUT_MS = 90_000;
 const HELD_RETRY_MS = 3_000;
 
 const CANCEL: SwitchChoice = { id: "cancel", label: "Cancel" };
-const IDLE_VIEW: EngineChatPaneView = { mounted: false, chatId: null, switching: null, terminalMount: 0 };
+const IDLE_VIEW: EngineChatPaneView = { mounted: false, chatId: null, agentMount: 0, switching: null, terminalMount: 0 };
 
 class Cancelled extends Error {}
 
 type Tracked = Pick<ChatSnapshot,
-  "id" | "seq" | "state" | "nativeSessionId" | "settings" | "capabilities" | "queue"> & { requests: number };
+  "id" | "seq" | "state" | "nativeSessionId" | "settings" | "capabilities" | "queue" | "untold"> & { requests: number };
 
 interface Pane {
   view: EngineChatPaneView;
@@ -104,8 +107,8 @@ interface Pane {
 }
 
 function tracked(snapshot: ChatSnapshot): Tracked {
-  const { id, seq, state, nativeSessionId, settings, capabilities, queue, requests } = snapshot;
-  return { id, seq, state, nativeSessionId, settings, capabilities, queue, requests: requests.length };
+  const { id, seq, state, nativeSessionId, settings, capabilities, queue, untold, requests } = snapshot;
+  return { id, seq, state, nativeSessionId, settings, capabilities, queue, untold, requests: requests.length };
 }
 
 /** The chosen mode asks before it acts, or the chat cannot say that it does not. */
@@ -216,6 +219,39 @@ export class EngineChatPanes {
 
   toChat(paneId: string): Promise<void> {
     return this.runSwitch(paneId, "chat", () => this.moveToChat(paneId));
+  }
+
+  /** The pane's chat goes on with another agent. Until that one runs, nothing here changes. */
+  async continueWith(paneId: string, runtime: ChatEngineRuntime, settings?: ChatSettings): Promise<ChatResult<ChatContinued>> {
+    const pane = this.pane(paneId);
+    const moving = { ok: false, error: "Its session is moving between Chat and Terminal." } as const;
+    let result: ChatResult<ChatContinued> = moving;
+    // In the queue: a switch, an open and a sleep each wait for the outcome.
+    await this.enqueue(pane, async () => {
+      const api = this.host.chat();
+      const live = pane.live;
+      if (!api || !live || pane.switching || this.panes.get(paneId) !== pane) return;
+      result = await api.continueWith(live.id, runtime, settings)
+        .catch((error: unknown) => ({ ok: false as const, error: errorText(error, `${NAMES[runtime]} could not start.`) }));
+      if (!result.ok) return;
+      const next = result.value;
+      if (this.panes.get(paneId) !== pane || !this.host.leaf(paneId)) {
+        await this.closeChat(paneId, next.id);
+        return;
+      }
+      this.host.update(paneId, (leaf) => ({
+        ...leaf,
+        engineChat: {
+          runtime, nativeSessionId: next.nativeSessionId, cwd: next.cwd, settings: next.settings,
+          ...(next.accountProfileId ? { accountProfileId: next.accountProfileId } : {}),
+          ...(next.continues ? { continues: next.continues } : {}),
+          ...(next.untold ? { untold: true } : {}),
+        },
+      }));
+      this.show(paneId, { mounted: true, chatId: next.id, agentMount: pane.view.agentMount + 1 });
+      this.attach(paneId, next);
+    });
+    return result;
   }
 
   /** A launch in Chat that takes over a pane holding an unused shell. */
@@ -338,12 +374,13 @@ export class EngineChatPanes {
     if (event.type === "request") live.requests += 1;
     else if (event.type === "request-closed") live.requests = Math.max(0, live.requests - 1);
     else if (event.type === "patch") {
-      const { state, nativeSessionId, settings, capabilities, queue } = event.patch;
+      const { state, nativeSessionId, settings, capabilities, queue, untold } = event.patch;
       if (state) live.state = state;
       if (nativeSessionId !== undefined) live.nativeSessionId = nativeSessionId;
       if (settings) live.settings = settings;
       if (capabilities) live.capabilities = capabilities;
       if (queue) live.queue = queue;
+      if (untold !== undefined) live.untold = untold;
       this.mirror(paneId, live);
     }
     if (gap) void this.resync(id);
@@ -358,12 +395,14 @@ export class EngineChatPanes {
       const nativeSessionId = live.nativeSessionId ?? chat.nativeSessionId;
       const settings = Object.keys(live.settings).length > 0 ? live.settings : chat.settings;
       const asks = live.capabilities.permissionModes.length > 0 ? asksFirst(live) : chat.asksFirst === true;
-      const sameChat = nativeSessionId === chat.nativeSessionId && sameSettings(settings, chat.settings) && asks === (chat.asksFirst === true);
+      const untold = (live.untold ?? chat.untold) === true;
+      const sameChat = nativeSessionId === chat.nativeSessionId && sameSettings(settings, chat.settings) && asks === (chat.asksFirst === true)
+        && untold === (chat.untold === true);
       if (sameChat && worker?.runtimeState === leaf.worker?.runtimeState) return leaf;
       return {
         ...leaf,
         worker,
-        engineChat: sameChat ? chat : { ...chat, nativeSessionId, settings, asksFirst: asks || undefined },
+        engineChat: sameChat ? chat : { ...chat, nativeSessionId, settings, asksFirst: asks || undefined, untold: untold || undefined },
       };
     });
   }
@@ -383,6 +422,8 @@ export class EngineChatPanes {
       cwd: handoff.cwd,
       ...(account ? { accountProfileId: account } : {}),
       settings: { ...chat.settings, ...handoff.settings },
+      ...(chat.continues ? { continues: chat.continues } : {}),
+      ...(chat.untold ? { untold: true } : {}),
       ...(asks ? { asksFirst: true } : {}),
     };
   }
@@ -390,6 +431,7 @@ export class EngineChatPanes {
   private async closeChat(paneId: string, chatId: string | null): Promise<void> {
     const api = this.host.chat();
     if (!api) return;
+    void api.cancelContinue(paneId).catch(() => undefined);
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const id = chatId ?? (await api.forPane(paneId).catch(() => null))?.id;
       if (!id) return;
@@ -552,6 +594,7 @@ export class EngineChatPanes {
     let force = false;
     let queueAccepted = false;
     let modeAccepted: string | null = null;
+    let untoldAccepted = false;
     for (;;) {
       this.opening(paneId, "terminal", started.runtime);
       const snapshot = (await api?.forPane(paneId)) ?? null;
@@ -571,6 +614,18 @@ export class EngineChatPanes {
           choices: [{ id: "go", label: "Open in Terminal anyway", kind: "danger" }, { id: "cancel", label: "Stay in Chat" }],
         });
         modeAccepted = permission.mode ?? "";
+        continue;
+      }
+      // The next message sent in Chat tells it. Asleep or still starting, only the pane knows.
+      const untold = (snapshot && snapshot.state !== "closed" ? snapshot.untold : undefined) ?? chat.untold;
+      if (untold && !untoldAccepted && !(snapshot && busy(snapshot.state))) {
+        await this.ask(paneId, {
+          to: "terminal",
+          text: `${name} has not been told yet what was said with the other agent.`,
+          details: [`In Terminal it would not know about it. Send ${name} a message here first to pass it on.`],
+          choices: [{ id: "cancel", label: "Stay in Chat", kind: "primary" }, { id: "go", label: "Open in Terminal anyway", kind: "danger" }],
+        });
+        untoldAccepted = true;
         continue;
       }
       if (!snapshot || !api || snapshot.state === "closed") break;
@@ -637,6 +692,7 @@ export class EngineChatPanes {
   // itself (useTerminalSession's `fromChat`, or autorun without a saved
   // conversation): it owns accounts, resume checks and shell integration.
   private async enterTerminal(paneId: string, chat: TerminalLeafEngineChat): Promise<void> {
+    void this.host.chat()?.cancelContinue(paneId).catch(() => undefined);
     for (;;) {
       this.leaf(paneId);
       this.host.forgetTerminal(paneId);

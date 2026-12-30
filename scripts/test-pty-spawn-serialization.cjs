@@ -60,7 +60,10 @@ function createController() {
         emit: (data) => {
           for (const listener of [...dataListeners]) listener(data);
         },
-        write: () => undefined,
+        written: "",
+        write: (data) => {
+          handle.written += data;
+        },
         resize: () => undefined,
         kill: () => {
           if (exited) return;

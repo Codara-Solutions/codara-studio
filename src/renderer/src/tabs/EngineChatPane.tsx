@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef } from "react";
-import type { ChatOpenRequest, ChatSnapshot } from "@shared/chat-engine";
+import type { ChatEngineRuntime, ChatOpenRequest, ChatSettings, ChatSnapshot } from "@shared/chat-engine";
 import { engineChatPanes, type SwitchView } from "../lib/engineChatPanes";
 import { chatOpenRequest, showsEngineChat } from "./engineChatLeaf";
 import type { TerminalLeaf } from "./types";
@@ -77,12 +77,15 @@ export default function EngineChatPane({ leaf, workspaceId, visible, active, pan
   // What a mounted chat opens with. Its own later changes (settings, the id it
   // got) reach the leaf too and must not read as another chat to open.
   const mounted = shown && view?.mounted === true;
+  const agentMount = view?.agentMount ?? 0;
   const opening = useMemo<ChatOpenRequest | null>(
     () => (mounted && engineChat ? chatOpenRequest(engineChat, paneId, workspaceId) : null),
-    [mounted, paneId, workspaceId],
+    [mounted, agentMount, paneId, workspaceId],
   );
   const onOpened = useCallback((snapshot: ChatSnapshot) => engineChatPanes()?.opened(paneId, snapshot), [paneId]);
   const onOpenInTerminal = useCallback(() => void engineChatPanes()?.toTerminal(paneId), [paneId]);
+  const onContinueWith = useCallback((runtime: ChatEngineRuntime, settings?: ChatSettings) =>
+    engineChatPanes()?.continueWith(paneId, runtime, settings) ?? Promise.resolve({ ok: false as const, error: "Chat is not available." }), [paneId]);
   const forked = useCallback((nativeSessionId: string) => onForked(leaf, nativeSessionId), [leaf, onForked]);
 
   // Behind it the terminal starts or ends, or Chat reads its conversation. A
@@ -99,6 +102,7 @@ export default function EngineChatPane({ leaf, workspaceId, visible, active, pan
           {opening && view && (
             <React.Suspense fallback={null}>
               <EngineChat
+                key={agentMount}
                 chatId={view.chatId}
                 opening={opening}
                 visible={visible}
@@ -107,6 +111,7 @@ export default function EngineChatPane({ leaf, workspaceId, visible, active, pan
                 onOpened={onOpened}
                 onOpenInTerminal={onOpenInTerminal}
                 onForked={forked}
+                onContinueWith={onContinueWith}
                 draftKey={paneId}
                 initialDraft={leaf.chatDraft}
               />

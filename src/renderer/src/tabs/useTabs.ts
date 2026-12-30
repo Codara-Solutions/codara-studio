@@ -54,7 +54,7 @@ import type {
 import { isRunOwnedTab } from "./types";
 import { createManualAgentLaunchWorker } from "./terminalAgentState";
 import type { AgentPermission } from "@shared/agent-permission";
-import { engineChatLaunch, leafInChat, restingAgent, savedAgentPermission, savedEngineChat, showsEngineChat } from "./engineChatLeaf";
+import { engineChatLaunch, leafInChat, restingAgent, savedAgentPermission, savedEngineChat, showsEngineChat, tabOfAgent } from "./engineChatLeaf";
 import { closeEngineChat } from "../lib/engineChatPanes";
 import type { ChatSettings } from "@shared/chat-engine";
 import type { ComposerDraft } from "../components/chat-engine/composerDraft";
@@ -1344,6 +1344,16 @@ export interface AgentTerminalTabOptions {
   // The past session autorun resumes: the pane names it from the start, so
   // nothing resumes it a second time before its agent is detected.
   agentSession?: TerminalAgentSession;
+  // A Chat the user started, with the message it sends by itself: `autorun`
+  // is the agent's own launch command, and the tab is the one to show.
+  chatStart?: { runtime: TerminalAgentSession["runtime"]; settings: ChatSettings; message: ComposerDraft };
+}
+
+function startedChat(root: TerminalLeaf, { runtime, settings, message }: NonNullable<AgentTerminalTabOptions["chatStart"]>): TerminalLeaf {
+  const launched = engineChatLaunch({ ...root, worker: createManualAgentLaunchWorker(runtime, root.paneId) });
+  if (!launched.engineChat) return launched;
+  keepFirstMessage(root.paneId, message);
+  return { ...launched, engineChat: { ...launched.engineChat, settings } };
 }
 
 function resumedAgentFields(session: TerminalAgentSession, paneId: string): Pick<TerminalLeaf, "agentSession" | "worker"> {
@@ -1375,7 +1385,7 @@ export function appendAgentTerminalToWorkspaceLayout(
     id: tabId,
     kind: "terminal",
     title: options?.title?.trim() || "terminals",
-    root: {
+    root: options?.chatStart ? startedChat(leaf(paneId, options.cwd, options.autorun), options.chatStart) : {
       ...leaf(paneId, options?.cwd, options?.autorun, options?.origin),
       ...(options?.openedBy ? { openedBy: options.openedBy } : {}),
       ...(options?.delegated ? { delegated: true } : {}),
@@ -1403,6 +1413,7 @@ export function appendAgentTerminalToWorkspaceLayout(
       ...layout,
       // Keep the frozen activeId untouched: bridge-created terminals never
       // steal focus, including when their workspace is hidden.
+      ...(options?.chatStart ? { activeId: tabId } : {}),
       tabs: normalizeTerminalTitles(normalizeTabGroups(grouped?.tabs ?? placed)),
     },
     tabId,
@@ -3636,7 +3647,7 @@ export function useTabs(
           if (updated === leaf) return tab;
           const root = replaceLeafNode(tab.root, paneId, updated);
           changed = true;
-          return { ...tab, root };
+          return tabOfAgent({ ...tab, root }, leaf, updated);
         });
         return changed ? nextTabs : currentTabs;
       };

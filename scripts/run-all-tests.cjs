@@ -29,13 +29,20 @@
 // node_modules/.cache/codara-tests/timings.json.
 //
 // CI splits one run across several machines and holds it to a time budget:
-// - CODARA_TEST_PART=pool runs every suite except the serial ones, and
-//   CODARA_TEST_PART=serial runs only those.
+// - `// test-runner: built` marks a suite that reads out/ (npm run build), so
+//   only the machine that runs those has to build.
+// - `// test-runner: once` marks a slow suite whose answer cannot differ
+//   between systems, so CI runs it on Linux only.
+// - CODARA_TEST_PART=once runs the `once` suites, CODARA_TEST_PART=serial the
+//   serial and the built ones, CODARA_TEST_PART=pool everything else, and
+//   CODARA_TEST_PART=system everything but the `once` ones.
 // - CODARA_TEST_SHARD=k/n gives each suite of that part to one of n shards
-//   and keeps the k-th, so n machines run all of it between them. The slow
-//   suites in SLOW_POOL_SUITES are dealt first by their listed seconds, then
-//   the rest in name order. The split uses only what is committed, so every
-//   shard agrees on it.
+//   and keeps the k-th, so n machines run all of it between them. The serial
+//   and built suites all go to the last one. The slow suites in SLOW_SUITES
+//   are dealt first by their listed seconds, then the rest in name order. The
+//   split uses only what is committed, so every shard agrees on it.
+// - CODARA_TEST_PAIR_JOBS=2 first runs the PAIRED_SUITES two at a time, even
+//   where CODARA_TEST_JOBS=1 keeps the others apart.
 // - CODARA_TEST_BUDGET_SECONDS stops the run once it has taken that long and
 //   fails it with a message naming what was stopped and what never started,
 //   so a slow suite fails here instead of hitting the job's timeout.
@@ -52,6 +59,7 @@ const TIMEOUT_MS = 180_000;
 const TAIL_CHARS = 6000;
 const TIMINGS = path.join(DIR, "..", "node_modules", ".cache", "codara-tests", "timings.json");
 const TAG = /^\s*\/\/\s*test-runner:\s*(heavy|serial)\b/m;
+const CI_TAG = /^\s*\/\/\s*test-runner:\s*(built|once)\b/m;
 const TIMEOUT_TAG = /^\s*\/\/\s*test-runner:\s*timeout=(\d+)\b/m;
 
 function listTests(filter) {
@@ -116,9 +124,9 @@ function writeTimings(update) {
   } catch {}
 }
 
-function tagOf(file, dir = DIR) {
+function tagOf(file, dir = DIR, tag = TAG) {
   try {
-    return TAG.exec(fs.readFileSync(path.join(dir, file), "utf8"))?.[1] ?? null;
+    return tag.exec(fs.readFileSync(path.join(dir, file), "utf8"))?.[1] ?? null;
   } catch {
     return null;
   }
@@ -214,6 +222,8 @@ async function runTests(
   tests,
   {
     jobs = jobsFromEnv(),
+    pairJobs = Number.parseInt(process.env.CODARA_TEST_PAIR_JOBS ?? "", 10) || 0,
+    paired = PAIRED_SUITES,
     minFreeMb = Number(process.env.CODARA_TEST_MIN_FREE_MB) || 2048,
     budgetSeconds = budgetFromEnv(),
     summaryFile = process.env.GITHUB_STEP_SUMMARY,
@@ -231,10 +241,13 @@ async function runTests(
   const ownSuites = path.resolve(dir) === DIR;
   const timings = ownSuites ? readTimings() : {};
   const tags = new Map(tests.map((f) => [f, serialMode ? null : tagOf(f, dir)]));
-  const expected = (f) => timings[f] ?? 2_000;
+  const pairs = pairJobs > jobs ? tests.filter((f) => paired.has(f)) : [];
+  const others = tests.filter((f) => !pairs.includes(f));
+  const expected = (f) => timings[f] ?? (SLOW_SUITES[f] ?? 2) * 1_000;
   const byLongest = (a, b) => expected(b) - expected(a) || a.localeCompare(b);
-  const pool = serialMode ? [...tests] : tests.filter((f) => tags.get(f) !== "serial").sort(byLongest);
-  const alone = serialMode ? [] : tests.filter((f) => tags.get(f) === "serial").sort();
+  const alone = serialMode ? [] : others.filter((f) => tags.get(f) === "serial").sort();
+  const pool = serialMode ? others : others.filter((f) => tags.get(f) !== "serial").sort(byLongest);
+  pairs.sort(byLongest);
 
   const runDir = fs.mkdtempSync(path.join(runDirBase(), "ct-"));
   const running = new Map();
@@ -271,7 +284,8 @@ async function runTests(
     const tmp = path.join(runDir, String(index++));
     fs.mkdirSync(tmp);
     const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp };
-    if (serialMode) process.stdout.write(`${file.padEnd(52)}`);
+    const oneByOne = serialMode && !pairs.includes(file);
+    if (oneByOne) process.stdout.write(`${file.padEnd(52)}`);
     const done = runOne(file, { dir, env, onSpawn: (child) => running.set(file, child) }).then(async (result) => {
       running.delete(file);
       if (isHeavy) heavyRunning -= 1;
@@ -284,7 +298,7 @@ async function runTests(
         : wasStopped
           ? "STOPPED (over the time budget)"
           : `FAIL${result.timedOut ? " (timeout)" : ""}`;
-      console.log(serialMode ? status : `${file.padEnd(52)}${status}`);
+      console.log(oneByOne ? status : `${file.padEnd(52)}${status}`);
       // Keep the suite's own output: a hang is found by the last case it printed.
       if (wasStopped) failed.push({ file, out: `Stopped after ${Math.round(result.ms / 1000)}s: the run went over its time budget of ${budgetSeconds}s.\n${result.out}` });
       else if (!result.ok) failed.push({ file, out: result.out });
@@ -292,31 +306,35 @@ async function runTests(
     return done;
   };
 
-  // Picks the next test the pool may start now, or null.
-  const pick = () => {
-    const i = pool.findIndex((f) => tags.get(f) !== "heavy" || heavyRunning === 0);
-    return i === -1 ? null : pool.splice(i, 1)[0];
+  // Picks the next test of a queue that may start now, or null.
+  const pick = (queue) => {
+    const i = queue.findIndex((f) => tags.get(f) !== "heavy" || heavyRunning === 0);
+    return i === -1 ? null : queue.splice(i, 1)[0];
   };
 
   let warnedMemory = false;
   const inFlight = new Set();
   const waitAny = () => Promise.race([...inFlight, new Promise((r) => setTimeout(r, 1_000))]);
-  while ((pool.length > 0 && !overBudget) || inFlight.size > 0) {
-    if (pool.length > 0 && inFlight.size < jobs && !overBudget) {
-      const lowMemory = inFlight.size > 0 && memAvailableMb() < minFreeMb;
-      const next = lowMemory ? null : pick();
-      if (lowMemory && !warnedMemory) {
-        warnedMemory = true;
-        console.log(`[run-all-tests] MemAvailable is below ${minFreeMb} MB; starting tests as memory frees up.`);
+  const drain = async (queue, limit) => {
+    while ((queue.length > 0 && !overBudget) || inFlight.size > 0) {
+      if (queue.length > 0 && inFlight.size < limit && !overBudget) {
+        const lowMemory = inFlight.size > 0 && memAvailableMb() < minFreeMb;
+        const next = lowMemory ? null : pick(queue);
+        if (lowMemory && !warnedMemory) {
+          warnedMemory = true;
+          console.log(`[run-all-tests] MemAvailable is below ${minFreeMb} MB; starting tests as memory frees up.`);
+        }
+        if (next) {
+          const p = start(next).finally(() => inFlight.delete(p));
+          inFlight.add(p);
+          continue;
+        }
       }
-      if (next) {
-        const p = start(next).finally(() => inFlight.delete(p));
-        inFlight.add(p);
-        continue;
-      }
+      await waitAny();
     }
-    await waitAny();
-  }
+  };
+  await drain([...pairs], pairJobs);
+  await drain(pool, jobs);
   for (const file of alone) {
     if (overBudget) break;
     await start(file);
@@ -389,10 +407,15 @@ function writeSummary(file, { tests, failed, slowest, wallSeconds, budgetSeconds
   } catch {}
 }
 
-// CI runs the serial suites on a machine of their own, next to the pool.
+const PARTS = ["pool", "serial", "once", "system"];
+function partOf(file, dir = DIR) {
+  const ci = tagOf(file, dir, CI_TAG);
+  if (ci === "once") return "once";
+  return ci === "built" || tagOf(file, dir) === "serial" ? "serial" : "pool";
+}
 function selectPart(tests, part, dir = DIR) {
-  if (part !== "pool" && part !== "serial") return tests;
-  return tests.filter((f) => (tagOf(f, dir) === "serial") === (part === "serial"));
+  if (!PARTS.includes(part)) return tests;
+  return tests.filter((f) => (part === "system" ? partOf(f, dir) !== "once" : partOf(f, dir) === part));
 }
 
 // "k/n" -> { index: k - 1, count: n }; null when unset; throws when malformed.
@@ -406,56 +429,105 @@ function shardFromEnv(env = process.env) {
   return { index: k - 1, count: n };
 }
 
-// The pool suites that take 15 s or more when run one at a time on a macOS
-// runner, slowest first, with those seconds (median of seven CI runs of
-// 27 Dec 2026). Refresh them when one shard keeps finishing last. Together
-// they are about half the pool's time, so they decide the balance; the
-// hundreds of short suites left do not, whichever way they fall.
-// test-run-all-tests-shard.cjs fails when one of them is renamed or removed.
-const SLOW_POOL_SUITES = {
-  "test-agent-worktrees.cjs": 140,
-  "test-worktree-auto-merged.cjs": 95,
-  "test-worktree-rail-cleanup.cjs": 67,
-  "test-agent-worktree-differential.cjs": 45,
-  "test-worktree-auto-archive.cjs": 41,
+// The suites that take 8 s or more alone on a macOS runner, slowest first, with
+// those seconds (median of six CI runs of 29 Dec 2026). Refresh them when one
+// shard keeps finishing last. The hundreds of short ones left take under a
+// second each. test-run-all-tests-shard.cjs fails when one of them is renamed or removed.
+const SLOW_SUITES = {
+  "test-agent-worktrees.cjs": 126,
+  "test-cora-harness.mjs": 115,
+  "test-worktree-auto-merged.cjs": 96,
+  "test-worktree-rail-cleanup.cjs": 77,
+  "test-app-exit-electron.cjs": 60,
+  "test-agent-worktree-differential.cjs": 46,
+  "test-browser-awkward-pages.cjs": 46,
+  "test-worktree-auto-archive.cjs": 42,
   "test-worktree-stacked-merge.cjs": 36,
-  "test-agent-worktree-contracts.cjs": 29,
-  "test-dialog-glass-surface.cjs": 28,
-  "test-cos-verify-gate.cjs": 27,
-  "test-worktree-setup.cjs": 27,
-  "test-worktree-cleanup.cjs": 26,
-  "test-agent-worktree-given-up.cjs": 25,
-  "test-worktree-auto-sweep.cjs": 24,
-  "test-agent-socket.cjs": 23,
-  "test-catch-up-panel.cjs": 21,
-  "test-csv-preview-ui.cjs": 21,
-  "test-worktree-cleanup-agent.cjs": 21,
-  "test-worktree-leftovers.cjs": 20,
+  "test-worktree-cleanup.cjs": 30,
+  "test-agent-worktree-given-up.cjs": 29,
+  "test-cos-verify-gate.cjs": 28,
+  "test-worktree-setup.cjs": 28,
+  "test-agent-socket.cjs": 27,
+  "test-agent-worktree-contracts.cjs": 27,
+  "test-catch-up-panel.cjs": 27,
+  "test-chat-engine-browser.cjs": 27,
+  "test-worktree-auto-sweep.cjs": 27,
+  "test-worktree-cleanup-agent.cjs": 24,
+  "test-worktree-leftovers.cjs": 22,
+  "test-chat-driver-acp.mjs": 21,
   "test-worktree-terraform-output.cjs": 19,
   "test-preview-waits.cjs": 18,
   "test-chrome-extension.mjs": 17,
   "test-shell-integration-active-env.cjs": 17,
   "test-remote-access-hostile.mjs": 16,
+  "test-claude-follow-hooks.cjs": 15,
   "test-git-read-pacing.cjs": 15,
+  "test-queued-messages.cjs": 14,
+  "test-shell-integration-agent-wrappers.cjs": 14,
+  "test-explorer-keyboard-ui.cjs": 13,
+  "test-agent-worktree-base.cjs": 12,
+  "test-browser-code.cjs": 12,
+  "test-worktree-dependency-links.cjs": 12,
+  "test-agent-sessions.cjs": 11,
+  "test-worktrees.cjs": 11,
+  "test-browser-capture-chromium.cjs": 10,
+  "test-browser-insight.cjs": 10,
+  "test-git-draft-privacy.cjs": 10,
+  "test-codara-studio-mcp.cjs": 9,
+  "test-first-account-ui.cjs": 9,
+  "test-machine-probe.cjs": 9,
+  "test-browser-capture.cjs": 8,
+  "test-compaction-eval.mjs": 8,
+  "test-cora-cli.cjs": 8,
+  "test-diagnostics-hang-watchdog.cjs": 8,
+  "test-git-panel-repo-switch.cjs": 8,
+  "test-owned-process-tree-descendants.cjs": 8,
+  "test-usage-panel-ui.cjs": 8,
 };
+const SHORT_SUITE_SECONDS = 0.7;
+// The built suites need a build first, and nothing else on that machine does.
+const BUILD_SECONDS = 60;
 
-// Each listed slow suite, in the order listed, goes to the shard with the
-// fewest listed seconds so far. The rest follow in name order, one to each
-// shard in turn, starting with the lightest.
-function selectShard(tests, shard, slow = SLOW_POOL_SUITES) {
+// Suites that spend their time waiting for git, one short process after
+// another, and check results rather than how long something took. Two of them
+// share a 3-core runner without getting in each other's way. The others stay
+// apart: they time things, or drive a browser or a shell.
+const PAIRED_SUITES = new Set([
+  "test-agent-worktree-base.cjs",
+  "test-agent-worktree-contracts.cjs",
+  "test-agent-worktree-differential.cjs",
+  "test-agent-worktree-given-up.cjs",
+  "test-agent-worktrees.cjs",
+  "test-worktree-auto-archive.cjs",
+  "test-worktree-auto-merged.cjs",
+  "test-worktree-auto-sweep.cjs",
+  "test-worktree-cleanup-agent.cjs",
+  "test-worktree-dependency-links.cjs",
+  "test-worktree-leftovers.cjs",
+  "test-worktree-rail-cleanup.cjs",
+  "test-worktree-stacked-merge.cjs",
+  "test-worktree-terraform-output.cjs",
+  "test-worktrees.cjs",
+]);
+const PAIRED_SHARE = 0.6;
+
+// The serial and built suites go to the last shard. Then each slow suite, in
+// the order listed, and each short one, in name order, goes to the shard with
+// the fewest expected seconds so far.
+function selectShard(tests, shard, { slow = SLOW_SUITES, paired = PAIRED_SUITES, dir = DIR } = {}) {
   if (!shard) return tests;
   const load = new Array(shard.count).fill(0);
-  const lightest = () => load.indexOf(Math.min(...load));
+  const seconds = (f) => (slow[f] ?? SHORT_SUITE_SECONDS) * (paired.has(f) ? PAIRED_SHARE : 1);
   const owner = new Map();
-  for (const [name, seconds] of Object.entries(slow)) {
-    if (!tests.includes(name)) continue;
-    const k = lightest();
-    owner.set(name, k);
-    load[k] += seconds;
-  }
-  const start = lightest();
-  const rest = tests.filter((f) => !owner.has(f)).sort();
-  rest.forEach((f, i) => owner.set(f, (start + i) % shard.count));
+  const give = (f, k) => {
+    owner.set(f, k);
+    load[k] += seconds(f);
+  };
+  const last = tests.filter((f) => partOf(f, dir) === "serial");
+  if (last.length > 0) load[shard.count - 1] += BUILD_SECONDS;
+  for (const f of last) give(f, shard.count - 1);
+  const names = [...Object.keys(slow).filter((f) => tests.includes(f)), ...[...tests].sort()];
+  for (const f of names) if (!owner.has(f)) give(f, load.indexOf(Math.min(...load)));
   return [...owner].filter(([, k]) => k === shard.index).map(([f]) => f).sort();
 }
 
@@ -468,14 +540,16 @@ module.exports = {
   selectShard,
   shardFromEnv,
   budgetFromEnv,
-  SLOW_POOL_SUITES,
+  SLOW_SUITES,
+  PAIRED_SUITES,
+  partOf,
 };
 
 if (require.main === module) {
   const filter = process.argv[2] ? new RegExp(process.argv[2]) : null;
   const part = process.env.CODARA_TEST_PART?.trim();
-  if (part && part !== "pool" && part !== "serial") {
-    console.error(`CODARA_TEST_PART must be "pool" or "serial", not "${part}".`);
+  if (part && !PARTS.includes(part)) {
+    console.error(`CODARA_TEST_PART must be one of ${PARTS.join(", ")}, not "${part}".`);
     process.exit(2);
   }
   let shard;

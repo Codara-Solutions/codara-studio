@@ -142,9 +142,9 @@ export function applyPaneIdentity(
  * selections, which rebuild the environment. An inherited pair names another
  * Studio's pane and never survives. Returns the call that revokes it.
  */
-export function applyPaneSocketAccess(env: Record<string, string>, paneId: string): (() => void) | undefined {
+export function applyPaneSocketAccess(env: Record<string, string>, paneId: string, options?: { keepEarlier?: boolean }): (() => void) | undefined {
   for (const key of PANE_SOCKET_ENV_KEYS) delete env[key];
-  const access = mintPaneSocketCapability(paneId);
+  const access = mintPaneSocketCapability(paneId, options);
   if (!access) return undefined;
   Object.assign(env, access.environment);
   withPaneHelperOnPath(env, paneHelperBinDir());

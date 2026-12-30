@@ -18,6 +18,7 @@ const NO_CAPS = {
   fastMode: false, modelChange: false, effortChange: false, permissionModes: [], mcpApps: false,
 };
 const MODES = [{ id: "default", label: "Ask" }, { id: "bypassPermissions", label: "Bypass", dangerous: true }];
+const PAST = "past-11111111-2222-3333-4444-555555555555";
 const SESSION = "11111111-2222-3333-4444-555555555555";
 
 async function load() {
@@ -55,7 +56,7 @@ function world(mod, leaf) {
   const snapshot = () => w.chat && {
     id: w.chat.id, runtime: "claude", paneId: "p1", cwd: "/w", nativeSessionId: w.chat.native, title: null,
     state: w.chat.state, turnId: null, capabilities: { ...NO_CAPS, permissionModes: w.modes ?? MODES }, settings: w.chat.settings,
-    models: [], usage: {}, items: [], requests: [], queue: w.chat.queue, earlier: false, seq: w.seq,
+    models: [], usage: {}, items: [], requests: [], queue: w.chat.queue, untold: w.chat.untold, earlier: false, seq: w.seq,
   };
   w.emit = (event) => {
     w.seq += 1;
@@ -74,6 +75,7 @@ function world(mod, leaf) {
       return { ok: true, value: snapshot() };
     },
     async trustFolder(cwd) { w.calls.push(["trust", cwd]); w.untrusted = false; return { ok: true, value: undefined }; },
+    async cancelContinue() { return { ok: true, value: undefined }; },
     async snapshot() { return snapshot(); },
     async forPane() { if (w.forPaneError) throw new Error(w.forPaneError); return snapshot(); },
     async stop() { w.calls.push(["stop"]); if (w.stopEnds) w.setState("idle"); return { ok: true, value: undefined }; },
@@ -86,6 +88,13 @@ function world(mod, leaf) {
       const { native, settings } = w.chat;
       w.chat = null;
       return { ok: true, value: { runtime: "claude", nativeSessionId: native, cwd: "/w", settings } };
+    },
+    async continueWith(id, runtime, settings) {
+      w.calls.push(["continueWith", id, runtime, settings]);
+      if (w.changeGate) await w.changeGate;
+      if (w.changeError) return { ok: false, error: w.changeError };
+      w.chat = { id: `chat-${++ids}`, native: w.nextNative ?? null, state: "idle", queue: [], settings: settings ?? {}, untold: true };
+      return { ok: true, value: { ...snapshot(), runtime, continues: PAST, accountProfileId: "personal" } };
     },
     onEvent(listener) { w.listeners.add(listener); return () => w.listeners.delete(listener); },
   };
@@ -132,6 +141,7 @@ function world(mod, leaf) {
     setTimeout(() => { if (w.chat?.id === chatId) panes.opened("p1", snapshot()); }, 1);
   });
   w.panes = panes;
+  w.api = api;
   w.view = () => panes.view("p1");
   w.choices = () => w.view().switching?.choices.map((choice) => choice.id) ?? null;
   w.answer = (id) => { assert.ok(w.choices()?.includes(id), `no choice ${id} in ${JSON.stringify(w.view().switching)}`); panes.answer("p1", id); };
@@ -180,6 +190,51 @@ async function main() {
     await clock.advance(10);
     assert.equal(w.count("open"), 1);
     assert.equal(w.leaf.worker.runtimeState, "idle");
+  });
+
+  await test("another agent takes the pane once it runs, and a relaunch opens that one", async () => {
+    const w = await openChat(mod, { settings: { model: "opus" }, accountProfileId: "personal" });
+    let start;
+    w.changeGate = new Promise((done) => { start = done; });
+    const { chatId, agentMount } = w.view();
+    const going = w.panes.continueWith("p1", "codex", { model: "gpt" });
+    await clock.advance(1);
+    void w.panes.toTerminal("p1");
+    await clock.advance(1_000);
+    assert.equal(w.leaf.engineChat.runtime, "claude");
+    assert.equal(w.view().chatId, chatId);
+    assert.equal(w.count("close"), 0, "the way to Terminal waits");
+    start();
+    await clock.advance(1);
+    assert.equal((await going).ok, true);
+    assert.equal(w.view().agentMount, agentMount + 1);
+    const saved = { runtime: "codex", nativeSessionId: null, cwd: "/w", accountProfileId: "personal", settings: { model: "gpt" }, continues: PAST, untold: true };
+    assert.deepEqual(mod.savedEngineChat({ ...saved, handoff: "to-terminal" }), saved);
+    assert.equal(mod.chatOpenRequest(saved, "p1", "ws").continues, PAST);
+    assert.equal(mod.savedEngineChat({ ...saved, continues: "../../x" }).continues, undefined);
+    await clock.advance(10);
+    w.answer("go");
+    await clock.advance(5_000);
+    assert.equal(w.leaf.engineChat, undefined);
+    assert.match(w.leaf.autorun, /^codex/);
+  });
+
+  await test("an agent that does not start changes nothing in the pane", async () => {
+    const w = await openChat(mod);
+    const leaf = w.leaf;
+    const view = w.view();
+    w.changeError = "Codex is not signed in.";
+    assert.deepEqual(await w.panes.continueWith("p1", "codex"), { ok: false, error: "Codex is not signed in." });
+    assert.equal(w.leaf, leaf);
+    assert.deepEqual(w.view(), view);
+    inChat(w);
+  });
+
+  await test("a tab named after its agent takes the new name, one the user named keeps its own", async () => {
+    const before = { engineChat: { runtime: "claude" } };
+    const after = { engineChat: { runtime: "codex" } };
+    assert.deepEqual(mod.tabOfAgent({ title: "Claude Code", color: "var(--agent-claude)" }, before, after), { title: "Codex", color: "var(--agent-codex)" });
+    assert.deepEqual(mod.tabOfAgent({ title: "Login" }, before, after), { title: "Login" });
   });
 
   await test("Chat to Terminal resumes the same session with Chat's settings", async () => {
@@ -354,6 +409,37 @@ async function main() {
     w.answer("go");
     await clock.advance(5_000);
     inTerminal(w);
+  });
+
+  await test("an agent that was not told about the chat yet says so before Terminal opens, also asleep", async () => {
+    for (const asleep of [false, true]) {
+      const w = await openChat(mod);
+      // Most agents have a session id before the first message.
+      w.nextNative = "aaaaaaaa-2222-3333-4444-555555555555";
+      void w.panes.continueWith("p1", "grok");
+      await clock.advance(50);
+      if (asleep) w.chat = null;
+      else {
+        // While it opens, a chat does not say.
+        w.chat.untold = undefined;
+        w.panes.opened("p1", { ...(await w.api.snapshot()), seq: w.seq });
+        w.setState("starting");
+        w.setState("idle");
+      }
+      void w.panes.toTerminal("p1");
+      await clock.advance(10);
+      assert.match(w.view().switching.text, /has not been told/);
+      w.answer("cancel");
+      await clock.advance(50);
+      assert.equal(w.leaf.engineChat.continues, PAST);
+      if (asleep) continue;
+      w.chat.untold = false;
+      w.emit({ type: "patch", patch: { untold: false } });
+      assert.equal(w.leaf.engineChat.untold, undefined);
+      void w.panes.toTerminal("p1");
+      await clock.advance(5_000);
+      assert.equal(w.leaf.engineChat, undefined, "told: no question");
+    }
   });
 
   await test("a chat that will not close never starts the terminal", async () => {

@@ -95,6 +95,10 @@ export interface TerminalLeafEngineChat {
   cwd: string;
   accountProfileId?: string;
   settings?: ChatSettings;
+  // What was said with another agent before, until this one has a session.
+  continues?: string;
+  // This agent has not been told about that yet, which only Chat does.
+  untold?: boolean;
   // The chosen permission mode asks before it acts, so the terminal must not
   // start with the skip-permissions flag Studio's own launches carry.
   asksFirst?: boolean;

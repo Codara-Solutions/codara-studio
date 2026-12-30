@@ -36,6 +36,9 @@ of suites by area). `CONTRIBUTING.md` covers setup and pull requests.
   memory-hungry suite needs. A few
   suites need a build or extra tools first (`test-agent-socket` needs
   `npm run build`); `scripts/README.md` lists them.
+- In a test, wait for the state the next step needs (`waitUntil` in
+  `scripts/wait-until.cjs`, `expect.poll` in Playwright), never for a fixed
+  time: a busy machine is slower than yours.
 - Tests that need a real subscription or network are the `smoke:*` scripts
   and are not part of the registry.
 

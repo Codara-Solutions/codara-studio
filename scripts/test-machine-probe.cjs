@@ -290,6 +290,14 @@ const GiB = 1024 ** 3;
   if (process.platform !== "win32" && fs.existsSync("/bin/bash")) {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "codara-machine-shell-"));
     try {
+      const AGENTS = ["claude", "codex", "grok", "pi", "omp", "agy"];
+      // /etc/profile may put this computer's own agents on every login PATH
+      // (Homebrew does): they are found too, whatever the user's files say.
+      const own = execFileSync("/bin/sh", ["-lc", `for c in ${AGENTS.join(" ")}; do command -v "$c"; done; true`], {
+        encoding: "utf8",
+        env: { HOME: home, PATH: "/usr/bin:/bin" },
+      }).split("\n").map((found) => path.basename(found));
+      const expected = (...added) => AGENTS.filter((name) => own.includes(name) || added.includes(name));
       const tools = path.join(home, "my tools", "bin");
       fs.mkdirSync(tools, { recursive: true });
       for (const name of ["pi", "omp"]) fs.writeFileSync(path.join(tools, name), "#!/bin/sh\necho ran >> \"$HOME/ran\"\n", { mode: 0o755 });
@@ -298,13 +306,13 @@ const GiB = 1024 ** 3;
       const env = { HOME: home, PATH: "/usr/bin:/bin", SHELL: "/bin/bash", TMUX_TMPDIR: home };
       const run = (known) => probe.parseMachineProbe(
         execFileSync("/bin/sh", ["-c", probe.buildMachineProbe(known)], { encoding: "utf8", env, timeout: 10_000 }));
-      const agents = (reading) => reading.clis.filter((cli) => ["claude", "codex", "grok", "pi", "omp", "agy"].includes(cli));
+      const agents = (reading) => reading.clis.filter((cli) => AGENTS.includes(cli));
       rc('PATH="$HOME/my tools/bin:$PATH"');
       const first = run(null);
       assert.equal(first.complete, true);
-      assert.deepEqual(agents(first), ["pi", "omp"]);
+      assert.deepEqual(agents(first), expected("pi", "omp"));
       assert.ok(first.shellPath.startsWith(tools));
-      assert.deepEqual(agents(run(first.shellPath)), ["pi", "omp"], "the kept PATH finds them again");
+      assert.deepEqual(agents(run(first.shellPath)), expected("pi", "omp"), "the kept PATH finds them again");
       assert.equal(fs.readFileSync(path.join(home, "rc"), "utf8"), "rc\n", "without running the startup files again");
       assert.equal(fs.existsSync(path.join(home, "ran")), false, "no agent is started to find it");
       for (const bad of ["/a\"; touch x; \"", "/a$(id)", "/a`id`", "/a\\", "/a'b", "/a\nb"]) {
@@ -315,7 +323,7 @@ const GiB = 1024 ** 3;
       const hung = run(null);
       assert.equal(hung.complete, true, "the rest of the probe still arrives");
       assert.equal(hung.shellPath, "");
-      assert.deepEqual(agents(hung), []);
+      assert.deepEqual(agents(hung), expected());
       if (fs.existsSync("/usr/bin/perl")) {
         const fallback = probe.buildMachineProbe().replace("command -v timeout", "false");
         const out = execFileSync("/bin/sh", ["-c", fallback], { encoding: "utf8", env, timeout: 10_000 });

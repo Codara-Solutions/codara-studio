@@ -487,6 +487,8 @@ test("a Codex restored asleep shows Codex asleep on its tab and in the jump pale
   try {
     await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 30_000 });
     await tabStripShots(app, page);
+    // The pane can say ready before the login shell has started the CLI.
+    await waitForLaunches(fixture, 1);
     await expectAwakeAgentTab(stripTab(page), "claude");
     await expectAsleepAgentTab(stripTab(page, "codex-asleep"), "codex");
     await expectPlainTerminalTab(stripTab(page, "plain-terminal"));

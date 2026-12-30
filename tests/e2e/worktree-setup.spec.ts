@@ -139,7 +139,7 @@ test("worktree setup prepares new worktrees from the repository's files", async 
 
     // ── A worktree made there arrives ready ────────────────────────────────
     await createBranch("setup-feature");
-    await expect(page.getByText(/on new branch/)).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator("[data-workspace-id]", { hasText: "setup-feature" }).first()).toBeVisible({ timeout: 15_000 });
     const worktree = managedWorktree("setup-feature");
     await expect.poll(() => existsSync(join(worktree, "setup.txt")), { timeout: 30_000 }).toBe(true);
     expect(readFileSync(join(worktree, ".env"), "utf8")).toBe("API_KEY=local\n");
@@ -175,7 +175,7 @@ test("worktree setup prepares new worktrees from the repository's files", async 
     await openCreateDialog();
     await expect(page.getByTestId("worktree-setup-summary")).toContainText("exit 7", { timeout: 15_000 });
     await createBranch("setup-broken");
-    await expect(page.getByText(/on new branch/).last()).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator("[data-workspace-id]", { hasText: "setup-broken" }).first()).toBeVisible({ timeout: 15_000 });
     const tray = page.getByTestId("worktree-setup-tray");
     const failedRow = tray.locator('[data-state="failed"]', { hasText: "setup-broken" });
     await expect(failedRow).toBeVisible({ timeout: 30_000 });
