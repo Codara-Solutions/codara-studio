@@ -211,6 +211,8 @@ async function main() {
     assert.deepEqual(mod.savedEngineChat({ ...saved, handoff: "to-terminal" }), saved);
     assert.equal(mod.chatOpenRequest(saved, "p1", "ws").continues, PAST);
     assert.equal(mod.savedEngineChat({ ...saved, continues: "../../x" }).continues, undefined);
+    await clock.advance(10);
+    w.answer("go");
     await clock.advance(5_000);
     assert.equal(w.leaf.engineChat, undefined);
     assert.match(w.leaf.autorun, /^codex/);
@@ -406,6 +408,19 @@ async function main() {
     w.answer("go");
     await clock.advance(5_000);
     inTerminal(w);
+  });
+
+  await test("an agent that was not told about the chat yet says so before it starts empty", async () => {
+    const w = await openChat(mod);
+    void w.panes.continueWith("p1", "codex");
+    await clock.advance(50);
+    void w.panes.toTerminal("p1");
+    await clock.advance(10);
+    assert.match(w.view().switching.text, /has not been told/);
+    w.answer("cancel");
+    await clock.advance(50);
+    assert.equal(w.leaf.engineChat.continues, PAST);
+    assert.ok(w.chat);
   });
 
   await test("a chat that will not close never starts the terminal", async () => {

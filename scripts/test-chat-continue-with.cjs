@@ -92,7 +92,7 @@ test("the new agent starts first, then the pane changes hands and the old sessio
   const going = world.registry.continueWith(old.id, "codex", { model: "gpt" });
   await until(() => world.drivers.codex.last.pending("open"));
   const starting = world.drivers.codex.last;
-  assert.deepEqual(starting.context.request.settings, { model: "gpt" });
+  assert.deepEqual(starting.context.request.settings, { model: "gpt", permissionMode: "read-only" }, "the chat named no mode, so the tightest");
   assert.equal(world.drivers.claude.running(), 1);
   assert.equal((await world.pane()).id, old.id, "the pane still has the old agent");
   refused(await world.registry.send(old.id, { text: "Wait" }), /changing agents/);
@@ -106,6 +106,38 @@ test("the new agent starts first, then the pane changes hands and the old sessio
   assert.equal(next.runtime, "codex");
   assert.deepEqual(texts(next), [...texts({ items: ASKED }), "claude > codex"]);
   assert.ok(next.items.slice(0, -1).every((item) => item.past === "claude" && item.id.startsWith(next.continues)));
+});
+
+test("the other agent never may do more unasked than the chat it takes over", async () => {
+  const modes = (runtime) => mod.FIXED_MODES[runtime];
+  const caps = (runtime) => ({ capabilities: { permissionModes: modes(runtime) } });
+  const change = async (from, wanted) => {
+    const world = setup({ claude: caps("claude"), codex: caps("codex") });
+    const old = await world.open({ settings: { permissionMode: from } });
+    world.drivers.claude.last.emit({ type: "patch", patch: { settings: { permissionMode: from } } });
+    const next = await world.registry.continueWith(old.id, "codex", wanted && { permissionMode: wanted });
+    return { world, next, asked: world.drivers.codex.last.context.request.settings.permissionMode };
+  };
+  for (const [from, wanted, expected] of [
+    ["default", "full-access", "auto"], ["default", undefined, "auto"], ["default", "read-only", "read-only"], ["default", "auto-review", "auto-review"],
+    ["plan", "auto", "read-only"], ["bypassPermissions", "full-access", "full-access"], ["bypassPermissions", undefined, undefined],
+  ]) assert.equal((await change(from, wanted)).asked, expected, `${from} > ${wanted}`);
+  assert.equal(mod.modeWithin("asks", "pi", undefined), "ask", "Pi without a mode has full access");
+  assert.equal(mod.modeWithin("reads", "pi", "edits"), "ask");
+  assert.equal(mod.modeWithin("asks", "omp", "something-new"), "default");
+
+  // An agent that opens in another mode than asked does not get the chat.
+  const world = setup({ claude: caps("claude"), codex: caps("codex") });
+  const old = await world.open();
+  world.drivers.claude.last.emit({ type: "patch", patch: { settings: { permissionMode: "default" } } });
+  world.drivers.codex.auto.delete("open");
+  const going = world.registry.continueWith(old.id, "codex");
+  await until(() => world.drivers.codex.last?.pending("open"));
+  const starting = world.drivers.codex.last;
+  starting.emit({ type: "patch", patch: { settings: { permissionMode: "full-access" } } });
+  starting.pending("open").resolve(starting.session);
+  refused(await going, /as strict/);
+  assert.equal((await world.pane()).id, old.id);
 });
 
 test("only the first message brings the note, as data, with the whole conversation in a private file", async () => {
@@ -361,6 +393,7 @@ async function main() {
   await build({
     stdin: { contents: `
       export * from ${file("main", "chat-engine", "registry.ts")};
+      export * from ${file("shared", "agent-permission.ts")};
       export * from ${file("main", "chat-engine", "driver.ts")};
       export * from ${file("main", "chat-engine", "past.ts")};
       export * from ${file("main", "chat-engine", "store.ts")};`, resolveDir: ROOT },

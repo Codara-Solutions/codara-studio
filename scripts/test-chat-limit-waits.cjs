@@ -219,6 +219,42 @@ test("a chat asleep is opened for it, and another session in its pane never gets
   assert.deepEqual(world.saved(), []);
 });
 
+test("a chat that could not be opened is tried again, a few times", async () => {
+  let refusals = 2;
+  const woken = [];
+  const world = await waiting({ wake: async (pane) => { woken.push(pane); return { refused: refusals-- > 0 ? "It could not start." : null }; } });
+  await Promise.all([world.chat.close(), settle()]);
+  await later(world.at - Date.now());
+  assert.equal(woken.length, 1);
+  await later(MINUTE);
+  await later(MINUTE);
+  assert.equal(woken.length, 3);
+  await later(10 * MINUTE);
+  assert.equal(woken.length, 3, "it opened");
+
+  const never = await waiting({ wake: async (pane) => { woken.push(pane); throw new Error("no window"); } });
+  await Promise.all([never.chat.close(), settle()]);
+  woken.length = 0;
+  await later(never.at - Date.now());
+  for (let i = 0; i < 10; i++) await later(MINUTE);
+  assert.equal(woken.length, 5);
+  assert.equal(never.saved().length, 1, "it still goes on once somebody opens it");
+});
+
+test("a time that comes while the chat changes agents is kept, and used when it stays", async () => {
+  const world = await waiting();
+  assert.equal(world.chat.leave(), null);
+  await later(world.at - Date.now() + MINUTE);
+  assert.deepEqual(sent(world), ["Build it"]);
+  assert.equal(world.saved().length, 1);
+  assert.equal(world.chat.current.continuesAt, world.at);
+  world.chat.stay();
+  world.waits.check();
+  await settle();
+  assert.deepEqual(sent(world), CONTINUES);
+  quiet(world);
+});
+
 test("a turn the agent begins by itself moves the time, or ends the wait when it works", async () => {
   const world = await waiting();
   const next = Date.now() + 4 * HOUR;
