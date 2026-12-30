@@ -35,9 +35,13 @@ const LAST_WORD_MS = 1_000;
 // What the user set and Studio has not stored yet. While a page is written it has no record to go to.
 const unsaved = new Map<string, { state: string; stored: boolean; timer?: number }>();
 
+// A page's last message can come after the quit has begun, too late to wait for the timer.
+let quitting = false;
+
 function keepState(id: string, state: string, stored: boolean): void {
   window.clearTimeout(unsaved.get(id)?.timer);
-  unsaved.set(id, { state, stored, timer: stored ? window.setTimeout(() => void storeState(id), SAVE_AFTER_MS) : undefined });
+  unsaved.set(id, { state, stored, timer: stored && !quitting ? window.setTimeout(() => void storeState(id), SAVE_AFTER_MS) : undefined });
+  if (stored && quitting) void storeState(id);
 }
 
 async function storeState(id: string): Promise<void> {
@@ -53,7 +57,10 @@ function storeAll(): void {
 }
 window.addEventListener("pagehide", storeAll);
 document.addEventListener("visibilitychange", () => { if (document.hidden) storeAll(); });
-window.spark?.app?.onBeforeQuit?.(storeAll);
+window.spark?.app?.onBeforeQuit?.(() => {
+  quitting = true;
+  storeAll();
+});
 
 function hearLastWord(url: string, onState: (state: string) => void): void {
   const listen = (event: MessageEvent) => {
