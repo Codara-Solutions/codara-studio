@@ -47,6 +47,9 @@ const DEFAULT_SPARK_HOME = path.join(os.homedir(), ".codarastudio");
 // only.
 const SPARK_MCP_MODE = (process.env.SPARK_MCP_MODE || "").trim().toLowerCase();
 const IS_EXECUTE_MODE = SPARK_MCP_MODE === "execute";
+// Set for an agent Studio runs in its Chat (chat-engine/launch.ts). A session
+// that moves to a terminal starts again there, without it.
+const IN_CHAT = process.env.SPARK_IN_CHAT === "1";
 const IS_UNTRUSTED_PULL_REQUEST =
   (process.env.CODARA_PI_PROJECT_POLICY || "").trim() === "untrusted-pull-request";
 const UNTRUSTED_PULL_REQUEST_TOOL_NAMES = new Set([
@@ -290,13 +293,19 @@ const PRESENT_TOOL = {
 // Page rules adapted from T3 Code (apps/server/src/mcp/toolkits/html/tools.ts
 // and packages/shared/src/htmlRender.ts). Copyright (c) T3 Tools Inc. MIT License.
 const HTML_SOURCE_FIELDS = {
-  path: { type: "string", description: "Absolute path to a full HTML document in your workspace or the temp folder." },
+  path: { type: "string", description: "Absolute path to an HTML file in your workspace or the temp folder." },
   html: { type: "string", maxLength: 512000 },
 };
 const HTML_TOOLS = [
   {
     name: "codara_html_render",
-    description: "Draw in this conversation, above your reply: an interactive explanation, calculator, comparison, checklist, chart, diagram or mockup. Before your first one call it with guide=true: plain HTML and a few parts already look finished and work, with no CSS and little script. The user sees the page while you write it. It is checked first; if something is wrong you get the list, and send only edits. Do not announce or restate it. For numbers alone prefer codara_present.",
+    description: (IN_CHAT ? "Draw in this conversation, above your reply: an" : "Show in a card over the terminal's output: an") +
+      " interactive explanation, calculator, comparison, checklist, chart, diagram or mockup. Before your first one call it with guide=true: plain HTML and a few parts already look finished and work, with no CSS and little script. The user sees the page while you write it. It is checked first; if something is wrong you get the list, and send only edits. Do not announce or restate it. For numbers alone prefer codara_present. " +
+      // Here too, not only in the instructions: Pi and Oh My Pi read no
+      // instructions, and a resumed session may keep the ones it began with.
+      (IN_CHAT
+        ? "Draw unasked when seeing or trying beats reading. Facts, short answers, code edits and status stay text."
+        : "Draw only when the user asks to see something, or words cannot show it."),
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {
@@ -1788,7 +1797,7 @@ function buildInstructions() {
   ];
   if (listed.has("codara_open_file")) {
     parts.push(
-      "For \"open X\", or a file the user asked you to make to read, call codara_open_file with its path: it opens a tab. Never open notes, plans or docs you wrote: name the path. Use view=preview for HTML or Markdown in Studio without a browser tab, or line for source.",
+      "For \"open X\", or a file the user asked you to make to read, call codara_open_file with its path. Never open notes, plans or docs you wrote: name the path. Use view=preview for HTML or Markdown in Studio without a browser tab, or line for source.",
     );
   }
   if (listed.has("codara_notify_user")) {
@@ -1802,7 +1811,12 @@ function buildInstructions() {
     );
   }
   if (listed.has("codara_html_render")) {
-    parts.push("Show, not only tell: when seeing or trying beats reading (options, a flow, how it works, numbers), draw it in the chat, unasked, with codara_html_render. No tab, and no saved file unless asked. Plain answers stay text.");
+    parts.push(
+      (IN_CHAT
+        ? "You are in Studio's Chat, which shows pages. Draw unasked with codara_html_render when the user compares, chooses, plans or designs, or asks for numbers, steps or how something works: the page, then a few words. Read its guide first. Facts, short answers, errors, code edits and status stay text, at once."
+        : "You are in a terminal: answer in text. Draw with codara_html_render only when the user asks to see something or words cannot show it.") +
+        " No tab, no saved file unless asked.",
+    );
   }
   if (listed.has("codara_home_widget")) parts.push("Asked for a widget? codara_home_widget.");
   if (listed.has("codara_session_start")) {
@@ -1812,7 +1826,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_preview_navigate")) {
     parts.push(
-      "Browser: codara_browser_use for flows, or codara_preview_navigate then codara_preview_snapshot for @references. Try trusted input if needed. Use codara_preview_close on your own tabs unless needed.",
+      "Browser: codara_browser_use for flows, or codara_preview_navigate then codara_preview_snapshot for @references. Use codara_preview_close on your own tabs unless needed.",
     );
     parts.push(...TOOL_REGISTRY.instructions);
     parts.push(
@@ -1824,7 +1838,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_preview_navigate") || listed.has("codara_terminal_create")) {
     parts.push(
-      "Give the tabs and terminals of one task the same group, a short task name; reusing it joins that group.",
+      "Give the tabs and terminals of one task the same group, a short task name.",
     );
   }
   if (listed.has("codara_terminal_run")) {
@@ -1834,7 +1848,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_terminal_servers")) {
     parts.push(
-      "Dev servers: codara_terminal_servers keeps them running when you exit or restart and avoids duplicates.",
+      "Dev servers: codara_terminal_servers keeps them running when you exit or restart.",
     );
   }
   if (listed.has("codara_session_inbox")) {
@@ -1849,7 +1863,7 @@ function buildInstructions() {
   }
   if (listed.has("codara_task_list")) {
     parts.push(
-      "Task list (shared TASKS.md): when the user asks for work worth tracking, add it with codara_task_add unless assigned. Use codara_task_update for dispatched, progress, then report evidence and set verifying. Only the repo's checks close it. Fix failures and retry. Use needs_you with one plain sentence for decisions. File other findings with codara_inbox_add.",
+      "Task list (shared TASKS.md): when the user asks for work worth tracking, add it with codara_task_add unless assigned. Use codara_task_update for dispatched, progress, then report evidence and set verifying. Only the repo's checks close it. Use needs_you with one plain sentence for decisions. File other findings with codara_inbox_add.",
     );
   }
   if (listed.has("codara_worktree_create")) {

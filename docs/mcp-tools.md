@@ -1281,6 +1281,15 @@ nest frames or ask for permissions.
   over the output and stays until you close it; the button with its title in the
   pane's corner brings it back. Settings, Browser, **Let agents show visuals**
   turns all of this off, `codara_present` included.
+- **When an agent draws.** In a Chat it is told to draw without being asked when
+  seeing or trying beats reading, and to keep facts, short answers, code edits
+  and status as text. In a terminal it draws only when you ask to see something,
+  or when words cannot show it. The server knows the place from
+  `SPARK_IN_CHAT`, set for an agent Studio runs in its Chat. Moving a session
+  between Chat and Terminal starts the agent again, so the guidance follows. It
+  is in the instructions and in the description of `codara_html_render`, because
+  Pi and Oh My Pi get no server instructions and a resumed session may keep the
+  ones it started with.
 - **Pages.** At most 512,000 characters of `html`, and 4 MB with images. An image
   named by its absolute path is read into the page when it is in the agent's
   folder or the temporary folder and its bytes are an image. Viewport heights
@@ -1305,8 +1314,8 @@ nest frames or ask for permissions.
   user sends it. Beside a terminal a question shows the text first. Nothing
   happens without a real click or key press inside the page.
 - **What the user sets stays.** Ticked boxes, sliders and choices, up to 16 KB of
-  JSON, are kept with the page and are back after a restart. The agent does not
-  see them.
+  JSON, are kept with the page and are back after a restart, also those changed
+  while the page was still being written. The agent does not see them.
 - **Internet.** Allowed over `https` and `wss` to public addresses only. The
   address is checked for every request and redirect, so local, private and
   cloud metadata addresses are refused. Behind a proxy or VPN that answers DNS

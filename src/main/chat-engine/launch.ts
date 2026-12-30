@@ -20,7 +20,7 @@ import {
 import {
   acquireNativeGrokProfileLease, notifyNativeGrokProfileLeaseReleased, resolveFrozenNativeGrokProfile, resolveNewNativeGrokProfile,
 } from "../orchestration/native-grok-profile-runtime";
-import { antigravityChatServer } from "../mcp-installer";
+import { antigravityChatServer, CHAT_ENV } from "../mcp-installer";
 import { assertManualAgentLaunchAllowed, workspaceProjectPolicyModeForTerminalCwd } from "../orchestration/project-policy";
 import { applyPaneIdentity, applyPaneSocketAccess, inheritedPaneEnvironment } from "../pane-environment";
 import { claudeSkipAccountPrompt, loadPreferences } from "../preferences-store";
@@ -80,6 +80,7 @@ export async function prepareChatLaunch(request: ChatOpenRequest, chatId: string
     if (request.paneId !== null) applyPaneIdentity(env, request.paneId);
     else for (const key of Object.keys(env)) if (/^SPARK_(?:PANE|HOOK|AGENT)_/.test(key)) delete env[key];
 
+    Object.assign(env, CHAT_ENV);
     const account = await accountFor(request, env, workspaces, `chat:${chatId}`, releases);
     const childEnv: Record<string, string> = {};
     for (const [key, value] of Object.entries(account.env)) if (typeof value === "string") childEnv[key] = value;
@@ -108,7 +109,7 @@ async function accountFor(
       });
       return {
         env: buildCodexCliSharedEnvironment(env, profile.stateHome),
-        args: codexLaunchArgs({ userArgs: [], trustCwd: (await isOwnFolder(cwd, workspaces)) ? cwd : null }),
+        args: codexLaunchArgs({ userArgs: [], chat: true, trustCwd: (await isOwnFolder(cwd, workspaces)) ? cwd : null }),
         accountProfileId: profile.profileId,
       };
     }

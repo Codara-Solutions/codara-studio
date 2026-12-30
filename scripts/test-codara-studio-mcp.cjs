@@ -144,7 +144,7 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // One-shot sessions, owner controls, model hints and verbose fields add 2,600 to studio and execute.
 // The two HTML visual tools add 2,250 to studio, 1,650 of it beyond the room codara_present left: their page and theme rules are what makes a page fit the chat.
 // The home widget tool adds 800 to studio: its guide comes with action list instead.
-const LIST_BUDGET = { studio: 48_300, run: 39_000, execute: 76_300 };
+const LIST_BUDGET = { studio: 48_300, chat: 48_300, run: 39_000, execute: 76_300 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",
@@ -342,7 +342,14 @@ function sortedEqual(actual, expected, label) {
     assert.match(studio.init.instructions, /codara:\/\/tab link or @mention of an agent: codara_session_inbox\(\{target: link, text\}\) wakes it.*Never poll/);
     assert.match(studio.init.instructions, /"open X".*codara_open_file/, "a terminal agent learns to open a file the user names in Codara's editor");
     assert.match(studio.init.instructions, /Never open notes, plans or docs/, "and leaves the rest closed");
-    assert.match(studio.init.instructions, /in the chat, unasked, with codara_html_render\. No tab, and no saved file/, "what an agent draws goes in the chat");
+    // Where the session runs decides how readily it draws.
+    const chatStudio = await listTools(undefined, { SPARK_IN_CHAT: "1" });
+    sortedEqual(chatStudio.tools, TERMINAL_STUDIO_TOOLS, "Chat has the terminal's tools");
+    const drawing = (roster) => roster.definitions.find((tool) => tool.name === "codara_html_render").description;
+    assert.match(chatStudio.init.instructions, /Chat, which shows pages\. Draw unasked with codara_html_render when .*Facts, short answers.*stay text, at once\. No tab, no saved file/);
+    assert.match(drawing(chatStudio), /in this conversation.*Draw unasked/, "for agents that read no instructions");
+    assert.match(studio.init.instructions, /in a terminal: answer in text\. Draw with codara_html_render only when the user asks/);
+    assert.match(drawing(studio), /over the terminal's output.*Draw only when the user asks/);
     assert.match(studio.init.instructions, /view=preview for HTML or Markdown in Studio without a browser tab/);
     assert.deepEqual(studio.definitions.find(tool => tool.name === "codara_open_file").inputSchema.properties.view.enum, ["preview"]);
     assert.match(studio.init.instructions, /codara_worktree_remove/, "a terminal agent learns the worktree lifecycle");
@@ -585,7 +592,7 @@ function sortedEqual(actual, expected, label) {
     );
     // Every roster stays inside its tools/list budget, every tool carries MCP
     // annotations, and no schema lets the model pick the chat.
-    const rosters = { studio, run: runStudio, execute };
+    const rosters = { studio, chat: chatStudio, run: runStudio, execute };
     for (const [label, roster] of Object.entries(rosters)) {
       assert.ok(
         roster.listChars <= LIST_BUDGET[label],
