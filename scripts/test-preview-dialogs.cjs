@@ -17,6 +17,7 @@
 //   node scripts/test-preview-dialogs.cjs
 
 const assert = require("node:assert/strict");
+const { waitUntil } = require("./wait-until.cjs");
 const { startCdpChromium } = require("./fixtures/cdp-chromium.cjs");
 const { bundleBrowser, startPageServer, openPage, sleep } = require("./fixtures/browser-page-target.cjs");
 
@@ -61,7 +62,7 @@ async function state() {
   s.policy = { action: "ask", autoMs: 40 };
   s.add(fields("confirm"), (answer) => replies.push(answer));
   s.add(fields("alert", "Saved"), (answer) => replies.push(answer));
-  await sleep(90);
+  await waitUntil(() => replies.length >= 2, "the policy's answers");
   assert.deepEqual(replies.splice(0), [{ accept: false, promptText: undefined }, { accept: true, promptText: undefined }], "unanswered: confirm is dismissed, alert is acknowledged");
   assert.deepEqual(s.takeUnreported().map((o) => [o.type, o.by, o.accepted]), [["confirm", "policy", false], ["alert", "policy", true]]);
 
@@ -175,8 +176,7 @@ async function inChromium() {
     assert.equal(navigated, true, "a navigation may leave a page with a dialog");
 
     assert.equal(await dialogs.answer(opened.dialogs[0].id, { accept: true }, "agent"), true);
-    await sleep(50);
-    assert.equal(await data("confirm"), "true", "the page got OK");
+    await waitUntil(async () => (await data("confirm")) === "true", "the page got OK");
     const after = await call("preview.evaluate", async () => ({ ok: true }));
     assert.deepEqual(after, { ok: true }, "nothing left to report");
 
@@ -185,14 +185,12 @@ async function inChromium() {
     assert.equal(promptDialog.type, "prompt");
     assert.equal(promptDialog.defaultPrompt, "anon");
     await dialogs.answer(promptDialog.id, { accept: true, promptText: "Ada" }, "agent");
-    await sleep(50);
-    assert.equal(await data("prompt"), "Ada", "prompt text reaches the page");
+    await waitUntil(async () => (await data("prompt")) === "Ada", "prompt text reaches the page");
 
     // The policy answers when nobody does, and the next result says so.
     dialogs.policy = { action: "ask", autoMs: 200 };
     await call("preview.click", click("del"));
-    await sleep(350);
-    assert.equal(await data("confirm"), "false", "dismissed by the policy");
+    await waitUntil(async () => (await data("confirm")) === "false", "dismissed by the policy");
     const told = await call("preview.evaluate", async () => ({ ok: true }));
     assert.deepEqual(told.dialogsAnswered.map((o) => [o.type, o.message, o.accepted, o.by]), [["confirm", "Delete project?", false, "policy"]]);
 

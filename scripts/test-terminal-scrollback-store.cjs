@@ -22,6 +22,7 @@ const os = require("node:os");
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
 const esbuild = require("esbuild");
+const { waitUntil } = require("./wait-until.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const RESTORED_OUTPUT_MARKER_TEXT = "[Restored from before Codara restarted]";
@@ -335,8 +336,8 @@ async function main() {
     await sleep(20);
     state.feed("pane-a", "$ ");
     check("nothing is written inside the debounce window", !fs.existsSync(fileFor("pane-a")));
-    await sleep(200);
-    check("output is saved once the pane goes quiet", fs.existsSync(fileFor("pane-a")));
+    await waitUntil(() => fs.existsSync(fileFor("pane-a")), "the quiet pane's file");
+    check("output is saved once the pane goes quiet", true);
     check("a pane with no output writes no file", !fs.existsSync(fileFor("pane-b")));
     if (process.platform !== "win32") {
       check("saved files are 0600", (fs.statSync(fileFor("pane-a")).mode & 0o777) === 0o600);

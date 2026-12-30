@@ -13,6 +13,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const esbuild = require("esbuild");
+const { waitUntil } = require("./wait-until.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -712,7 +713,7 @@ async function leavingCancels() {
   scheduler.start(WS, id, runId);
   assert.equal(scheduler.running(WS, id), runId, "one gate per run");
   await store.updateTask(WS, id, { state: "dispatched" }, AGENT);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await waitUntil(() => seen.length > 0 && scheduler.running(WS, id) === null, "the cancelled gate");
   assert.deepEqual(seen, [`${runId} cancelled`], "moving the task out of verifying stops its checks");
   assert.equal(scheduler.running(WS, id), null);
 
@@ -723,19 +724,19 @@ async function leavingCancels() {
     return store.updateTask(WS, id, { state: "verifying" }, AGENT);
   })();
   scheduler.start(WS, id, third);
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.ok(seen.includes(`${second} cancelled`), "a newer run cancels the older one");
+  await waitUntil(() => seen.includes(`${second} cancelled`), "a newer run cancels the older one");
   assert.equal(scheduler.running(WS, id), third);
   await store.updateTask(WS, id, { state: "dropped" }, USER_AUTHOR);
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.ok(seen.includes(`${third} cancelled`), "dropping the task stops its checks");
+  await waitUntil(() => seen.includes(`${third} cancelled`), "dropping the task stops its checks");
 
   // A crash in the gate sends the task to the user instead of leaving it in verifying.
   const crash = gate.createGateScheduler({ store, run: async () => { throw new Error("boom"); } });
   const other = await verifyingTask(store);
   crash.start(WS, other.id, other.runId);
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  const task = (await store.read(WS)).tasks.find((candidate) => candidate.id === other.id);
+  const task = await waitUntil(async () => {
+    const read = (await store.read(WS)).tasks.find((candidate) => candidate.id === other.id);
+    return read.state !== "verifying" && read;
+  }, "the crashed gate's answer");
   assert.equal(task.state, "needs_you");
   assert.match(task.needsYouReason, /verify gate itself failed/);
 }

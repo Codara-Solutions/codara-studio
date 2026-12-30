@@ -93,7 +93,8 @@ to run. A suite that passes alone can fail there. Rules:
 
 - Wait for a state, not for a time. Poll for the file, the message or the
   run status the next step needs; a deadline on that poll only bounds a hang,
-  so make it generous (20 s), never tight. Waiting until "something started"
+  so make it generous (20 s), never tight (`waitUntil` in `wait-until.cjs`
+  does this). A fixed sleep is only right to show that nothing happens. Waiting until "something started"
   is not waiting until it settled: `test-run-message-scrub.cjs` sent its next
   message while the previous turn was still running, and it was queued.
 - Time a wait between two events the code under test causes (two requests
@@ -262,7 +263,7 @@ calls.
 | `test-followup-rehoming`, `test-force-pause-resume`, `test-run-resume-guard`, `test-run-recovery-contracts`, `test-wedged-run-recovery`, `test-late-failure-preservation`, `test-manager-turn-recovery` | Regression cases, most from real runs (the file header names the run id): pause, resume, stuck runs, late failures. |
 | `test-manager-turn-policy`, `test-manager-call-settlement`, `test-manager-prompt-cache`, `test-manager-playbooks`, `test-run-manager-session-cleanup`, `test-run-runtime-shutdown` | The manager turn: failure policy, settling tool calls, prompt-cache layout, the playbooks in the system prompt, cleanup. |
 | `test-completion-tail`, `test-codara-complete-application`, `test-result-manifest`, `test-run-questions`, `test-autonomous-question-policy`, `test-manual-review` | Completion and results: the `codara_complete` outbox, the result manifest, questions to the user. |
-| `test-lifecycle-events`, `test-buffered-events`, `test-run-retention-sandbox-safety` | The event journal (`event-log.ts`) and run retention. |
+| `test-lifecycle-events`, `test-buffered-events`, `test-run-store-delete-misnamed-folder` | The event journal (`event-log.ts`), run deletion and retention. |
 | `test-agent-liveness`, `test-orchestration-timeout-margin`, `test-failure-taxonomy` | Liveness timers, deadlines between the MCP client and the socket, classifying worker failures. |
 | `test-direct-conversation`, `test-cora-evidence-rules`, `test-prompt-punctuation`, `test-autocompaction`, `test-cora-model-preference`, `test-gpt56-catalog` | Direct conversations, prompt rules, compaction, model order and fallback, the model catalog. |
 
