@@ -3794,6 +3794,8 @@ export function useTerminalSession({
             });
           }
         } else if (sleepingAtMount && hibernationRef.current) {
+          // Before main records it: a pane Chat takes must not stay asleep there.
+          if (onSavedInChatRef.current?.(agentSessionRef.current ?? null)) return;
           // Marked asleep by the layout but unknown to main: a pane that was
           // asleep when Codara quit (restoreAsleep). Main records it so
           // delivery refuses it and a reload or a quit keeps it asleep.

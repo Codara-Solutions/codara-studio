@@ -223,7 +223,7 @@ test("an idle Claude pane in a background workspace sleeps, shows its card, and 
   }
 });
 
-test("agents left asleep in the Chat that read the terminal come back asleep in Terminal", { tag: "@ci" }, async () => {
+test("agents left asleep in the Chat that read the terminal come back in Chat", { tag: "@ci" }, async () => {
   test.setTimeout(TEST_TIMEOUT);
   const fixture = await prepareFixture("plain");
   const sessionId = "22222222-3333-4444-8555-666666666666";
@@ -246,10 +246,13 @@ test("agents left asleep in the Chat that read the terminal come back asleep in 
     for (const runtime of ["grok", "antigravity"]) {
       await stripTab(page, `${runtime}-tab`).click();
       const agent = pane(page, `${runtime}-pane`);
-      await expect(agent.getByTestId("pane-resume"), logs.join("\n")).toBeVisible({ timeout: 30_000 });
-      await expect(agent.getByTestId("pane-sleeping-scrim")).toBeAttached();
-      await expect(agent.getByRole("button", { name: "Open in Chat" })).toBeAttached();
-      await expect(agent.locator(".engine-chat-pane")).toHaveCount(0);
+      await expect(agent.locator(".engine-chat-pane"), logs.join("\n")).toBeVisible({ timeout: 30_000 });
+      await expect(agent.getByTestId("pane-resume")).toHaveCount(0);
+      const asleep = await page.evaluate(
+        (paneId) => window.spark.agentHibernation.sleepingPane(paneId, { freshView: true }),
+        `${runtime}-pane`,
+      );
+      expect(asleep, "main does not keep a chat's pane as sleeping").toBeNull();
     }
   } finally {
     await app.close();
