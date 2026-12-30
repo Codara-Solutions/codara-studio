@@ -438,12 +438,14 @@ async function statesOf(
     const facts = await mergeFacts(repo, head, branch, await targetFor(repo, workspace)).catch(() => ({ state: "unknown" as const }));
     // A worktree used again for a new branch is older than the base commit
     // that branch starts at, so its age alone would call that commit its own
-    // work: the branch's own start is asked too, as the removal does.
+    // work: the branch's own start is asked too, as the removal does. On no
+    // branch, a commit of the base is nobody's work here.
+    const ancestor = "proof" in facts && facts.proof === "ancestor";
+    const detached = registration !== undefined && registration !== null && !registration.branch && tip !== head;
     const empty =
       facts.state === "merged" &&
-      "proof" in facts &&
-      facts.proof === "ancestor" &&
-      !((await hasOwnCommits(repo, head, workspace)) && (await finishedWork(repo.root, facts, head, branch, [workspace])));
+      ((ancestor && (detached || !(await hasOwnCommits(repo, head, workspace)))) ||
+        !(await finishedWork(repo.root, facts, head, branch, [workspace])));
     const uncommitted = facts.state === "merged" && !empty && !missing && !base.appRunsHere && (await hasUncommitted(workspace.cwd));
     // Only rows that passed the cheap facts pay for reading their activity.
     const offerAuto =
@@ -498,9 +500,10 @@ async function freshlyMade(deps: WorktreeCleanupDeps, repo: RepoContext, workspa
   const head = registration?.head && !/^0+$/.test(registration.head) ? registration.head : null;
   const target = await targetFor(repo, workspace).catch(() => null);
   if (!head || !target) return true;
-  if (!(await isAncestor(repo.root, head, target.commit).catch(() => true))) return false;
-  const merge = { state: "merged" as const, proof: "ancestor" as const };
-  if (await finishedWork(repo.root, merge, head, shortName(registration?.branch), [workspace]).catch(() => false)) return false;
+  const branch = shortName(registration?.branch);
+  const proof = (await isAncestor(repo.root, head, target.commit).catch(() => true)) ? "ancestor" : "content-in-target";
+  if (!(proof === "ancestor" && !branch) &&
+      (await finishedWork(repo.root, { state: "merged", proof }, head, branch, [workspace]).catch(() => false))) return false;
   // Whether the maker's tab holds it keeps the cautious clock (git's own
   // files too): what lets a removal go is not this clock's to decide.
   return !(await isStale(workspace, head, repo.root, deps.now().getTime(), cautiousClock).catch(() => false));
@@ -676,7 +679,7 @@ async function cleanUpRegistered(
     if (!check) return refused("The worktree could not be checked.", workspace.name, "CHECK_FAILED");
     if ((stopAnswered || stopped) && check.blockers.some((entry) => entry.code === "UNCHECKED" && entry.message.startsWith("What is running in it"))) {
       const what = stopped ? "Its programs were stopped, but what" : "What";
-      return refused(`${what} runs in it could not be read in full, so it was kept. Try Clean up again.`, workspace.name, "UNCHECKED");
+      return refused(`${what} runs in it could not be read in full, so it was kept. Try again.`, workspace.name, "UNCHECKED");
     }
     // Neither automatic mode goes ahead on a branch git could not read: the
     // one the check judged (the worktree may have switched) and the row's.

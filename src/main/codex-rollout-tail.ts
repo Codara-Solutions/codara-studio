@@ -126,7 +126,9 @@ export class CodexRolloutTail {
       if (since < this.openedAt) return;
       const name = item.agent_path;
       const label = typeof name === "string" && /^\/root\/[\w./-]{1,128}$/.test(name) ? name.slice(6) : "Codex agent";
-      const model = [item.model, item.reasoning_effort].filter(v => typeof v === "string" && /^[\w.-]{1,80}$/.test(v)).join(" ");
+      const word = (v: unknown) => typeof v === "string" && /^[\w.-]{1,80}$/.test(v) ? v : "";
+      // "model effort": without a model the effort would be read as one.
+      const model = word(item.model) && [item.model, word(item.reasoning_effort)].filter(Boolean).join(" ");
       remember(this.agents, { id, kind: "agent", label, since, model });
     } catch { /* malformed or partial rollout item */ }
   }

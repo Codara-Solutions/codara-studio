@@ -65,12 +65,14 @@ const names = new Map<ChatEngineRuntime, Map<string, string>>();
 function modelName(runtime: ChatEngineRuntime, model: string): string {
   let known = names.get(runtime);
   if (!known) names.set(runtime, known = new Map(recall(runtime)?.models.map(({ id, label }) => [id, label])));
-  return known.get(model) ?? (/^(claude|gpt)-/i.test(model) ? workerModelLabel(model, model) : model);
+  const name = model.replace(/^.*\//, "");
+  return known.get(model) ?? (/^(claude|gpt)-/i.test(name) ? workerModelLabel(name, name) : model);
 }
 
 /** "Claude Opus 5.6 · Medium": who does the work, with what is known of its model and effort. */
 export function agentEngine(runtime: ChatEngineRuntime, model?: string | null, effort?: string): string {
-  const agent = SESSION_SEARCH_AGENT_LABEL[runtime];
+  // A refused start may name an agent that does not exist.
+  const agent = SESSION_SEARCH_AGENT_LABEL[runtime] ?? "Agent";
   const name = model && model !== "default" ? modelName(runtime, model) : "";
   // Some models carry the agent's own name.
   const engine = !name ? agent : name.toLowerCase().startsWith(agent.toLowerCase()) ? name : `${agent} ${name}`;

@@ -615,14 +615,19 @@ export class ClaudeSession implements ChatDriverSession {
   /** Read once for each subagent, as soon as its transcript has an answer. */
   private async learnEffort(callId: string, agentId: string): Promise<void> {
     const id = agentId || [...this.taskCalls].find(([, call]) => call === callId)?.[0];
-    if (!id || this.effortsRead.has(callId)) return;
+    if (!id) return;
+    if (this.effortsRead.has(callId)) return void this.effortsAgain.add(callId);
     this.effortsRead.add(callId);
+    this.effortsAgain.delete(callId);
     const path = await this.transcript().catch(() => null);
     const effort = path ? await subagentEffort(path, id) : undefined;
-    if (effort === undefined) this.effortsRead.delete(callId);
-    else this.timeline.workerEffort(callId, effort);
+    if (effort !== undefined) return this.timeline.workerEffort(callId, effort);
+    this.effortsRead.delete(callId);
+    // Its last message may have come while the transcript was read.
+    if (this.effortsAgain.has(callId)) await this.learnEffort(callId, id);
   }
   private readonly effortsRead = new Set<string>();
+  private readonly effortsAgain = new Set<string>();
 
   private apiError(kind: string, message: { id?: string; content?: unknown }, frame: Frame, parent: string | null): void {
     // Its agent hears of it and goes on: the turn did not fail, and there is nothing to retry.

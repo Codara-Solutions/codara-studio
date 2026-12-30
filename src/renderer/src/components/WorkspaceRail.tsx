@@ -2689,7 +2689,7 @@ function WorkspaceRow({
           ? "var(--hover, color-mix(in oklab, var(--ink) 5%, transparent))"
           : "transparent";
 
-  const nestedMark = missing ? null : workspaceAgentsMark(nestedAgents);
+  const nestedMark = workspaceAgentsMark(nestedAgents);
   // What a row says at its right when no agent's age does.
   const nestedWord = removing
     ? { testId: "worktree-removing", text: "Removing…" }

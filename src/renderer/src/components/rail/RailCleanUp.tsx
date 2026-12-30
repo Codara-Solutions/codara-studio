@@ -260,8 +260,8 @@ export function CleanUpConfirm({
       ? `${one.entry.name} still runs ${one.processes.length === 1 ? one.processes[0].program : `${one.processes.length} programs`}`
       : one.holds.length
         ? `${one.entry.name} holds ${filesText(one.holds)}`
-        : `Clean up ${one.entry.name}?`
-    : `Clean up ${holding.length} merged worktrees?`;
+        : `Remove ${one.entry.name}?`
+    : `Remove ${holding.length} merged worktrees?`;
   const changed = holding.filter((item) => item.changed).map((item) => item.entry.name);
   const note = !changed.length
     ? undefined
@@ -292,7 +292,7 @@ export function CleanUpConfirm({
       note={note}
       text={text}
       items={one ? [...one.processes.map(leftoverText), ...one.holds] : holding.map(lineOf)}
-      okLabel={stops ? "Stop and clean up" : one && keeps ? "Remove anyway" : "Clean up"}
+      okLabel={stops ? "Stop and remove" : one && keeps ? "Remove anyway" : "Remove"}
       testId={testId}
       onCancel={onCancel}
       onConfirm={onConfirm}
