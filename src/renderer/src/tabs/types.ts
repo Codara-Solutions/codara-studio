@@ -257,6 +257,9 @@ export interface TerminalLeaf {
   // the terminal. Beside the pointer, not in it, because hooks, discovery and
   // main all replace pointers. Every resume of this pane keeps it.
   agentPermission?: AgentPermission;
+  // Read only: builds whose Chat was a view over the terminal saved this. Kept
+  // until the pane's session is known, which then opens in Chat (savedChatLeaf).
+  agentView?: "chat";
   // Runtime-only, one-shot cold-restore marker. It is derived from a validated
   // active agentSession during hydration and is never written to localStorage.
   bootResume?: boolean;

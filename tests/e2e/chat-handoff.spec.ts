@@ -295,28 +295,27 @@ test("a session that asked first in Chat asks first at every start of its termin
   }
 });
 
-test("a pane saved in the Chat that read the terminal opens as its terminal and moves to Chat", async () => {
-  test.setTimeout(90_000);
-  const f = await prepare();
-  // Both were written by versions whose Chat was a setting.
-  const preferences = join(f.home, "spark-preferences.json");
-  await writeFile(preferences, JSON.stringify({ ...JSON.parse(await readFile(preferences, "utf8")), structuredChat: false }));
-  const { app, page } = await start(f, true, undefined, { agentView: "chat", chatDraft: { runtime: "claude", current: "old draft" } });
-  try {
-    await launches(f, 1);
-    await expect(page.locator(`${PANE} .xterm`)).toHaveCount(1);
-    await expect(page.locator(`${PANE} [title="Open in Chat"]`)).toBeAttached({ timeout: 30_000 });
-    expect(Object.keys(await leaf(page))).not.toContain("agentView");
-    await expect(async () => {
-      if (await choice(page, "retry").count()) await choice(page, "retry").click();
-      else if (await bar(page).count() === 0 && (await engine(app)).running === 0) await press(page, "Open in Chat");
-      expect((await engine(app)).running).toBe(1);
-    }).toPass({ timeout: 45_000 });
-    await expect(page.locator(`${PANE} .ce-root textarea`).first()).toHaveValue("");
-  } finally {
-    await finish(app, f);
-  }
-});
+for (const known of [true, false]) {
+  test(`a pane saved in the Chat that read the terminal comes back in Chat (session in the ${known ? "layout" : "hook trail"})`, async () => {
+    test.setTimeout(90_000);
+    const f = await prepare();
+    if (!known) await writeFile(join(f.home, "agent-session-starts.json"), JSON.stringify({
+      version: 1,
+      entries: [{ paneId: "p1", runtime: "claude", sessionId: SESSION_ID, cwd: f.workspace, source: "shutdown", active: true, restoreOnBoot: true, timestamp: new Date().toISOString() }],
+    }));
+    const { app, page } = await start(f, true, undefined, { agentView: "chat", chatDraft: { runtime: "claude", current: "old draft" }, ...(known ? {} : { agentSession: undefined }) });
+    try {
+      await expect.poll(async () => (await engine(app)).running, { timeout: 45_000 }).toBe(1);
+      await expect(page.locator(`${PANE} .ce-root textarea`).first()).toHaveValue("");
+      await launches(f, 0);
+      expect((await engine(app)).calls.find((call) => call.name === "open")?.args[0]).toMatchObject({ nativeSessionId: SESSION_ID });
+      await expect.poll(async () => (await leaf(page))?.engineChat?.nativeSessionId).toBe(SESSION_ID);
+      expect(Object.keys(await leaf(page))).not.toContain("agentView");
+    } finally {
+      await finish(app, f);
+    }
+  });
+}
 
 test("a chat goes on with Codex in its pane, comes back after a relaunch, and goes back to Claude", async () => {
   test.setTimeout(150_000);

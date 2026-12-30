@@ -1429,6 +1429,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               onWakeFailed={bundle.onWakeFailed}
               fromChat={leaf.engineChat?.handoff === "to-terminal" ? leaf.engineChat.settings ?? {} : null}
               onFromChatFailed={(message) => engineChatPanes()?.terminalFailed(leaf.paneId, message)}
+              onSavedInChat={leaf.agentView ? (session) => engineChatPanes()?.openSaved(leaf.paneId, session) ?? false : undefined}
               // Hidden under an overlay: it keeps its size and buffer but can
               // neither take the keyboard nor refit, and revealing it again
               // when the overlay's command exits hands the focus back, but

@@ -121,6 +121,7 @@ interface Props {
   // The session moves here from Chat; see useTerminalSession.
   fromChat?: ChatSettings | null;
   onFromChatFailed?: (message: string) => void;
+  onSavedInChat?: (session: TerminalAgentSession | null) => boolean;
 }
 
 // Far enough past any display edge that no part of the pane intersects the
@@ -174,6 +175,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       onWakeFailed,
       fromChat,
       onFromChatFailed,
+      onSavedInChat,
     },
     ref,
   ) {
@@ -227,6 +229,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       onWakeFailed,
       fromChat,
       onFromChatFailed,
+      onSavedInChat,
     });
 
     // A pane that leaves the screen takes its link menu with it.
