@@ -7,19 +7,25 @@ import { git, prepare, roomy, setRailWidth, shots, tab, type Fixture } from "./s
 // Source Control's tree (DESIGN.md, "Source Control"): main on the left, open
 // branches with their agent and pull request, merged ones as loops, HEAD marked
 // and the commits Pull brings hollow. Real git, a scripted `gh` and a stand-in
-// for Claude Code that stays at work. SOURCE_CONTROL_SHOTS=<dir> saves the
+// for Claude Code that stays at work until the test sets it free. SOURCE_CONTROL_SHOTS=<dir> saves the
 // panel at 257, 320 and 420 px in a dark and a light theme.
 
 const FAKE_CLAUDE = String.raw`#!/usr/bin/env node
 const fs = require("node:fs");
 const out = (text) => process.stdout.write(text);
 for (const name of ["orders.ts", "page.ts", "list.ts"]) fs.writeFileSync(name, "export const " + name[0] + " = 1;\n");
-out("Claude Code v2.1.300\r\n> ");
+const free = __dirname + "/../free", received = __dirname + "/../received.txt";
+const box = () => out("\x1b[2J\x1b[HClaude Code v2.1.300\r\n" + "─".repeat(process.stdout.columns || 80) + "\r\n❯ \r\n" + "─".repeat(process.stdout.columns || 80) + "\r\n  ⏵⏵ bypass permissions on\x1b[2A\x1b[3G");
+box();
 out("\x1b]7501;app=claude:state=idle\x07");
 process.stdin.setRawMode(true);
 process.stdin.resume();
-setInterval(() => out("\x1b]7501;app=claude:state=working\x07"), 1000);
-process.stdin.on("data", (data) => { if (data.includes("\x03")) process.exit(0); });
+let busy = true;
+setInterval(() => {
+  if (busy === fs.existsSync(free)) { busy = !busy; box(); }
+  out("\x1b]7501;app=claude:state=" + (busy ? "working" : "idle") + "\x07");
+}, 1000);
+process.stdin.on("data", (data) => { fs.appendFileSync(received, data); if (data.includes("\x03")) process.exit(0); });
 setTimeout(() => process.exit(0), 170000);
 `;
 
@@ -27,6 +33,7 @@ function pullRequest(number: number, title: string, branch: string, head: string
   return {
     number, title, url: `https://github.com/acme/widgets/pull/${number}`, state: "OPEN", isDraft: false,
     baseRefName: "main", headRefName: branch, isCrossRepository: false, updatedAt: "2026-11-15T10:00:00Z",
+    author: { login: "sam" }, createdAt: new Date(Date.now() - 3_600_000).toISOString(), additions: 42, deletions: 8, changedFiles: 2,
     reviewDecision: "APPROVED", mergeStateStatus: conclusion === "SUCCESS" ? "CLEAN" : "BLOCKED", headRefOid: head,
     statusCheckRollup: [{ __typename: "CheckRun", name: "build", workflowName: "CI", status: "COMPLETED", conclusion, detailsUrl: "https://github.com/acme/widgets/actions/runs/1/job/1" }],
   };
@@ -77,13 +84,14 @@ async function history(fixture: Fixture): Promise<void> {
   run(repo, "branch", "-q", "-D", "incoming");
   await writeFile(join(repo, "src", "theme.ts"), "export const theme = 3;\n");
   await writeFile(join(repo, "notes.md"), "my own notes\n");
-  await writeFile(
-    join(root, "pulls.json"),
-    JSON.stringify([
-      pullRequest(43, "Show the tax on the cart", "cart-tax", tax, "SUCCESS"),
-      pullRequest(42, "Send a receipt by email", "email-receipt", mail, "FAILURE"),
-    ]),
-  );
+  const pulls = [
+    pullRequest(43, "Show the tax on the cart", "cart-tax", tax, "SUCCESS"),
+    pullRequest(42, "Send a receipt by email", "email-receipt", mail, "FAILURE"),
+  ];
+  await writeFile(join(root, "pulls.json"), JSON.stringify(pulls));
+  for (const pull of pulls) {
+    await writeFile(join(root, `pull-${pull.number}.json`), JSON.stringify({ ...pull, body: "The cart now shows the tax and adds it to the total.", labels: [], files: [{ path: "tax.ts", additions: 42, deletions: 8 }] }));
+  }
   const home = env.CODARA_HOME_DIR;
   const state = JSON.parse(await readFile(join(home, "spark-state.json"), "utf8")) as { workspaces: object[] };
   state.workspaces.push({
@@ -170,6 +178,58 @@ test("the tree shows what each branch is doing and what Pull brings", async () =
       await shots(page, `issues-${width}`);
       await tab(page, "Tree").click();
     }
+
+    await test.step("a pull request says its state closed, and holds its facts and steps", async () => {
+      await tab(page, "Pull requests").click();
+      const rows = page.getByTestId("pull-request-row");
+      await expect(rows.filter({ hasText: "Send a receipt by email" })).toContainText("A check failed · 1h");
+      const ready = rows.filter({ hasText: "Show the tax on the cart" });
+      await expect(ready.getByRole("button")).toHaveCount(1);
+      await ready.getByRole("button").click();
+      await expect(ready).toContainText("The cart now shows the tax and adds it to the total.");
+      await expect(ready).toContainText("1 of 1 passed");
+      await expect(ready).toContainText("sam");
+      await shots(page, "pull-request-open");
+      await ready.getByRole("button", { name: "Merge into main" }).click();
+      const merge = page.getByRole("dialog", { name: "Merge pull request 43" });
+      await expect(merge.getByRole("button", { name: "Confirm squash merge" })).toBeDisabled();
+      await merge.getByRole("button", { name: "Cancel" }).click();
+      await ready.getByRole("button", { name: "See the changes" }).click();
+      await expect(page.getByRole("dialog", { name: "Review pull request 43" })).toContainText("tax.ts");
+      await page.keyboard.press("Escape");
+    });
+
+    await test.step("an issue goes to the agent picked for it, once that agent is free", async () => {
+      await tab(page, "Issues").click();
+      const issue = page.getByTestId("issue-row").filter({ hasText: "Rows jump when a file is staged" });
+      await expect(issue).toContainText("sam · 1h · 2 comments");
+      await expect(issue).toContainText("bug");
+      await issue.getByRole("button").click();
+      await expect(issue).toContainText("Nobody yet");
+      const choices = issue.getByTestId("give-to-agent");
+      const working = choices.locator("[data-give]").filter({ hasText: "working" });
+      await expect(working).toContainText("Claude Code");
+      await expect(choices.locator('[data-give="new:claude"]')).toBeVisible({ timeout: 15_000 });
+      await shots(page, "issue-open");
+      if (dir) {
+        await setRailWidth(page, 257);
+        await shots(page, "issue-open-257");
+        await setRailWidth(page, 320);
+      }
+      await choices.getByRole("textbox", { name: "A note for the agent" }).fill("Long lists first");
+      await working.click();
+      await expect(issue).toContainText("Given to Claude Code");
+      const received = () => readFile(join(fixture.root, "received.txt"), "utf8").catch(() => "");
+      expect(await received()).not.toContain("issues/7");
+      await writeFile(join(fixture.root, "free"), "");
+      await expect.poll(received, { timeout: 60_000 }).toContain("https://github.com/acme/widgets/issues/7");
+      expect(await received()).toContain("Long lists first");
+      expect((await received()).split("issues/7").length).toBe(2);
+      await expect(issue.getByRole("button", { name: "Open its chat" })).toBeVisible();
+      await shots(page, "issue-given");
+      await rm(join(fixture.root, "free"));
+      await tab(page, "Tree").click();
+    });
 
     await test.step("a commit unfolds its files, and a file its lines", async () => {
       await commitRow(page, "Keep the cart after sign in").click();

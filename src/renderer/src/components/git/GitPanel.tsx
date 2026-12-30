@@ -60,6 +60,8 @@ import {
   type SourceControlSections,
 } from "./sourceControlMemory";
 import type { SharedGitStatus } from "../../git/useSharedGitStatus";
+import { openAgents } from "./github/given-tasks";
+import { SourceAgents, type SourceAgentsValue } from "./github/SourceAgents";
 import { useMergeDialog } from "./useMergeDialog";
 import { IconButton, InitRepoIcon, MinusGlyph, PlusGlyph, RefreshIcon, Spinner, UndoIcon } from "./git-ui";
 
@@ -905,6 +907,18 @@ export default function GitPanel({
     },
     [externalWorktrees, onActivateWorkspace, onOpenExternalWorktree],
   );
+  const agentsHere = useMemo<SourceAgentsValue>(
+    () => ({
+      workspaceId: workspace && !workspace.remote ? workspace.id : null,
+      agents: openAgents(laneList),
+      onOpenChat: (paneId) => {
+        const target = laneList.flatMap((lane) => lane.agents).find((line) => line.target?.type === "terminal" && line.target.paneId === paneId)?.target;
+        if (target) void getAgentBoardSources().navigate?.(target);
+      },
+      onOpenWorktree: openWorktree,
+    }),
+    [workspace, laneList, openWorktree],
+  );
   const tipActions: TipDetailActions = {
     onOpenChat: openAgent,
     onOpenWorktree: (info) => {
@@ -1076,7 +1090,7 @@ export default function GitPanel({
       </div>
     ) : null;
 
-  return (
+  const panel = (
     <div
       style={{
         height: "100%",
@@ -1141,6 +1155,7 @@ export default function GitPanel({
               cwd={cwd}
               gitStatus={status}
               view={view === "issues" ? "issues" : "pull-requests"}
+              sources={sources}
               onSnapshot={setGitHub}
               onItems={setGitHubItems}
               onLoading={setGitHubLoading}
@@ -1319,6 +1334,7 @@ export default function GitPanel({
       ) : null}
     </div>
   );
+  return <SourceAgents.Provider value={agentsHere}>{panel}</SourceAgents.Provider>;
 }
 
 function PanelMessage({ text }: { text: string }): React.ReactElement {

@@ -77,6 +77,15 @@ export function branchTip(
   };
 }
 
+/** The same answer for a row of the pull request list, whose branch may be a fork's or not on this computer. */
+export function pullRequestTip(summary: GitHubPullRequestSummary, repository: string, sources: BranchSources): BranchTip {
+  const here = sources.repository !== null && same(repository, sources.repository) && !summary.isCrossRepository;
+  const lane = here ? (sources.lanes.find((item) => item.branch === summary.headBranch) ?? null) : null;
+  const known = here ? pullRequestOf(summary.headBranch, lane, sources) : null;
+  const pr = known?.number === summary.number ? known : pullRequestFromSummary(summary, repository);
+  return { lane, pr, agent: agentName(lane), state: branchState(lane, pr, { local: true, pushed: true, listed: true }) };
+}
+
 /** How much each branch needs the user, for the tree's choice of which to draw. */
 export function branchNeeds(sources: BranchSources): Map<string, number> {
   const lanes = new Map(sources.lanes.flatMap((lane) => (lane.branch ? [[lane.branch, lane] as const] : [])));

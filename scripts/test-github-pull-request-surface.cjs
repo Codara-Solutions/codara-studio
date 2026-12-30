@@ -55,21 +55,12 @@ function main() {
     "background refresh must not erase an import failure",
   );
   assert.match(queue, /<QueueMessage tone="error" alert>/);
-  assert.match(queue, /aria-busy=\{busyKey === item\.key\}/);
-  assert.match(queue, /return "Review";/);
-  assert.match(queue, /pullRequestDetails\(cwd, item\.pullRequest\.number\)/);
+  assert.match(queue, /readPullRequestDetails\(cwd, item\.pullRequest\)/);
   assert.match(queue, /Draft review in Chat/);
   assert.match(queue, /normal session permissions/);
   assert.match(queue, /Review merge/);
   assert.match(queue, /Description/);
   assert.match(queue, /changed files/);
-  assert.doesNotMatch(
-    queue,
-    /return "Import PR";/,
-    "selecting a PR must inspect it before any worktree mutation",
-  );
-  assert.ok(queue.includes('"Open pinned run"'));
-  assert.ok(queue.includes('"Open pinned worktree"'));
 
   // The queue reaches github.com, so it must never poll on a bare timer: the
   // only automatic reads happen while the section is on screen in a visible
@@ -134,7 +125,7 @@ function main() {
   );
 
   console.log(
-    "PASS desktop pinned-PR IPC, queue action, navigation, error retention, and stale-revision labels",
+    "PASS desktop pinned-PR IPC, queue action, navigation and error retention",
   );
 }
 

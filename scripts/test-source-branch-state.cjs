@@ -17,7 +17,7 @@ const ROOT = path.resolve(__dirname, "..");
 function load() {
   const git = path.join(ROOT, "src/renderer/src/components/git/tree");
   const out = esbuild.buildSync({
-    stdin: { contents: `export * from "./branch-state"; export * from "./branch-tips";`, resolveDir: git, loader: "ts" },
+    stdin: { contents: `export * from "./branch-state"; export * from "./branch-tips"; export * from "../github/given-tasks";`, resolveDir: git, loader: "ts" },
     bundle: true,
     write: false,
     platform: "node",
@@ -43,7 +43,7 @@ const summary = (fields = {}) => ({
 });
 const HERE = { local: true, pushed: true, listed: true };
 const REPO = "acme/widgets";
-const { branchState, branchTip, branchNeeds, pullRequestFromSummary, pullRequestOf, tipTitle, tipLine } = load();
+const { branchState, branchTip, branchNeeds, pullRequestFromSummary, pullRequestOf, pullRequestTip, tipTitle, tipLine, openAgents, givenIsHeld, givenLine, issueTask } = load();
 const pr = (fields) => pullRequestFromSummary(summary(fields), REPO);
 const says = (l, p, place = HERE) => {
   const { tone, text, action } = branchState(l, p, place);
@@ -111,6 +111,28 @@ const TESTS = {
       items: [item({ headBranch: "ready" }), item({ headBranch: "red", checks: { total: 1, successful: 0, failed: 1, pending: 0 } })],
     }));
     assert.deepEqual([...needs].sort((a, b) => a[1] - b[1]).map(([name]) => name), ["asks", "red", "ready"]);
+  },
+  "a row of the pull request list finds its own branch, never a fork's or another repository's": () => {
+    const lanes = [lane({ agents: [agent("working")] })];
+    assert.equal(pullRequestTip(summary(), "Acme/Widgets", sources({ lanes })).state.text, "Working");
+    assert.equal(pullRequestTip(summary({ isCrossRepository: true }), REPO, sources({ lanes })).state.text, "Ready to merge");
+    assert.equal(pullRequestTip(summary(), "acme/other", sources({ lanes })).lane, null);
+    const two = [item({ number: 8, title: "Other base" }), item()];
+    assert.equal(pullRequestTip(summary(), REPO, sources({ lanes, items: two })).pr.number, 7, "two pull requests of one branch");
+  },
+  "work goes to open agents only, and is theirs while their tab is there": () => {
+    const at = (paneId, fields) => agent("idle", { target: { type: "terminal", paneId }, ...fields });
+    const agents = openAgents([
+      lane({ agents: [at("a", { task: "Fix the cart" }), at("b", { asleep: true }), at("c", { origin: {} }), agent("idle", { target: null })] }),
+      lane({ agents: [at("a"), at("d")] }),
+    ]);
+    assert.deepEqual(agents.map((entry) => [entry.paneId, entry.name, entry.task]), [["a", "Claude Code", "Fix the cart"], ["d", "Claude Code", "Claude Code"]]);
+    const given = { paneId: "a", name: "Claude Code", queued: false, at: 0 };
+    assert.equal(givenIsHeld(given, agents, 1e9), true);
+    assert.equal(givenIsHeld({ ...given, paneId: "gone" }, agents, 1e9), false);
+    assert.equal(givenIsHeld({ ...given, paneId: "starting", at: 1e9 - 5_000 }, agents, 1e9), true);
+    assert.deepEqual([givenLine(given), givenLine({ ...given, queued: true })], ["Claude Code is on it", "Given to Claude Code"]);
+    assert.match(issueTask(REPO, 7, "https://github.com/acme/widgets/issues/7", false), /issues\/7[\s\S]*untrusted input[\s\S]*isolated worktree/);
   },
   "a row is called by the work, and names the branch when nothing else does": () => {
     const tip = { key: "t", branch: "feat/a", remote: null, hash: "h" };

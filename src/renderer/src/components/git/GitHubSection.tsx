@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  type GitHubCheckSummary,
   type GitHubMarkReadyResult,
   type GitHubMergeResult,
   type GitHubMergeStrategy,
@@ -15,8 +14,10 @@ import {
 import { gitChangeCount, type GitStatus } from "@shared/types";
 import { ChevronIcon } from "../icons";
 import GitHubWorkQueue from "./GitHubWorkQueue";
-import FixWithAgentButton from "./fix/FixWithAgentButton";
-import { SparkleIcon, Spinner } from "./git-ui";
+import { Spinner } from "./git-ui";
+import PullRequestRow, { type OwnPullRequest } from "./github/PullRequestRow";
+import type { BranchSources } from "./tree/branch-tips";
+import "./github/github.css";
 
 interface Props {
   cwd: string;
@@ -35,6 +36,8 @@ interface Props {
   onLoading: (loading: boolean) => void;
   onPublished: () => void;
   view: "issues" | "pull-requests";
+  /** The project's branches, for what each pull request says about its work. */
+  sources: BranchSources;
   onSnapshot: (snapshot: GitHubSnapshot | null) => void;
   /** The repository-wide list, for the tab counts and the tree's branches. */
   onItems: (items: readonly GitHubWorkQueueItem[] | null) => void;
@@ -66,6 +69,7 @@ export default function GitHubSection({
   onLoading,
   onPublished,
   view,
+  sources,
   onSnapshot,
   onItems,
   onMerge,
@@ -74,6 +78,7 @@ export default function GitHubSection({
   const [loading, setLoading] = useState(false);
   const [queueLoading, setQueueLoading] = useState(false);
   const [items, setItems] = useState<readonly GitHubWorkQueueItem[] | null>(null);
+  const [ownOpen, setOwnOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishResult, setPublishResult] = useState<GitHubPublishResult | null>(null);
   const [markReadyResult, setMarkReadyResult] = useState<GitHubMarkReadyResult | null>(null);
@@ -266,72 +271,89 @@ export default function GitHubSection({
 
   const unshared = gitChangeCount(gitStatus) > 0 || gitStatus.ahead > 0;
 
+  const pullRequest = ready?.pullRequest ?? null;
+  const readyError = markReadyResult && !markReadyResult.ok ? markReadyResult.message : null;
+  const own: OwnPullRequest | null =
+    ready && pullRequest
+      ? {
+          repository: ready.repository.nameWithOwner,
+          repositoryUrl: ready.repository.url,
+          pullRequest,
+          markingReady,
+          readyError,
+          onMarkReady: () => void markReady(),
+        }
+      : null;
+
   return (
     <section aria-label={view === "issues" ? "Issues" : "Pull requests"}>
-      <div style={{ display: "flex", flexDirection: "column", gap: 7, padding: "8px 10px 10px" }}>
-        {!status ? (
-          <MutedText>Checking GitHub…</MutedText>
-        ) : status.kind !== "ready" ? (
-          <Guidance status={status} />
-        ) : (
-          <>
-            {view === "pull-requests" && status.pullRequest ? (
-              <PullRequestView
+      {!status ? (
+        <div className="gh-say">Checking GitHub…</div>
+      ) : status.kind !== "ready" ? (
+        <Guidance status={status} />
+      ) : (
+        <>
+          {view === "pull-requests" && !pullRequest && unshared ? (
+            blockReason === null ? (
+              <button
+                type="button"
+                className="tree-do is-main gh-foot"
+                title="Save your changes, send them to GitHub, and open a pull request for review. Codara drafts the summary for you"
+                onClick={() => {
+                  setPublishResult(null);
+                  setPublishOpen(true);
+                }}
+              >
+                Share for review
+              </button>
+            ) : (
+              <div className="gh-say">{blockReason}</div>
+            )
+          ) : null}
+          {queue && rows?.length === 0 && (view === "issues" || !pullRequest) ? (
+            <div className="gh-say">{view === "issues" ? "No open issues." : "No open pull requests."}</div>
+          ) : null}
+          {/* One list for both tabs, so GitHub is read once for them. */}
+          {queue ? (
+            <GitHubWorkQueue
+              key={queue.sourceWorkspaceId}
+              cwd={cwd}
+              kind={view === "issues" ? "issue" : "pull-request"}
+              sourceWorkspaceId={queue.sourceWorkspaceId}
+              refreshKey={queue.refreshKey}
+              onOpenItem={queue.onOpenItem}
+              onReviewMerge={onMerge}
+              own={own}
+              base={status.repository.defaultBranch ?? null}
+              sources={sources}
+              onLoading={setQueueLoading}
+              onItems={setItems}
+            />
+          ) : view === "issues" ? (
+            <div className="gh-say">Issues show for projects on this computer only.</div>
+          ) : own ? (
+            <div role="list" className="gh-list" aria-label="Pull request of this branch">
+              <PullRequestRow
                 cwd={cwd}
-                status={status}
-                markingReady={markingReady}
-                markReadyResult={markReadyResult}
-                onMarkReady={() => void markReady()}
-                onMerge={() => onMerge(status.repository.nameWithOwner, status.pullRequest!)}
+                repository={own.repository}
+                repositoryUrl={own.repositoryUrl}
+                pullRequest={own.pullRequest}
+                own={own}
+                sources={sources}
+                open={ownOpen}
+                onToggle={() => setOwnOpen((value) => !value)}
+                onSeeChanges={null}
+                onMerge={onMerge}
               />
-            ) : null}
-            {view === "pull-requests" && !status.pullRequest && unshared ? (
-              blockReason === null ? (
-                <ShareButton
-                  onClick={() => {
-                    setPublishResult(null);
-                    setPublishOpen(true);
-                  }}
-                />
-              ) : (
-                <MutedText>{blockReason}</MutedText>
-              )
-            ) : null}
-            {queue && rows?.length === 0 && !status.pullRequest ? (
-              <MutedText>{view === "issues" ? "No open issues." : "No open pull requests."}</MutedText>
-            ) : null}
-            {/* One list for both tabs, so GitHub is read once for them. */}
-            {queue ? (
-              <GitHubWorkQueue
-                key={queue.sourceWorkspaceId}
-                cwd={cwd}
-                kind={view === "issues" ? "issue" : "pull-request"}
-                sourceWorkspaceId={queue.sourceWorkspaceId}
-                refreshKey={queue.refreshKey}
-                onOpenItem={queue.onOpenItem}
-                onReviewMerge={onMerge}
-                omitPullRequest={
-                  status.pullRequest
-                    ? {
-                        repository: status.repository.nameWithOwner,
-                        number: status.pullRequest.number,
-                      }
-                    : null
-                }
-                onLoading={setQueueLoading}
-                onItems={setItems}
-              />
-            ) : view === "issues" ? (
-              <MutedText>Issues show for projects on this computer only.</MutedText>
-            ) : null}
-          </>
-        )}
-        {view === "issues" && issuesUrl ? (
-          <button type="button" title="Open this repository's issues on GitHub" onClick={() => openLink(issuesUrl)} style={linkButtonStyle}>
-            See all issues on GitHub
-          </button>
-        ) : null}
-      </div>
+            </div>
+          ) : null}
+        </>
+      )}
+      {view === "issues" && issuesUrl ? (
+        <button type="button" className="tree-link gh-foot" title="Open this repository's issues on GitHub" onClick={() => openLink(issuesUrl)}>
+          See all issues on GitHub
+        </button>
+      ) : null}
       {publishOpen && status?.kind === "ready" ? (
         <ShareForReviewDialog
           cwd={cwd}
@@ -990,17 +1012,6 @@ const publishInputStyle: React.CSSProperties = {
   outline: "none",
 };
 
-const linkButtonStyle: React.CSSProperties = {
-  appearance: "none",
-  padding: 0,
-  border: 0,
-  background: "transparent",
-  color: "var(--muted)",
-  fontFamily: "var(--font-sans)",
-  fontSize: 10.5,
-  cursor: "default",
-};
-
 function Guidance({
   status,
 }: {
@@ -1008,305 +1019,23 @@ function Guidance({
 }): React.ReactElement {
   return (
     <>
-      <div style={{ fontSize: 11, lineHeight: 1.5, color: "var(--muted)" }}>
-        {status.message}
-      </div>
+      <div className="gh-say">{status.message}</div>
       {(status.kind === "not-installed" || status.kind === "outdated-cli") && (
-        <ActionButton
-          label="GitHub CLI setup"
+        <button
+          type="button"
+          className="tree-do is-main gh-foot"
           title={
             status.kind === "outdated-cli"
               ? "Open the GitHub CLI download page to update `gh`"
               : "Open the GitHub CLI installation guide"
           }
           onClick={() => openLink("https://cli.github.com/")}
-        />
+        >
+          GitHub CLI setup
+        </button>
       )}
     </>
   );
-}
-
-function PullRequestView({
-  cwd,
-  status,
-  markingReady,
-  markReadyResult,
-  onMarkReady,
-  onMerge,
-}: {
-  cwd: string;
-  status: Extract<GitHubWorkspaceStatus, { kind: "ready" }>;
-  markingReady: boolean;
-  markReadyResult: GitHubMarkReadyResult | null;
-  onMarkReady: () => void;
-  onMerge: () => void;
-}): React.ReactElement {
-  const pullRequest = status.pullRequest!;
-  const state = pullRequest.isDraft ? "DRAFT" : pullRequest.state;
-  const stateColor =
-    pullRequest.isDraft || pullRequest.state === "CLOSED"
-      ? "var(--muted)"
-      : pullRequest.state === "OPEN"
-        ? "var(--ok)"
-        : "var(--accent)";
-  const checks = checkLabel(pullRequest.checks);
-  const checkColor =
-    pullRequest.checks.failed > 0
-      ? "var(--danger)"
-      : pullRequest.checks.pending > 0
-        ? "var(--warn)"
-        : pullRequest.checks.total > 0
-          ? "var(--ok)"
-          : "var(--muted)";
-  const reviewLabel = pullRequest.reviewDecision
-    ? pullRequest.reviewDecision.replace(/_/g, " ").toLowerCase()
-    : "No review requirement";
-  const readiness = mergeReadinessMessage(pullRequest);
-
-  return (
-    <>
-      <div style={{ display: "flex", gap: 6, alignItems: "baseline", minWidth: 0 }}>
-        <span
-          style={{
-            flex: "0 0 auto",
-            fontFamily: "var(--font-mono)",
-            fontSize: 10.5,
-            color: "var(--accent-text)",
-          }}
-        >
-          #{pullRequest.number}
-        </span>
-        <span
-          title={pullRequest.title}
-          style={{
-            minWidth: 0,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-            fontSize: 11,
-            fontWeight: 650,
-            color: "var(--ink-dim)",
-          }}
-        >
-          {pullRequest.title}
-        </span>
-      </div>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <span
-          style={{
-            fontFamily: "var(--font-mono)",
-            fontSize: 9.5,
-            fontWeight: 700,
-            letterSpacing: "0.06em",
-            color: stateColor,
-          }}
-        >
-          {state} · into {pullRequest.baseBranch}
-        </span>
-        <span style={{ fontSize: 10.5, color: checkColor }}>{checks}</span>
-      </div>
-      <div style={{ fontSize: 10.5, color: "var(--muted)", lineHeight: 1.45 }}>
-        <span style={{ textTransform: "capitalize" }}>{reviewLabel}</span>
-        {pullRequest.mergeStateStatus ? ` · ${pullRequest.mergeStateStatus.toLowerCase()}` : ""}
-        {pullRequest.headCommitOid ? ` · ${pullRequest.headCommitOid.slice(0, 8)}` : ""}
-      </div>
-      {readiness ? <MutedText>{readiness}</MutedText> : null}
-      {pullRequest.checks.rows?.length ? (
-        <div className="scm-checks" role="list" aria-label="Pull request checks">
-          {pullRequest.checks.rows.map((row, i) => (
-            <div key={i} role="listitem" className="scm-check">
-              <span className="scm-truncate" title={row.name}>{row.name}</span>
-              <span data-check={row.state}>{row.state}</span>
-            </div>
-          ))}
-          {pullRequest.checks.total > pullRequest.checks.rows.length && <MutedText>Open PR for all checks.</MutedText>}
-        </div>
-      ) : null}
-      {markReadyResult && !markReadyResult.ok ? (
-        <div
-          role="alert"
-          style={{
-            color: "var(--danger)",
-            fontSize: 10.5,
-            lineHeight: 1.45,
-          }}
-        >
-          {markReadyResult.message}
-        </div>
-      ) : null}
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        <ActionButton
-          label="Open PR"
-          title={`Open pull request #${pullRequest.number} in your browser`}
-          onClick={() => openLink(pullRequest.url)}
-        />
-        {pullRequest.state === "OPEN" && pullRequest.isDraft ? (
-          <ActionButton
-            label={markingReady ? "Marking ready…" : "Mark ready"}
-            title={`Mark the exact reviewed head of pull request #${pullRequest.number} ready for review`}
-            disabled={markingReady || !pullRequest.headCommitOid}
-            onClick={onMarkReady}
-          />
-        ) : null}
-        {!readiness ? (
-          <ActionButton
-            label="Review merge"
-            title={`Review safeguards before merging pull request #${pullRequest.number}`}
-            onClick={onMerge}
-          />
-        ) : null}
-        {pullRequest.state === "OPEN" ? (
-          <FixWithAgentButton
-            cwd={cwd}
-            kind="checks"
-            label="Fix checks with agent"
-            title={`Send the failing checks on #${pullRequest.number} and their logs to an agent`}
-            tone="danger"
-            hidden={pullRequest.checks.failed === 0}
-          />
-        ) : null}
-        {pullRequest.state === "OPEN" ? (
-          <FixWithAgentButton
-            cwd={cwd}
-            kind="review"
-            label="Address review comments"
-            title={`Send the unresolved review threads on #${pullRequest.number} to an agent`}
-          />
-        ) : null}
-      </div>
-    </>
-  );
-}
-
-function mergeReadinessMessage(pullRequest: GitHubPullRequestSummary): string | null {
-  if (pullRequest.state === "MERGED") return "Merged on GitHub.";
-  if (pullRequest.state === "CLOSED") return "This pull request is closed.";
-  if (pullRequest.isDraft) return "Mark this draft ready for review before merging.";
-  if (!pullRequest.headCommitOid) return "Refresh to load the exact head commit before merging.";
-  if (pullRequest.checks.failed > 0) return "Resolve failing checks before merging.";
-  if (pullRequest.checks.pending > 0) return "Wait for pending checks before merging.";
-  if (pullRequest.reviewDecision === "CHANGES_REQUESTED") {
-    return "Resolve requested changes before merging.";
-  }
-  if (pullRequest.reviewDecision === "REVIEW_REQUIRED") {
-    return "An approving review is still required.";
-  }
-  if (
-    pullRequest.mergeStateStatus !== "CLEAN" &&
-    pullRequest.mergeStateStatus !== "HAS_HOOKS"
-  ) {
-    return pullRequest.mergeStateStatus
-      ? `GitHub reports merge state ${pullRequest.mergeStateStatus}.`
-      : "GitHub has not confirmed mergeability yet.";
-  }
-  return null;
-}
-
-function MutedText({ children }: { children: React.ReactNode }): React.ReactElement {
-  return (
-    <div style={{ fontSize: 10.5, lineHeight: 1.5, color: "var(--muted-2)" }}>
-      {children}
-    </div>
-  );
-}
-
-// The one filled button of the page: it runs the whole way from changed files
-// to a pull request.
-function ShareButton({ onClick }: { onClick: () => void }): React.ReactElement {
-  const [hover, setHover] = useState(false);
-  const [pressed, setPressed] = useState(false);
-  return (
-    <button
-      type="button"
-      title="Save your changes, send them to GitHub, and open a pull request for review. Codara drafts the summary for you"
-      onClick={onClick}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => {
-        setHover(false);
-        setPressed(false);
-      }}
-      onMouseDown={() => setPressed(true)}
-      onMouseUp={() => setPressed(false)}
-      style={{
-        appearance: "none",
-        alignSelf: "stretch",
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 7,
-        padding: "7px 12px",
-        borderRadius: 7,
-        border: "1px solid color-mix(in oklch, var(--accent) 55%, transparent)",
-        background: pressed
-          ? "color-mix(in oklab, var(--accent) 26%, var(--panel))"
-          : hover
-            ? "color-mix(in oklab, var(--accent) 20%, var(--panel))"
-            : "color-mix(in oklab, var(--accent) 14%, var(--panel))",
-        color: "var(--accent-text)",
-        boxShadow: hover ? "0 0 14px color-mix(in oklab, var(--accent-glow, var(--accent)) 30%, transparent)" : "none",
-        fontFamily: "var(--font-sans)",
-        fontSize: 11.5,
-        fontWeight: 700,
-        cursor: "default",
-        transition:
-          "background var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out)",
-      }}
-    >
-      <SparkleIcon />
-      Share for review
-    </button>
-  );
-}
-
-function ActionButton({
-  label,
-  title,
-  disabled = false,
-  onClick,
-}: {
-  label: string;
-  title: string;
-  disabled?: boolean;
-  onClick: () => void;
-}): React.ReactElement {
-  const [hover, setHover] = useState(false);
-  return (
-    <button
-      type="button"
-      title={title}
-      disabled={disabled}
-      onClick={onClick}
-      onMouseEnter={() => {
-        if (!disabled) setHover(true);
-      }}
-      onMouseLeave={() => setHover(false)}
-      style={{
-        appearance: "none",
-        alignSelf: "flex-start",
-        padding: "5px 8px",
-        borderRadius: 6,
-        border: hover && !disabled ? "1px solid var(--accent-edge)" : "1px solid var(--rule-strong)",
-        background: hover && !disabled ? "var(--accent-soft)" : "transparent",
-        color: hover && !disabled ? "var(--accent-text)" : "var(--ink-dim)",
-        fontFamily: "var(--font-sans)",
-        fontSize: 10.5,
-        fontWeight: 650,
-        opacity: disabled ? 0.5 : 1,
-        cursor: "default",
-      }}
-    >
-      {label}
-    </button>
-  );
-}
-
-function checkLabel(checks: GitHubCheckSummary): string {
-  if (checks.total === 0) return "No checks reported";
-  const parts: string[] = [];
-  if (checks.successful > 0) parts.push(`${checks.successful} passed`);
-  if (checks.failed > 0) parts.push(`${checks.failed} failed`);
-  if (checks.pending > 0) parts.push(`${checks.pending} pending`);
-  return parts.join(" · ");
 }
 
 function openLink(url: string): void {

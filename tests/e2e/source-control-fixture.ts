@@ -59,9 +59,19 @@ export async function prepare(): Promise<Fixture> {
   git(repo, ["config", "branch.main.remote", "origin"], gitEnv);
   git(repo, ["config", "branch.main.merge", "refs/heads/main"], gitEnv);
 
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  // As `gh` answers with the panel's --jq: comments counted, text cut.
   const issues = JSON.stringify([
-    { number: 7, title: "Rows jump when a file is staged", url: "https://github.com/acme/widgets/issues/7", labels: [], updatedAt: "2026-11-15T10:00:00Z" },
-    { number: 5, title: "Explain what U means in the change list", url: "https://github.com/acme/widgets/issues/5", labels: [], updatedAt: "2026-11-12T10:00:00Z" },
+    {
+      number: 7, title: "Rows jump when a file is staged", url: "https://github.com/acme/widgets/issues/7", labels: [{ name: "bug" }, { name: "panel" }],
+      author: { login: "sam" }, assignees: [], comments: 2, createdAt: hoursAgo(1), updatedAt: hoursAgo(1),
+      body: "I stage two files and the list jumps to the top. It happens with a long list only.",
+    },
+    {
+      number: 5, title: "Explain what U means in the change list", url: "https://github.com/acme/widgets/issues/5", labels: [],
+      author: { login: "lena" }, assignees: [{ login: "marco" }], comments: 0, createdAt: hoursAgo(30), updatedAt: hoursAgo(30),
+      body: "It says <b>U</b> and nothing else.",
+    },
   ]);
   await writeFile(join(root, "issues.json"), issues);
   await writeFile(join(root, "pulls.json"), "[]");
@@ -73,7 +83,7 @@ case "$1" in
   auth) echo "github.com: Logged in to github.com account e2e"; exit 0 ;;
   repo) printf '%s' '{"nameWithOwner":"acme/widgets","url":"https://github.com/acme/widgets","defaultBranchRef":{"name":"main"}}'; exit 0 ;;
   issue) [ "$2" = "list" ] && { cat '${join(root, "issues.json")}'; exit 0; }; echo "not found" >&2; exit 1 ;;
-  pr) case "$*" in *"--state merged"*|*"--state closed"*) printf '[]'; exit 0 ;; esac; [ "$2" = "list" ] && { cat '${join(root, "pulls.json")}'; exit 0; }; echo "no pull requests found" >&2; exit 1 ;;
+  pr) case "$*" in *"--state merged"*|*"--state closed"*) printf '[]'; exit 0 ;; esac; [ "$2" = "list" ] && { cat '${join(root, "pulls.json")}'; exit 0; }; [ "$2" = "view" ] && [ -f '${root}'/pull-"$3".json ] && { cat '${root}'/pull-"$3".json; exit 0; }; echo "no pull requests found" >&2; exit 1 ;;
   api) printf 'HTTP/2.0 404 Not Found\\r\\n\\r\\n{"message":"Not Found"}'; exit 1 ;;
   *) echo "unknown command: $*" >&2; exit 1 ;;
 esac

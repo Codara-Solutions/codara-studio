@@ -335,9 +335,13 @@ test("every checkout is on the tree with its changes, its pull request and its n
       await expect(lane(page, "feat/failing")).toContainText("A check failed", { timeout: 30_000 });
       await shots(page, "branch-checks");
       await page.locator("#source-control-tab-pull-requests").click();
+      const own = page.getByTestId("pull-request-row").first();
+      await expect(own).toContainText("A check failed", { timeout: 30_000 });
+      await own.locator("[aria-expanded]").first().click();
       const checks = page.getByRole("list", { name: "Pull request checks" });
       await expect(checks).toContainText("build", { timeout: 30_000 });
-      await expect(page.locator("#source-control-tabpanel-pull-requests")).toContainText("1 failed");
+      await expect(checks).toContainText("failed");
+      await expect(own).toContainText("0 of 1 passed");
       await expect(checks).not.toContainText("✓");
       await shots(page, "own-lane-failed");
     });

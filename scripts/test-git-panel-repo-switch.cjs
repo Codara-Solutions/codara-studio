@@ -244,7 +244,7 @@ async function main() {
         headCommitOid: "a".repeat(40), checks: { total: 0 }, mergeStateStatus: "CLEAN",
       };
       await waitPending(page, "github.status");
-      await settle(page, "github.status", { kind: "ready", repository: { url: "https://github.com/owner/" + repo } });
+      await settle(page, "github.status", { kind: "ready", repository: { nameWithOwner: "owner/" + repo, url: "https://github.com/owner/" + repo } });
       await page.locator("#source-control-tab-pull-requests").click({ timeout: 3000 });
       await waitPending(page, "github.workQueue");
       await settle(page, "github.workQueue", {
@@ -254,6 +254,7 @@ async function main() {
         }],
       });
       await page.getByText("Queued review").click({ timeout: 3000 });
+      await page.getByRole("button", { name: "See the changes" }).click({ timeout: 3000 });
       await waitPending(page, "github.pullRequestDetails");
       assert.deepEqual(await page.evaluate(() => window.__calls.find(([name]) => name === "github.pullRequestDetails").slice(1)), ["/" + repo, 7]);
       await settle(page, "github.pullRequestDetails", {
@@ -268,12 +269,14 @@ async function main() {
     await scenario("GitHub follows the branch, shows named checks and reuses the panel read", async (page) => {
       await waitPending(page, "github.status");
       await settle(page, "github.status", {
-        kind: "ready", repository: { url: "https://github.com/owner/repo-a" },
+        kind: "ready", repository: { nameWithOwner: "owner/repo-a", url: "https://github.com/owner/repo-a" },
         pullRequest: { number: 42, headBranch: "main", baseBranch: "stable", state: "OPEN", title: "Check changes",
-          checks: { total: 1, failed: 1, rows: [{ name: "Chat smoke test", state: "failed" }] } },
+          checks: { total: 1, successful: 0, failed: 1, pending: 0, rows: [{ name: "Chat smoke test", state: "failed" }] } },
       });
       await page.locator("#source-control-tab-pull-requests").click({ timeout: 3000 });
-      await page.getByText(/OPEN · into stable/).waitFor({ timeout: 3000 });
+      const row = page.getByTestId("pull-request-row").getByRole("button");
+      assert.match(await row.innerText(), /A check failed/, "a failed check is seen without opening the row");
+      await row.click({ timeout: 3000 });
       assert.match(await bodyText(page), /#42/);
       assert.match(await bodyText(page), /Chat smoke test/);
       assert.equal(await page.evaluate(() => window.__calls.filter(([name]) => name === "github.status").length), 1);

@@ -40,10 +40,6 @@ const AREAS: Area[] = [
 // A rule with `surface` matches only text drawn on that surface, and never
 // lets text that is cut through.
 const ALLOWED: Array<{ area: string; text?: RegExp; surface?: RegExp; reason: string }> = [
-  // The pull request journey's step numbers: one digit centred in a 14px
-  // circle, 3px each side. A mark, like an icon, not a label; a wider circle
-  // would move the line that joins the steps.
-  { area: "Source Control", surface: /^span\.pr-step-mark$/, text: /^\d$/, reason: "a digit in a step circle" },
 ];
 const allowed = (row: Offender) =>
   ALLOWED.some(
@@ -146,12 +142,17 @@ async function prepare(): Promise<Fixture> {
       baseRefName: "main", headRefName: "feat/dark-charts", isCrossRepository: false, updatedAt: "2026-10-01T10:00:00Z",
       reviewDecision: "APPROVED", mergeStateStatus: "CLEAN", mergeable: "MERGEABLE", headRefOid: chartsHead,
       statusCheckRollup: [{ __typename: "CheckRun", name: "build", workflowName: "CI", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://github.com/acme/widgets/actions/runs/1/job/42" }],
+      author: { login: "sam" }, body: "The charts follow the theme now.", additions: 42, deletions: 8, changedFiles: 1, labels: [], files: [{ path: "charts.ts", additions: 42, deletions: 8 }],
     }),
   );
   await writeFile(
     join(ghDir, "issues.json"),
     JSON.stringify([
-      { number: 7, title: "Chart legend overlaps the axis on narrow panels", url: "https://github.com/acme/widgets/issues/7", labels: [], updatedAt: "2026-11-15T10:00:00Z" },
+      {
+        number: 7, title: "Chart legend overlaps the axis on narrow panels", url: "https://github.com/acme/widgets/issues/7", labels: [{ name: "good first issue" }],
+        author: { login: "a-very-long-login-name" }, assignees: [], comments: 12, body: "The legend sits on the axis when the panel is narrow.",
+        createdAt: "2026-11-15T10:00:00Z", updatedAt: "2026-11-15T10:00:00Z",
+      },
       { number: 5, title: "Explain what U means in the change list", url: "https://github.com/acme/widgets/issues/5", labels: [], updatedAt: "2026-11-12T10:00:00Z" },
     ]),
   );
@@ -165,6 +166,8 @@ case "$1" in
   issue) [ "$2" = "list" ] && { cat '${join(ghDir, "issues.json")}'; exit 0; }; echo "not found" >&2; exit 1 ;;
   pr)
     if [ "$2" = "view" ] && [ "$(git branch --show-current)" = "feat/dark-charts" ]; then cat '${join(ghDir, "view.json")}'; exit 0; fi
+    if [ "$2 $3" = "view 42" ]; then cat '${join(ghDir, "view.json")}'; exit 0; fi
+    case "$*" in *"--state open"*) printf '['; cat '${join(ghDir, "view.json")}'; printf ']'; exit 0 ;; esac
     [ "$2" = "list" ] && { printf '[]'; exit 0; }
     echo "no pull requests found" >&2; exit 1 ;;
   api) ;;
@@ -299,28 +302,6 @@ async function setTheme(page: Page, theme: typeof DARK | typeof LIGHT): Promise<
   await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
 }
 
-// The allow-list stays narrow: the step circle's digit passes, the same digit
-// on any other surface of the panel (a count chip, a tab) does not, nor does
-// a cut digit.
-test("the allow-list lets only the step circle's digit through", () => {
-  const row = (surface: string, side: Offender["side"]): Offender => ({
-    area: "Source Control",
-    surface,
-    selector: surface,
-    text: "3",
-    side,
-    gap: side === "cut" ? 0 : 3,
-    min: 4,
-  });
-  expect(allowed(row("span.pr-step-mark", "left"))).toBe(true);
-  expect(allowed(row("span.pr-step-mark", "right"))).toBe(true);
-  expect(allowed(row("span.pr-step-mark", "cut"))).toBe(false);
-  expect(allowed(row("button.scm-view-tab", "right"))).toBe(false);
-  expect(allowed(row("span", "left"))).toBe(false);
-  expect(allowed({ ...row("span.pr-step-mark", "left"), text: "12" })).toBe(false);
-  expect(allowed({ ...row("span.pr-step-mark", "left"), area: "Explorer" })).toBe(false);
-});
-
 test("text keeps its room from the edge of its surface", async () => {
   test.skip(process.platform === "win32", "the fake gh is a POSIX script");
   test.setTimeout(120_000);
@@ -379,10 +360,16 @@ test("text keeps its room from the edge of its surface", async () => {
       await expect(page.locator('[data-panel-section="explorer"]').getByText("theme.ts", { exact: true })).toBeVisible();
       await page.mouse.move(640, 4);
       await both(`${width.name} panels`, "body");
+      const unfold = async (row: string, title: string) => {
+        const button = page.getByTestId(row).filter({ hasText: title }).locator("[aria-expanded]").first();
+        if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
+      };
       // Each view with what shows it has loaded.
       const views = [
         ["Pull requests", () => page.locator("#source-control-tab-pull-requests").click(), "Share for review"],
+        ["Pull request open", () => unfold("pull-request-row", "Dark chart colours"), "Open on GitHub"],
         ["Issues", () => page.locator("#source-control-tab-issues").click(), "Chart legend overlaps"],
+        ["Issue open", () => unfold("issue-row", "Chart legend overlaps"), "Give it to"],
         ["Changes", () => openCommitBox(page), ""],
         ["Stashes", () => chooseMore(page, "Stashes"), ""],
       ] as const;

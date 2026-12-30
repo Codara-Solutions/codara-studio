@@ -3,7 +3,7 @@ import type { LaneFile } from "@shared/source-lanes";
 import type { GitCommitDetail, GitLogRow } from "@shared/types";
 import MadeBy, { commitAgent } from "../MadeBy";
 import { Spinner } from "../git-ui";
-import FixWithAgentButton from "../fix/FixWithAgentButton";
+import AskToFix from "../github/AskToFix";
 import LaneReviewButton from "../lanes/LaneReviewButton";
 import LaneSize, { hasLaneSize } from "../lanes/LaneSize";
 import { splitPath } from "../git-ui";
@@ -289,16 +289,7 @@ export function TipDetails({
               </button>
             );
           }
-          return lane ? (
-            <FixWithAgentButton
-              key={step}
-              cwd={lane.path}
-              kind={step === "fix-checks" ? "checks" : "behind"}
-              label={`Ask ${agent ?? "an agent"} to fix it`}
-              title={step === "fix-checks" ? "Send the failed checks to an agent" : "Ask an agent to resolve the conflicts"}
-              className="tree-do is-main"
-            />
-          ) : null;
+          return lane && pr ? <AskToFix key={step} lane={lane} pr={pr} kind={step === "fix-checks" ? "checks" : "behind"} /> : null;
         })}
         {target && state.action !== "open-agent" ? (
           <button type="button" className="tree-do" data-testid="source-lane-open-chat" onClick={() => actions.onOpenChat(info)}>

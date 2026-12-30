@@ -6,6 +6,10 @@ import type {
   GitHubWorkQueueStatus,
 } from "@shared/github";
 import { Spinner } from "./git-ui";
+import IssueRow from "./github/IssueRow";
+import { isSamePullRequest, readPullRequestDetails } from "./github/pull-request-details";
+import PullRequestRow, { type OwnPullRequest } from "./github/PullRequestRow";
+import type { BranchSources } from "./tree/branch-tips";
 
 interface Props {
   cwd: string;
@@ -17,8 +21,11 @@ interface Props {
     repository: string,
     pullRequest: GitHubPullRequestSummary,
   ) => void;
-  /** The branch's own PR is rendered above the list, so its row is omitted. */
-  omitPullRequest: { repository: string; number: number } | null;
+  /** The branch's own pull request comes first, as its own read brought it. */
+  own: OwnPullRequest | null;
+  /** The repository's main branch, where a new agent starts. */
+  base: string | null;
+  sources: BranchSources;
   onLoading: (loading: boolean) => void;
   /** Everything the list read, of both kinds. */
   onItems: (items: readonly GitHubWorkQueueItem[] | null) => void;
@@ -35,9 +42,10 @@ const QUEUE_FALLBACK_REFRESH_MS = 300_000;
 // A read this recent is still good enough to skip the next one.
 const RESUME_REFRESH_MIN_INTERVAL_MS = 60_000;
 
+const SHOWN = 18;
+
 // The list body of the Source Control GitHub block: open issues and pull
-// requests across the repository, each with its worktree/run action. The
-// header, count, refresh control and block-wide empty state live in
+// requests across the repository. The header, count, refresh control and block-wide empty state live in
 // GitHubSection, so the panel shows exactly one GitHub area.
 export default function GitHubWorkQueue({
   cwd,
@@ -46,12 +54,15 @@ export default function GitHubWorkQueue({
   refreshKey,
   onOpenItem,
   onReviewMerge,
-  omitPullRequest,
+  own,
+  base,
+  sources,
   onLoading,
   onItems,
 }: Props): React.ReactElement {
   const [status, setStatus] = useState<GitHubWorkQueueStatus | null>(null);
   const [loading, setLoading] = useState(false);
+  const [openKey, setOpenKey] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -207,7 +218,7 @@ export default function GitHubWorkQueue({
   );
 
   const ready = status?.kind === "ready" ? status : null;
-  const items = ready ? ready.items.filter((item) => item.kind === kind && !isOmitted(item, omitPullRequest)) : [];
+  const items = withOwn(ready?.items.filter((item) => item.kind === kind) ?? [], kind === "pull-request" ? own : null, sourceWorkspaceId);
   const partial = ready
     ? ready.errors.length > 0 ||
       ready.truncated.errorsOmitted > 0 ||
@@ -215,25 +226,9 @@ export default function GitHubWorkQueue({
       ready.truncated.repositoriesOmitted > 0 ||
       ready.truncated.itemsOmitted > 0
     : false;
-  const showsAnything = Boolean(
-    actionError ||
-      loadError ||
-      (status && status.kind !== "ready") ||
-      items.length > 0 ||
-      partial,
-  );
-
   return (
     <div
       ref={setSurface}
-      aria-label={kind === "issue" ? "Open issues" : "Open pull requests"}
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        // An empty list still mounts (it anchors the visible-only refresh),
-        // but must not occupy a slot in the section's gap-spaced column.
-        ...(showsAnything ? {} : { marginTop: -7 }),
-      }}
     >
       {actionError && !selectedPullRequest && (
         <QueueMessage tone="error" alert>
@@ -245,107 +240,43 @@ export default function GitHubWorkQueue({
         <QueueMessage>{status.message}</QueueMessage>
       )}
       {items.length > 0 && (
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            borderTop: "1px solid var(--rule-soft)",
-            marginTop: 1,
-            paddingTop: 2,
-          }}
-        >
-          {items.slice(0, 18).map((item, index) => {
-            const summary =
-              item.kind === "issue" ? item.issue : item.pullRequest;
-            const action = actionLabel(item);
-            return (
-              <button
+        <div role="list" className="gh-list" aria-label={kind === "issue" ? "Open issues" : "Open pull requests"}>
+          {items.slice(0, SHOWN).map((item) => {
+            const toggle = (): void => setOpenKey((current) => (current === item.key ? null : item.key));
+            return item.kind === "issue" ? (
+              <IssueRow
                 key={item.key}
-                type="button"
-                disabled={busyKey !== null}
-                aria-busy={busyKey === item.key}
-                aria-haspopup={item.kind === "pull-request" ? "dialog" : undefined}
-                onClick={() => {
-                  if (item.kind === "pull-request") {
-                    setActionError(null);
-                    setSelectedPullRequest(item);
-                  } else {
-                    void open(item);
-                  }
+                item={item}
+                base={item.repository === sources.repository ? (base ?? undefined) : undefined}
+                open={openKey === item.key}
+                busy={busyKey === item.key}
+                onToggle={toggle}
+                onOpenItem={() => void open(item)}
+              />
+            ) : (
+              <PullRequestRow
+                key={item.key}
+                cwd={cwd}
+                repository={item.repository}
+                repositoryUrl={item.repositoryUrl}
+                pullRequest={item.pullRequest}
+                own={isOwn(item, own) ? own : null}
+                sources={sources}
+                open={openKey === item.key}
+                onToggle={toggle}
+                onSeeChanges={() => {
+                  setActionError(null);
+                  setSelectedPullRequest(item);
                 }}
-                title={actionDescription(item)}
-                style={{
-                  width: "100%",
-                  minHeight: 42,
-                  padding: "6px 0",
-                  display: "grid",
-                  gridTemplateColumns: "minmax(0, 1fr) auto",
-                  columnGap: 8,
-                  alignItems: "center",
-                  border: 0,
-                  borderTop:
-                    index > 0 ? "1px solid var(--rule-soft)" : "0",
-                  background: "transparent",
-                  color: "var(--ink-dim)",
-                  textAlign: "left",
-                  cursor: busyKey ? "default" : "pointer",
-                  opacity: busyKey && busyKey !== item.key ? 0.55 : 1,
-                }}
-              >
-                <span style={{ minWidth: 0 }}>
-                  <span
-                    style={{
-                      display: "block",
-                      fontSize: 11,
-                      fontWeight: 600,
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {summary.title}
-                  </span>
-                  <span
-                    style={{
-                      display: "block",
-                      marginTop: 2,
-                      fontSize: 10,
-                      color: "var(--muted)",
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {item.repository} · {item.kind === "issue" ? "Issue" : "PR"}{" "}
-                    #{summary.number}
-                    {item.link?.matchCount === 1
-                      ? ` · ${item.link.workspaceName}`
-                      : item.link && item.link.matchCount > 1
-                        ? ` · ${item.link.matchCount} matches`
-                        : ""}
-                    {item.kind === "pull-request"
-                      ? ` · ${queuePullRequestStatus(item.pullRequest)}`
-                      : ""}
-                  </span>
-                </span>
-                <span
-                  style={{
-                    fontSize: 10,
-                    color: "var(--accent-text)",
-                    fontWeight: 650,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {busyKey === item.key ? busyLabel(item) : action}
-                </span>
-              </button>
+                onMerge={onReviewMerge}
+              />
             );
           })}
         </div>
       )}
-      {ready && items.length > 18 && (
+      {ready && items.length > SHOWN && (
         <QueueMessage>
-          Showing 18 of {items.length}. Refresh after finishing an item.
+          Showing {SHOWN} of {items.length}. GitHub has the rest.
         </QueueMessage>
       )}
       {ready && partial && (
@@ -414,18 +345,10 @@ function PullRequestDetailsDialog({
     setDetails(null);
     setLoadError(null);
     setLoading(true);
-    void window.spark.github
-      .pullRequestDetails(cwd, item.pullRequest.number)
+    void readPullRequestDetails(cwd, item.pullRequest)
       .then((next) => {
         if (generation.current !== current) return;
-        // Source Control can be in a different repository from the workspace
-        // queue. PR numbers are unique only within one repository.
-        const expected = `${normalizedUrl(item.repositoryUrl)}/pull/${item.pullRequest.number}`;
-        if (
-          next.pullRequest.number !== item.pullRequest.number ||
-          normalizedUrl(next.pullRequest.url) !== expected ||
-          normalizedUrl(item.pullRequest.url) !== expected
-        ) {
+        if (!isSamePullRequest(next, item.repositoryUrl, item.pullRequest)) {
           setLoadError("The selected repository returned a different pull request. Showing the queue summary.");
           return;
         }
@@ -996,44 +919,6 @@ function formatRelativeTime(value: string): string {
   return new Date(timestamp).toLocaleDateString();
 }
 
-function actionLabel(item: GitHubWorkQueueItem): string {
-  if (item.kind === "pull-request") return "Review";
-  if (item.link?.run) {
-    return isStalePinnedPullRequest(item) ? "Open pinned run" : "Open run";
-  }
-  if (item.link?.matchCount === 1) {
-    return isStalePinnedPullRequest(item)
-      ? "Open pinned worktree"
-      : "Open worktree";
-  }
-  if (item.kind === "issue" && !item.link) return "Draft in Chat…";
-  return "View";
-}
-
-function actionDescription(item: GitHubWorkQueueItem): string {
-  if (item.kind === "pull-request") {
-    return "Inspect the description, changed files, checks and merge readiness.";
-  }
-  if (item.link?.run) return "Open the archived run already linked to this GitHub item.";
-  if (item.link?.matchCount === 1) {
-    return "Switch to the existing isolated worktree for this GitHub item.";
-  }
-  if (item.kind === "issue" && !item.link) {
-    return "Choose an agent and review a draft for this issue in the current workspace.";
-  }
-  return "Open this item on GitHub.";
-}
-
-function queuePullRequestStatus(pullRequest: GitHubPullRequestSummary): string {
-  if (pullRequest.isDraft) return "draft";
-  if (pullRequest.checks.failed > 0) return `${pullRequest.checks.failed} failing`;
-  if (pullRequest.reviewDecision === "CHANGES_REQUESTED") return "changes requested";
-  if (pullRequest.checks.pending > 0) return `${pullRequest.checks.pending} pending`;
-  if (pullRequest.reviewDecision === "APPROVED") return "approved";
-  if (pullRequest.checks.total > 0) return `${pullRequest.checks.successful} passed`;
-  return "open";
-}
-
 function busyLabel(item: GitHubWorkQueueItem): string {
   if (!item.link && item.kind === "issue") return "Drafting…";
   if (
@@ -1046,29 +931,8 @@ function busyLabel(item: GitHubWorkQueueItem): string {
   return "Opening…";
 }
 
-function normalizedUrl(url: string): string {
-  return url.replace(/\/+$/u, "").toLowerCase();
-}
-
 function isExactGitObjectId(value: string | undefined): boolean {
   return /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(value?.trim() ?? "");
-}
-
-function isStalePinnedPullRequest(item: GitHubWorkQueueItem): boolean {
-  if (
-    item.kind !== "pull-request" ||
-    item.link?.origin?.kind !== "github-pull-request"
-  ) {
-    return false;
-  }
-  const currentHead = item.pullRequest.headCommitOid?.trim().toLowerCase();
-  const importedHead =
-    item.link.origin.importedHeadCommitOid.trim().toLowerCase();
-  return (
-    isExactGitObjectId(currentHead) &&
-    isExactGitObjectId(importedHead) &&
-    currentHead !== importedHead
-  );
 }
 
 function QueueMessage({
@@ -1084,26 +948,36 @@ function QueueMessage({
     <div
       role={alert ? "alert" : undefined}
       aria-live={alert ? "polite" : undefined}
-      style={{
-        padding: "2px 0",
-        fontSize: 10.5,
-        lineHeight: 1.45,
-        color: tone === "error" ? "var(--danger)" : "var(--muted)",
-      }}
+      className={tone === "error" ? "gh-say is-bad" : "gh-say"}
     >
       {children}
     </div>
   );
 }
 
-function isOmitted(
-  item: GitHubWorkQueueItem,
-  omit: { repository: string; number: number } | null,
-): boolean {
+function isOwn(item: GitHubWorkQueueItem, own: OwnPullRequest | null): boolean {
   return Boolean(
-    omit &&
+    own &&
       item.kind === "pull-request" &&
-      item.repository === omit.repository &&
-      item.pullRequest.number === omit.number,
+      item.repository === own.repository &&
+      item.pullRequest.number === own.pullRequest.number,
   );
+}
+
+function withOwn(items: GitHubWorkQueueItem[], own: OwnPullRequest | null, sourceWorkspaceId: string): GitHubWorkQueueItem[] {
+  if (!own) return items;
+  const listed = items.find((item) => isOwn(item, own));
+  return [
+    {
+      kind: "pull-request",
+      key: own.pullRequest.url,
+      repository: own.repository,
+      repositoryUrl: own.repositoryUrl,
+      sourceWorkspaceId: listed?.sourceWorkspaceId ?? sourceWorkspaceId,
+      // Its named checks come with the branch's own read only.
+      pullRequest: own.pullRequest,
+      ...(listed?.link ? { link: listed.link } : {}),
+    },
+    ...items.filter((item) => item !== listed),
+  ];
 }

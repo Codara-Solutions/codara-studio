@@ -88,6 +88,14 @@ function heldBy(summary: GitHubPullRequestSummary): string | null {
   }
 }
 
+/** The one step an open pull request asks for, whatever its agent is doing. */
+export function pullRequestStep(pr: BranchPullRequest, checkedOut: boolean): BranchAction | null {
+  // A fix is read and made in the branch's own folder.
+  if (pr.checks === "failing") return checkedOut ? "fix-checks" : null;
+  if (pr.conflicts) return checkedOut ? "fix-conflicts" : null;
+  return pr.checks === "pending" || pr.draft || pr.held ? null : "merge";
+}
+
 const files = (count: number): string => `${count} file${count === 1 ? "" : "s"}`;
 
 /** "Claude Code · api" is Claude Code. */
@@ -123,16 +131,15 @@ export function branchState(
     return { tone: "work", text: changed > 0 ? `Working, ${files(changed)} so far` : "Working", live: true, action: null, need: 3 };
   }
   if (pr) {
-    // A fix is read and made in the branch's own folder.
-    const fix = (action: BranchAction): BranchAction | null => (lane ? action : null);
+    const action = pullRequestStep(pr, lane !== null);
     if (pr.checks === "failing") {
-      return { tone: "bad", text: pr.failed > 1 ? `${pr.failed} checks failed` : "A check failed", live: false, action: fix("fix-checks"), need: 1 };
+      return { tone: "bad", text: pr.failed > 1 ? `${pr.failed} checks failed` : "A check failed", live: false, action, need: 1 };
     }
-    if (pr.conflicts) return { tone: "bad", text: `Conflicts with ${pr.base ?? "main"}`, live: false, action: fix("fix-conflicts"), need: 1 };
+    if (pr.conflicts) return { tone: "bad", text: `Conflicts with ${pr.base ?? "main"}`, live: false, action, need: 1 };
     if (pr.checks === "pending") return { tone: "quiet", text: "Checks are running", live: false, action: null, need: 4 };
     if (pr.draft) return { tone: "quiet", text: "Draft", live: false, action: null, need: 5 };
     if (pr.held) return { tone: "quiet", text: pr.held, live: false, action: null, need: 5 };
-    return { tone: "ok", text: "Ready to merge", live: false, action: "merge", need: 2 };
+    return { tone: "ok", text: "Ready to merge", live: false, action, need: 2 };
   }
   if (agent) {
     const text = changed > 0 ? `${files(changed)} changed` : "Nothing changed yet";
