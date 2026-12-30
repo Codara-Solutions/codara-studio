@@ -14,6 +14,8 @@ import type {
   WorktreeRailCleanupRequest,
   WorktreeRailCleanupResult,
   WorktreeSizeEvent,
+  WorktreeSpaceEvent,
+  WorktreeSpaceItem,
 } from "@shared/worktree-cleanup";
 import type {
   WorktreeCleanupAgentResult,
@@ -38,6 +40,8 @@ import { loadState, updateState } from "../storage";
 import { requestTerminalOp } from "../terminal-bridge";
 import { windowHoldsFolder } from "../window-held";
 import { worktreeSetupService } from "../worktree-setup";
+import { startWorktreeSharing, worktreeShare } from "../worktree-share";
+import { runShareJob } from "../worktree-share/worker-client";
 import { publishState } from "../workspace-state-publish";
 import type { AgentCleanupDeps, ApprovalAsker } from "./agent-tool";
 import { pruneWorktreeArchive, worktreeArchiveRoot } from "./archive";
@@ -150,7 +154,8 @@ async function sizes(): Promise<{ store: SizeStore; measurer: SizeMeasurer }> {
   await store.load();
   measurer ??= createSizeMeasurer({
     store,
-    measure: (path, signal) => measureDirectory(path, { signal }),
+    measure: (path, signal) =>
+      measureDirectory(path, { signal, spaceUse: (root, aborted) => runShareJob({ mode: "measure", root }, aborted) }),
     onEvent: (event: WorktreeSizeEvent) => broadcast("worktreeCleanup:size", event),
   });
   return { store, measurer };
@@ -222,6 +227,53 @@ function startMergedWorktreeSweep(): void {
   );
 }
 
+// ── Free up space ──────────────────────────────────────────────────────────
+
+let spaceJob: AbortController | null = null;
+
+/** The worktrees of the last scan among `ids`, each with why it must be left alone now, if it must. */
+async function spaceTargets(ids: readonly string[]): Promise<Array<{ id: string; path: string; skipped?: string }>> {
+  const { scanWorktreeCleanup } = await import("./scan");
+  const { pathKey } = await import("./inspect");
+  const asked = ids.map((id) => known.get(id)).filter((entry): entry is ScannedWorktree => Boolean(entry && !entry.isMain && !entry.missing));
+  if (!asked.length) return [];
+  const { scan } = await scanWorktreeCleanup(deps(await gitCacheInvalidator()), {
+    onlyPaths: new Set(asked.map((entry) => pathKey(entry.path))),
+  });
+  return asked.map((entry) => {
+    const row = scan.rows.find((candidate) => candidate.id === entry.id);
+    const uses = row?.inUse.map((use) => use.label).join(", ");
+    return { id: entry.id, path: entry.path, ...(row && !uses ? {} : { skipped: row ? `In use: ${uses}` : "Could not be checked" }) };
+  });
+}
+
+/** Looks at (`run` false) or shares the given worktrees, one after the other. */
+async function freeUpSpace(ids: readonly string[], run: boolean): Promise<WorktreeSpaceItem[]> {
+  spaceJob?.abort();
+  const job = (spaceJob = new AbortController());
+  const items: WorktreeSpaceItem[] = [];
+  let freedBytes = 0;
+  for (const target of await spaceTargets(ids)) {
+    if (job.signal.aborted) break;
+    if (target.skipped) {
+      items.push({ id: target.id, bytes: 0, skipped: target.skipped });
+      continue;
+    }
+    if (!run) {
+      items.push({ id: target.id, bytes: await worktreeShare().estimate(target.path, job.signal) });
+      continue;
+    }
+    // Minutes may have passed since the first look.
+    const [now] = items.some((item) => !item.skipped) ? await spaceTargets([target.id]) : [target];
+    const result = now && !now.skipped ? await worktreeShare().share(target.path, job.signal) : null;
+    freedBytes += result?.freedBytes ?? 0;
+    items.push({ id: target.id, bytes: result?.freedBytes ?? 0, ...(now?.skipped ? { skipped: now.skipped } : {}) });
+    broadcast("worktreeCleanup:space", { done: items.filter((item) => !item.skipped).length, freedBytes } satisfies WorktreeSpaceEvent);
+  }
+  if (spaceJob === job) spaceJob = null;
+  return items;
+}
+
 function stringList(value: unknown): string[] | null {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : null;
 }
@@ -234,13 +286,20 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
     void pruneWorktreeArchive(worktreeArchiveRoot(codaraHome()), new Date()).catch(() => undefined);
   }, 60_000).unref();
   startMergedWorktreeSweep();
+  startWorktreeSharing((path) => {
+    void sizes().then(({ store: cache }) => cache.delete(path));
+  });
   handle("worktreeCleanup:scan", async (): Promise<WorktreeCleanupScan> => {
     const { store: cache } = await sizes();
     const { scanWorktreeCleanup } = await import("./scan");
     const result = await scanWorktreeCleanup(deps(await gitCacheInvalidator()), { sizeOf: (id) => cache.get(id) });
     known = new Map(result.worktrees.map((worktree) => [worktree.id, worktree]));
-    return result.scan;
+    return { ...result.scan, canShare: worktreeShare().supported };
   });
+
+  handle("worktreeCleanup:spaceEstimate", (_event, ids: unknown) => freeUpSpace(stringList(ids) ?? [], false));
+  handle("worktreeCleanup:spaceFree", (_event, ids: unknown) => freeUpSpace(stringList(ids) ?? [], true));
+  handle("worktreeCleanup:spaceStop", () => spaceJob?.abort());
 
   // Only worktrees the last scan found are measured, never a path the
   // renderer names.

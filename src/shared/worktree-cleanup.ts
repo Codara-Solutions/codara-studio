@@ -86,7 +86,10 @@ export interface WorktreeArchived {
 }
 
 export interface WorktreeSize {
+  /** What removing the folder frees: what it shares with others is not in it. */
   bytes: number;
+  /** What it shares with other worktrees, where the disk can tell. */
+  sharedBytes?: number;
   /** False when the budget ran out or some folders could not be read: at least `bytes`. */
   complete: boolean;
   measuredAt: number;
@@ -153,6 +156,23 @@ export interface WorktreeCleanupScan {
   rows: WorktreeCleanupRow[];
   /** Null when this platform offers no process scan. */
   processScan: boolean;
+  /** "Free up space" works on this system. */
+  canShare?: boolean;
+}
+
+/** A worktree "Free up space" looked at. */
+export interface WorktreeSpaceItem {
+  id: string;
+  /** About what it can free, or once done what it freed. */
+  bytes: number;
+  /** Why it was left alone. */
+  skipped?: string;
+}
+
+export interface WorktreeSpaceEvent {
+  /** Worktrees done so far, and what they freed. */
+  done: number;
+  freedBytes: number;
 }
 
 /** Sizes measured in the background, sent to the screen as they land. */

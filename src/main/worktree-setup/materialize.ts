@@ -3,13 +3,13 @@
 // no symbolic link is followed out of the repository, and the copy stops at a
 // size and file-count budget.
 //
-// Copies ask for a copy-on-write clone (fs.copyFile with COPYFILE_FICLONE):
-// a reflink on Linux file systems that have them (Btrfs, XFS), a clonefile on
-// APFS through libuv's copyfile(3), and a plain copy anywhere else.
+// Copies ask for a copy-on-write clone (clone-file.ts) and are plain copies
+// where the file system has none.
 
-import { constants as fsConstants, promises as fsp } from "node:fs";
+import { promises as fsp } from "node:fs";
 import { dirname, join, relative as relativePath, resolve, sep } from "node:path";
 import type { WorktreeSetupSkip } from "@shared/worktree-setup";
+import { copyFileCloned } from "../clone-file";
 import { assertCodaraOwnedWrite } from "../outside-write-guard";
 import { removeLinkEntry, type SetupManifest, type SetupManifestCopy, type SetupManifestLink } from "./links";
 import { gitWithInput, ignoredSubset, type CopyCandidate } from "./plan";
@@ -413,7 +413,7 @@ async function copyOneFile(source: string, destination: string, relative: string
   }
   try {
     assertCodaraOwnedWrite(destination);
-    await fsp.copyFile(source, destination, fsConstants.COPYFILE_EXCL | fsConstants.COPYFILE_FICLONE);
+    await copyFileCloned(source, destination);
     const stat = await fsp.lstat(destination);
     result.copiedFiles.push({ path: relative, size: stat.size, mtimeMs: stat.mtimeMs });
     result.copiedBytes += stat.size;

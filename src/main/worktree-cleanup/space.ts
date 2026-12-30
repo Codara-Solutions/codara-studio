@@ -8,7 +8,10 @@ import { writeFileAtomic } from "../fs-atomic";
 // and cached on disk, so the cleanup screen opens on the last known sizes
 // and refreshes the stale ones while it is open.
 //
-// macOS and Linux ask `du -sk -x` (fast, native, stays on one file system);
+// On macOS a file can share its space with a clone of it in another worktree
+// (worktree-share/), which du counts in full, so the share worker measures
+// there first. Otherwise macOS and Linux ask `du -sk -x` (fast, native, stays
+// on one file system);
 // Windows has no du, so a Node walk counts file sizes under an entry and time
 // budget. A walk that runs out of budget, or a folder that cannot be read,
 // gives a lower bound marked incomplete rather than a guess.
@@ -121,6 +124,8 @@ export async function measureDirectory(
     platform?: NodeJS.Platform;
     signal?: AbortSignal;
     du?: DuRunner;
+    /** Counts apart what other folders share; null when it cannot. */
+    spaceUse?: (dir: string, signal?: AbortSignal) => Promise<{ bytes: number; sharedBytes: number } | null>;
     duTimeoutMs?: number;
     walkTimeoutMs?: number;
     walkMaxEntries?: number;
@@ -129,6 +134,11 @@ export async function measureDirectory(
 ): Promise<WorktreeSize> {
   const now = options.now ?? Date.now;
   const platform = options.platform ?? process.platform;
+  if (platform === "darwin") {
+    const use = await options.spaceUse?.(dir, options.signal);
+    if (use) return { ...use, complete: true, measuredAt: now() };
+    if (options.signal?.aborted) return { bytes: 0, complete: false, measuredAt: now() };
+  }
   if (platform !== "win32") {
     const viaDu = await (options.du ?? runDu)(dir, options.duTimeoutMs ?? DU_TIMEOUT_MS, options.signal);
     if (viaDu) return { ...viaDu, measuredAt: now() };
