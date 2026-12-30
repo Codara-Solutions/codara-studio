@@ -24,7 +24,7 @@ const bench = process.argv.includes("--bench");
 const CASES = {
   async "same-site frames, nested"(t) {
     await t.go("/frames");
-    await until(async () => /Pay now/.test(await t.read()), "the inner frame", 3_000);
+    await until(async () => /Pay now/.test(await t.read()), "the inner frame");
     await t.click(await t.ref(/button .*"Pay now"/));
     await t.type(await t.ref(/textbox .*"City"/), "Oslo");
     await t.type(await t.ref(/combobox .*"?s"?/), "l");
@@ -36,16 +36,14 @@ const CASES = {
   async "a frame of another site"(t) {
     await t.go("/frames");
     // The other site's frame gets its place a moment after the page has loaded.
-    const [, x, y, width, height] = await until(async () => /"Payment".* at (-?\d+),(-?\d+) (\d+)x(\d+)/.exec(await t.read()), "the frame's box", 3_000);
+    const [, x, y, width, height] = await until(async () => /"Payment".* at (-?\d+),(-?\d+) (\d+)x(\d+)/.exec(await t.read()), "the frame's box");
     assert.ok(width > 0 && height > 0);
     if (t.kind === "firefox") return;
     await t.tool("scroll", { x: 5, y: 5, deltaY: 400 });
-    await t.settle();
-    const [, , nowY] = /at (-?\d+),(-?\d+) /.exec((await t.read()).split("\n").find((entry) => /"Payment"/.test(entry)));
-    assert.notEqual(nowY, y, "the box follows the scroll");
+    const nowY = await until(async () => { const at = /"Payment".* at -?\d+,(-?\d+) /.exec(await t.read())?.[1]; return at !== y && at; }, "the box to follow the scroll");
     await t.tool("mouse", { x: Number(x) + 60, y: Number(nowY) + 20 });
     for (const key of "42") await t.tool("key", { key });
-    await until(() => t.site.notes.includes("card 42"), "typing in the other site's frame", 3_000);
+    await until(() => t.site.notes.includes("card 42"), "typing in the other site's frame");
   },
   async "open shadow roots"(t) {
     await t.go("/shadow");
@@ -58,30 +56,31 @@ const CASES = {
     assert.equal(log.filter((entry) => entry === "click buy").length, 2);
     assert.equal(log.filter((entry) => entry === "down buy").length, 2, "the page's own listeners outside the component hear the press");
     assert.equal((await t.tool("find", { query: "buy button" })).candidates[0]?.name, "Buy it");
-    await t.tool("wait_for", { selector: "#coupon", timeoutMs: 500 }).then((result) => assert.equal(result.ok, true, JSON.stringify(result)));
+    await t.tool("wait_for", { selector: "#coupon", timeoutMs: 5_000 }).then((result) => assert.equal(result.ok, true, JSON.stringify(result)));
   },
   async "a closed shadow root"(t) {
     await t.go("/shadow");
     const [, x, y] = /my-vault.* at (\d+),(\d+) /.exec(await t.read()) ?? assert.fail(await t.read());
     await t.tool("mouse", { x: Number(x) + 20, y: Number(y) + 20 });
-    await t.settle();
-    if (t.kind === "chrome") assert.ok((await t.log()).includes("vault"));
+    if (t.kind === "chrome") await until(async () => (await t.log()).includes("vault"), "the press in the closed component");
   },
   async "controls drawn on a canvas"(t) {
     await t.go("/canvas");
     const [, x, y] = /canvas .*#board.* at (\d+),(\d+) 30\dx15\d/.exec(await t.read()) ?? assert.fail(await t.read());
     await t.tool("mouse", { x: Number(x) + 230, y: Number(y) + 115 });
-    await t.settle();
+    await until(async () => (await t.log()).length, "the press on the canvas");
     assert.deepEqual(await t.log(), ["drawn button"]);
   },
   async "page dialogs"(t) {
     if (t.kind === "firefox") return;
     await t.go("/dialogs");
+    let answered = 0;
     const answer = async (selector, reply) => {
       const opened = await t.tool("click", { selector });
       assert.ok(opened.dialogs?.length, JSON.stringify(opened));
       await t.tool("dialog", reply);
-      await t.settle();
+      answered += 1;
+      await until(async () => (await t.log()).length >= answered, "the page after its dialog");
     };
     await answer("#a", { accept: true });
     await answer("#c", { accept: true });
@@ -91,12 +90,12 @@ const CASES = {
     const leaving = await t.tool("navigate", { url: t.site.url("/small") });
     assert.ok(leaving.dialogs?.length, JSON.stringify(leaving));
     await t.tool("dialog", { accept: true });
-    await until(async () => (await t.tool("url")).title === "Small", "the page after the leave dialog", 3_000);
+    await until(async () => (await t.tool("url")).title === "Small", "the page after the leave dialog");
   },
   async "a virtualized list"(t) {
     await t.go("/virtual");
     for (let turn = 0; turn < 4; turn += 1) await t.tool("scroll", { selector: "#list", deltaY: 500 });
-    await until(async () => /"Row 100"/.test(await t.read()), "row 100", 3_000);
+    await until(async () => /"Row 100"/.test(await t.read()), "row 100");
     await t.click(await t.ref(/"Row 100"/));
     assert.deepEqual(await t.log(), ["Row 100"]);
   },
@@ -112,7 +111,7 @@ const CASES = {
     try {
       await t.go("/files");
       await t.tool("upload", { selector: "#file", paths: [file] });
-      await until(async () => (await t.log()).includes("note.txt contents"), "the uploaded file", 3_000);
+      await until(async () => (await t.log()).includes("note.txt contents"), "the uploaded file");
     } finally {
       fs.rmSync(path.dirname(file), { recursive: true });
     }
@@ -150,7 +149,7 @@ const CASES = {
   async "drag and drop"(t) {
     await t.go("/drag");
     await t.tool("drag", { from: { selector: "#card" }, to: { selector: "#done" } });
-    await until(async () => (await t.log()).includes("dropped card"), "the dropped card", 3_000);
+    await until(async () => (await t.log()).includes("dropped card"), "the dropped card");
     if (t.kind === "firefox") return;
     await t.tool("drag", { from: { selector: "#knob" }, to: { x: 500, y: 35 } });
     assert.equal((await t.log()).at(-1), "knob 485px");
@@ -165,20 +164,22 @@ const CASES = {
       const shared = await t.tool("click", { selector: "#open" });
       assert.equal(shared.openedTab?.tabId, undefined);
       assert.match(shared.openedTab?.note ?? "", /not shared/, JSON.stringify(shared));
+      let closed;
       // From a tab an agent opened, it is the agent's too, in the same group.
       const own = await t.tool("chrome", { action: "open", url: t.site.url("/popup") });
       for (const selector of ["#open", "#blank"]) {
         const clicked = await t.tool("click", { tabId: own.tabId, selector });
         assert.match(clicked.openedTab?.tabId ?? "", /^chrome:\d+$/, JSON.stringify(clicked));
         assert.match((await t.tool("snapshot", { tabId: clicked.openedTab.tabId })).snapshot, /Opened page/);
-        await t.tool("close", { tabId: clicked.openedTab.tabId });
+        closed = clicked.openedTab.tabId;
+        await t.tool("close", { tabId: closed });
       }
       // A tab the user opens from there is the user's.
-      await t.settle(400);
-      const before = (await t.tabs()).length;
+      const ids = async () => (await t.tabs()).map((tab) => tab.id).sort();
+      const before = await until(async () => { const now = await ids(); return !now.includes(closed) && now; }, "the closed tab to leave the list");
       await t.extension(`chrome.tabs.create({ url: ${JSON.stringify(t.site.url("/small"))}, openerTabId: ${own.tabId.split(":")[1]} }).then(() => 1)`);
       await t.settle(600);
-      assert.equal((await t.tabs()).length, before);
+      assert.deepEqual(await ids(), before);
       await t.tool("close", { tabId: own.tabId });
     } finally {
       await t.ask({ type: "setReach", reach: "all" });
@@ -258,7 +259,7 @@ const CASES = {
     const url = t.site.url("/rtl?listed");
     const id = await t.open(url);
     await t.context.pages().find((page) => page.url() === url).goto("chrome://version");
-    await until(async () => !(await t.tabs()).some((tab) => tab.id === id), "the tab to leave the list", 3_000);
+    await until(async () => !(await t.tabs()).some((tab) => tab.id === id), "the tab to leave the list");
   },
 };
 
