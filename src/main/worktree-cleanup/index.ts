@@ -243,7 +243,8 @@ async function spaceTargets(ids: readonly string[]): Promise<Array<{ id: string;
   return asked.map((entry) => {
     const row = scan.rows.find((candidate) => candidate.id === entry.id);
     const uses = row?.inUse.map((use) => use.label).join(", ");
-    return { id: entry.id, path: entry.path, ...(row && !uses ? {} : { skipped: row ? `In use: ${uses}` : "Could not be checked" }) };
+    const skipped = uses ? `In use: ${uses}` : row && scan.processScan ? undefined : "Could not be checked";
+    return { id: entry.id, path: entry.path, ...(skipped ? { skipped } : {}) };
   });
 }
 

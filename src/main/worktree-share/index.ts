@@ -8,7 +8,7 @@ import * as pty from "../pty-manager";
 import { loadState } from "../storage";
 import { onTerminalAgentTurnEnded, terminalAgentLastTurnAt } from "../terminal-agent-notify";
 import { agentTurnIn } from "../worktree-cleanup/agent-turns";
-import { isAtOrUnder } from "../worktree-cleanup/inspect";
+import { isAtOrUnder, runsInWorktree } from "../worktree-cleanup/inspect";
 import { setShareHooks } from "./hooks";
 import { createWorktreeShare, type WorktreeShareService } from "./service";
 import { runShareJob } from "./worker-client";
@@ -21,9 +21,11 @@ export function worktreeShare(): WorktreeShareService {
     run: runShareJob,
     loadState,
     onBattery: () => powerMonitor.isOnBatteryPower(),
-    agentBusy: (workspaceId, path) => {
+    agentBusy: async (workspaceIds, path) => {
       const now = Date.now();
-      return terminalAgentLastTurnAt(agentTurnIn([workspaceId], [path]), now) === now;
+      if (terminalAgentLastTurnAt(agentTurnIn(workspaceIds, [path]), now) === now) return true;
+      const runs = await import("../orchestration/run-store").then((store) => store.listRuns()).catch(() => null);
+      return !runs || (await runsInWorktree(runs, new Set(workspaceIds), path)) > 0;
     },
     programsIn: async (path) => {
       // Studio itself runs from there (npm run dev).
