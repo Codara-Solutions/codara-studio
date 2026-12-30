@@ -116,21 +116,31 @@ release. Prefer the recovery command above for publication failures.
 
 ## The server package (`codara-studio` on npm)
 
-The server without a screen ([other-computers.md](./other-computers.md)) is
-not part of the nightly release, and nothing publishes it by itself. The first
-time, an owner of the npm account does this by hand:
+The server without a screen ([other-computers.md](./other-computers.md)) goes
+to npm after each nightly release, with the app's version. The `npm` job of
+`release.yml` does it, without a token: npm trusts that workflow. It skips a
+version that is on npm already, so a resumed release does not fail there, and it
+does nothing while the package does not exist. The first time, an owner of the
+npm account does this by hand, from an up to date `main`:
 
-1. `node scripts/build-server-package.mjs --version X.Y.Z` writes
-   `out/server-package`. Look at it: one `cli.cjs`, one dependency.
+1. `npm ci`, then `node scripts/build-server-package.mjs --version X.Y.Z` with
+   the version of the latest release. It writes `out/server-package`: one
+   `cli.cjs`, and `sodium-native` with what it needs, at exact versions.
 2. `npm publish ./out/server-package --access public --dry-run`, then without
-   `--dry-run`, signed in to npm with two-factor login on.
-3. Only when `npm view codara-studio maintainers` shows Codara's account:
+   `--dry-run`, signed in to npm with two-factor login on. A published version
+   can never be used again.
+3. On npmjs.com, in the package's Settings, Trusted publishing, GitHub Actions:
+   organization `Codara-Solutions`, repository `codara-studio`, workflow
+   `release.yml`, no environment, and allow `npm publish`. npm drops this setup
+   when nothing is published with it within two days, so start a release then
+   (`gh workflow run Release`) if none is due.
+4. Only when `npm view codara-studio maintainers` shows Codara's account:
    set `SERVER_COMMAND` in `src/shared/computers.ts` to `"npx codara-studio"`
    and use that command in [other-computers.md](./other-computers.md). Before
    that, whoever takes the name would run code on our users' servers.
 
 Studio and the server must speak the same protocol version
-(`COMPUTERS_PROTOCOL`). Publish a new server when it changes.
+(`COMPUTERS_PROTOCOL`), so update both when it changes.
 
 ## Verifying a release
 
