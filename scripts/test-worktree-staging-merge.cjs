@@ -126,7 +126,7 @@ async function main() {
       const facts = await inspect.mergeFacts(repoContext([pr21]), siteTip, "feat/site", onMain);
       assert.equal(facts.state, "merged", JSON.stringify(facts));
       assert.equal(facts.proof, "pull-request");
-      assert.deepEqual(facts.pullRequest, { number: 21, url: pr21.url });
+      assert.deepEqual(facts.pullRequest, { number: 21, url: pr21.url, headRefName: pr21.headRefName });
       assert.equal(facts.target, "origin/staging", "judged where it landed");
       assert.equal(facts.targetCommit, merge21);
     });

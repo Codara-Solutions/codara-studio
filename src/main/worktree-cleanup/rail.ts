@@ -501,9 +501,12 @@ async function freshlyMade(deps: WorktreeCleanupDeps, repo: RepoContext, workspa
   const target = await targetFor(repo, workspace).catch(() => null);
   if (!head || !target) return true;
   const branch = shortName(registration?.branch);
-  const proof = (await isAncestor(repo.root, head, target.commit).catch(() => true)) ? "ancestor" : "content-in-target";
-  if (!(proof === "ancestor" && !branch) &&
-      (await finishedWork(repo.root, { state: "merged", proof }, head, branch, [workspace]).catch(() => false))) return false;
+  if (await isAncestor(repo.root, head, target.commit).catch(() => true)) {
+    if (branch && (await finishedWork(repo.root, { state: "merged", proof: "ancestor" }, head, branch, [workspace]).catch(() => false))) return false;
+  } else {
+    const facts = branch ? await mergeFacts(repo, head, branch, target).catch(() => null) : null;
+    if (facts?.state !== "merged" || (await finishedWork(repo.root, facts, head, branch, [workspace]).catch(() => false))) return false;
+  }
   // Whether the maker's tab holds it keeps the cautious clock (git's own
   // files too): what lets a removal go is not this clock's to decide.
   return !(await isStale(workspace, head, repo.root, deps.now().getTime(), cautiousClock).catch(() => false));

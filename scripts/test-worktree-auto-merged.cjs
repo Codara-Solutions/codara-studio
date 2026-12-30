@@ -234,6 +234,18 @@ async function main() {
       assert.equal((await stateOf(entry.id)).merge, "empty", "a base commit on no branch is nobody's work");
     });
 
+    await check("work moved to a better-named branch is merged by that branch's pull request, not by the old one's", async () => {
+      const entry = worktree("renamed-work");
+      const tip = commitFile(entry.dir, "named.txt", "named\n", "named work");
+      git(entry.dir, ["switch", "-q", "-c", "feature/better-name"]);
+      const merged = (headRefName) => ({ open: [], merged: [{ number: 9, url: "https://example.invalid/9", headRefName, headRefOid: tip, baseRefName: "main", isCrossRepository: false }] });
+      h.pullRequests = merged("feature/better-name");
+      assert.equal((await stateOf(entry.id)).merge, "merged");
+      h.pullRequests = merged(entry.branch);
+      assert.notEqual((await stateOf(entry.id)).merge, "merged");
+      h.pullRequests = { open: [], merged: [] };
+    });
+
     await check("a new branch that only followed main has no work of its own", async () => {
       const entry = worktree("follower", { createdAt: new Date(Date.now() - 60_000).toISOString() });
       commitFile(repo, "moved-on.txt", "main\n", "main moved on");

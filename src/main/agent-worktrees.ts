@@ -2294,7 +2294,7 @@ interface VerifyOptions {
 export const MAKER_IDLE_MS = 30 * 60_000;
 
 // Moves of a branch that commit nothing, by their words in its reflog.
-const FOLLOWS_BASE = /: Fast-forward$|^reset: |^branch: |^rebase\b.*(?:\(finish\)|finished)/;
+const FOLLOWS_BASE = /: Fast-forward$|^reset: |^[Bb]ranch: |^rebase\b.*(?:\(finish\)|finished)/;
 
 /**
  * Whether the worktree's own work is in its base: merged by a pull request
@@ -2308,12 +2308,14 @@ const FOLLOWS_BASE = /: Fast-forward$|^reset: |^branch: |^rebase\b.*(?:\(finish\
  */
 export async function finishedWork(
   repoRoot: string,
-  merge: { state: string; proof?: string },
+  merge: { state: string; proof?: string; pullRequest?: { headRefName?: string } },
   head: string | null,
   branch: string | null,
   workspaces: readonly Workspace[],
 ): Promise<boolean> {
   if (merge.state !== "merged") return false;
+  // Its own pull request says whose work it is, also after a move to a better name.
+  if (branch && merge.proof === "pull-request" && merge.pullRequest?.headRefName === branch) return true;
   const reused = branch !== null && workspaces.length > 0 && workspaces.every((workspace) => workspace.copyBranch?.branch !== branch);
   if (merge.proof !== "ancestor" && !reused) return true;
   if (!head) return false;
@@ -2341,7 +2343,7 @@ export interface RemovalVerdict {
   target: string | null;
   targetCommit: string | null;
   proof?: MergeProof;
-  pullRequest?: { number: number; url: string };
+  pullRequest?: { number: number; url: string; headRefName?: string };
   mergeStatus: "merged" | "unmerged" | "unknown" | "unchecked";
   // Not merged, but given up by the agent that made it and asks to remove
   // it: its pull request was closed without merging, none is open, and the
@@ -2840,7 +2842,7 @@ export async function verifyRemovable(
     if (switched) block("WORKTREE_BRANCH_MISMATCH");
     if (verdict.archive.length) block("WORKTREE_IGNORED_FILES");
     const finished = await finishedWork(
-      scope.repoCwd, { state: verdict.mergeStatus, proof: verdict.proof }, verdict.tip, copy.branch, [workspace],
+      scope.repoCwd, { state: verdict.mergeStatus, proof: verdict.proof, pullRequest: verdict.pullRequest }, verdict.tip, copy.branch, [workspace],
     ).catch(() => false);
     const kept = isKeptBranch(copy.branch, verdict.target);
     if (!finished || !verdict.proof || kept) {
@@ -2917,7 +2919,7 @@ export async function verifyRemovable(
     const ownerInside = allPanes.includes(ownerPane) || ownerShellInside || !processesKnown;
     const finished =
       (ownerIdle || !ownerInside) &&
-      (await finishedWork(scope.repoCwd, { state: verdict.mergeStatus, proof: verdict.proof }, verdict.tip, switched ?? copy.branch, [workspace]).catch(
+      (await finishedWork(scope.repoCwd, { state: verdict.mergeStatus, proof: verdict.proof, pullRequest: verdict.pullRequest }, verdict.tip, switched ?? copy.branch, [workspace]).catch(
         () => false,
       ));
     if (finished) verdict.blockers = verdict.blockers.filter((code) => code !== "WORKTREE_OWNED_BY_LIVE_AGENT");

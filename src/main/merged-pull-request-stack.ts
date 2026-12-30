@@ -53,7 +53,7 @@ export interface StackProofInput {
 }
 
 export interface StackProof {
-  pullRequest: { number: number; url: string };
+  pullRequest: { number: number; url: string; headRefName?: string };
   /** The pull requests that carried it on, nearest first; empty when it was merged into a landed base. */
   via: number[];
   /**
@@ -118,7 +118,7 @@ export async function proveByMergedPullRequestStack(input: StackProofInput): Pro
   for (const pr of await mergedFor(input.branch)) {
     if (!(await contains(tip, pr.headRefOid))) continue;
     const found = await landed(pr, 0, new Set([pr.number]));
-    if (found) return { pullRequest: { number: pr.number, url: pr.url }, ...found };
+    if (found) return { pullRequest: { number: pr.number, url: pr.url, headRefName: pr.headRefName }, ...found };
   }
   return null;
 }
@@ -145,7 +145,7 @@ export interface HeadProofInput {
 }
 
 export type HeadProof =
-  | { kind: "landed"; pullRequest: { number: number; url: string } }
+  | { kind: "landed"; pullRequest: { number: number; url: string; headRefName?: string } }
   /** Merged with this exact head, but its merge commit is in none of the landing commits. */
   | { kind: "elsewhere"; pullRequest: { number: number; url: string }; base: string };
 
@@ -172,7 +172,7 @@ export async function proveByMergedHead(input: HeadProofInput): Promise<HeadProo
         break;
       }
     }
-    const pullRequest = { number: pr.number, url: pr.url };
+    const pullRequest = { number: pr.number, url: pr.url, headRefName: pr.headRefName };
     if (inLanding) return { kind: "landed", pullRequest };
     if (!elsewhere && pr.baseRefName) elsewhere = { kind: "elsewhere", pullRequest, base: pr.baseRefName };
   }
