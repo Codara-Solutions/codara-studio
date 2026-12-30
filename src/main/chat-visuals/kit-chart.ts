@@ -80,7 +80,7 @@ function chart(el,scope){
       var every=Math.max(1,Math.ceil((longest+12)/Math.max(1,step)));
       x.forEach(function(name,i){
         var half=wide(name)/2;
-        if((n-1-i)%every===0)svg.append(draw("text",{"class":bars?"name":"",x:Math.max(half,Math.min(width-half,at(i))),y:226,"text-anchor":"middle"},name));
+        if((n-1-i)%every===0&&(i===n-1||at(i)+half+8<width-wide(x[n-1])))svg.append(draw("text",{"class":bars?"name":"",x:Math.max(half,Math.min(width-half,at(i))),y:226,"text-anchor":"middle"},name));
       });
       if(!bars)svg.append(mark);
       var dots=[],sums=x.map(function(){return 0;}),thick=Math.min(stack?36:26,(band*.72-2*(groups-1))/groups);

@@ -41,7 +41,7 @@ button:disabled { color: var(--muted-foreground); cursor: default; opacity: .6; 
 button.primary { color: var(--primary-foreground); background: var(--primary); border-color: transparent; }
 button.primary:hover:not(:disabled) { background: color-mix(in oklab, var(--primary) 88%, var(--foreground)); }
 label, button { vertical-align: bottom; }
-label + button { margin-left: 16px; }
+label:not(:has(> input[type=range])) + button { margin-left: 16px; }
 
 .controls, form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 24px; }
 .controls:not(:has(> label)) { gap: 8px; }
@@ -90,11 +90,15 @@ th, td { padding: 8px 12px; text-align: start; vertical-align: top; border-botto
 :is(th, td):last-child { padding-right: 0; }
 tbody tr:last-child > * { border-bottom: 0; }
 tfoot > tr > * { border-top: 1px solid var(--input); border-bottom: 0; font-weight: 600; }
-thead th { color: var(--muted-foreground); font-weight: 500; vertical-align: bottom; }
+@property --more { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes codara-more { from { --more: 36px; } }
+/* Fades out where there is more to the side. */
+:is(.table, .wide) { -webkit-mask: linear-gradient(to right, #000 calc(100% - var(--more)), transparent); animation: codara-more linear; animation-timeline: scroll(self x); }
+:is(thead th, tr:not(:has(td)) > th) { color: var(--muted-foreground); font-weight: 500; vertical-align: bottom; }
 tbody th { font-weight: 500; }
 :is(th, td).num { text-align: end; white-space: nowrap; }
-tr.best > * { background: var(--accent-surface); }
-tr.best > :first-child { box-shadow: -10px 0 var(--accent-surface); }
+tr:is(.best, [aria-pressed=true]) > * { background: var(--accent-surface); }
+tr:is(.best, [aria-pressed=true]) > :first-child { box-shadow: -10px 0 var(--accent-surface); }
 
 dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 20px; }
 dt { color: var(--muted-foreground); }
@@ -107,9 +111,11 @@ dt { color: var(--muted-foreground); }
 .columns > * { min-width: 0; margin: 0 !important; }
 .columns > :not([pick]) { padding-top: 12px; border-top: 1px solid var(--border); }
 .columns > .best { border-top: 2px solid var(--accent); padding-top: 11px; }
-[pick]:not(svg *) { padding: 14px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
-[pick]:not(svg *):hover { border-color: var(--input); }
-[pick][aria-pressed=true]:not(svg *) { border-color: var(--accent); background: var(--accent-surface); }
+[pick]:not(svg *, tr) { padding: 14px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+tr[pick] { cursor: pointer; }
+tr[pick]:hover > * { background: var(--muted); }
+[pick]:not(svg *, tr):hover { border-color: var(--input); }
+[pick][aria-pressed=true]:not(svg *, tr) { border-color: var(--accent); background: var(--accent-surface); }
 aside { padding: 11px 14px; border: 1px solid var(--border); border-radius: 10px; }
 aside.ok { background: color-mix(in oklab, var(--success) 9%, transparent); border-color: color-mix(in oklab, var(--success) 35%, transparent); }
 aside.warn { background: color-mix(in oklab, var(--warning) 9%, transparent); border-color: color-mix(in oklab, var(--warning) 35%, transparent); }
@@ -158,6 +164,7 @@ details + details { margin-top: 0 !important; border-top: 0; }
 
 svg[viewBox] { display: block; width: 100%; height: auto; max-height: 420px; overflow: visible; }
 .wide { overflow: auto hidden; }
+.wide > svg { min-width: var(--least); }
 svg text { fill: var(--foreground); stroke: none; font: 400 12px var(--font-sans); }
 svg.lines { fill: none; stroke: var(--foreground); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 svg [pick] { cursor: pointer; pointer-events: all; transition: opacity .15s; }
@@ -185,7 +192,10 @@ svg [pick]:focus-visible :is(path, circle, rect, line, ellipse, polygon, polylin
 @media (max-width: 520px) {
   .flow { flex-direction: column; }
   .flow > li:not(:last-child)::after { right: auto; left: calc(50% - 4px); top: auto; bottom: -15px; transform: rotate(135deg); }
-  .wide > svg { min-width: 520px; }
+  .table > table { width: max-content; min-width: 100%; }
+  .table :is(th, td) { max-width: 150px; }
+  .table tr > :first-child:not([colspan]) { position: sticky; left: 0; max-width: 112px; background: var(--background); }
+  .table tr:is(.best, [aria-pressed=true]) > :first-child { background: linear-gradient(var(--accent-surface) 0 0) var(--background); }
   .stats { gap: 12px 28px; }
   .stats dd { font-size: 19px; }
   th, td { padding: 7px 8px; }

@@ -6,14 +6,14 @@
 //
 // No backticks or dollar-brace in the script: it is one raw template string.
 
-import { MAX_VISUAL_ASK, MAX_VISUAL_STATE } from "@shared/chat-html";
+import { MAX_VISUAL_ASK, MAX_VISUAL_STATE, VISUAL_STATE } from "@shared/chat-html";
 import { KIT_CHART } from "./kit-chart";
 
 const script = (CHART: string) => String.raw`(function(){
 var doc=document,host=window.parent,framed=host!==window,drawing=!!window.codaraDrawing,done=false;
 var saved=window.codaraState||{},data=Object.create(null),first={},binds=[],waiting=[],seen=new WeakSet(),told={},made={},queued=false,ids=0;
 delete window.codaraState;
-var NAME=/^[A-Za-z_$][\w$]*$/,SKIP="script,style,textarea,pre,[v-pre],[v-for]";
+var NAME=/^[A-Za-z_$][\w$]*$/,SKIP="script,style,textarea,[v-pre],[v-for]";
 function say(text){if(drawing||!done||told[text])return;told[text]=1;console.error("Codara: "+text);}
 function post(method,params){if(framed)host.postMessage({jsonrpc:"2.0",method:method,params:params},"*");}
 function plain(value){try{return typeof value==="function"?undefined:JSON.stringify(value);}catch(error){return undefined;}}
@@ -55,12 +55,24 @@ function shown(value,text){
     return String(value%1?+value.toPrecision(6):value);
   }
   if(typeof value==="object"&&!Array.isArray(value))say("{{"+text+"}} prints an object");
-  if(/\bNaN\b|\bundefined\b/.test(value))say("{{"+text+"}} gives "+value);
+  if(/\bNaN\b|\bundefined\b/.test(value)){
+    say("{{"+text+"}} gives "+value);
+    // The control it counts with may still be on its way.
+    if(!done)return "–";
+  }
   return Array.isArray(value)?value.join(", "):String(value);
 }
-function template(text,scope){
+function template(text,scope,quoted){
   var parts=text.split(/\{\{([\s\S]+?)\}\}/);
-  return function(){return parts.map(function(part,index){return index%2?shown(get(part,scope),part):part;}).join("");};
+  return function(){return parts.map(function(part,index){
+    if(index%2===0)return part;
+    // Code may show braces of its own language.
+    if(quoted)try{
+      if((part.match(/[A-Za-z_$][\w$]*/g)||[]).some(function(word){return word in scope;}))return shown(code(part).call(null,scope),part);
+      throw 0;
+    }catch(error){return "{{"+part+"}}";}
+    return shown(get(part,scope),part);
+  }).join("");};
 }
 
 function off(bind){
@@ -75,21 +87,34 @@ function refresh(){
   binds.slice().forEach(function(entry){if(!off(entry))entry.run();});
 }
 
-var saving=0,last="{}";
+var saving=0,last=null;
 function save(){
-  clearTimeout(saving);
-  saving=setTimeout(function(){
-    var out={};
-    Object.keys(data).forEach(function(key){
-      var own=Object.getOwnPropertyDescriptor(data,key),json=own.get?undefined:plain(own.value);
-      if(json!==undefined&&json!==first[key])out[key]=own.value;
-    });
-    var json=JSON.stringify(out);
-    if(json!==last&&json.length<=${MAX_VISUAL_STATE}){last=json;post("codara/visual/state",{state:json});}
-  },0);
+  var out={};
+  Object.keys(data).forEach(function(key){
+    var own=Object.getOwnPropertyDescriptor(data,key),json=own.get?undefined:plain(own.value);
+    if(json!==undefined&&json!==first[key])out[key]=own.value;
+  });
+  var json=JSON.stringify(out);
+  if(json!==last&&json.length<=${MAX_VISUAL_STATE}){last=json;post("${VISUAL_STATE}",{state:json,page:location.href});}
 }
 // Only what a person did is worth keeping: a page's own timers would write forever.
-["click","keyup","change"].forEach(function(name){window.addEventListener(name,function(event){if(event.isTrusted)save();},true);});
+// At once, as the page may be closed next, and again for handlers that stop the event or come later.
+["click","keyup","input","change"].forEach(function(name){
+  window.addEventListener(name,function(event){if(event.isTrusted){clearTimeout(saving);saving=setTimeout(save,0);}},true);
+  window.addEventListener(name,function(event){if(event.isTrusted)save();});
+});
+// What the user set while the page was still being written.
+window.addEventListener("message",function(event){
+  if(event.source!==host||!event.data||event.data.method!=="${VISUAL_STATE}")return;
+  var next=JSON.parse(event.data.params.state);
+  Object.keys(saved).forEach(function(key){if(!(key in next)&&first[key])next[key]=JSON.parse(first[key]);});
+  Object.keys(next).forEach(function(key){
+    var own=Object.getOwnPropertyDescriptor(data,key);
+    saved[key]=next[key];
+    if(own&&!own.get&&typeof own.value===typeof next[key])data[key]=next[key];
+  });
+  later();
+});
 
 // Attributes
 
@@ -131,7 +156,11 @@ function gate(el,kind,text,scope){
   var taken=function(){return !!(chain&&chain());};
   var own=function(){return kind==="v-else"||!!get(text,scope,el);};
   el.codaraIf=function(){return taken()||own();};
-  bind(el,function(){el.toggleAttribute("data-off",taken()||!own());},true);
+  bind(el,function(){
+    var hide=taken()||!own(),list=el.parentNode&&el.parentNode.codaraList;
+    el.toggleAttribute("data-off",hide);
+    if(list&&el.codaraHidden!==hide){el.codaraHidden=hide;list.update();}
+  },true);
 }
 function attributes(el,scope){
   var list=Array.prototype.slice.call(el.attributes);
@@ -300,10 +329,12 @@ function checklist(list){
   count.setAttribute("role","status");line.setAttribute("aria-hidden","true");
   bar.append(count,line);list.before(bar);
   var update=function(){
-    var ticked=Array.isArray(data[key])?data[key]:[],items=list.querySelectorAll(":scope > li"),total=items.length,now=0;
+    var ticked=Array.isArray(data[key])?data[key]:[],items=list.querySelectorAll(":scope > li"),total=0,now=0;
     each(items,function(item,index){
       var box=item.codaraBox;
-      if(box&&(box.checked=ticked.indexOf(index)>=0))now++;
+      if(box)box.checked=ticked.indexOf(index)>=0;
+      if(item.hasAttribute("data-off"))return;
+      total++;if(box&&box.checked)now++;
     });
     count.textContent=now+" of "+total;line.max=total||1;line.value=now;
   };
@@ -376,7 +407,7 @@ function diff(pre){
 function table(el){
   if(!el.closest(".table")){var box=make("div","table");el.before(box);box.append(el);}
   var numbers=function(){
-    var rows=el.tBodies.length?Array.prototype.concat.apply([],Array.prototype.map.call(el.tBodies,function(body){return Array.prototype.slice.call(body.rows);})):[];
+    var rows=el.tBodies.length?Array.prototype.concat.apply([],Array.prototype.map.call(el.tBodies,function(body){return Array.prototype.filter.call(body.rows,function(row){return row.querySelector("td");});})):[];
     var width=rows[0]?rows[0].cells.length:0;
     for(var column=1;column<width;column++){
       var cells=rows.map(function(row){return row.cells[column];}).filter(Boolean);
@@ -424,7 +455,7 @@ function visit(node,scope,whole){
     if(!done&&!node.nextSibling)node.after(doc.createComment(""));
     if(node.data.indexOf("{{")<0)return;
     seen.add(node);
-    var fill=template(node.data,scope);
+    var fill=template(node.data,scope,!!node.parentNode.closest("pre"));
     return bind(node,function(){var text=fill();if(node.data!==text)node.data=text;});
   }
   if(node.nodeType!==1)return;
@@ -448,10 +479,12 @@ function visit(node,scope,whole){
   for(var child=node.firstChild;child;child=next){next=child.nextSibling;visit(child,scope,whole);}
   // After their children, whose loops add rows and options.
   if(tag==="table")whenClosed(node,whole,function(){table(node);});
-  // Shrunk to a narrow pane its words could not be read.
-  if(tag==="svg"&&node.viewBox.baseVal&&node.viewBox.baseVal.width>520)whenClosed(node,whole,function(){
-    if(!node.querySelector("text"))return;
-    var box=make("div","wide");node.before(box);box.append(node);
+  // It shrinks with the pane until its smallest words are 9px, and scrolls from there.
+  if(tag==="svg"&&node.viewBox.baseVal&&node.viewBox.baseVal.width>320)whenClosed(node,whole,function(){
+    var words=node.querySelectorAll("text"),wide=node.viewBox.baseVal.width;
+    if(!words.length)return;
+    var size=Math.min.apply(null,Array.prototype.map.call(words,function(word){return parseFloat(getComputedStyle(word).fontSize)||12;}));
+    var box=make("div","wide");node.style.setProperty("--least",Math.round(wide*Math.min(1,9/size))+"px");node.before(box);box.append(node);
   });
   if(tag==="select")whenClosed(node,whole,function(){if(node.classList.contains("tabs"))tabs(node);control(node,scope);});
 }

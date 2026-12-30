@@ -214,6 +214,20 @@ test("a button puts words in the message box only when the user presses it", asy
   await harness.page.evaluate(() => { (window as unknown as Page).composer = true; });
 });
 
+test("only the items in sight count in a checklist, code can use values, and a wide drawing stays readable", async () => {
+  await show(await render(`<label><input type="checkbox" name="car"> By car</label>
+<ul class="checklist"><li>Tickets<li v-if="car">Parking<li>Bags</ul>
+<pre>book {{ car ? 'parking' : 'train' }} as {{ name }}</pre>
+<svg viewBox="0 0 700 60"><text x="10" y="30">Left</text><text x="600" y="30">Right end</text></svg>`, "Trip"), { width: 320 });
+  const frame = await finished();
+  await expect(frame.getByText("0 of 2")).toBeVisible();
+  await frame.getByRole("checkbox", { name: "By car" }).check();
+  await expect(frame.getByText("0 of 3")).toBeVisible();
+  await expect(frame.locator("pre")).toHaveText("book parking as {{ name }}");
+  const drawing = await frame.locator(".wide").evaluate((box) => [box.scrollWidth, box.clientWidth, document.documentElement.scrollWidth - innerWidth]);
+  expect(drawing).toEqual([525, 320, 0]);
+});
+
 test("a copy button copies what it names", async () => {
   // Only where the clipboard can be put back as it was.
   const before = await harness.app.evaluate(({ clipboard }) => clipboard.availableFormats().every((format) => format.startsWith("text/"))
@@ -237,8 +251,6 @@ test("what the user set comes back when the page is opened again", async () => {
   let frame = await finished();
   const total = await frame.getByRole("checkbox").count();
   await frame.getByRole("checkbox").nth(1).check();
-  // The page tells Studio at once; closing it in the same instant would lose that.
-  await harness.page.waitForTimeout(100);
   await harness.page.evaluate(() => (window as unknown as Page).show([]));
   await show(visual, { mode: "light" });
   frame = await finished();

@@ -171,8 +171,8 @@ export const isVisualEscape = (data: unknown) => message(data, ESCAPE) !== undef
 
 export const isVisualFrameRemoved = (data: unknown) => message(data, FRAME_REMOVED) !== undefined;
 
-/** What the user set in a page, as JSON. The page sends it after they used a control. */
-const STATE = "codara/visual/state";
+/** What the user set in a page, as JSON. The page sends it after they used a control, and gets what they set in its draft. */
+export const VISUAL_STATE = "codara/visual/state";
 /** A button asks to put text in the composer. */
 const ASK = "codara/visual/ask";
 /** To the page: the next piece of the HTML being written. */
@@ -191,9 +191,12 @@ export function isVisualState(json: unknown): json is string {
 }
 
 export function readVisualState(data: unknown): string | undefined {
-  const state = message(data, STATE)?.state;
+  const state = message(data, VISUAL_STATE)?.state;
   return isVisualState(state) ? state : undefined;
 }
+
+/** The page's own address, by which its last word is known when its frame is already gone. */
+export const visualStateFrom = (data: unknown): unknown => message(data, VISUAL_STATE)?.page;
 
 export function readVisualAsk(data: unknown): string | undefined {
   const text = message(data, ASK)?.text;

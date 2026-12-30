@@ -119,7 +119,8 @@ export async function captureVisualDocument(html: string, options: CaptureOption
     const messages: VisualConsoleMessage[] = [];
     let omitted = 0;
     contents.on("console-message", (event) => {
-      if (event.message.startsWith("%cElectron Security Warning")) return;
+      // The second is Chromium putting off a measurement, not a fault of the page.
+      if (/^(?:%cElectron Security Warning|ResizeObserver loop)/.test(event.message)) return;
       if (messages.length >= MAX_CONSOLE_MESSAGES) { omitted += 1; return; }
       const text = event.message.replaceAll(opened.url, "the page");
       messages.push({
