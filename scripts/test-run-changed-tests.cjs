@@ -27,6 +27,7 @@ try {
   write("scripts/guide-helper.cjs", 'read("docs-guide.md");');
   write("scripts/test-guide.cjs", 'read("docs-guide.md");');
   write("scripts/test-guide-built.cjs", '// test-runner: built\nread("docs-guide.md");');
+  write("scripts/test-guide-word.cjs", 'start("docs-guide");');
   write("scripts/test-indirect.cjs", 'require("./guide-helper.cjs");');
   write("src/first.ts", "export const x = 1;");
   write("src/second.ts", "export const y = 2;");
@@ -38,8 +39,8 @@ try {
   assert.deepEqual(selected(), []);
 
   write("docs-guide.md", "new guide");
-  assert.deepEqual(selected(), ["test-guide-built.cjs", "test-guide.cjs", "test-indirect.cjs"]);
-  assert.deepEqual(selected("--direct"), ["test-guide.cjs"], "a documentation run has no build and skips suites that only share a helper");
+  assert.deepEqual(selected(), ["test-guide-built.cjs", "test-guide-word.cjs", "test-guide.cjs", "test-indirect.cjs"]);
+  assert.deepEqual(selected("--direct"), ["test-guide.cjs"], "a documentation run has no build and skips suites that only share a helper or a word");
   write("docs-guide.md", "guide");
 
   write("src/second.ts", "export const y = 5;");

@@ -157,9 +157,11 @@ function selectTests(changed, { direct = false } = {}) {
   }
 
   // CI's documentation-only runs have no build. Through a shared helper a
-  // document reaches most suites, though none of those reads it.
+  // document reaches most suites, though none of those reads it. Its name
+  // without the ending may be any word, such as the logo's "codara-studio".
   if (direct) {
-    const naming = changed.flatMap((file) => [file, ...(readers.get(file) ?? [])]);
+    const naming = changed.flatMap((file) => [file, ...[...(readers.get(file) ?? [])]
+      .filter((reader) => fs.readFileSync(path.join(ROOT, reader), "utf8").includes(path.basename(file)))]);
     return [...new Set(naming)]
       .filter((file) => tests.has(file))
       .map((file) => file.slice("scripts/".length))
