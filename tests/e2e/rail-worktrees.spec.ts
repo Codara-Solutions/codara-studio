@@ -396,7 +396,7 @@ test("worktrees hang under their project with their PR and their agent", async (
       const confirm = page.getByTestId("workspace-merged-clean-up-confirm");
       await fold.getByTestId("workspace-merged-clean-up").click();
       await expect(confirm).toBeVisible();
-      await expect(confirm).toContainText("Clean up 2 merged worktrees?");
+      await expect(confirm).toContainText("Remove 2 merged worktrees?");
       await expect(confirm.locator("li")).toHaveText(["widgets · feat/old", "widgets · feat/older"]);
       if (process.env.RAIL_WORKTREES_SHOTS) {
         await takeScreenshot(page, { path: join(process.env.RAIL_WORKTREES_SHOTS, "rail-worktrees-clean-up-confirm-dracula.png") });
@@ -405,7 +405,7 @@ test("worktrees hang under their project with their PR and their agent", async (
       await expect(confirm).toHaveCount(0);
       for (const dir of fixture.merged) expect(existsSync(dir)).toBe(true);
       await fold.getByTestId("workspace-merged-clean-up").click();
-      await confirm.getByRole("button", { name: "Clean up" }).click();
+      await confirm.getByRole("button", { name: "Remove" }).click();
       await expect(row(page, "wt-merged")).toHaveCount(0, { timeout: 30_000 });
       await expect(row(page, "wt-merged-too")).toHaveCount(0, { timeout: 30_000 });
       await expect(fold).toHaveCount(0);

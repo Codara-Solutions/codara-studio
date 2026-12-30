@@ -221,6 +221,27 @@ async function main() {
       assert.equal(state.autoRemoveMerged, undefined);
     });
 
+    await check("a used worktree on a new branch is not merged, however its earlier work got into main", async () => {
+      const entry = worktree("squashed");
+      commitFile(entry.dir, "squashed.txt", "work\n", "work");
+      git(repo, ["merge", "-q", "--squash", entry.branch]);
+      git(repo, ["commit", "-qm", "work (#1)"]);
+      git(repo, ["push", "-q", "origin", "main"]);
+      assert.equal((await stateOf(entry.id)).merge, "merged");
+      git(entry.dir, ["switch", "-q", "-c", "feature/after-squash"]);
+      assert.equal((await stateOf(entry.id)).merge, "empty");
+      git(entry.dir, ["switch", "-q", "--detach", "main"]);
+      assert.equal((await stateOf(entry.id)).merge, "empty", "a base commit on no branch is nobody's work");
+    });
+
+    await check("a new branch that only followed main has no work of its own", async () => {
+      const entry = worktree("follower", { createdAt: new Date(Date.now() - 60_000).toISOString() });
+      commitFile(repo, "moved-on.txt", "main\n", "main moved on");
+      git(repo, ["push", "-q", "origin", "main"]);
+      git(entry.dir, ["merge", "-q", "--ff-only", "main"]);
+      assert.equal((await stateOf(entry.id)).merge, "empty");
+    });
+
     await check("a merged worktree with changes nobody committed says so, until they are gone", async () => {
       const entry = mergedWorktree("with-draft");
       assert.equal((await stateOf(entry.id)).uncommitted, undefined);

@@ -460,7 +460,7 @@ test("Clean up stops a program left running in a merged worktree, after naming i
       const confirm = page.getByTestId("workspace-merged-clean-up-confirm");
       const ask = async () => {
         await fold.getByTestId("workspace-merged-clean-up").click();
-        await expect(confirm).toContainText("Clean up 2 merged worktrees?", { timeout: 30_000 });
+        await expect(confirm).toContainText("Remove 2 merged worktrees?", { timeout: 30_000 });
         await expect(confirm).toContainText(`Demo server: stops node server.js (pid ${serverPid}), running`);
         await expect(confirm.locator("li", { hasText: "Plain copy" })).toHaveText("Plain copy");
         await expect(notice).toContainText("Drafted copy: It has uncommitted work (notes.txt). Commit it, or use Delete to review it.");
@@ -476,7 +476,7 @@ test("Clean up stops a program left running in a merged worktree, after naming i
       await shots(page, "rail-clean-up-stop-confirm", 1280);
       expect(alive(serverPid)).toBe(true);
 
-      await confirm.getByRole("button", { name: "Stop and clean up" }).click();
+      await confirm.getByRole("button", { name: "Stop and remove" }).click();
       // The button counts through them while it works.
       await expect(fold.getByTestId("workspace-merged-clean-up")).toHaveText(/^Removing [12] of 2…$/);
       // Uncommitted work takes the third out of the group; why it stayed is still said.

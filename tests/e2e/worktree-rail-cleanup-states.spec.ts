@@ -219,10 +219,10 @@ test("Clean up on the merged fold takes every worktree it counts", async ({}, te
     await fold.getByTestId("workspace-merged-clean-up").click();
     const confirm = page.getByTestId("workspace-merged-clean-up-confirm");
     // One question for all four: the .env is named on its worktree's line.
-    await expect(confirm).toContainText("Clean up 4 merged worktrees?", { timeout: 60_000 });
+    await expect(confirm).toContainText("Remove 4 merged worktrees?", { timeout: 60_000 });
     await expect(confirm).toContainText("Secrets copy: deletes .env");
     await takeScreenshot(page, { path: testInfo.outputPath("rail-states-ask.png") });
-    await confirm.getByRole("button", { name: "Clean up" }).click();
+    await confirm.getByRole("button", { name: "Remove" }).click();
     for (const dir of [deps, squash, made.path]) await expect.poll(() => existsSync(dir), { timeout: 60_000 }).toBe(false);
     // A removal deletes its branch after its folder: the last folder can be
     // gone a moment before its branch.

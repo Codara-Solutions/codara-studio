@@ -239,7 +239,7 @@ async function main() {
 
     // Confirming runs it.
     await cleanUp.click();
-    await confirm.getByRole("button", { name: "Clean up" }).click();
+    await confirm.getByRole("button", { name: "Remove" }).click();
     await expect(confirm).toHaveCount(0);
     // Each worktree the confirm named runs once, in order.
     await expect.poll(() => page.evaluate(() => window.cleaned.slice(1))).toEqual(["a", "c"]);
@@ -262,14 +262,14 @@ async function main() {
     // line per worktree; the yes carries both fingerprints back.
     await page.evaluate(() => window.setMergedNames(["server", "secret", "plain"]));
     await cleanUp.click();
-    await expect(confirm).toContainText("Clean up 3 merged worktrees?");
+    await expect(confirm).toContainText("Remove 3 merged worktrees?");
     await expect(confirm.locator("li")).toHaveText([
       "server: stops node server.js (pid 4242), running 3 h, started by an agent that is still open: the tab “dev”",
       "secret: deletes .env",
       "plain",
     ]);
     await page.evaluate(() => (window.answers = []));
-    await confirm.getByRole("button", { name: "Stop and clean up" }).click();
+    await confirm.getByRole("button", { name: "Stop and remove" }).click();
     await expect(confirm).toHaveCount(0);
     await expect
       .poll(() => page.evaluate(() => window.answers))
@@ -294,7 +294,7 @@ async function main() {
       window.holdPreviews = false;
       window.releasePreviews();
     });
-    await expect(confirm).toContainText("Clean up 4 merged worktrees?");
+    await expect(confirm).toContainText("Remove 4 merged worktrees?");
 
     // On yes, before the first removal has finished, the button counts and
     // the row being removed says so; each row leaves as soon as its own
@@ -306,7 +306,7 @@ async function main() {
       window.setFoldOpen(true);
     });
     const rows = page.getByTestId("harness-row");
-    await confirm.getByRole("button", { name: "Clean up" }).click();
+    await confirm.getByRole("button", { name: "Remove" }).click();
     await expect(cleanUp).toHaveText("Removing 1 of 4…");
     await expect(cleanUp).toBeDisabled();
     await expect(rows).toHaveText(["a: Removing…", "b", "c", "d"]);
@@ -333,14 +333,14 @@ async function main() {
       window.lateGained = false;
     });
     await cleanUp.click();
-    await expect(confirm).toContainText("Clean up 2 merged worktrees?");
+    await expect(confirm).toContainText("Remove 2 merged worktrees?");
     await expect(confirm.locator("li")).toHaveText(["late", "plain"]);
     await page.evaluate(() => (window.lateGained = true));
-    await confirm.getByRole("button", { name: "Clean up" }).click();
+    await confirm.getByRole("button", { name: "Remove" }).click();
     await expect(confirm).toContainText("late still runs vite");
     await expect(confirm).toContainText("It changed since you were asked. Check the list again.");
     assert.deepEqual(await page.evaluate(() => window.cleaned), ["plain"], "late was not removed on the first yes");
-    await confirm.getByRole("button", { name: "Stop and clean up" }).click();
+    await confirm.getByRole("button", { name: "Stop and remove" }).click();
     await expect(confirm).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => window.cleaned)).toEqual(["plain", "late"]);
     assert.deepEqual(
