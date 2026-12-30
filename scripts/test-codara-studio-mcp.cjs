@@ -342,6 +342,7 @@ function sortedEqual(actual, expected, label) {
     assert.match(studio.init.instructions, /codara:\/\/tab link or @mention of an agent: codara_session_inbox\(\{target: link, text\}\) wakes it.*Never poll/);
     assert.match(studio.init.instructions, /"open X".*codara_open_file/, "a terminal agent learns to open a file the user names in Codara's editor");
     assert.match(studio.init.instructions, /Never open notes, plans or docs/, "and leaves the rest closed");
+    assert.match(studio.init.instructions, /in the chat, unasked: .*codara_html_render with html\. No tab, and no saved file/, "what an agent draws goes in the chat");
     assert.match(studio.init.instructions, /view=preview for HTML or Markdown in Studio without a browser tab/);
     assert.deepEqual(studio.definitions.find(tool => tool.name === "codara_open_file").inputSchema.properties.view.enum, ["preview"]);
     assert.match(studio.init.instructions, /codara_worktree_remove/, "a terminal agent learns the worktree lifecycle");

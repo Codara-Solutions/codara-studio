@@ -1784,7 +1784,7 @@ function buildInstructions() {
   ];
   if (listed.has("codara_open_file")) {
     parts.push(
-      "For \"open X\", or a file the user asked you to make for them to read, call codara_open_file with its path. Never open notes, plans or docs you wrote along the way: name the path. Use view=preview for HTML or Markdown in Studio without a browser tab, or line for source.",
+      "For \"open X\", or a file the user asked you to make to read, call codara_open_file with its path: it opens a tab. Never open notes, plans or docs you wrote: name the path. Use view=preview for HTML or Markdown in Studio without a browser tab, or line for source.",
     );
   }
   if (listed.has("codara_notify_user")) {
@@ -1798,7 +1798,7 @@ function buildInstructions() {
     );
   }
   if (listed.has("codara_html_render")) {
-    parts.push("Show, not only tell: when options, a design, a flow or numbers are easier to see than read, draw them unasked: codara_html_preview, then codara_html_render. It opens beside your reply. Plain answers stay text.");
+    parts.push("Show, not only tell: draw options, designs, flows or numbers in the chat, unasked: codara_html_preview, then codara_html_render with html. No tab, and no saved file unless asked. Plain answers stay text.");
   }
   if (listed.has("codara_home_widget")) parts.push("Asked for a widget? codara_home_widget.");
   if (listed.has("codara_session_start")) {
