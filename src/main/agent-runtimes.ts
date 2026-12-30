@@ -134,7 +134,7 @@ async function probeGrokAuth(): Promise<RuntimeAuthProbe> {
   }
 }
 
-async function probeRuntimeAuth(kind: AgentRuntimeKind): Promise<RuntimeAuthProbe> {
+export async function probeRuntimeAuth(kind: AgentRuntimeKind): Promise<RuntimeAuthProbe> {
   if (kind === "codex") return probeCodexAuth();
   if (kind === "claude") return probeClaudeAuth();
   if (kind === "grok") return probeGrokAuth();

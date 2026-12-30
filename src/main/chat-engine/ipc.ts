@@ -1,11 +1,16 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { isSessionPane } from "@shared/agent-sessions";
 import type { ChatEngineRuntime, ChatOpenRequest, ChatResult, ChatSnapshot } from "@shared/chat-engine";
 import type { ChatVisual } from "@shared/chat-visuals";
 import type { TerminalAgentMidTurn } from "../terminal-agent-notify";
+import { codaraHome } from "../codara-home";
 import type { IpcHandle } from "../ipc";
 import { logMain } from "../file-log";
 import { notePointedAgents } from "../pointed-agents";
-import { absolutePath, ChatInputError, parseId, parseIds, parseInput, parseOpenRequest, parseResponse, parseSendOptions, parseSettings } from "./ipc-input";
+import { absolutePath, ChatInputError, parseId, parseIds, parseInput, parseOpenRequest, parseResponse, parseRuntime, parseSendOptions, parseSettings } from "./ipc-input";
 import { trustFolder } from "./launch-trust";
+import type { LimitWaits } from "./limit-waits";
 import type { ChatRegistry } from "./registry";
 import { announceChatStopped } from "./studio-panes";
 import type { ChatFileStore } from "./store";
@@ -13,12 +18,16 @@ import type { ChatFileStore } from "./store";
 // window.spark.chatEngine in main. The engine loads with the first chat, so a
 // Studio without one pays only for this file.
 
-let service: Promise<{ registry: ChatRegistry; store: ChatFileStore }> | null = null;
+interface Engine { registry: ChatRegistry; store: ChatFileStore; waits: LimitWaits }
+
+let service: Promise<Engine> | null = null;
 let open: ChatRegistry | null = null;
 
-function engine(): Promise<{ registry: ChatRegistry; store: ChatFileStore }> {
+const waitsFile = () => join(codaraHome(), "chat-engine", "continue.json");
+
+function engine(): Promise<Engine> {
   return service ??= import("./registry-service").then(({ createChatRegistry }) => {
-    const created = createChatRegistry();
+    const created = createChatRegistry(waitsFile());
     open = created.registry;
     return created;
   });
@@ -94,6 +103,17 @@ export function registerChatEngineIpc(handle: IpcHandle): void {
     announceChatStopped(registry.peek(chatId));
     return registry.stop(chatId);
   });
+  call("continueAtReset", async (registry, [id, itemId]) => {
+    const [chat, item] = [registry.peek(parseId(id)), parseId(itemId, "message")];
+    if (!chat || (chat.paneId && isSessionPane(chat.paneId))) return { ok: false, error: "This chat cannot continue by itself." };
+    return (await engine()).waits.ask(chat, item);
+  });
+  handle("chatEngine:cancelContinue", async (_event, paneId: unknown) => {
+    const pane = parseId(paneId, "pane");
+    // A Studio without chats has nothing to cancel, and loads nothing for it.
+    if (service) (await service).waits.cancel(pane);
+    return { ok: true, value: undefined };
+  });
   call("respond", async (registry, [id, requestId, response]) =>
     registry.respond(parseId(id), parseId(requestId, "question"), parseResponse(response)));
   call("configure", async (registry, [id, settings]) => registry.configure(parseId(id), parseSettings(settings)));
@@ -101,8 +121,18 @@ export function registerChatEngineIpc(handle: IpcHandle): void {
   call("rewind", async (registry, [id, itemId]) => registry.rewind(parseId(id), parseId(itemId, "message")));
   call("fork", async (registry, [id, itemId]) =>
     registry.fork(parseId(id), itemId === undefined || itemId === null ? undefined : parseId(itemId, "message")));
+  handle("chatEngine:continueTargets", async () => (await import("./agent-choice")).agentsToContinueWith());
+  call("continueWith", async (registry, [id, runtime, settings]) => {
+    const result = await registry.continueWith(parseId(id), parseRuntime(runtime), settings === undefined || settings === null ? undefined : parseSettings(settings));
+    // The limit was the other agent's: nothing is left to wait for.
+    if (result.ok) (await engine()).waits.cancel(result.value.paneId);
+    return result;
+  });
   call("close", async (registry, [id, options]) =>
     registry.close(parseId(id), { force: (options as { force?: unknown } | null | undefined)?.force === true }));
+
+  // A chat that waits for its limit goes on without anybody opening it first.
+  if (existsSync(waitsFile())) void engine().catch(() => logMain("chat-engine", "waiting chats could not be read"));
 
   // The store announces every visual it saves, also from agents in terminals.
   void import("./engine-modules").then(({ loadVisualModules }) => loadVisualModules())

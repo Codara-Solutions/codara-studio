@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import type { ChatCapabilities, ChatEngineRuntime, ChatModel, ChatSettings, ChatUsage } from "@shared/chat-engine";
 import AnchoredMenu, { type MenuCloseReason } from "../chat/composer/AnchoredMenu";
@@ -36,6 +36,15 @@ export interface AgentChoice {
   choose(agent: ChatEngineRuntime): void;
 }
 
+/** Going on with another agent in a chat that runs. */
+export interface AgentChange {
+  /** The others this chat can go on with. */
+  load(): Promise<ChatEngineRuntime[]>;
+  /** Why it cannot change now. */
+  blocked: string | null;
+  run(agent: ChatEngineRuntime): void;
+}
+
 /** Keeps only the effort and speed the next model can use. */
 export function modelSettings(model: ChatModel, settings: ChatSettings): ChatSettings {
   const next: ChatSettings = { model: model.id };
@@ -46,10 +55,11 @@ export function modelSettings(model: ChatModel, settings: ChatSettings): ChatSet
   return next;
 }
 
-export function ModelPicker({ runtime, agents, models, settings, capabilities, open, setOpen, configure, returnFocus }: {
+export function ModelPicker({ runtime, agents, change, models, settings, capabilities, open, setOpen, configure, returnFocus }: {
   runtime: BrandRuntime;
-  /** Only before a chat exists: a running one keeps its agent. */
+  /** Before a chat exists. A running one has `change`. */
   agents?: AgentChoice;
+  change?: AgentChange;
   models: ChatModel[];
   settings: ChatSettings;
   capabilities: ChatCapabilities;
@@ -60,43 +70,74 @@ export function ModelPicker({ runtime, agents, models, settings, capabilities, o
 }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState("");
+  const [others, setOthers] = useState<ChatEngineRuntime[] | null>(null);
+  const [next, setNext] = useState<ChatEngineRuntime | null>(null);
+  const columns = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(0);
+  const load = change?.load;
+  useEffect(() => {
+    if (!open || !load) return;
+    let gone = false;
+    void load().catch(() => []).then(list => { if (!gone) setOthers(list); });
+    return () => { gone = true; };
+  }, [open, load]);
   const model = currentModel(models, settings);
   const effort = model?.efforts.find(item => item.id === (settings.effort ?? model.defaultEffort));
   const shown = useMemo(() => filterModels(modelRows(models, model), query), [models, model, query]);
   const name = model?.label ?? settings.model ?? (agents && runtime in AGENT_CLI_LABELS ? AGENT_CLI_LABELS[runtime as ChatEngineRuntime] : "Default model");
-  if (!agents && (!models.length || !(capabilities.modelChange || capabilities.effortChange || capabilities.fastMode))) {
+  const fixed = !agents && (!models.length || !(capabilities.modelChange || capabilities.effortChange || capabilities.fastMode));
+  if (fixed && !change) {
     return settings.model ? <span className="ce-picker is-static"><AgentMark runtime={runtime} /><span>{name}</span></span> : null;
   }
   const close = (reason?: MenuCloseReason) => {
     setOpen(false);
     setQuery("");
+    setNext(null);
     // A click elsewhere already says where the focus goes.
     if (!reason || reason === "escape") returnFocus.current?.focus({ preventScroll: true });
   };
+  // In a running chat a choice in the rail only shows what it would do.
+  const rail: AgentChoice | undefined = agents ??
+    (change && others?.length ? { agents: [runtime as ChatEngineRuntime, ...others], choose: id => {
+      // The menu stands on its bottom edge: a smaller one would move the logos away from the pointer.
+      if (!next) setHeight(columns.current?.parentElement?.clientHeight ?? 0);
+      setNext(id === runtime ? null : id);
+    } } : undefined);
+  const chosen = next ?? runtime;
   return <>
     <button ref={anchor} type="button" className="ce-picker" aria-haspopup="dialog" aria-expanded={open}
       aria-label={`Model: ${name}${effort ? ", " + effort.label : ""}${settings.fastMode ? ", fast" : ""}`} onClick={() => open ? close() : setOpen(true)}>
       <AgentMark runtime={runtime} /><span>{name}</span>{effort && <span className="ce-picker-effort">{effort.label}</span>}{settings.fastMode && <Icon name="bolt" size={13} />}
     </button>
-    <AnchoredMenu anchorRef={anchor} open={open} onClose={close} className="spark-menu ce-menu ce-model-menu" role="dialog" ariaLabel="Model and effort" placement="above" align="end">
-      <div className="ce-model-columns">
-        {agents && <div className="ce-agent-rail" role="radiogroup" aria-label="Agent" onKeyDown={event => {
+    <AnchoredMenu anchorRef={anchor} open={open} onClose={close} className="spark-menu ce-menu ce-model-menu" role="dialog" ariaLabel="Model and effort" placement="above" align="end" focusSignal={fixed ? others?.length : 0}>
+      <div ref={columns} className="ce-model-columns" style={next ? { minHeight: height } : undefined}>
+        {rail && <div className="ce-agent-rail" role="radiogroup" aria-label="Agent" onKeyDown={event => {
           const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
           if (!step) return;
           event.preventDefault();
           event.stopPropagation();
           const buttons = [...event.currentTarget.querySelectorAll("button")];
-          const next = (agents.agents.indexOf(runtime as ChatEngineRuntime) + step + buttons.length) % buttons.length;
-          agents.choose(agents.agents[next]);
-          buttons[next].focus();
+          const at = (rail.agents.indexOf(chosen as ChatEngineRuntime) + step + buttons.length) % buttons.length;
+          rail.choose(rail.agents[at]);
+          buttons[at].focus();
         }}>
-          {agents.agents.map(id => <button key={id} type="button" role="radio" aria-checked={id === runtime} tabIndex={id === runtime ? 0 : -1}
-            aria-label={AGENT_CLI_LABELS[id]} title={AGENT_CLI_LABELS[id]} onClick={() => {
-              agents.choose(id);
+          {rail.agents.map(id => <button key={id} type="button" role="radio" aria-checked={id === chosen} tabIndex={id === chosen ? 0 : -1}
+            data-menu-autofocus={fixed && id === chosen || undefined} aria-label={AGENT_CLI_LABELS[id]} title={AGENT_CLI_LABELS[id]} onClick={() => {
+              rail.choose(id);
               setQuery("");
             }}><AgentMark runtime={id} size={18} /></button>)}
         </div>}
-        {(capabilities.modelChange || agents) && <div className="ce-model-list">
+        {next && change && <div className="ce-agent-change">
+          <h4>Continue with {AGENT_CLI_LABELS[next]}</h4>
+          <p>{AGENT_CLI_LABELS[next]} gets a summary of this chat with your next message, and can read all of it. The session with {AGENT_CLI_LABELS[runtime as ChatEngineRuntime]} stays saved.</p>
+          {change.blocked && <p role="status">{change.blocked}</p>}
+          <button type="button" className="ce-btn is-primary" disabled={!!change.blocked} onClick={() => {
+            change.run(next);
+            close();
+          }}>Continue with {AGENT_CLI_LABELS[next]}</button>
+        </div>}
+        {!next && fixed && <p className="ce-agent-change ce-quiet" role="status">{!others ? "Looking for other agents…" : others.length ? "Choose an agent to continue with." : "No other agent is installed and signed in."}</p>}
+        {!next && !fixed && (capabilities.modelChange || agents) && <div className="ce-model-list">
           <label className="ce-menu-search"><Icon name="search" size={14} />
             <input data-menu-autofocus value={query} placeholder="Search models..." aria-label="Search models" onChange={event => setQuery(event.target.value)}
               onKeyDown={event => {
@@ -117,7 +158,7 @@ export function ModelPicker({ runtime, agents, models, settings, capabilities, o
             {!shown.length && <p className="ce-quiet">{models.length ? "No models found" : "Its models show here after its first chat."}</p>}
           </div>
         </div>}
-        {capabilities.effortChange && <div className="ce-effort">
+        {!next && !fixed && capabilities.effortChange && <div className="ce-effort">
           <h4><span id="ce-effort">Effort</span><span>{name}</span></h4>
           {model?.efforts.length ? <div role="radiogroup" aria-labelledby="ce-effort">
             {model.efforts.map(item => <button key={item.id} type="button" role="radio" aria-checked={item.id === effort?.id}
@@ -128,7 +169,7 @@ export function ModelPicker({ runtime, agents, models, settings, capabilities, o
           </div> : <p className="ce-quiet">No effort levels</p>}
         </div>}
       </div>
-      {capabilities.fastMode && model?.fastMode && <div className="ce-speed" role="radiogroup" aria-label="Speed">
+      {!next && capabilities.fastMode && model?.fastMode && <div className="ce-speed" role="radiogroup" aria-label="Speed">
         {[false, true].map(fast => <button key={String(fast)} type="button" role="radio" aria-checked={!!settings.fastMode === fast}
           title={fast ? "Quicker replies that use your limits faster" : undefined} onClick={() => configure({ fastMode: fast })}>
           {fast && <Icon name="bolt" size={13} />}{fast ? "Fast" : "Standard"}</button>)}

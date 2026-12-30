@@ -123,6 +123,8 @@ interface ItemBase {
   at: number;
   /** Set for work done by a subagent; names that subagent's item. */
   parentId?: string;
+  /** From before this chat changed agents: the agent it was with. The one it has now cannot rewind or fork it. */
+  past?: ChatEngineRuntime;
 }
 
 export type ChatItem = ItemBase & (
@@ -155,6 +157,8 @@ export type ChatItem = ItemBase & (
   | { type: "plan"; text: string; streaming: boolean; state: "proposed" | "accepted" | "rejected" }
   | { type: "visual"; visual: ChatVisual }
   | { type: "compact"; status: "running" | "done" | "error"; tokensBefore?: number; tokensAfter?: number }
+  /** The user went on with another agent here. */
+  | { type: "agent-switch"; from: ChatEngineRuntime; to: ChatEngineRuntime }
   | { type: "notice"; level: "info" | "warning" | "error"; text: string; limit?: ChatLimit; canRetry?: boolean }
 );
 
@@ -251,8 +255,12 @@ export interface ChatSnapshot {
   queue: ChatQueued[];
   /** The queue waits for the user: after a stop, a failed turn or a restart. */
   queueHeld?: boolean;
+  /** When the chat goes on by itself after a usage limit, as the user asked. */
+  continuesAt?: number | null;
   /** The newest turns this chat saw, by id. History the agent replays has none. */
   turns?: Record<string, ChatTurn>;
+  /** What was said before this chat changed agents; opens it with `ChatOpenRequest.continues`. */
+  continues?: string;
   /** True when older items exist before items[0]. */
   earlier: boolean;
   /** Increases by one per event. A gap means: fetch the snapshot again. */
@@ -271,7 +279,7 @@ export type ChatEvent =
   /** The engine fills in `at` when the driver leaves it out. */
   | { type: "turn-ended"; turnId: string; status: "done" | "error" | "stopped"; at?: number }
   | { type: "patch"; patch: Partial<Pick<ChatSnapshot,
-      "state" | "error" | "nativeSessionId" | "title" | "capabilities" | "settings" | "models" | "commands" | "usage" | "queue" | "queueHeld" | "earlier">> };
+      "state" | "error" | "nativeSessionId" | "title" | "capabilities" | "settings" | "models" | "commands" | "usage" | "queue" | "queueHeld" | "continuesAt" | "earlier">> };
 
 export interface ChatEventEnvelope { id: ChatEngineId; seq: number; event: ChatEvent }
 
@@ -285,6 +293,8 @@ export interface ChatOpenRequest {
   settings?: ChatSettings;
   /** The Studio account the pane belongs to; the existing profile ids. */
   accountProfileId?: string;
+  /** From `ChatSnapshot.continues`, for a chat whose session does not exist yet. */
+  continues?: string;
 }
 
 /** Every call resolves; `error` is text for the user. */
@@ -293,6 +303,12 @@ export type ChatResult<T = undefined> = { ok: true; value: T } | {
   /** Only the user's word is missing: trustFolder(cwd), then open again. */
   needsTrust?: true;
 };
+
+/** The chat of the new agent, and the Studio account it runs on. */
+export type ChatContinued = ChatSnapshot & { accountProfileId?: string };
+
+/** The form of `ChatSnapshot.continues`. It names a file. */
+export const isPastId = (id: unknown): id is string => typeof id === "string" && /^past-[a-f0-9-]{36}$/.test(id);
 
 /** What the resumed CLI needs, once the chat process is confirmed gone. */
 export interface ChatHandoff {
@@ -323,6 +339,10 @@ export interface ChatEngineApi {
   /** Every queued id, in the new order. */
   reorderQueue(id: ChatEngineId, queuedIds: string[]): Promise<ChatResult>;
   stop(id: ChatEngineId): Promise<ChatResult>;
+  /** Goes on once the limit in this notice is over (chat-limit.ts), also after a restart. */
+  continueAtReset(id: ChatEngineId, itemId: string): Promise<ChatResult>;
+  /** By pane: its chat may be asleep. */
+  cancelContinue(paneId: string): Promise<ChatResult>;
   /** Ends work left running: these items, or all of it. */
   stopBackground(id: ChatEngineId, itemIds?: string[]): Promise<ChatResult>;
   respond(id: ChatEngineId, requestId: string, response: ChatResponse): Promise<ChatResult>;
@@ -331,6 +351,13 @@ export interface ChatEngineApi {
   /** Drops this user message and everything after it. */
   rewind(id: ChatEngineId, itemId: string): Promise<ChatResult<ChatInput>>;
   fork(id: ChatEngineId, itemId?: string): Promise<ChatResult<{ nativeSessionId: string }>>;
+  /** The agents a chat can go on with: installed, and signed in as far as Studio can tell. */
+  continueTargets(): Promise<ChatEngineRuntime[]>;
+  /**
+   * Goes on with another agent in the same pane. The chat keeps its agent
+   * until the other one has started; its session stays saved.
+   */
+  continueWith(id: ChatEngineId, runtime: ChatEngineRuntime, settings?: ChatSettings): Promise<ChatResult<ChatContinued>>;
   /** Refuses with an error while a turn runs unless `force`. */
   close(id: ChatEngineId, options?: { force?: boolean }): Promise<ChatResult<ChatHandoff>>;
   onEvent(listener: (envelope: ChatEventEnvelope) => void): () => void;

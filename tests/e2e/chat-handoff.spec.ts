@@ -44,7 +44,7 @@ setInterval(() => {}, 1 << 30);
   return f;
 }
 
-async function start(f: Fixture, seed: boolean, inChat?: object, saved: object = {}): Promise<{ app: ElectronApplication; page: Page }> {
+async function start(f: Fixture, seed: boolean, inChat?: object, saved: object = {}, env: Record<string, string> = {}): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await electron.launch({
     args: ["."],
     env: {
@@ -52,7 +52,7 @@ async function start(f: Fixture, seed: boolean, inChat?: object, saved: object =
       HOME: f.home, SHELL: join(f.bin, "bash"), PATH: `${f.bin}${delimiter}${process.env.PATH ?? ""}`,
       CODEX_HOME: join(f.home, "codex"), GROK_HOME: join(f.home, "grok"), CLAUDE_CONFIG_DIR: join(f.root, "claude"),
       SPARK_USER_DATA_DIR: f.home, CODARA_HOME_DIR: f.home, SPARK_HOME_DIR: f.home,
-      SPARK_SKIP_LEGACY_MIGRATION: "1", SPARK_NO_SHELL_INTEGRATION: "1", CODARA_E2E_BIN_CLAUDE: join(f.bin, "claude"),
+      SPARK_SKIP_LEGACY_MIGRATION: "1", SPARK_NO_SHELL_INTEGRATION: "1", CODARA_E2E_BIN_CLAUDE: join(f.bin, "claude"), ...env,
     },
   });
   const page = await app.firstWindow();
@@ -313,6 +313,83 @@ test("a pane saved in the Chat that read the terminal opens as its terminal and 
       expect((await engine(app)).running).toBe(1);
     }).toPass({ timeout: 45_000 });
     await expect(page.locator(`${PANE} .ce-root textarea`).first()).toHaveValue("");
+  } finally {
+    await finish(app, f);
+  }
+});
+
+test("a chat goes on with Codex in its pane, comes back after a relaunch, and goes back to Claude", async () => {
+  test.setTimeout(150_000);
+  const f = await prepare();
+  // Only a file at this path: its driver is the scripted one too.
+  const codex = join(f.bin, "codex");
+  await writeFile(codex, "#!/bin/sh\nexit 1\n");
+  await chmod(codex, 0o755);
+  await mkdir(join(f.home, "codex"), { recursive: true });
+  await writeFile(join(f.home, "codex", "auth.json"), JSON.stringify({ OPENAI_API_KEY: "FAKE_KEY" }));
+  await writeFile(join(f.root, "claude", "settings.json"), JSON.stringify({ apiKeyHelper: "true" }));
+  const env = { CODARA_E2E_BIN_CODEX: codex, SPARK_DISABLE_RUNTIMES: "grok,pi,omp,antigravity" };
+  const scriptCodex = (app: ElectronApplication) => expect(() => app.evaluate(({ app }, { fakeDriver, codex }) => {
+    const fs = process.getBuiltinModule("node:fs");
+    const { join } = process.getBuiltinModule("node:path");
+    const load = process.getBuiltinModule("node:module").createRequire(fakeDriver);
+    const fake = load(fakeDriver).createFakeDriver({ runtime: "codex", auto: ["open", "close", "configure", "stop", "send"] });
+    const chunks = join(app.getAppPath(), "out", "main", "chunks");
+    const chunk = fs.readdirSync(chunks).find((name) => /exports\.codexDriver\s*=/.test(fs.readFileSync(join(chunks, name), "utf8")));
+    if (!chunk) throw new Error("this build has no Codex driver");
+    Object.assign(load(join(chunks, chunk)).codexDriver, {
+      unsupported: async () => null,
+      open: async (context: { binary: string }) => {
+        if (context.binary !== codex) throw new Error("not the fake codex");
+        return fake.driver.open(context);
+      },
+    });
+    const live = globalThis as Record<string, unknown>;
+    live.__codex = fake;
+    (live.__engine as { fake: { auto: Set<string> } }).fake.auto.add("send");
+  }, { fakeDriver: join(process.cwd(), "scripts", "chat-engine-fake-driver.cjs"), codex })).toPass({ timeout: 15_000 });
+  const sent = (app: ElectronApplication, agent: "__codex" | "__engine") => app.evaluate((_electron, agent) => {
+    const live = (globalThis as Record<string, unknown>)[agent] as Record<string, unknown>;
+    const fake = (live.fake ?? live) as { last: { named(name: string): { args: unknown[] }[] } };
+    return JSON.parse(JSON.stringify(fake.last.named("send").map((call) => call.args[0]))) as { text: string; appContext?: { key: string; text: string }[] }[];
+  }, agent);
+  const chat = (page: Page) => page.locator(`${PANE} .ce-root`);
+  const change = async (page: Page, name: string) => {
+    await chat(page).getByRole("button", { name: /^Model:/ }).click();
+    await page.getByRole("radio", { name, exact: true }).click();
+    await page.getByRole("button", { name: `Continue with ${name}` }).click();
+    await expect(page.getByText(`Continued with ${name}`)).toBeVisible({ timeout: 20_000 });
+  };
+  let { app, page } = await start(f, true, {}, {}, env);
+  try {
+    // The first open can be faster than the script; the reload in start() opens it again.
+    await scriptCodex(app);
+    await expect(chat(page)).toHaveAttribute("data-chat-state", "idle", { timeout: 30_000 });
+    const box = () => chat(page).locator("textarea").first();
+    await box().fill("Count the pelicans");
+    await box().press("Enter");
+    await expect.poll(async () => (await sent(app, "__engine")).length).toBe(1);
+    await box().fill("Now the herons");
+    await change(page, "Codex");
+    await expect(box()).toHaveValue("Now the herons");
+    await expect(chat(page).getByText("Count the pelicans")).toBeVisible();
+    await expect.poll(async () => (await engine(app)).running).toBe(0);
+    await box().press("Enter");
+    await expect.poll(async () => (await sent(app, "__codex")).length).toBe(1);
+    const [message] = await sent(app, "__codex");
+    expect(message.text).toBe("Now the herons");
+    expect(message.appContext?.find((entry) => entry.key === "codara_handoff")?.text).toContain("Count the pelicans");
+    await expect.poll(async () => (await leaf(page))?.engineChat).toMatchObject({ runtime: "codex", continues: expect.stringMatching(/^past-/) });
+    await app.close();
+
+    ({ app, page } = await start(f, false, undefined, {}, env));
+    await scriptCodex(app);
+    await page.reload();
+    await expect(page.getByText("Continued with Codex")).toBeVisible({ timeout: 30_000 });
+    await expect(chat(page).getByText("Count the pelicans")).toBeVisible();
+    await change(page, "Claude Code");
+    const opens = (await engine(app)).calls.filter((call) => call.name === "open");
+    expect(opens.at(-1)?.args[0]).toMatchObject({ runtime: "claude", nativeSessionId: SESSION_ID });
   } finally {
     await finish(app, f);
   }

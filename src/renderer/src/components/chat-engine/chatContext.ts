@@ -13,6 +13,8 @@ export interface ChatActions {
   /** Moves an undelivered message back to the composer. */
   takeBack(item: UserItem): void;
   retry(item: ChatItem): void;
+  /** Goes on by itself once the limit in this notice is over. */
+  continueAtReset(item: ChatItem): Promise<void>;
   rewind(item: UserItem): Promise<void>;
   fork(itemId: string): void;
   /** Ends these agents, or says why one goes on. */
@@ -32,6 +34,8 @@ export interface ChatRowContext {
   canFork: boolean;
   /** False while a turn runs: history cannot move under it. */
   settled: boolean;
+  /** The limit notice that offers to go on by itself. */
+  continuable: string | null;
   /** Whether work that outlives its turn can be ended by itself. */
   canStopBackground: boolean;
   /** Subagents of this agent that wait for an answer here. */

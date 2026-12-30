@@ -57,6 +57,30 @@ async function main() {
     await expectSoon(page.getByRole("button", { name: "Preview shot.png" })).toHaveCount(0);
   });
 
+  const limitStop = resetsAt => [user("u1", "Go on"), { id: "n1", type: "notice", turnId: "t", at: 2, level: "warning", text: "You have used all of your 5 hour limit.", limit: { label: "5 hour limit", ...resetsAt && { resetsAt } }, canRetry: true }];
+
+  test("a chat stopped by a limit offers to continue at the reset, waits in sight and can be cancelled", async page => {
+    await start(page, { items: limitStop(Date.now() + 2 * 3600e3) });
+    const button = page.getByRole("button", { name: /^Continue at \d/ });
+    await button.click();
+    assert.deepEqual((await calls(page, "continueAtReset")).map(call => call.slice(1)), [["chat-1", "n1"]]);
+    await expectSoon(page.getByText(/^Claude continues at \d.*\.$/)).toBeVisible();
+    await expectSoon(button).toHaveCount(0);
+    await page.getByRole("button", { name: "Cancel" }).click();
+    assert.deepEqual((await calls(page, "cancelContinue")).map(call => call.slice(1)), [["pane-1"]]);
+    await expectSoon(page.getByText(/^Claude continues/)).toHaveCount(0);
+    await expectSoon(button).toBeVisible();
+  });
+
+  test("no button to continue without a reset time, or once the chat went on", async page => {
+    await start(page, { items: limitStop(null) });
+    await expectSoon(page.getByText("5 hour limit reached")).toBeVisible();
+    await expectSoon(page.getByRole("button", { name: /^Continue/ })).toHaveCount(0);
+    await start(page, { items: [...limitStop(Date.now() + 3600e3), user("u2", "Try the other way")] });
+    await expectSoon(page.getByText("Try the other way")).toBeVisible();
+    await expectSoon(page.getByRole("button", { name: /^Continue/ })).toHaveCount(0);
+  });
+
   test("pasted and dropped pictures attach", async page => {
     await start(page);
     await expectSoon(box(page)).toBeFocused();
@@ -1043,6 +1067,194 @@ async function main() {
     assert.ok(result.renders.turn <= 60, "each delta renders at most one turn");
     assert.ok(result.renders.block <= 60, "each delta renders at most one block");
     assert.ok(result.renders.turn > 0);
+  });
+
+  const FIND = process.platform === "darwin" ? "Meta+F" : "Control+F";
+  const count = page => page.locator(".codara-find__count");
+  const painted = (page, name = "codara-find-match") => page.evaluate(name => [...CSS.highlights.get(name) ?? []].map(String), name);
+
+  test("find reaches folded, long, unmounted and older messages, and gives the focus back", async page => {
+    const long = "line\n".repeat(40) + "the needle at the end";
+    await page.evaluate(older => { window.engine.earlierPages = [{ items: older, earlier: false }]; }, [user("old", "An old needle"), say("oldest", "Yes.")]);
+    await start(page, { earlier: true, items: [
+      user("first", "A **nee**dle at the start"), say("reply", "Nothing here"),
+      ...Array.from({ length: 60 }, (_, i) => [user("u" + i, "Question " + i), say("s" + i, "Answer " + i)]).flat(),
+      user("long", long),
+      user("ask", "Go"), say("note", "A `needle` in a note\n\n```ts\nneedle();\n```"), { id: "tool", type: "tool", kind: "command", turnId: "t", at: 2, title: "Run", detail: "needle --version", status: "done" }, say("end", "Done. See [the docs](https://needle.test)."),
+    ] });
+    await box(page).fill("A draft");
+    await page.keyboard.press(FIND);
+    const field = page.getByRole("textbox", { name: "Find" });
+    await expectSoon(field).toBeFocused();
+    await page.keyboard.type("needle");
+    // It starts at what is in view, and opens the long message there.
+    await expectSoon(count(page)).toHaveText("2 of 4");
+    await expectSoon(page.getByText("the needle at the end")).toBeInViewport();
+    // A link's address and a command are not the conversation. The fold opens.
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expectSoon(count(page)).toHaveText("4 of 4");
+    await expectSoon(page.locator('[data-message="note"] pre')).toBeInViewport();
+    assert.deepEqual(await painted(page, "codara-find-current"), ["needle"]);
+    await page.keyboard.press("Enter");
+    await expectSoon(count(page)).toHaveText("1 of 4");
+    await expectSoon(page.locator('[data-message="first"]')).toBeInViewport();
+    await expectSoon(page.getByText("Older messages are not loaded yet.")).toBeVisible();
+    await page.getByRole("button", { name: "Load and search them" }).click();
+    await expectSoon(count(page)).toHaveText("2 of 5");
+    await expectSoon(page.getByText("Older messages")).toHaveCount(0);
+    await page.keyboard.press("Shift+Enter");
+    await expectSoon(page.getByText("An old needle")).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await expectSoon(field).toHaveCount(0);
+    await expectSoon(box(page)).toBeFocused();
+    assert.deepEqual(await painted(page), []);
+  });
+
+  test("typing in find renders no row, and a running reply is counted", async page => {
+    const items = Array.from({ length: 80 }, (_, i) => [user("u" + i, "Question " + i), say("a" + i, "Answer **" + i + "**")]).flat();
+    items[159] = { ...items[159], streaming: true };
+    await start(page, { state: "working", turnId: "t", items });
+    await expectSoon(box(page)).toBeFocused();
+    await page.keyboard.press(FIND);
+    await page.getByRole("textbox", { name: "Find" }).waitFor();
+    await page.evaluate(() => { window.__chatRenders = {}; });
+    await page.keyboard.type("Answer 79");
+    await expectSoon(count(page)).toHaveText("1 of 1");
+    assert.deepEqual(await page.evaluate(() => window.__chatRenders), {});
+    await emit(page, { type: "delta", itemId: "a79", text: " and Answer 79" });
+    await expectSoon(count(page)).toHaveText("1 of 2");
+    await expect.poll(() => painted(page)).toEqual(["Answer 79", "Answer 79"]);
+  });
+
+  // Selects from the first to the last word given, inside one message.
+  const select = (page, message, from, to = from) => page.evaluate(([message, from, to]) => {
+    const root = document.querySelector(`[data-message="${message}"]`);
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    const range = document.createRange();
+    const first = nodes.find(node => node.data.includes(from));
+    const last = nodes.findLast(node => node.data.includes(to));
+    range.setStart(first, first.data.indexOf(from));
+    range.setEnd(last, last.data.indexOf(to) + to.length);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  }, [message, from, to]);
+  const quoteButton = page => page.getByRole("button", { name: "Quote", exact: true });
+
+  test("quotes parts of a reply with their lines and code, and keeps them over a remount", async page => {
+    const reply = "Intro line one\nline **two** here\n\n1. First\n2. Use `a.b` now\n   - deep\n3. Third\n\n```ts\nif (a) {\n  b();\n}\n```\n\nLast words.";
+    await start(page, { items: [user("ask", "My words"), say("r", reply)] });
+    await box(page).fill("Before");
+    await select(page, "ask", "My words");
+    await page.waitForTimeout(150);
+    await expectSoon(quoteButton(page)).toHaveCount(0);
+    await select(page, "r", "line one", "Last");
+    await quoteButton(page).click();
+    const first = "Before\n\n> line one\n> line two here\n>\n> 1. First\n> 2. Use `a.b` now\n>    - deep\n> 3. Third\n>\n> ```ts\n> if (a) {\n>   b();\n> }\n> ```\n>\n> Last\n\n";
+    await expectSoon(box(page)).toHaveValue(first);
+    await expectSoon(box(page)).toBeFocused();
+    await expectSoon(quoteButton(page)).toHaveCount(0);
+    await page.keyboard.type("Why?");
+    await select(page, "r", "();");
+    await quoteButton(page).click();
+    await select(page, "r", "Third");
+    await quoteButton(page).click();
+    const all = first + "Why?\n\n> `();`\n\n> Third\n\n";
+    await expectSoon(box(page)).toHaveValue(all);
+    await page.evaluate(() => window.show());
+    await expectSoon(box(page)).toHaveValue(all);
+  });
+
+  test("the Quote button leaves the selection for copy and follows a drag", async page => {
+    await start(page, { items: [user("ask"), say("r", "Some words to quote here.")] });
+    const words = page.getByText("Some words to quote here.");
+    await words.click({ clickCount: 3 });
+    await expectSoon(quoteButton(page)).toBeVisible();
+    await page.evaluate(() => document.addEventListener("copy", event => { event.preventDefault(); window.copiedText = String(getSelection()).trim(); }));
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+C" : "Control+C");
+    assert.equal(await page.evaluate(() => window.copiedText), "Some words to quote here.");
+    await box(page).click();
+    await expectSoon(quoteButton(page)).toHaveCount(0);
+  });
+
+  const pickAgent = async (page, name) => {
+    await page.getByRole("button", { name: /^Model:/ }).click();
+    await page.getByRole("radio", { name, exact: true }).click();
+  };
+  const goOn = page => page.getByRole("button", { name: "Continue with Codex" });
+  const changes = page => page.evaluate(() => window.engine.calls.filter(([name]) => name === "continueWith"));
+
+  test("another agent is offered in the model menu, and only the button changes it", async page => {
+    await page.evaluate(() => localStorage.setItem("codara.home.chosen", JSON.stringify({ settings: { codex: { model: "gpt" } } })));
+    await start(page, { items: [user("ask"), say("r", "Done.")] });
+    assert.equal(await page.evaluate(() => window.engine.calls.some(([name]) => name === "continueTargets")), false);
+    await box(page).fill("Go on with this");
+    await page.evaluate(() => { window.engine.replies.continueWith = () => new Promise(done => { window.answer = done; }); });
+    await pickAgent(page, "Claude Code");
+    await page.keyboard.press("ArrowDown");
+    await expectSoon(page.getByRole("heading", { name: "Continue with Codex" })).toBeVisible();
+    await expectSoon(page.getByLabel("Search models")).toHaveCount(0);
+    await page.keyboard.press("ArrowUp");
+    await expectSoon(page.getByLabel("Search models")).toBeVisible();
+    await page.keyboard.press("ArrowDown");
+    assert.deepEqual(await changes(page), []);
+    await goOn(page).click();
+    await expectSoon(page.getByText("Starting Codex…")).toBeVisible();
+    assert.deepEqual(await changes(page), [["continueWith", "codex", { model: "gpt" }]]);
+
+    await box(page).press("Enter");
+    await expectSoon(page.getByRole("alert")).toContainText("Wait until Codex has started");
+    await expectSoon(box(page)).toHaveValue("Go on with this");
+    await page.evaluate(() => window.answer({ ok: false, error: "Codex is not signed in." }));
+    await expectSoon(page.getByRole("alert")).toContainText("Codex is not signed in.");
+    await expectSoon(page.getByText("Starting Codex…")).toHaveCount(0);
+    await box(page).press("Enter");
+    await expectSoon(page.getByRole("article", { name: "You" })).toHaveCount(2);
+  });
+
+  test("an agent at work cannot be changed, and the menu says why", async page => {
+    await start(page, { state: "working", turnId: "t", items: [user("ask")] });
+    await pickAgent(page, "Codex");
+    await expectSoon(goOn(page)).toBeDisabled();
+    await expectSoon(page.getByText("Claude is working. Wait until it is done, or stop it.")).toBeVisible();
+    await page.evaluate(() => window.engine.emit({ type: "patch", patch: { state: "idle", turnId: null } }));
+    await expectSoon(goOn(page)).toBeEnabled();
+  });
+
+  test("an agent without models still offers the others, or says there are none", async page => {
+    await start(page, { runtime: "claude", models: [], settings: {}, items: [user("ask")] });
+    await pickAgent(page, "Codex");
+    await expectSoon(goOn(page)).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => { window.engine.targets = ["claude"]; });
+    await page.getByRole("button", { name: /^Model:/ }).click();
+    await expectSoon(page.getByText("No other agent is installed and signed in.")).toBeVisible();
+  });
+
+  test("a new folder is asked about before the other agent starts", async page => {
+    await start(page, { items: [user("ask")] });
+    await page.evaluate(() => { window.engine.replies.continueWith = { ok: false, error: "Codex can run files here.", needsTrust: true }; });
+    await box(page).fill("/release-notes");
+    await box(page).press("Enter");
+    await expectSoon(page.getByRole("button", { name: "Remove skill release-notes" })).toBeVisible();
+    await pickAgent(page, "Codex");
+    await goOn(page).click();
+    await expectSoon(page.getByRole("alert")).toContainText("Codex can run files here.");
+    await page.evaluate(() => { window.engine.replies.continueWith = { ok: true, value: {} }; });
+    await page.getByRole("button", { name: "Trust and start" }).click();
+    await expectSoon(page.getByRole("alert")).toHaveCount(0);
+    await expectSoon(box(page)).toHaveValue(/^Use the release-notes skill\./);
+    assert.deepEqual(await page.evaluate(() => window.engine.calls.map(([name]) => name).filter(name => /trust|continueWith/i.test(name))), ["continueWith", "trustFolder", "continueWith"]);
+  });
+
+  test("a line says where the agent changed, and what came before is read only", async page => {
+    await start(page, { items: [{ ...user("old"), past: "claude" }, { ...say("before", "Old answer."), past: "claude" },
+      { id: "sw", type: "agent-switch", turnId: null, at: Date.now(), from: "claude", to: "codex" }, user("new"), say("after", "New answer.")] });
+    await expectSoon(page.getByText("Continued with Codex")).toBeVisible();
+    await expectSoon(page.getByRole("button", { name: "Edit from here" })).toHaveCount(1);
+    await expectSoon(page.getByRole("button", { name: "Fork from this response" })).toHaveCount(1);
   });
 
   test("reduced motion stops the shimmer", async page => {

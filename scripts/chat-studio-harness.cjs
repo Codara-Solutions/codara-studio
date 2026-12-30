@@ -89,6 +89,8 @@ async function loadStudio() {
     stdin: { contents: `
       export { ChatRegistry } from "./chat-engine/registry";
       export { emptyStoredChat } from "./chat-engine/store";
+      export { LimitWaits } from "./chat-engine/limit-waits";
+      export * from "@shared/chat-limit";
       export { StudioChats } from "./chat-engine/studio-events";
       export * as panes from "./chat-engine/studio-panes";
       export * as notifier from "./terminal-agent-notify";
@@ -112,7 +114,13 @@ async function loadStudio() {
 /** Wires a registry the way registry-service.ts does. */
 function createWorld(mod, options = {}) {
   const fake = createFakeDriver({ auto: ["open", "close", "configure", "send", "steer", "stop", "respond"], ...options });
-  const studio = new mod.StudioChats(options.findTranscript ?? (async () => null));
+  const waits = options.waits && new mod.LimitWaits({
+    chat: (pane) => registry.peekPane(pane), send: (chat) => studio.send(chat, mod.CONTINUE_TEXT, "studio"),
+    login: async () => "account", wake: async () => {}, changed() {}, log() {}, ...options.waits,
+  });
+  const studio = new mod.StudioChats(options.findTranscript ?? (async () => null), waits ? {
+    userWrote: ({ paneId }) => waits.cancel(paneId), continuing: (now) => waits.soon(now),
+  } : undefined);
   mod.panes.providePaneChats(studio);
   const saved = new Map();
   const registry = new mod.ChatRegistry({
@@ -123,11 +131,16 @@ function createWorld(mod, options = {}) {
     prepare: async () => ({ binary: "/bin/agent", env: {}, launchArgs: [], accountProfileId: options.account ?? "account", release() {} }),
     awaiting: options.awaiting,
     opened: (chat) => studio.opened(chat),
-    publish: (envelope) => studio.event(envelope),
+    continuesAt: (chat) => waits?.until(chat) ?? null,
+    publish: (envelope) => {
+      studio.event(envelope);
+      const chat = registry.peek(envelope.id);
+      if (chat) waits?.event(chat, envelope.event);
+    },
     log() {},
     listVisuals: async () => [],
   });
-  return { fake, studio, registry };
+  return { fake, studio, registry, waits };
 }
 
 module.exports = { createWorld, loadStudio };
