@@ -335,6 +335,10 @@ async function main() {
           mergeStateStatus: "CLEAN",
           headCommitOid: "a".repeat(40),
           checks: { total: 1, successful: 1, failed: 0, pending: 0 },
+          author: "review-agent",
+          additions: 31,
+          deletions: 7,
+          changedFiles: 2,
         },
         author: "review-agent",
         body: "What changed\n\nSafe details",
@@ -444,8 +448,33 @@ async function main() {
         "--limit",
         String(github.GITHUB_ISSUE_LIST_LIMIT),
         "--json",
-        "number,title,url,labels,updatedAt",
+        "number,title,url,labels,updatedAt,createdAt,author,assignees,comments,body",
+        "--jq",
+        "map(. + {comments: (.comments | length), body: ((.body // \"\")[0:601])})",
       ]);
+    }
+
+    {
+      // What a stranger wrote comes as bounded plain text, and odd names are left out.
+      const listed = (extra) => ({ number: 7, title: "Rows jump", url: "https://github.com/codara/studio/issues/7", labels: [], ...extra });
+      const { adapter } = fakeAdapter(github, [{
+        stdout: JSON.stringify([
+          listed({
+            author: { login: "sam" }, assignees: [{ login: "lena" }, { login: "" }], comments: 2, createdAt: "2026-07-30T09:00:00Z",
+            body: "<!-- Describe the bug -->\r\nIt jumps\u0000 \u202Eback.\n\n\n\nAlways.",
+          }),
+          listed({ author: { login: "a b" }, assignees: [], comments: 0, body: "x".repeat(601) }),
+        ]),
+        stderr: "",
+      }]);
+      const [first, second] = await adapter.listOpenIssues("/repo");
+      assert.deepEqual(first, {
+        number: 7, title: "Rows jump", url: "https://github.com/codara/studio/issues/7", labels: [],
+        author: "sam", assignees: ["lena"], excerpt: "It jumps back.\n\nAlways.", comments: 2, createdAt: "2026-07-30T09:00:00Z",
+      });
+      assert.equal(second.author, undefined);
+      assert.equal(second.excerptTruncated, true);
+      assert.equal(second.comments, 0);
     }
 
     {
