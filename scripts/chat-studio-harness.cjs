@@ -132,11 +132,10 @@ function createWorld(mod, options = {}) {
     awaiting: options.awaiting,
     opened: (chat) => studio.opened(chat),
     continuesAt: (chat) => waits?.until(chat) ?? null,
-    publish: (envelope) => {
-      studio.event(envelope);
-      const chat = registry.peek(envelope.id);
-      if (chat) waits?.event(chat, envelope.event);
-    },
+    publish: (envelope) => mod.panes.tellEach([(told) => studio.event(told), mod.panes.announceChatEvent, ({ id, event }) => {
+      const chat = registry.peek(id);
+      if (chat) waits?.event(chat, event);
+    }], envelope, () => {}),
     log() {},
     listVisuals: async () => [],
   });

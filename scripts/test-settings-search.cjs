@@ -103,6 +103,8 @@ const ROW_PROPS = {
   Disclosure: ["anchor"],
 };
 
+const machinesPage = () => read(path.join(COMPONENTS, "machines", "MachinesSettings.tsx")) + "\n" + read(path.join(COMPONENTS, "computers", "ComputersSettings.tsx"));
+
 /** Every row name a source renders: [{ name, line }]. */
 function renderedRows(source) {
   const rows = [];
@@ -197,7 +199,7 @@ async function main() {
     for (const row of renderedRows(remote.replace(pairing, ""))) {
       if (!findable("remote-access", row.name)) missing.push(`remote-access › ${row.name}`);
     }
-    for (const row of renderedRows(read(path.join(COMPONENTS, "machines", "MachinesSettings.tsx")))) {
+    for (const row of renderedRows(machinesPage())) {
       if (!findable("machines", row.name)) missing.push(`machines › ${row.name}`);
     }
     for (const file of CHROME_SECTION_FILES) {
@@ -267,7 +269,7 @@ async function main() {
       renderedRows(read(path.join(COMPONENTS, "RemoteAccessSettings.tsx"))).map((row) => row.name),
     );
     rendered.machines = new Set(
-      renderedRows(read(path.join(COMPONENTS, "machines", "MachinesSettings.tsx"))).map((row) => row.name),
+      renderedRows(machinesPage()).map((row) => row.name),
     );
     for (const row of renderedRows(read(path.join(COMPONENTS, "cross-workspace", "CrossWorkspaceTerminalsSetting.tsx")))) rendered.agents.add(row.name);
     for (const row of launchArgsRows()) rendered.agents.add(row.name);

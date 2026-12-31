@@ -2,7 +2,7 @@ import { isAgentInboxNotice, isSessionPane, type ChatChild } from "@shared/agent
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import type {
-  ChatEngineRuntime, ChatInput, ChatItem, ChatOpenRequest, ChatRequest, ChatQueued, ChatResult, ChatSettings, ChatSnapshot,
+  ChatEngineApi, ChatEngineRuntime, ChatInput, ChatItem, ChatOpenRequest, ChatRequest, ChatQueued, ChatResult, ChatSettings, ChatSnapshot,
 } from "@shared/chat-engine";
 import { limitStop } from "@shared/chat-limit";
 import { withoutImageMarks } from "@shared/image-marks";
@@ -61,6 +61,12 @@ export interface EngineChatProps {
   live?: boolean;
   /** Used only when draftKey has no draft yet. */
   initialDraft?: string;
+  /** The chat runs on another computer and is reached through this. Paths and files here mean nothing there. */
+  remote?: ChatEngineApi;
+  /** Approvals cannot be allowed from here: why, in words for the user. */
+  declineOnly?: string;
+  /** A message that may have arrived is back in the draft, because this view went. */
+  onUnsure?(): void;
 }
 
 /** The text and pictures of a sent message, to use it again. Throws when a picture is gone. */
@@ -174,6 +180,7 @@ function askingAgents(items: ChatItem[], requests: ChatRequest[]): ReadonlySet<s
 
 export default function EngineChat(props: EngineChatProps) {
   const { chatId, opening, visible, active, draftKey, onForked } = props;
+  const [engine] = useState(() => props.remote ?? chatEngineApi());
   const label = LABEL[opening.runtime];
   const latest = useRef(props);
   latest.current = props;
@@ -188,13 +195,17 @@ export default function EngineChat(props: EngineChatProps) {
     seedDraft(draftKey, props.initialDraft ?? "");
     // The key is fixed for this client: a message returned after a switch
     // still lands in the draft it came from.
-    return new ChatClient(chatEngineApi(), {
+    return new ChatClient(engine, {
       key: draftKey,
       onReturned(_, input, reason) {
         writeDraft(draftKey, mergeDraft(inputDraft(input), readDraft(draftKey)));
         if (reason) setError(reason);
       },
       onError: setError,
+      ...(props.onUnsure ? { onUnsure(input: ChatInput) {
+        writeDraft(draftKey, mergeDraft(inputDraft(input), readDraft(draftKey)));
+        latest.current.onUnsure?.();
+      } } : {}),
     });
   });
   const current = useSyncExternalStore(client.subscribe, client.getView);
@@ -241,7 +252,7 @@ export default function EngineChat(props: EngineChatProps) {
     return () => clearTimeout(timer);
   }, [stopping]);
 
-  useEffect(() => { if (snapshot && snapshot.state !== "closed") rememberAgent(snapshot); },
+  useEffect(() => { if (snapshot && snapshot.state !== "closed" && !latest.current.remote) rememberAgent(snapshot); },
     [snapshot?.models, snapshot?.capabilities, snapshot?.commands]);
 
   const { paneId } = opening;
@@ -318,7 +329,7 @@ export default function EngineChat(props: EngineChatProps) {
   const compact = useCallback(() => { void client.run((api, id) => api.compact(id)); }, [client]);
   const configure = useCallback((next: Parameters<ChatClient["configure"]>[0]) => {
     setError(null);
-    rememberChosenSettings(latest.current.opening.runtime, next);
+    if (!latest.current.remote) rememberChosenSettings(latest.current.opening.runtime, next);
     void client.configure(next);
   }, [client]);
 
@@ -368,7 +379,7 @@ export default function EngineChat(props: EngineChatProps) {
       Promise.resolve().then(() => known ?? sentInput(item)).then(async input => {
         // Sent again it is settled, and must not come back with the next reopen.
         const chat = client.getView().snapshot?.id;
-        if (item.delivery === "uncertain" && chat) await chatEngineApi().dismiss(chat, item.id).catch(() => null);
+        if (item.delivery === "uncertain" && chat) await engine.dismiss(chat, item.id).catch(() => null);
         send(input);
       }, reason => setError((reason as Error).message));
     },
@@ -513,7 +524,7 @@ export default function EngineChat(props: EngineChatProps) {
     item.type === "user" && !item.parentId && item.text.trim() && !isAgentInboxNotice(item.text)
       ? [{ id: item.id, text: collapseMentions(item.text).text, recall: () => recalled(item) }] : []);
   const waitsBelow = requests.some(inTimeline) ? "Needs your approval" : unseen ? "New messages" : null;
-  const panel = <RequestPanel requests={requests} respond={respond} stop={stop} />;
+  const panel = <RequestPanel requests={requests} respond={respond} stop={stop} declineOnly={props.declineOnly} />;
 
   const wasWorking = useRef(false);
   const [announcement, setAnnouncement] = useState("");
@@ -526,7 +537,7 @@ export default function EngineChat(props: EngineChatProps) {
     wasWorking.current = working;
   }, [label, request, working]);
 
-  return <MarkdownWorkspaceContext.Provider value={opening.cwd}><ChatRows.Provider value={rows}>
+  return <MarkdownWorkspaceContext.Provider value={props.remote ? null : opening.cwd}><ChatRows.Provider value={rows}>
     <div ref={root} className="ce-root cora-conversation" data-chat-state={state} data-dragging={dragging || undefined}
       onKeyDown={event => findKeys.current?.(event)}
       onDragOver={event => {
@@ -581,9 +592,9 @@ export default function EngineChat(props: EngineChatProps) {
         {tasks && !requests.length && <TaskDock key={turns[turns.length - 1].key} item={tasks} />}
         {error && <div className="ce-alert ce-banner" role="alert"><Icon name="alert" /><p>{error}</p>
           <button type="button" className="ce-ghost" aria-label="Dismiss" onClick={() => setError(null)}><Icon name="close" size={14} /></button></div>}
-        {continuesAt && paneId && <div className="ce-alert ce-banner" data-level="info" role="status"><Icon name="waiting" />
-          <p>{label} continues {continuesAt > Date.now() ? atTime(continuesAt) : "soon"}.</p>
-          <button type="button" className="ce-btn" onClick={() => void client.run(api => api.cancelContinue(paneId))}>Cancel</button>
+        {continuesAt && (paneId || props.remote) && <div className="ce-alert ce-banner" data-level="info" role="status"><Icon name="waiting" />
+          <p>{`${label} continues ${continuesAt > Date.now() ? atTime(continuesAt) : "soon"}.`.replace(/\.\.$/, ".")}</p>
+          {paneId && <button type="button" className="ce-btn" onClick={() => void client.run(api => api.cancelContinue(paneId))}>Cancel</button>}
         </div>}
         {next && !next.untrusted && <p className="ce-reconnect ce-banner" role="status"><Spinner />Starting {AGENT_CLI_LABELS[next.runtime]}…</p>}
         {next?.untrusted && <div className="ce-alert ce-banner" data-level="info" role="alert"><Icon name="info" />
@@ -605,7 +616,7 @@ export default function EngineChat(props: EngineChatProps) {
         {request && !inTimeline(request) && panel}
         <Composer ref={composer} draftKey={draftKey} cwd={opening.cwd} label={label} runtime={opening.runtime} history={history} decline={decline} snapshot={snapshot} settings={settings}
           working={working} stopping={stopping} compacting={compacting} visible={visible} paneControls={props.paneControls}
-          submit={submit} stop={stop} configure={configure} compact={compact} openInTerminal={props.onOpenInTerminal} report={setError}
+          submit={submit} stop={stop} configure={configure} compact={compact} openInTerminal={props.onOpenInTerminal} report={setError} remote={!!props.remote}
           agentChange={agentChange} hold={next && !next.untrusted ? `Wait until ${AGENT_CLI_LABELS[next.runtime]} has started, then send.` : null}
           subagents={parent && <SubagentMenu rows={agentRows} className="ce-strip-btn" icon={<Icon name="subagent" size={14} />}
             open={row => openAgentRow(parent, row)} stop={stopRow} />} />

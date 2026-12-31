@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chatsMidTurn, closeAllChats } from "./chat-engine/ipc";
 import { broadcastGitRemoteUpdated, registerIpc, setTrayHook } from "./ipc";
+import { resumeComputers, startComputersAtBoot } from "./computers/ipc";
 import { isTrustedOnSender, registerTrustedMainWindow } from "./main-window-trust";
 import { onMainWebContentsDestroyed } from "./main-window-teardown";
 import * as pty from "./pty-manager";
@@ -1608,6 +1609,7 @@ app.whenReady().then(async () => {
   } catch (err) {
     console.warn("[main] remote access boot check failed:", err);
   }
+  startComputersAtBoot();
   registerPreviewBridge();
   registerTerminalBridge();
   onHeldTerminalOp((event) =>
@@ -1753,6 +1755,7 @@ app.whenReady().then(async () => {
     // fs.watch handles do not always survive a sleep; re-create the credential
     // watchers so a token rotated while asleep is noticed.
     credentialMirror.rearm();
+    resumeComputers();
     if (resumeTimer) return; // coalesce duplicate resume events
     resumeTimer = setTimeout(() => {
       resumeTimer = null;

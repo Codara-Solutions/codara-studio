@@ -889,6 +889,11 @@ export class OpenChat {
     this.persist();
   }
 
+  /** What unqueue would give back. */
+  queuedInput(queuedId: string): ChatInput | undefined {
+    return this.queue.find((entry) => entry.id === queuedId)?.input;
+  }
+
   unqueue(queuedId: string): ChatResult<ChatInput> {
     const message = this.queue.find((entry) => entry.id === queuedId);
     if (!message) return refuse("That message was already sent.");

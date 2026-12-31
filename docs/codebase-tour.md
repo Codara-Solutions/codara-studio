@@ -450,6 +450,26 @@ keeps working when Studio quits or the network drops.
   tab) run in tmux. An agent typed by hand into a remote shell pane
   runs directly in that shell and stops when the connection drops.
 
+#### Other computers
+
+The chats of another computer in this Studio
+([other-computers.md](./other-computers.md) for users,
+[other-computers-plan.md](./other-computers-plan.md) for the design).
+`src/main/computers/` has both sides: `host.ts` and `host-session.ts` let
+others in, on the phone's `RemoteListener` and `PairedDeviceStore` but with
+keys and a list of their own; `links.ts` and `link.ts` connect out;
+`protocol.ts` names every method and the level it needs; `clean.ts` rebuilds
+all that comes from the other side. `studio.ts` wires this app's workspaces and
+chats to it. The renderer reuses the Chat view: `components/computers/remoteChat.ts`
+is a `ChatEngineApi` over that connection.
+
+`src/main/computers/server/` is the host without Electron: `cli.ts` is what the
+user runs, `backend.ts` keeps folders and chats and lets idle agents go,
+`service.ts` writes the systemd or launchd service. It loads the same chat
+engine and drivers. `scripts/build-server-package.mjs` makes the npm package
+and fails when something in it needs Electron. Tests: `test-computers`,
+`test-computers-server`, `tests/e2e/other-computers.spec.ts`.
+
 #### Machines
 
 **Settings, Machines** (`components/machines/MachinesSettings.tsx`) lists

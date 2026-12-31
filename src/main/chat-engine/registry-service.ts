@@ -18,7 +18,7 @@ import { PastFileStore } from "./past";
 import { ChatRegistry } from "./registry";
 import { ChatFileStore } from "./store";
 import { StudioChats } from "./studio-events";
-import { onChatStopped, providePaneChats } from "./studio-panes";
+import { announceChatEvent, onChatStopped, providePaneChats, tellEach } from "./studio-panes";
 import { findChatTranscript } from "./studio-transcripts";
 
 /** After the computer wakes, its network needs a moment. */
@@ -57,14 +57,10 @@ export function createChatRegistry(waitsFile: string): { registry: ChatRegistry;
     opened: (chat) => studio.opened(chat),
     continuesAt: (chat) => waits.until(chat),
     publish(envelope) {
-      try {
-        studio.event(envelope);
-        const chat = registry.peek(envelope.id);
-        if (chat) waits.event(chat, envelope.event);
-      } catch (error) {
-        // The conversation itself must go on whatever a listener does.
-        logMain("chat-engine", `Studio did not take a ${envelope.event.type} event (${error instanceof Error ? error.name : "unknown"})`);
-      }
+      tellEach([(told) => studio.event(told), announceChatEvent, ({ id, event }) => {
+        const chat = registry.peek(id);
+        if (chat) waits.event(chat, event);
+      }], envelope, (message) => logMain("chat-engine", message));
       const contents = getTrustedMainWindow()?.webContents;
       if (!contents || contents.isDestroyed()) return;
       try {

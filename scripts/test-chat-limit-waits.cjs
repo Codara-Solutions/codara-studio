@@ -105,6 +105,21 @@ test("it goes on once, at that time, and not before", async () => {
   assert.deepEqual(sent(world), CONTINUES);
 });
 
+test("another listener that fails does not keep the wait from hearing of the chat", async () => {
+  const log = [];
+  const off = mod.panes.onChatEvent(() => { throw new TypeError("private words"); });
+  try {
+    const world = await waiting();
+    await world.chat.send({ text: "I go on myself" });
+    await settle();
+    quiet(world);
+  } finally { off(); }
+  const heard = [];
+  mod.panes.tellEach([() => { throw new TypeError("private words"); }, (envelope) => heard.push(envelope.seq)], { id: "c", seq: 4, event: { type: "patch", patch: {} } }, (line) => log.push(line));
+  assert.deepEqual(heard, [4]);
+  assert.deepEqual(log, ["Studio did not take a patch event (TypeError)"]);
+});
+
 test("a limit that is still reached shows its new time and waits for the user", async () => {
   const world = await waiting();
   await later(world.at - Date.now());

@@ -63,6 +63,8 @@ export const Composer = forwardRef<ComposerHandle, {
   subagents?: ReactNode;
   /** Before a chat exists (Home): which agent gets the message. There is no session yet to open in Terminal. */
   agentChoice?: AgentChoice;
+  /** The agent is on another computer: it can get pictures, and no file or tab of this one. */
+  remote?: boolean;
   /** Goes on with another agent in a running chat. */
   agentChange?: AgentChange;
   /** Why nothing can be sent for now. */
@@ -127,9 +129,9 @@ export const Composer = forwardRef<ComposerHandle, {
         continue;
       }
       // A picture from the clipboard has no path to fall back on.
-      const path = window.spark.fs.getPathForFile(file);
+      const path = props.remote ? "" : window.spark.fs.getPathForFile(file);
       if (path) paths.push(path);
-      else error = file.type.startsWith("image/") ? `${model?.label ?? label} does not take images.` : `“${file.name}” has no path on this computer.`;
+      else error = file.type.startsWith("image/") ? `${model?.label ?? label} does not take images.` : props.remote ? "Only pictures can go to another computer." : `“${file.name}” has no path on this computer.`;
     }
     if (paths.length) update({ files: [...new Set([...readDraft(draftKey).files, ...paths])] });
     report((pictures.length ? marks.add(pictures) : null) ?? error);
@@ -207,8 +209,10 @@ export const Composer = forwardRef<ComposerHandle, {
     }),
     ...heldMarks(draft).map(({ start, end }) => ({ start, end })),
   ].sort((a, b) => a.start - b.start), [mentions, draft.text, draft.pictures]);
-  const trigger = useMemo<Trigger | null>(() => caret === null || mentionAt(mentions, caret) ? null : findTrigger(draft.text, caret),
-    [draft.text, mentions, caret]);
+  const trigger = useMemo<Trigger | null>(() => {
+    const found = caret === null || mentionAt(mentions, caret) ? null : findTrigger(draft.text, caret);
+    return found?.kind === "file" && props.remote ? null : found;
+  }, [draft.text, mentions, caret, props.remote]);
   const triggerKey = trigger && trigger.kind + ":" + trigger.start;
   const wantsFiles = trigger?.kind === "file";
   useEffect(() => {
@@ -387,7 +391,7 @@ export const Composer = forwardRef<ComposerHandle, {
         })}
       </div>}
       <div className="ce-draft"><textarea ref={textarea} rows={1} value={draft.text} data-pane-chat-composer="" aria-label={"Message " + label} spellCheck
-        placeholder={props.decline ? "Send feedback to decline this request" : composerPlaceholder(snapshot)}
+        placeholder={props.decline ? "Send feedback to decline this request" : props.remote ? "Ask anything. / commands" : composerPlaceholder(snapshot)}
         aria-autocomplete="list" aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined} role="combobox"
         aria-activedescendant={menuOpen && items.length ? menuId + active : undefined}
         onChange={event => {
@@ -406,11 +410,11 @@ export const Composer = forwardRef<ComposerHandle, {
         onKeyDown={onKeyDown} />
         <DraftMarks text={draft.text} marks={chips} textarea={textarea} /></div>
       <div className="ce-composer-bar">
-        <input ref={picker} type="file" multiple hidden onChange={event => {
+        <input ref={picker} type="file" multiple hidden accept={props.remote ? "image/*" : undefined} onChange={event => {
           attach([...event.target.files ?? []]);
           event.target.value = "";
         }} />
-        <button type="button" className="ce-ghost ce-attach" aria-label="Attach files or images" title="Attach files or images" onClick={() => picker.current?.click()}><Icon name="attach" /></button>
+        <button type="button" className="ce-ghost ce-attach" aria-label={props.remote ? "Attach images" : "Attach files or images"} title={props.remote ? "Attach images" : "Attach files or images"} onClick={() => picker.current?.click()}><Icon name="attach" /></button>
         <span className="ce-hint">{props.decline && !empty ? "Declines the request" : ""}</span>
         {capabilities && <ModelPicker runtime={props.runtime} agents={props.agentChoice} change={props.agentChange} models={snapshot.models} settings={settings} capabilities={capabilities} configure={configure}
           open={open === "model"} setOpen={next => setOpen(next ? "model" : null)} returnFocus={textarea} />}

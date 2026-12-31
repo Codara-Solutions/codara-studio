@@ -33,6 +33,11 @@ function engine(): Promise<Engine> {
   });
 }
 
+/** For another computer that uses this one's chats (src/main/computers). */
+export async function chatRegistry(): Promise<ChatRegistry> {
+  return (await engine()).registry;
+}
+
 /** For a session an agent starts: opens its chat, or joins the one it has. */
 export async function openSessionChat(request: ChatOpenRequest): Promise<ChatResult<ChatSnapshot>> {
   return (await engine()).registry.open(request);

@@ -66,6 +66,8 @@ const known = {
   fs: { pathExists: async ({ target }) => ({ exists: !target.startsWith("ssh://") }) },
   // The workspace menu's sleep entry reads the preferences.
   preferences: { load: async () => ({}), onChanged: () => () => undefined, set: async () => undefined },
+  // No other computers, so the rail ends with the workspaces.
+  computers: undefined,
 };
 const bridge = (own = {}) => new Proxy(function () {}, {
   get: (target, key) => (key in own ? own[key] : key === "then" ? undefined : bridge()),

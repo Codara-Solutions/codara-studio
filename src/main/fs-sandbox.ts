@@ -218,8 +218,8 @@ function staticAllowed(): string[] {
     // scoped to the memory subdirectory only: the Codara home also holds
     // auth tokens (pi-agent/auth.json) AND the Remote Access key material
     // in remote/ (identity.json is the computer's private key; see
-    // src/main/remote-access/). Neither the home root nor remote/ may EVER
-    // be allowlisted here.
+    // src/main/remote-access/) and in computers/ (src/main/computers/).
+    // Neither the home root nor these may EVER be allowlisted here.
     path.join(codaraHome(), "memory"),
     // Run artifacts (worker stdout/raw logs, prompts, final reports under
     // runs/<runId>/...) can be opened in Studio via fs:readText. Scoped to the runs subdirectory for the same reason memory is: the

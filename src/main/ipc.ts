@@ -511,6 +511,7 @@ import { agentPaneAsleep, onAgentHibernationMessage, registerAgentHibernationIpc
 import { registerChatHandoffIpc } from "./chat-engine/handoff";
 import { registerAntigravityIpc } from "./antigravity-cli";
 import { chatOwnsSession, forgetChatSession, registerChatEngineIpc } from "./chat-engine/ipc";
+import { registerComputersIpc } from "./computers/ipc";
 import { openChats } from "./chat-engine/studio-panes";
 import { isAntigravityConversationId } from "./antigravity-presence";
 import { currentAntigravityConversations } from "./session-search/antigravity-summaries";
@@ -4045,6 +4046,7 @@ export function registerIpc(): void {
   registerChatHandoffIpc(handle);
   registerAntigravityIpc(handle);
   registerChatEngineIpc(handle);
+  registerComputersIpc(handle);
   registerWorktreeCleanupIpc(handle);
   registerCrossWorkspaceIpc(handle);
   registerTabActionIpc(handle);

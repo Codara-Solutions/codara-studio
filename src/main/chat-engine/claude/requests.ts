@@ -100,7 +100,7 @@ export function question(input: Record<string, unknown>, header: Header): Pendin
     })),
   }));
   return {
-    request: { ...header, type: "question", questions },
+    request: { ...header, type: "question", questions, fromAgent: true },
     answer(response) {
       if (response.type !== "question") throw unfit();
       const answers: Record<string, string> = {};

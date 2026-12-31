@@ -119,6 +119,7 @@ try {
   turn = await chat.send("dialogs");
   for (const answers of [["B"], ["yes"], ["Ada"], null]) {
     request = await chat.request("question");
+    assert.equal(request.fromAgent, undefined, "an extension's dialog can be a permission");
     await chat.session.respond(request.id, { type: "question", ...(answers ? { answers: { answer: answers } } : { answers: {}, declined: true }) });
   }
   await turn.ended();

@@ -25,6 +25,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { promises as fsp, readFileSync, renameSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
+import type { ComputerAccess } from "@shared/computers";
 import type { RemotePairedDevice } from "@shared/remote-access";
 import {
   ensureRemoteDir,
@@ -59,6 +60,9 @@ export interface PairedDeviceRecord {
   // Epoch milliseconds.
   addedAt: number;
   lastSeenAt: number | null;
+  // Only for computers (src/main/computers/), never for a phone: what this
+  // one may do here. Absent reads as the lower level.
+  access?: ComputerAccess;
 }
 
 interface DevicesFileShape {
@@ -144,6 +148,15 @@ export class PairedDeviceStore {
     }
     this.save(devices);
     return record;
+  }
+
+  setAccess(publicKeyB64: string, access: ComputerAccess): boolean {
+    const devices = this.list();
+    const record = devices.find((device) => device.publicKey === publicKeyB64);
+    if (!record) return false;
+    record.access = access;
+    this.save(devices);
+    return true;
   }
 
   // Removes a device by its canonical base64 key. Returns whether anything

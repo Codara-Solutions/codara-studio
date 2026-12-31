@@ -16,6 +16,8 @@ import { statusToneColor, toneWantsAttention } from "./chat/timeline";
 import { PlusIcon } from "./icons";
 import { agentClientLabel } from "../notifications/agent-worktree-toast";
 import type { ProjectCatalog, ProjectDocuments, TeamProject } from "@shared/project-catalog";
+import ComputersRail from "./computers/ComputersRail";
+import { openComputersSettings } from "./computers/computersStore";
 import { WorkspaceSetup } from "./WorkspaceSetup";
 import FileTree from "./FileTree";
 import ExplorerFollowRow, { useExplorerRoot } from "./ExplorerFollowRow";
@@ -1079,6 +1081,14 @@ function WorkspaceRail(props: RailProps) {
                             props.onCreateRemote();
                           }}
                         />
+                        <RowMenuItem
+                          icon="server"
+                          label="Add a computer"
+                          onClick={() => {
+                            closeCreateMenu();
+                            openComputersSettings(true);
+                          }}
+                        />
                       </div>
                     )}
                   </AnchoredMenu>
@@ -1221,6 +1231,7 @@ function WorkspaceRail(props: RailProps) {
                     </React.Fragment>
                   );
                 })}
+                <ComputersRail />
               </div>
             )}
             {railCtxMenu && (

@@ -53,6 +53,10 @@ export interface RemoteListenerOptions {
   // the pairing secret, handing the stream's remaining lifetime to the
   // desktop approval timer instead of the pre-auth reaper.
   onPairingCandidateStream(stream: EncryptedPeerStream, promote: () => void): void;
+  // Where a pairing candidate may come from. Default: isPrivateOrLocalAddress.
+  acceptsPairingFrom?(address: string | undefined): boolean;
+  // How many of the MAX_PENDING_HANDSHAKES one address may hold. Default: all.
+  maxPendingPerAddress?: number;
   log(line: string): void;
   // TCP bind host. Default 0.0.0.0; the e2e harness narrows it to loopback.
   host?: string;
@@ -272,6 +276,13 @@ export class RemoteListener {
       return;
     }
 
+    const { maxPendingPerAddress } = this.options;
+    if (maxPendingPerAddress !== undefined
+      && [...this.pendingHandshakes.keys()].filter(({ remoteAddress }) => remoteAddress === socket.remoteAddress).length >= maxPendingPerAddress) {
+      socket.destroy();
+      return;
+    }
+
     this.sockets.add(socket);
     socket.on("close", () => {
       this.sockets.delete(socket);
@@ -366,7 +377,7 @@ export class RemoteListener {
     // loopback, private, or link-local peer; a routable (off-LAN, VPN-public)
     // remote address is refused silently, so the documented "same network"
     // property is actually enforced rather than merely advertised.
-    if (!isPrivateOrLocalAddress(socket.remoteAddress)) {
+    if (!(this.options.acceptsPairingFrom ?? isPrivateOrLocalAddress)(socket.remoteAddress)) {
       stream.destroy();
       return;
     }

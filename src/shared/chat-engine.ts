@@ -195,7 +195,12 @@ export type ChatRequest = {
       /** Exactly the choices this agent offered, in its order. */
       options: { id: string; label: string; role: "allow" | "allow-always" | "deny" | "stop" }[];
     }
-  | { type: "question"; questions: ChatQuestion[] }
+  /**
+   * `fromAgent`: the agent's own tool for asking the user. Without it an
+   * extension or a tool server can be the one that asks, and its question can
+   * be a permission ("Run rm -rf?").
+   */
+  | { type: "question"; questions: ChatQuestion[]; fromAgent?: true }
   | { type: "plan"; text: string; options: { id: string; label: string; role: "allow" | "deny" }[] }
   /** An MCP server's form or link. `schema` is its JSON Schema, unmodified. */
   | { type: "elicitation"; server: string; message: string; schema?: unknown; url?: string }
