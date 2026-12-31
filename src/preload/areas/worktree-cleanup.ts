@@ -43,6 +43,10 @@ export const worktreeCleanupApi = {
     ipcRenderer.invoke("worktreeCleanup:railCleanUp", request),
   /** Merged worktrees main removed with no request from the rail (auto-sweep.ts), once per pass. */
   onAutoRemoved: subscribe<WorktreeRailCleanupResult[]>("worktreeCleanup:autoRemoved"),
+  /** The names of old worktrees whose packages one pass deleted (old-packages.ts). */
+  onPackagesRemoved: subscribe<string[]>("worktreeCleanup:packagesRemoved"),
+  /** True once, when packages deleted from this worktree are still missing. */
+  packagesMissing: (workspaceId: string): Promise<boolean> => ipcRenderer.invoke("worktreeCleanup:packagesMissing", workspaceId),
   /** About what each of these worktrees could free by sharing equal files. */
   spaceEstimate: (ids: string[]): Promise<WorktreeSpaceItem[]> => ipcRenderer.invoke("worktreeCleanup:spaceEstimate", ids),
   /** Frees it, one worktree at a time; answers when done or stopped. */

@@ -1277,6 +1277,25 @@ you were elsewhere does not leave its worktree behind. That pass takes only
 worktrees an agent made inside `~/.codarastudio/worktrees/`, under the same
 conditions and the same setting; one you made waits for the rail.
 
+### Space of old worktrees
+
+A worktree an agent made in `~/.codarastudio/worktrees/` that nobody has used
+for a week, merged or not, gives most of its disk space back. Codara looks ten
+minutes after it starts and then every six hours, and deletes only:
+
+- `node_modules` folders npm, pnpm or Yarn made;
+- `.next` folders with a Next.js build.
+
+Each must be ignored by git and untouched for a week itself. Every other file
+stays, uncommitted and private ones included; an edit made by hand inside one
+of these folders is lost. A worktree with an open tab, a terminal, a run, a dev
+server or a program using it is left alone, and so is a locked one. On Windows
+a program started outside Codara is only noticed while it has a file open there.
+
+Nothing is installed again by itself. The first time you open the worktree,
+Codara says its packages are missing. **Settings, Git, Worktrees, Free the space
+of old worktrees** turns it off (on by default).
+
 A workspace whose folder is gone is struck through and reads **Folder gone**.
 Hovering it shows **×** (**Remove from rail** in its menu), which drops the
 row and git's record of the worktree; for a worktree it deletes the branch

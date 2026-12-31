@@ -227,6 +227,33 @@ function startMergedWorktreeSweep(): void {
   );
 }
 
+// ── Packages of old worktrees ──────────────────────────────────────────────
+
+const FIRST_PACKAGES_PASS_MS = 10 * 60_000;
+const PACKAGES_PASS_EVERY_MS = 6 * 60 * 60_000;
+
+function startFreeingOldPackages(): void {
+  // Test launches never touch a worktree they did not ask about.
+  if (E2E_BACKGROUND || process.env.SPARK_E2E_BACKGROUND !== undefined) return;
+  const pass = async (): Promise<void> => {
+    const { freeOldPackages } = await import("./old-packages");
+    const { store: cache } = await sizes();
+    const freed = await freeOldPackages(
+      { ...deps(await gitCacheInvalidator()), codaraHome, forgetSize: (id) => cache.delete(id) },
+      async () => (await loadPreferences()).worktreeFreeOldPackages !== false,
+    );
+    if (freed.length) broadcast("worktreeCleanup:packagesRemoved", freed);
+  };
+  const plan = (ms: number): void => {
+    setTimeout(() => {
+      void pass()
+        .catch((err: unknown) => logMain("worktree-cleanup", `removing old packages failed: ${String(err)}`))
+        .finally(() => plan(PACKAGES_PASS_EVERY_MS));
+    }, ms).unref();
+  };
+  plan(FIRST_PACKAGES_PASS_MS);
+}
+
 // ── Free up space ──────────────────────────────────────────────────────────
 
 let spaceJob: AbortController | null = null;
@@ -287,6 +314,7 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
     void pruneWorktreeArchive(worktreeArchiveRoot(codaraHome()), new Date()).catch(() => undefined);
   }, 60_000).unref();
   startMergedWorktreeSweep();
+  startFreeingOldPackages();
   startWorktreeSharing((path) => {
     void sizes().then(({ store: cache }) => cache.delete(path));
   });
@@ -360,6 +388,10 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
   });
 
   handle("worktreeCleanup:railCleanUp", (_event, request: WorktreeRailCleanupRequest) => railCleanUp(request));
+
+  handle("worktreeCleanup:packagesMissing", async (_event, workspaceId: unknown) =>
+    (await import("./old-packages")).packagesMissing(await loadState(), String(workspaceId)),
+  );
 
   // The approval dialog's answer. Resolves with what the removal did, so the
   // dialog can show it; null when the request is no longer waited for.
