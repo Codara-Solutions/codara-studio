@@ -19,6 +19,7 @@ export async function presentCard(params: Record<string, unknown>, pane: () => P
   await saveVisual({
     chatId: null, paneId,
     visual: { id: randomUUID(), title: parsed.title, at: Date.now(), kind: "card", card: resolved.card },
+    ...(resolved.content ? { content: resolved.content } : {}),
   });
   return resolved.card.type === "choices"
     ? { sent: true, note: "End your turn. The user's choice arrives as their next message." }
