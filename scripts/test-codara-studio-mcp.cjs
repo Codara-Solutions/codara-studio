@@ -341,12 +341,13 @@ function sortedEqual(actual, expected, label) {
     assert.match(studio.init.instructions, /codara_notify_user/);
     assert.match(studio.init.instructions, /codara_session_inbox.*sessionInbox.unread.*codara-tool session_inbox/);
     assert.match(studio.init.instructions, /codara:\/\/tab link or @mention of an agent: codara_session_inbox\(\{target: link, text\}\) wakes it.*Never poll/);
-    assert.match(studio.init.instructions, /Results go in the chat, not a tab .*codara_present/);
+    assert.match(studio.init.instructions, /Show pictures with codara_present, not in a tab/);
     assert.match(studio.init.instructions, /"open X".*codara_open_file/, "a terminal agent learns to open a file the user names in Codara's editor");
     assert.match(studio.init.instructions, /Never open notes, plans or docs/, "and leaves the rest closed");
     // Where the session runs decides how readily it draws.
     const chatStudio = await listTools(undefined, { SPARK_IN_CHAT: "1" });
     sortedEqual(chatStudio.tools, TERMINAL_STUDIO_TOOLS, "Chat has the terminal's tools");
+    assert.match(chatStudio.init.instructions, /Results go in the chat, not a tab .*codara_present/);
     const drawing = (roster) => roster.definitions.find((tool) => tool.name === "codara_html_render").description;
     assert.match(chatStudio.init.instructions, /Chat, which shows pages\. Draw unasked with codara_html_render when .*Facts, short answers.*stay text, at once\. No saved file/);
     assert.match(drawing(chatStudio), /in this conversation.*Draw unasked/, "for agents that read no instructions");
