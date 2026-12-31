@@ -1801,7 +1801,7 @@ function buildInstructions() {
   }
   const any = (entries) => entries.filter(([name]) => listed.has(name)).map(([, text]) => text);
   const parts = [
-    "You are in Codara Studio, beside the user. Its tools act on your own workspace and chat; ordinary coding needs none of them. If offline, ask the user to open Codara and retry once.",
+    "You are in Codara Studio, beside the user. Its tools act on your own workspace and chat; ordinary coding needs none of them.",
     IN_CHAT
       ? "The user reads you in Studio's Chat. " +
         (listed.has("codara_html_render")
@@ -1826,6 +1826,12 @@ function buildInstructions() {
         (listed.has("codara_preview_chrome") ? " Use the user's own browser only when a site needs their sign-in." : ""),
     );
   }
+  const own = any([
+    ["codara_worktree_cleanup", "worktrees once merged"],
+    ["codara_terminal_close", "terminals"],
+    ["codara_preview_close", "tabs"],
+  ]);
+  if (own.length) parts.push(`Clean up what you and your agents made: ${AND.format(own)}.`);
   parts.push(...TOOL_REGISTRY.instructions);
   const asked = any([
     ["codara_task_add", "the shared task list"],
