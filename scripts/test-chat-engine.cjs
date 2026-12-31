@@ -1103,16 +1103,17 @@ test("drivers cannot set the engine's own fields", async () => {
 });
 
 const long = (count) => Array.from({ length: count }, (_, index) => said(`i${index}`, `${index}`, index + 1));
+const asked = (count) => long(count).map((item, index) => index % 10 ? item : user(item.id, item.text, item.at));
 
 test("a long history is served in pages and stays consistent", async () => {
-  const world = setup({ history: long(650) });
+  const world = setup({ history: asked(650) });
   const chat = await world.open();
   assert.equal(chat.items.length, 300);
   assert.equal(chat.items[0].id, "i350");
   assert.equal(chat.earlier, true);
   world.fake.last.emit({ type: "item", item: said("i10", "changed", 11) });
   assert.deepEqual(world.replay(chat).items, chat.items, "a view that has no such item leaves it out");
-  assert.equal(world.replay({ ...chat, items: long(650) }).items[10].text, "changed", "one that still shows it follows");
+  assert.equal(world.replay({ ...chat, items: asked(650) }).items[10].text, "changed", "one that still shows it follows");
   let page = ok(await world.registry.earlier(chat.id, "i350"));
   assert.deepEqual([page.items.length, page.items[0].id, page.earlier], [100, "i250", true]);
   assert.equal(ok(await world.registry.earlier(chat.id, "i350")).items[0].id, "i250", "asked twice, the same page");
@@ -1141,7 +1142,6 @@ async function viewer(world, chatId = null) {
   return { client, errors, frame, ids: () => client.getView().snapshot.items.map((item) => item.id), view: () => client.getView().snapshot };
 }
 
-const asked = (count) => long(count).map((item, index) => index % 10 ? item : user(item.id, item.text, item.at));
 
 test("another reader of a long chat takes nothing from the view that is open", async () => {
   const world = setup({ auto: ["open", "close", "configure", "rewind"], history: asked(350) });
@@ -1210,6 +1210,12 @@ test("an open chat stays small however long it runs, and can be read back to its
 const agentRow = (id, rest = {}) => ({ id, turnId: "t1", at: 1, type: "tool", kind: "subagent", title: id, status: "running", background: true, ...rest });
 const stepOf = (parentId, id, rest = {}) => ({ id, turnId: "t2", at: 1, type: "tool", kind: "command", title: id, status: "done", parentId, ...rest });
 
+test("a chat opens with the whole of a long last turn, its message included", async () => {
+  const world = setup({ history: [...asked(200), user("u1", "go"), ...long(700).map((item) => ({ ...item, id: `t${item.id}` }))] });
+  const { items, earlier } = await world.open();
+  assert.deepEqual([items[0].id, items.length, earlier], ["u1", 701, true]);
+});
+
 test("a subagent with more steps than the chat holds stays in the list, and nothing of it shows as the parent's", async () => {
   const world = setup({ auto: ["open", "close", "configure", "rewind"] });
   const { client, view, frame, ids } = await viewer(world);
@@ -1239,9 +1245,8 @@ test("a subagent with more steps than the chat holds stays in the list, and noth
   await frame();
   await frame();
   assert.equal(mod.chatAgentRows(view().items, null, rows)[0]?.status, "working");
-  assert.deepEqual(ids().filter((id) => parent.some((item) => item.id === id)), ["docs", "a1"], "with all that came after it, in order");
-  await client.loadEarlier();
-  assert.deepEqual([ids()[0], view().earlier], ["u1", false]);
+  assert.deepEqual(ids().filter((id) => parent.some((item) => item.id === id)), ["u1", "docs", "a1"], "with its whole turn, in order");
+  assert.equal(view().earlier, false);
   ok(await world.registry.rewind(view().id, "u1"));
   await frame();
   assert.deepEqual([ids(), (await world.snap(view().id)).items], [[], []], "going back takes the steps that had left too");
@@ -1258,7 +1263,7 @@ test("output still arriving for work that left the window is kept", async () => 
   const world = await working();
   const tool = { id: "x", turnId: "t1", at: 1, type: "tool", kind: "command", title: "serve", status: "running", output: "a" };
   world.process.emit({ type: "item", item: tool });
-  for (const item of long(450)) world.process.emit({ type: "item", item });
+  for (const item of asked(450)) world.process.emit({ type: "item", item });
   world.process.emit({ type: "delta", itemId: "x", text: "b" });
   await tick(50);
   assert.equal(ok(await world.registry.earlier(world.chat.id, "i0")).items.at(-1).output, "ab");

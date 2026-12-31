@@ -1,5 +1,5 @@
 import type { ChatChild } from "@shared/agent-sessions";
-import type { ChatFileChange, ChatItem, ChatSnapshot, ChatTurn } from "@shared/chat-engine";
+import { beginsTurn, type ChatFileChange, type ChatItem, type ChatSnapshot, type ChatTurn } from "@shared/chat-engine";
 import type { RecordedFile } from "@shared/recorded-file";
 import { canContinue } from "./continueAgents";
 import { keptReplies } from "./keptReplies";
@@ -40,11 +40,6 @@ export interface TimelineInput {
   active: boolean;
   /** Absent for history the agent replayed. */
   turns?: ChatSnapshot["turns"];
-}
-
-/** A user's message begins a turn, unless it joined the one that ran. So does another agent. */
-export function beginsTurn(item: ChatItem): boolean {
-  return item.type === "agent-switch" || item.type === "user" && !item.steered && !item.parentId;
 }
 
 function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {
