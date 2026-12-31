@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
-import type { ChatEngineRuntime, ChatModel, ChatSettings } from "@shared/chat-engine";
-import { EFFORT_LABELS } from "@shared/chat-models";
+import type { ChatEngineRuntime, ChatSettings } from "@shared/chat-engine";
 import AnchoredMenu from "../chat/composer/AnchoredMenu";
 import { agentPreview, chosenAgent, rememberChosenAgent } from "../chat-engine/agentMemory";
 import { Composer, type ComposerHandle } from "../chat-engine/Composer";
 import type { ComposerDraft } from "../chat-engine/composerDraft";
 import { AgentMark, Icon } from "../chat-engine/icons";
+import { pickerModels } from "../Terminal/loadDelegateModels";
 import { useDelegateModels } from "../Terminal/useDelegateModels";
 import { clearStartNote, homeDraft, startNote, subscribeStartNotes } from "./worktreeStart";
 import "../chat-engine/chat-engine.css";
@@ -98,11 +98,7 @@ export default function HomeComposer({ agents, cwd, workspaceId, place, onSend, 
   const [dragging, setDragging] = useState(false);
   const composer = useRef<ComposerHandle>(null);
   const list = useDelegateModels(agent);
-  const listed = useMemo<ChatModel[]>(() => list.models.map((model) => ({
-    id: model.id, label: model.name,
-    efforts: (model.efforts ?? []).map((id) => ({ id, label: (EFFORT_LABELS as Record<string, string>)[id] ?? id })),
-    ...(model.id === list.defaultModel ? { isDefault: true, ...(list.defaultEffort ? { defaultEffort: list.defaultEffort } : {}) } : {}),
-  })), [list.models, list.defaultModel, list.defaultEffort]);
+  const listed = useMemo(() => pickerModels(list.models, list.defaultModel, list.defaultEffort), [list.models, list.defaultModel, list.defaultEffort]);
   const snapshot = useMemo(() => agentPreview(agent, cwd, settings, listed, list.ownMode), [agent, cwd, settings, listed, list.ownMode]);
 
   const change = (id: ChatEngineRuntime, next: ChatSettings) => {
