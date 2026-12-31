@@ -1,0 +1,359 @@
+import { readFile } from "node:fs/promises";
+import { AGENT_SESSION_RUNTIMES } from "@shared/agent-sessions";
+import {
+  indexOfItem, type ChatEngineRuntime, type ChatEvent, type ChatEventEnvelope, type ChatInput, type ChatItem, type ChatModel, type ChatQueued,
+  type ChatResult, type ChatSnapshot,
+} from "@shared/chat-engine";
+import type { ComputerChat } from "@shared/computers";
+import type { PhoneChatAgent, PhoneChatOverview, PhoneChatSummary } from "@shared/phone-chats";
+import type { Workspace } from "@shared/types";
+import type { OpenChat } from "../chat-engine/engine";
+import { ChatInputError, INPUT_LIMITS, parseId, parseInput, parseSendOptions, parseSettings } from "../chat-engine/ipc-input";
+import type { ComputerBackend } from "../computers/host";
+import { skillOf } from "../computers/host-session";
+import { Once } from "../computers/once";
+import { catchUpEvent, eventFor, snapshotFor } from "../computers/protocol";
+import { bytes, forPhone, newestThatFit, REQUEST_BYTES, requestsThatFit, TEXT_CHARS } from "./engine-chats";
+import type { RemoteImageAttachment } from "./image-upload";
+
+// Chats as Studio's own Chat has them, for a paired phone: every chat also at
+// rest, followed live, started and closed. The phone is the user's own device,
+// so it has the level "full" of src/main/computers, whose backend does the work.
+// The older chats.* methods in engine-chats.ts stay as they are.
+
+export type PhoneChatMethod = `chats.${"overview" | "open" | "start" | "trust" | "follow" | "unfollow" | "earlier" | "post" | "configure" | "unqueue" | "compact" | "close"}`;
+
+// What a reply holds besides items and requests, so that it always fits a 1 MiB frame.
+const LIST_BYTES = 96 * 1024;
+const QUEUE_BYTES = 64 * 1024;
+const EVENT_BYTES = 512 * 1024;
+const OVERVIEW_WORKSPACES_BYTES = 128 * 1024;
+const OVERVIEW_CHATS_BYTES = 384 * 1024;
+const OVERVIEW_MODELS_BYTES = 48 * 1024;
+const NAME_CHARS = 200;
+const DETAIL_CHARS = 140;
+const PICTURES_KEPT = 40;
+const FOLLOWED = 32;
+
+const GONE = { ok: false, error: "This chat is no longer open." } as const;
+const DONE = { ok: true, value: {} } as const;
+
+type Params = Record<string, unknown>;
+
+export interface PhoneChatsDeps {
+  backend: ComputerBackend;
+  /** Until then the backend knows no workspace. */
+  ready(): Promise<void>;
+  workspaces(): readonly Workspace[];
+  /** What a new chat of these agents can start with. */
+  agents(runtimes: ChatEngineRuntime[]): Promise<PhoneChatAgent[]>;
+  /** Makes a worktree of this workspace's repository, and answers with its workspace. */
+  worktree(workspaceId: string): Promise<ChatResult<string>>;
+  close(key: string, force: boolean): Promise<ChatResult>;
+  events(listener: (envelope: ChatEventEnvelope) => void): () => void;
+}
+
+export interface PhoneConnection {
+  event(envelope: ChatEventEnvelope): void;
+  /** The network has not taken what was sent before. */
+  behind(): boolean;
+}
+
+export interface PhoneChatSession {
+  run(method: PhoneChatMethod, params: Params): Promise<ChatResult<unknown>>;
+  /** Keeps a finished upload for chats.post. */
+  picture(id: string, picture: RemoteImageAttachment): void;
+  drained(): void;
+  close(): void;
+}
+
+export class PhoneChats {
+  readonly once: Once;
+  private readonly sessions = new Set<Session>();
+  private stop: (() => void) | null = null;
+  private readonly pictures = new Map<string, Map<string, RemoteImageAttachment>>();
+  /** Worktrees made for a start that has no chat yet, by its device and `once`. */
+  private readonly worktrees = new Map<string, { from: string; workspaceId: string }>();
+
+  constructor(readonly deps: PhoneChatsDeps) {
+    this.once = new Once(deps.backend);
+  }
+
+  connect(device: string, connection: PhoneConnection): PhoneChatSession {
+    return new Session(this, device, connection);
+  }
+
+  /** The device is no longer paired. */
+  forget(device: string): void {
+    this.once.forget(device);
+    this.pictures.delete(device);
+  }
+
+  /** Studio's events are only listened to while a phone follows a chat. */
+  follows(session: Session, on: boolean): void {
+    if (on) this.sessions.add(session);
+    else this.sessions.delete(session);
+    if (this.sessions.size && !this.stop) this.stop = this.deps.events((envelope) => { for (const each of this.sessions) each.chatEvent(envelope); });
+    if (!this.sessions.size) {
+      this.stop?.();
+      this.stop = null;
+    }
+  }
+
+  keep(device: string, id: string, picture: RemoteImageAttachment): void {
+    const kept = this.pictures.get(device) ?? new Map<string, RemoteImageAttachment>();
+    this.pictures.set(device, kept.set(id, picture));
+    if (kept.size > PICTURES_KEPT) kept.delete(kept.keys().next().value!);
+  }
+
+  async picturesOf(device: string, ids: unknown): Promise<ChatInput["images"]> {
+    if (!Array.isArray(ids)) throw new ChatInputError("Invalid pictures.");
+    const wanted = ids.map((id) => this.pictures.get(device)?.get(parseId(id, "picture")));
+    // Before any is read: parseInput has the same limits, but wants the bytes.
+    if (ids.length > INPUT_LIMITS.images || wanted.reduce((sum, kept) => sum + (kept?.size ?? 0), 0) > INPUT_LIMITS.allImageBytes) {
+      throw new ChatInputError("Too many pictures for one message.");
+    }
+    return Promise.all(wanted.map(async (kept) => {
+      const data = kept && await readFile(kept.path).catch(() => null);
+      if (!data) throw new ChatInputError("A picture is no longer on the computer. Attach it again.");
+      return { name: kept.name, mime: kept.mimeType, bytes: data };
+    }));
+  }
+
+  async start(device: string, params: Params): Promise<ChatResult<unknown>> {
+    const { backend } = this.deps;
+    const once = parseId(params.once, "request");
+    const from = parseId(params.workspaceId, "workspace");
+    const runtime = params.runtime as ChatEngineRuntime;
+    if (!AGENT_SESSION_RUNTIMES.includes(runtime)) throw new ChatInputError("Invalid agent.");
+    const settings = params.settings === undefined ? {} : { settings: parseSettings(params.settings) };
+    const opened = await this.once.start(device, once, async () => {
+      const id = `${device} ${once}`;
+      let made = this.worktrees.get(id);
+      if (params.newWorktree === true && !made) {
+        const worktree = await this.deps.worktree(from);
+        if (!worktree.ok) return worktree;
+        // A start that fails now is asked again, for this worktree and not for another one.
+        this.worktrees.set(id, made = { from, workspaceId: worktree.value });
+      }
+      const started = await backend.start({ workspaceId: made?.workspaceId ?? from, runtime, ...settings });
+      if (started.ok) this.worktrees.delete(id);
+      return started;
+    });
+    if (!opened.ok) return opened;
+    const chat = backend.chat(opened.value.id);
+    return chat ? { ok: true, value: { key: backend.key(chat), chatId: chat.id } } : GONE;
+  }
+
+  /** Trust is for one checkout, so the answer also counts for the worktree that asked. */
+  async trust(workspaceId: string): Promise<ChatResult> {
+    const made = [...this.worktrees.values()].filter(({ from }) => from === workspaceId);
+    for (const id of [workspaceId, ...made.map((worktree) => worktree.workspaceId)]) {
+      const trusted = await this.deps.backend.trustFolder(id);
+      if (!trusted.ok) return trusted;
+    }
+    return { ok: true, value: undefined };
+  }
+
+  async overview(): Promise<PhoneChatOverview> {
+    const { workspaces, chats, agents } = await this.deps.backend.overview();
+    const all = this.deps.workspaces();
+    const startable = await this.deps.agents(agents.map(({ runtime }) => runtime));
+    return {
+      workspaces: thatFit(workspaces.map(({ id, name }) => {
+        const copy = all.find((workspace) => workspace.id === id)?.copyBranch;
+        const parent = copy && all.find((workspace) => !workspace.copyBranch && workspace.cwd === copy.repoCwd);
+        return { id, name: name.slice(0, NAME_CHARS), ...(copy ? { branch: copy.branch } : {}), ...(parent ? { parentId: parent.id } : {}) };
+      }), OVERVIEW_WORKSPACES_BYTES),
+      // The ones that run come first.
+      chats: thatFit(chats.map((about) => summaryOf(about, this.deps.backend.chat(about.key))), OVERVIEW_CHATS_BYTES),
+      agents: agents.map(({ runtime, problem }) => {
+        const about: Omit<PhoneChatAgent, "runtime"> = startable.find((agent) => agent.runtime === runtime)
+          ?? { models: [], favourites: [], permissionModes: [], defaults: {} };
+        return {
+          ...about, runtime, ...(problem ? { problem } : {}),
+          models: modelsThatFit(about.models, [about.defaults.model, ...about.favourites], OVERVIEW_MODELS_BYTES),
+        };
+      }),
+    };
+  }
+}
+
+/** One connection of a phone. What it follows ends with it. */
+class Session implements PhoneChatSession {
+  private readonly followed = new Set<string>();
+  /** Chats with events that were left out while the network was behind. */
+  private readonly behind = new Set<string>();
+  private closed = false;
+
+  constructor(private readonly chats: PhoneChats, private readonly device: string, private readonly connection: PhoneConnection) {}
+
+  picture(id: string, picture: RemoteImageAttachment): void { this.chats.keep(this.device, id, picture); }
+
+  close(): void {
+    this.closed = true;
+    this.followed.clear();
+    this.behind.clear();
+    this.chats.follows(this, false);
+  }
+
+  async run(method: PhoneChatMethod, params: Params): Promise<ChatResult<unknown>> {
+    const { deps, once } = this.chats;
+    const { backend } = deps;
+    await deps.ready();
+    // It may have been taken off the list meanwhile.
+    if (this.closed) return GONE;
+    switch (method) {
+      case "chats.overview": return { ok: true, value: await this.chats.overview() };
+      case "chats.start": return this.chats.start(this.device, params);
+      case "chats.trust": return empty(await this.chats.trust(parseId(params.workspaceId, "workspace")));
+      case "chats.close": return empty(await deps.close(parseId(params.key), params.force === true));
+      case "chats.open": {
+        const opened = await backend.open(parseId(params.key));
+        return opened.ok ? { ok: true, value: { chatId: opened.value.id } } : opened;
+      }
+      case "chats.unfollow":
+        this.followed.delete(parseId(params.chatId));
+        if (!this.followed.size) this.chats.follows(this, false);
+        return DONE;
+    }
+
+    const chat = backend.chat(parseId(params.chatId));
+    if (!chat) return GONE;
+    const { id } = chat;
+    switch (method) {
+      case "chats.follow":
+        // Nothing may come between the two, or an event could be missed.
+        this.followed.delete(id);
+        this.followed.add(id);
+        if (this.followed.size > FOLLOWED) this.followed.delete(this.followed.values().next().value!);
+        this.behind.delete(id);
+        this.chats.follows(this, true);
+        return { ok: true, value: snapshotForPhone(chat.snapshot()) };
+      case "chats.earlier": {
+        const page = await chat.earlier(parseId(params.itemId, "message"));
+        if (!page.ok) return page;
+        const { items, cut } = newestThatFit(page.value.items);
+        return { ok: true, value: { items, earlier: cut || page.value.earlier } };
+      }
+      case "chats.post": {
+        const { text, imageIds, skill, clientId, steer } = params;
+        const known = skillOf(chat, skill);
+        const images = imageIds === undefined ? undefined : await this.chats.picturesOf(this.device, imageIds);
+        const input = parseInput({ text, ...(images?.length ? { images } : {}), ...(known ? { skill: known } : {}) });
+        const options = parseSendOptions({ clientId: parseId(clientId, "message"), ...(steer === undefined ? {} : { steer }) });
+        if (this.closed) return GONE;
+        backend.wrote?.(chat, input.text);
+        return chat.send(input, options);
+      }
+      case "chats.configure": return empty(await (await backend.registry()).configure(id, parseSettings(params.settings)));
+      case "chats.compact": return empty(await (await backend.registry()).compact(id));
+      case "chats.unqueue": {
+        const queuedId = parseId(params.queuedId, "message");
+        return once.take(this.device, parseId(params.once, "request"), async () => {
+          const back = await (await backend.registry()).unqueue(id, queuedId);
+          if (!back.ok) return back;
+          const { text, skill, images } = back.value;
+          return { ok: true, value: { text, ...(skill ? { skill } : {}), ...(images?.length ? { imageCount: images.length } : {}) } };
+        });
+      }
+    }
+  }
+
+  chatEvent(envelope: ChatEventEnvelope): void {
+    const { id, seq } = envelope;
+    if (!this.followed.has(id)) return;
+    if (this.behind.has(id) || this.connection.behind()) {
+      this.behind.add(id);
+      return;
+    }
+    // Too large: the gap makes the phone follow it again, which cuts it.
+    this.connection.event(eventForPhone(envelope, this.chats.deps.backend.chat(id)) ?? catchUpEvent(id, seq + 1));
+  }
+
+  drained(): void {
+    for (const id of this.behind) {
+      const chat = this.chats.deps.backend.chat(id);
+      if (chat) this.connection.event(catchUpEvent(id, chat.current.seq));
+    }
+    this.behind.clear();
+  }
+}
+
+const empty = (result: ChatResult<unknown>): ChatResult<unknown> => (result.ok ? DONE : result);
+
+/** The first ones that fit. */
+function thatFit<T>(list: readonly T[], room: number): T[] {
+  let used = 0;
+  return list.filter((entry) => (used += bytes(entry)) <= room);
+}
+
+/** A long list keeps the models the user picks from first. */
+function modelsThatFit(models: readonly ChatModel[], first: readonly (string | undefined)[], room = LIST_BYTES): ChatModel[] {
+  const leads = (model: ChatModel) => model.isDefault === true || first.includes(model.id);
+  const kept = new Set(thatFit([...models.filter(leads), ...models.filter((model) => !leads(model))], room));
+  return models.filter((model) => kept.has(model));
+}
+
+const commandsThatFit = (commands: NonNullable<ChatSnapshot["commands"]>): NonNullable<ChatSnapshot["commands"]> =>
+  thatFit(commands.map((command) => (command.description ? { ...command, description: command.description.slice(0, 160) } : command)), LIST_BYTES);
+
+const queueThatFits = (queue: readonly ChatQueued[]): ChatQueued[] => thatFit(queue.map((queued) => ({ ...queued, text: queued.text.slice(0, 500) })), QUEUE_BYTES);
+
+function snapshotForPhone(snapshot: ChatSnapshot): { snapshot: ChatSnapshot; pendingOnComputer: number } {
+  const { items, cut } = newestThatFit(snapshot.items);
+  const { models, commands, queue, requests, ...shown } = snapshotFor("full", { ...snapshot, items: [] });
+  const pending = requestsThatFit(requests);
+  return {
+    snapshot: {
+      ...shown, items, earlier: snapshot.earlier || cut, requests: pending, queue: queueThatFits(queue),
+      models: modelsThatFit(models, [snapshot.settings.model]), ...(commands ? { commands: commandsThatFit(commands) } : {}),
+    },
+    pendingOnComputer: requests.length - pending.length,
+  };
+}
+
+/** Null: too large. An approval is never shortened, so a large one is answered on the computer. */
+function eventForPhone(envelope: ChatEventEnvelope, chat: OpenChat | null): ChatEventEnvelope | null {
+  const cut = ((): ChatEvent => {
+    const { event } = envelope;
+    if (event.type === "item") return { ...event, item: forPhone(event.item) };
+    if (event.type === "delta") return { ...event, text: partShown(event, chat?.current.items ?? []) };
+    if (event.type !== "patch") return event;
+    const { models, commands, queue } = event.patch;
+    return { type: "patch", patch: {
+      ...event.patch,
+      ...(models ? { models: modelsThatFit(models, [chat?.current.settings.model]) } : {}),
+      ...(commands ? { commands: commandsThatFit(commands) } : {}),
+      ...(queue ? { queue: queueThatFits(queue) } : {}),
+    } };
+  })();
+  const shown = eventFor("full", { ...envelope, event: cut });
+  return shown && bytes(shown) <= (cut.type === "request" ? REQUEST_BYTES : EVENT_BYTES) ? shown : null;
+}
+
+/** The part of new text that a phone keeps: the item, which already has it, is cut at the same place (forPhone). */
+function partShown({ itemId, text }: Extract<ChatEvent, { type: "delta" }>, items: readonly ChatItem[]): string {
+  const item = items[indexOfItem(items as ChatItem[], itemId)] as ChatItem | undefined;
+  const all = item?.type === "tool" ? item.output : item && "text" in item ? item.text : undefined;
+  return all === undefined ? "" : text.slice(0, Math.max(0, TEXT_CHARS - (all.length - text.length)));
+}
+
+function newest(items: readonly ChatItem[], wanted: (item: ChatItem) => boolean): ChatItem | undefined {
+  let index = items.length - 1;
+  while (index >= 0 && !wanted(items[index])) index--;
+  return items[index];
+}
+
+function summaryOf(about: ComputerChat, chat: OpenChat | null): PhoneChatSummary {
+  const title = about.title?.slice(0, NAME_CHARS) ?? null;
+  if (!chat) return { ...about, title };
+  const { items, requests, turnStartedAt = 0, turns = {} } = chat.current;
+  const last = newest(items, (item) => !(item.type === "user" && item.timeUnknown));
+  const at = Math.max(turnStartedAt, last?.at ?? 0, last?.type === "tool" ? last.endedAt ?? 0 : 0, ...Object.values(turns).map(({ startedAt, endedAt }) => endedAt ?? startedAt));
+  const [asked] = requests;
+  const words = !asked ? newest(items, (item) => item.type === "assistant" && !item.parentId && item.text.trim() !== "")
+    : { text: asked.type === "approval" ? asked.title : asked.type === "question" ? asked.questions[0]?.text ?? "" : asked.type === "plan" ? asked.text : asked.message };
+  const detail = words && "text" in words ? words.text.slice(0, 4 * DETAIL_CHARS).replace(/\s+/g, " ").trim().slice(0, DETAIL_CHARS) : "";
+  return { ...about, title, ...(at ? { at } : {}), ...(detail ? { detail } : {}) };
+}

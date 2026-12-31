@@ -65,6 +65,7 @@ import {
   jsonUtf8Bytes,
 } from "./remote-cora-contract";
 import type { RemoteEngineChats } from "./engine-chats";
+import type { PhoneChatMethod, PhoneChatSession, PhoneConnection } from "./phone-chats";
 import { ChatInputError, parseResponse } from "../chat-engine/ipc-input";
 import { MAX_REMOTE_TERMINALS_PER_DEVICE } from "./terminal-leases";
 import {
@@ -946,6 +947,8 @@ export type RpcErrorCode =
   | "unknown-terminal"
   | "unknown-upload"
   | "unknown-workspace"
+  /** The user must trust the folder first (chats.trust). */
+  | "needs-trust"
   | "internal";
 
 export interface RpcErrorBody {
@@ -1317,6 +1320,11 @@ export interface RemoteRpcServices {
   allowCoraSend?(): boolean;
   /** Agents open in Chat. Their messages spend the cora.send budget. */
   engineChats?: RemoteEngineChats;
+  /** Every chat, followed live, as Studio's own Chat has it (phone-chats.ts). */
+  phoneChats?: { connect(connection: PhoneConnection): PhoneChatSession };
+  // Spends one of those calls from the authenticated phone's budget; false
+  // when it is empty. Keyed by the Noise peer key in RemoteAccessService.
+  allowChatCall?(): boolean;
   resumeCoraRun?(input: {
     workspaceId: string;
     runId: string;
@@ -1496,6 +1504,7 @@ export class RpcSession {
   private readonly leasedTerminalAttachments = new Map<string, string>();
   private readonly terminalLeaseSubscriberId = randomUUID();
   private readonly imageUploads = new Map<string, SessionImageUpload>();
+  private phoneChatSession: PhoneChatSession | null = null;
   private imageBytesAccepted = 0;
   // Creates that passed the cap check but whose pty is still spawning. The
   // cap counts these too, otherwise a burst of concurrent terminal.create
@@ -1590,6 +1599,7 @@ export class RpcSession {
   private teardown(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.phoneChatSession?.close();
     this.services.terminalLeases?.detachSubscriber(
       this.terminalLeaseSubscriberId,
     );
@@ -1693,6 +1703,36 @@ export class RpcSession {
   // Also content-free: the phone follows with chats.list or chats.read.
   pushEngineChatsChanged(chatIds: readonly string[]): void {
     this.pushEvent("chats.changed", { chatIds });
+  }
+
+  private phoneChats(): PhoneChatSession | null {
+    if (this.destroyed) return null;
+    return this.phoneChatSession ??= this.services.phoneChats?.connect({
+      event: (envelope) => this.pushEvent("chats.event", { envelope }),
+      behind: () => this.pendingWriteBytes > MAX_PENDING_EVENT_BYTES,
+    }) ?? null;
+  }
+
+  private async handlePhoneChat(id: number, method: PhoneChatMethod, params: unknown): Promise<void> {
+    const chats = this.phoneChats();
+    if (!chats) {
+      this.replyError(id, "unknown-method", "Chat with agents is not available on this computer.");
+      return;
+    }
+    if (this.services.allowChatCall?.() === false || (method === "chats.post" && this.services.allowCoraSend?.() === false)) {
+      this.replyError(id, "rate-limited", "This phone is asking too quickly. It will try again shortly.");
+      return;
+    }
+    try {
+      const result = await chats.run(method, isPlainRecord(params) ? params : {});
+      if (result.ok) this.reply(id, result.value);
+      else this.replyError(id, result.needsTrust ? "needs-trust" : "internal", result.error);
+    } catch (error) {
+      if (error instanceof ChatInputError) return this.replyError(id, "invalid-params", error.message);
+      // Its text can hold a path or a message.
+      this.log(`${method} failed (${error instanceof Error ? error.name : "unknown"})`);
+      this.replyError(id, "internal", "The computer could not do that. Try again.");
+    }
   }
 
   private async handleEngineChat(id: number, method: string, params: unknown): Promise<void> {
@@ -1872,6 +1912,7 @@ export class RpcSession {
     this.pendingEventBytes = 0;
     this.pendingWriteBytes = 0;
     this.droppedOutput = false;
+    this.phoneChatSession?.drained();
     for (const terminal of this.terminals.values()) {
       try {
         terminal.resume?.();
@@ -3735,6 +3776,20 @@ export class RpcSession {
         case "chats.respond":
           await this.handleEngineChat(id, method, params);
           return;
+        case "chats.overview":
+        case "chats.open":
+        case "chats.start":
+        case "chats.trust":
+        case "chats.follow":
+        case "chats.unfollow":
+        case "chats.earlier":
+        case "chats.post":
+        case "chats.configure":
+        case "chats.unqueue":
+        case "chats.compact":
+        case "chats.close":
+          await this.handlePhoneChat(id, method, params);
+          return;
         case "terminal.list": {
           if (!this.services.terminalLeases) {
             this.replyError(
@@ -4688,7 +4743,9 @@ export class RpcSession {
     this.imageUploads.delete(p.uploadId);
     try {
       const attachment = await upload.handle.finish();
-      this.reply(id, { attachment });
+      const chats = this.phoneChats();
+      chats?.picture(p.uploadId, attachment);
+      this.reply(id, { attachment, ...(chats ? { imageId: p.uploadId } : {}) });
     } catch (err) {
       await upload.handle.abort().catch(() => undefined);
       throw err;

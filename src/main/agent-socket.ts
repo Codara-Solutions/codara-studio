@@ -3602,6 +3602,11 @@ const WORKTREE_CALLER_ROLES = new Set<WorktreeCallerRole>([
   "worker",
 ]);
 
+/** A worktree for a chat the user starts from their phone, made as agents make theirs. */
+export function createWorktreeForPhone(workspaceId: string): ReturnType<typeof createAgentWorktree> {
+  return createAgentWorktree({ role: "studio", client: "phone", workspaceId }, {}, worktreeDeps());
+}
+
 let worktreeAudit: ((entry: Parameters<AgentWorktreeDeps["audit"]>[0]) => Promise<void>) | null = null;
 
 function worktreeDeps(): AgentWorktreeDeps {

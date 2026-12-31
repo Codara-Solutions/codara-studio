@@ -7,12 +7,12 @@ import { announceChatStopped } from "../chat-engine/studio-panes";
 // watch, or in none, is not offered.
 
 export const ENGINE_CHAT_PAGE = 60;
-const TEXT_CHARS = 16_000;
+export const TEXT_CHARS = 16_000;
 const DIFF_CHARS = 8_000;
 const DIFFS = 20;
 // A reply must fit one 1 MiB frame, also when JSON escapes grow the text.
 const PAGE_BYTES = 480 * 1024;
-const REQUEST_BYTES = 192 * 1024;
+export const REQUEST_BYTES = 192 * 1024;
 
 export interface RemoteEngineChatSummary {
   chatId: string;
@@ -54,6 +54,8 @@ export interface RemoteEngineChats {
 export interface EngineChatsDeps {
   chats(): readonly OpenChat[];
   placement(paneId: string): { workspaceId: string; tabId: string } | null;
+  /** One that chats.start began has no tab yet, and is steered all the same. */
+  started?(chatId: string): OpenChat | null;
 }
 
 export function createRemoteEngineChats(deps: EngineChatsDeps): RemoteEngineChats {
@@ -72,6 +74,7 @@ export function createRemoteEngineChats(deps: EngineChatsDeps): RemoteEngineChat
     if (!chat || !about) throw new Error("This chat is no longer open on the computer.");
     return { chat, about };
   };
+  const running = (chatId: string): OpenChat => deps.started?.(chatId) ?? find(chatId).chat;
 
   return {
     list: () => deps.chats().flatMap((chat) => summary(chat) ?? []),
@@ -102,26 +105,26 @@ export function createRemoteEngineChats(deps: EngineChatsDeps): RemoteEngineChat
       };
     },
     async send({ chatId, message, clientMessageId }) {
-      const result = await find(chatId).chat.send({ text: message }, { clientId: `phone:${clientMessageId}` });
+      const result = await running(chatId).send({ text: message }, { clientId: `phone:${clientMessageId}` });
       if (!result.ok) throw new Error(result.error);
       return result.value;
     },
     async stop(chatId) {
-      const { chat } = find(chatId);
+      const chat = running(chatId);
       announceChatStopped(chat);
       const result = await chat.stop();
       if (!result.ok) throw new Error(result.error);
     },
     async respond({ chatId, requestId, response }) {
-      const result = await find(chatId).chat.respond(requestId, response);
+      const result = await running(chatId).respond(requestId, response);
       if (!result.ok) throw new Error(result.error);
     },
   };
 }
 
-const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
+export const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
 
-function newestThatFit(items: readonly ChatItem[]): { items: ChatItem[]; cut: boolean } {
+export function newestThatFit(items: readonly ChatItem[]): { items: ChatItem[]; cut: boolean } {
   const out: ChatItem[] = [];
   let used = 0;
   for (let index = items.length - 1; index >= 0; index--) {
@@ -134,7 +137,7 @@ function newestThatFit(items: readonly ChatItem[]): { items: ChatItem[]; cut: bo
 }
 
 // An approval is never shortened: the user must see all of what they allow.
-function requestsThatFit(requests: readonly ChatRequest[]): ChatRequest[] {
+export function requestsThatFit(requests: readonly ChatRequest[]): ChatRequest[] {
   let used = 0;
   return requests.filter((request) => {
     const size = bytes(request);
@@ -144,7 +147,7 @@ function requestsThatFit(requests: readonly ChatRequest[]): ChatRequest[] {
   });
 }
 
-function forPhone(item: ChatItem): ChatItem & { clipped?: true } {
+export function forPhone(item: ChatItem): ChatItem & { clipped?: true } {
   let clipped = false;
   const clip = (text: string, max = TEXT_CHARS): string => {
     if (text.length <= max) return text;

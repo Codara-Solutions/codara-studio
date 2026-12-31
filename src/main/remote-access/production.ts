@@ -18,6 +18,7 @@ import { open, readdir, realpath } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, extname, join, posix, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { setTimeout as delay } from "node:timers/promises";
 import { TextDecoder } from "node:util";
 import { AGENT_FAMILIES, familyForModelId, subscriptionForModelId } from "../../shared/agent-families";
 import { CORA_WORKER_MODEL_CHOICES } from "../../shared/worker-model-roster";
@@ -151,7 +152,11 @@ import {
 } from "./index";
 import { StudioTerminalShareStore } from "./studio-terminal-share";
 import { createRemoteEngineChats } from "./engine-chats";
-import { onChatChanged, openChats } from "../chat-engine/studio-panes";
+import { PhoneChats } from "./phone-chats";
+import { onChatChanged, onChatEvent, openChats } from "../chat-engine/studio-panes";
+import { studioChats } from "../computers/studio-chats";
+import type { ChatEngineRuntime, ChatResult } from "@shared/chat-engine";
+import type { PhoneChatAgent } from "@shared/phone-chats";
 import {
   findRemoteCoraRetry,
   KeyedSerialQueue,
@@ -456,6 +461,16 @@ export function getRemoteAccessService(): RemoteAccessService {
       engineChats: createRemoteEngineChats({
         chats: openChats,
         placement: terminalPanePlacement,
+        started: (chatId) => studioChats().backend.chat(chatId),
+      }),
+      phoneChats: new PhoneChats({
+        backend: studioChats().backend,
+        ready: () => studioChats().ready(),
+        workspaces: () => studioChats().shown(),
+        agents: chatAgentsForRemote,
+        worktree: createWorktreeForRemote,
+        close: (key, force) => studioChats().closeTab(key, force),
+        events: onChatEvent,
       }),
       createTerminal: createRemoteTerminal,
       log: (line) => logMain("remote-access", line),
@@ -468,6 +483,8 @@ export function getRemoteAccessService(): RemoteAccessService {
   if (!terminalInventorySubscriptionInstalled) {
     terminalInventorySubscriptionInstalled = true;
     onStudioTerminalInventoryChanged(scheduleTerminalsChangedPush);
+    // A chat that began to rest, or whose tab closed, has no event of its own.
+    onStudioTerminalInventoryChanged(() => scheduleEngineChatsChangedPush());
   }
   if (!engineChatSubscriptionInstalled) {
     engineChatSubscriptionInstalled = true;
@@ -501,13 +518,37 @@ function scheduleTerminalsChangedPush(): void {
   terminalsChangedTimer.unref?.();
 }
 
+// Only the window knows what the user starred and chose for new chats. Listing
+// an agent's models can take it seconds, so the phone gets the last answer
+// first and hears when there is a new one.
+const CHAT_AGENTS_MS = 60_000;
+const CHAT_AGENTS_WAIT_MS = 2_500;
+let chatAgents: { at: number; key: string; list: PhoneChatAgent[]; loading: Promise<void> | null } = { at: 0, key: "", list: [], loading: null };
+async function chatAgentsForRemote(runtimes: ChatEngineRuntime[]): Promise<PhoneChatAgent[]> {
+  const key = runtimes.join();
+  if (!chatAgents.loading && (chatAgents.key !== key || Date.now() - chatAgents.at > CHAT_AGENTS_MS)) {
+    chatAgents.loading = requestTerminalOp<PhoneChatAgent[]>("phoneAgents", { runtimes }).then((list) => {
+      if (JSON.stringify(list) !== JSON.stringify(chatAgents.list)) scheduleEngineChatsChangedPush();
+      chatAgents = { at: Date.now(), key, list, loading: null };
+    }).catch(() => { chatAgents.loading = null; });
+  }
+  if (!chatAgents.list.length && chatAgents.loading) await Promise.race([chatAgents.loading, delay(CHAT_AGENTS_WAIT_MS)]);
+  return chatAgents.list;
+}
+
+async function createWorktreeForRemote(workspaceId: string): Promise<ChatResult<string>> {
+  const made = await (await import("../agent-socket")).createWorktreeForPhone(workspaceId);
+  return typeof made.workspaceId === "string" && made.ok !== false ? { ok: true, value: made.workspaceId }
+    : { ok: false, error: typeof made.error === "string" ? made.error : "The worktree could not be made." };
+}
+
 // An answer streams in many small events; the phone reads the chat at most
 // this often while it does.
 let engineChatSubscriptionInstalled = false;
 const changedEngineChats = new Set<string>();
 let engineChatsChangedTimer: NodeJS.Timeout | null = null;
-function scheduleEngineChatsChangedPush(chatId: string): void {
-  changedEngineChats.add(chatId);
+function scheduleEngineChatsChangedPush(chatId?: string): void {
+  if (chatId) changedEngineChats.add(chatId);
   if (engineChatsChangedTimer) return;
   engineChatsChangedTimer = setTimeout(() => {
     engineChatsChangedTimer = null;
