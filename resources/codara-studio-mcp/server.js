@@ -1803,7 +1803,11 @@ function buildInstructions() {
   const parts = [
     "You are in Codara Studio, beside the user. Its tools act on your own workspace and chat; ordinary coding needs none of them. If offline, ask the user to open Codara and retry once.",
     IN_CHAT
-      ? "The user reads you in Studio's Chat. When seeing beats reading, show it there. Open a tab only when asked."
+      ? "The user reads you in Studio's Chat. " +
+        (listed.has("codara_html_render")
+          ? "When seeing beats reading, as with a comparison, a plan or numbers, draw it there with codara_html_render. "
+          : "") +
+        "Open a tab only when asked."
       : "The user reads you in a terminal: answer in text. Draw or open a tab only when asked.",
   ];
   if (listed.has("codara_workspace_status")) {
