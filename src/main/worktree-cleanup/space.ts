@@ -134,7 +134,7 @@ export async function measureDirectory(
 ): Promise<WorktreeSize> {
   const now = options.now ?? Date.now;
   const platform = options.platform ?? process.platform;
-  if (platform === "darwin") {
+  if (platform === "darwin" || platform === "linux") {
     const use = await options.spaceUse?.(dir, options.signal);
     if (use) return { complete: true, ...use, measuredAt: now() };
     if (options.signal?.aborted) return { bytes: 0, complete: false, measuredAt: now() };

@@ -1,8 +1,9 @@
 // src/main/worktree-share/: files that are the same in two worktrees'
 // node_modules share their space as APFS clones. What must hold: the two
 // stay separate, nothing but equal bytes is ever swapped, and a disk that
-// cannot clone is left alone. The clone checks run on macOS only; when it
-// runs by itself is checked everywhere with a fake worker.
+// cannot clone is left alone. On Linux without clones they become one
+// read-only file. Those checks run on their own system; when it runs by
+// itself is checked everywhere with a fake worker.
 const assert = require("node:assert/strict");
 const { execFileSync, spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
@@ -268,6 +269,80 @@ async function cloning(share, workerFile) {
   });
 }
 
+async function linking(linux) {
+  const share = (b, a, options) => linux.shareFilesLinux(b, a, "link", options);
+  const ino = (file) => fs.statSync(file).ino;
+
+  await test("Linux: equal files become one read-only file, and an installer still replaces it", async () => {
+    const { a, b, dir } = pair();
+    for (const modules of [a, b]) put(modules, "x/index.js", bytes("x"), 0o755);
+    const [mine, other] = [path.join(b, "x/index.js"), path.join(a, "x/index.js")];
+    const before = linux.spaceUseLinux(path.join(dir, "b"));
+    assert.equal(linux.estimateShareLinux(b, a, "link"), fs.statSync(mine).blocks * 512);
+    const result = await share(b, a);
+    assert.deepEqual([result.files, result.stopped, ino(mine) === ino(other)], [1, false, true]);
+    assert.equal(fs.statSync(mine).mode & 0o777, 0o555);
+    const after = linux.spaceUseLinux(path.join(dir, "b"));
+    assert.equal(before.bytes - after.bytes, result.freedBytes);
+    assert.equal(after.sharedBytes, result.freedBytes);
+    if (process.getuid() !== 0) assert.throws(() => fs.writeFileSync(mine, "changed"), { code: "EACCES" });
+    fs.writeFileSync(`${mine}.new`, "installed");
+    fs.renameSync(`${mine}.new`, mine);
+    assert.deepEqual(fs.readFileSync(other), bytes("x"));
+    // A third worktree joins the same file.
+    const third = pair().a;
+    put(third, "x/index.js", bytes("x"), 0o755);
+    assert.equal((await share(third, a)).files, 1);
+    assert.equal(ino(path.join(third, "x/index.js")), ino(other));
+    fs.rmSync(third, { recursive: true });
+    assert.deepEqual(fs.readFileSync(other), bytes("x"));
+  });
+
+  await test("Linux: files that differ, belong to a store, or change meanwhile stay as they were", async () => {
+    const { a, b } = pair();
+    for (const name of ["store.js", "mine.js", "other.js"]) for (const modules of [a, b]) put(modules, name, bytes("q"));
+    put(a, "differs.js", bytes("a"));
+    put(b, "differs.js", bytes("b"));
+    put(a, "mode.js", bytes("m"), 0o755);
+    put(b, "mode.js", bytes("m"), 0o644);
+    fs.linkSync(path.join(a, "store.js"), path.join(a, "..", "store.js"));
+    const modes = () => [a, b].flatMap((modules) => fs.readdirSync(modules).map((name) => [name, fs.statSync(path.join(modules, name)).mode, ino(path.join(modules, name))]));
+    const before = modes();
+    const result = await share(b, a, {
+      beforeSwap: (file) => {
+        const later = new Date(Date.now() + 5_000);
+        if (file.endsWith("mine.js")) fs.utimesSync(file, later, later);
+        if (file.endsWith("other.js")) fs.utimesSync(path.join(a, "other.js"), later, later);
+      },
+    });
+    assert.equal(result.files, 0);
+    assert.deepEqual(modes(), before);
+    assert.equal(fs.existsSync(tmpOf(b)), false);
+  });
+
+  await test("Linux: an install that starts meanwhile stops it", async () => {
+    const { a, b } = pair();
+    for (let i = 0; i < 450; i += 1) for (const modules of [a, b]) put(modules, `p${i}.js`, bytes("i", 16 * 1024));
+    let swaps = 0;
+    const result = await share(b, a, {
+      beforeSwap: () => {
+        if ((swaps += 1) === 1) fs.rmSync(path.join(b, ".package-lock.json"));
+      },
+    });
+    assert.deepEqual([result.stopped, result.files], [true, 200]);
+  });
+
+  const probe = pair();
+  if (linux.sharingOn(probe.a) !== "clone") return console.log("skip - the temporary folder's disk cannot clone");
+  await test("Linux: clones stay separate files", async () => {
+    const { a, b } = pair();
+    for (const modules of [a, b]) put(modules, "x.js", bytes("x"));
+    assert.equal((await linux.shareFilesLinux(b, a, "clone")).files, 1);
+    fs.writeFileSync(path.join(b, "x.js"), "changed");
+    assert.deepEqual(fs.readFileSync(path.join(a, "x.js")), bytes("x"));
+  });
+}
+
 function git(cwd, ...args) {
   execFileSync("git", ["-C", cwd, "-c", "user.name=T", "-c", "user.email=t@example.com", ...args], { stdio: "ignore" });
 }
@@ -290,17 +365,20 @@ async function deciding(service) {
     install(repo, "main");
     install(trees[0], "new");
     assert.equal(await service.referenceFor(trees[0]), modulesOf(repo));
+    assert.equal(await service.referenceFor(trees[0], true), null, "the main checkout is never linked");
     install(trees[1], "new");
     assert.equal(await service.referenceFor(trees[0]), modulesOf(trees[1]));
   });
 
   const jobs = [];
   let battery = false;
+  let enabled = true;
   let busy = false;
   let programs = [];
   let hold = null;
   const deps = {
     platform: "darwin",
+    enabled: async () => enabled,
     run: async (job, signal) => {
       jobs.push(job);
       if (hold) await new Promise((next) => signal.addEventListener("abort", next));
@@ -411,14 +489,40 @@ async function deciding(service) {
   });
 
   await test("other systems do nothing", async () => {
-    const linux = service.createWorktreeShare({ ...deps, platform: "linux" });
-    assert.equal(linux.supported, false);
-    assert.equal(await linux.share(trees[1]), null);
-    assert.equal(await linux.estimate(trees[1]), 0);
-    linux.setupSucceeded(trees[1]);
-    linux.turnEnded();
+    const windows = service.createWorktreeShare({ ...deps, platform: "win32" });
+    assert.equal(windows.supported, false);
+    assert.equal(await windows.share(trees[1]), null);
+    assert.equal(await windows.estimate(trees[1]), 0);
+    windows.setupSucceeded(trees[1]);
+    windows.turnEnded();
     await settled();
     assert.equal(jobs.length, 0);
+  });
+
+  await test("Linux links worktrees only with each other, and clones once per install", async () => {
+    let how = "link";
+    const linux = service.createWorktreeShare({ ...deps, platform: "linux", sharingOn: () => how });
+    install(trees[0], "linux");
+    await linux.share(trees[0]);
+    const [job] = jobs.splice(0);
+    assert.deepEqual([job.modules, job.how], [modulesOf(trees[0]), "link"]);
+    assert.ok([trees[1], trees[2]].map(modulesOf).includes(job.reference));
+    how = "clone";
+    install(trees[0], "linux 2");
+    await linux.share(trees[0]);
+    await linux.share(trees[0]);
+    assert.deepEqual(jobs.splice(0).map((job) => job.reference), [modulesOf(repo)]);
+    how = null;
+    install(trees[0], "linux 3");
+    assert.equal(await linux.share(trees[0]), null);
+  });
+
+  await test("turned off, nothing is shared by itself", async () => {
+    install(trees[0], "off");
+    enabled = false;
+    assert.equal(await turn(), 0);
+    enabled = true;
+    assert.equal(await turn(), 1);
   });
 
   await test("installers are told from other programs", async () => {
@@ -449,6 +553,7 @@ async function deciding(service) {
     const service = require(await bundle("src/main/worktree-share/service.ts", "service"));
     const space = require(await bundle("src/main/worktree-cleanup/space.ts", "space"));
     if (MAC) await cloning(share, await bundle("src/main/worktree-share/share-worker.ts", "worker"));
+    if (process.platform === "linux") await linking(require(await bundle("src/main/worktree-share/share-files-linux.ts", "linux")));
     await deciding(service);
     await test("a size says what a removal frees, and falls back to du", async () => {
       const dir = path.join(root, "one");
@@ -457,7 +562,7 @@ async function deciding(service) {
       assert.deepEqual(await size(async () => ({ bytes: 100, sharedBytes: 800 })), { bytes: 100, sharedBytes: 800, complete: true, measuredAt: 1 });
       assert.equal((await size(async () => ({ bytes: 100, sharedBytes: 800, complete: false }))).complete, false, "at least");
     assert.deepEqual(await size(async () => null), { bytes: 900, complete: true, measuredAt: 1 });
-      assert.deepEqual(await size(async () => assert.fail("macOS only"), "linux"), { bytes: 900, complete: true, measuredAt: 1 });
+      assert.deepEqual(await size(async () => assert.fail("not on Windows"), "freebsd"), { bytes: 900, complete: true, measuredAt: 1 });
     });
     console.log(`${passed} tests passed`);
   } finally {

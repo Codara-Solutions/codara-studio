@@ -2,10 +2,11 @@ import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { unpackedPath } from "../session-loss-relaunch";
+import type { LinuxSharing } from "./share-files-linux";
 import type { ShareResult, SpaceUse } from "./share-files";
 
 export type ShareJob =
-  | { mode: "share" | "estimate"; modules: string; reference: string }
+  | { mode: "share" | "estimate"; modules: string; reference: string; how?: LinuxSharing }
   | { mode: "measure"; root: string };
 
 type Answer<J extends ShareJob> = J extends { mode: "measure" } ? SpaceUse : J extends { mode: "estimate" } ? number : ShareResult;

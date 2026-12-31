@@ -4,6 +4,7 @@
 import { app, powerMonitor } from "electron";
 import { scanProcessesUnderCwds } from "../agent-worktrees";
 import { logMain } from "../file-log";
+import { loadPreferences } from "../preferences-store";
 import * as pty from "../pty-manager";
 import { loadState } from "../storage";
 import { onTerminalAgentTurnEnded, terminalAgentLastTurnAt } from "../terminal-agent-notify";
@@ -19,6 +20,7 @@ let shared: (path: string) => void = () => undefined;
 export function worktreeShare(): WorktreeShareService {
   service ??= createWorktreeShare({
     run: runShareJob,
+    enabled: async () => (await loadPreferences()).worktreeSharePackages !== false,
     loadState,
     onBattery: () => powerMonitor.isOnBatteryPower(),
     agentBusy: async (workspaceIds, path) => {

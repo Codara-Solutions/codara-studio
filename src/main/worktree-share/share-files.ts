@@ -1,7 +1,8 @@
 // Gives disk space back to a worktree without changing what is in it: a file
 // of its node_modules that is byte for byte the same as in another checkout is
 // replaced by an APFS clone of that one. Both stay separate files; a write to
-// one never reaches the other. Never a hard link, which would.
+// one never reaches the other. Never a hard link, which would. Linux has its
+// own file (share-files-linux.ts) and uses what is not about APFS here.
 //
 // Runs in its own low-priority process (share-worker.ts), so nothing here may
 // import Electron and blocking calls are fine.
@@ -17,6 +18,7 @@ import { dirname, join } from "node:path";
 
 // Electron's fs shows an .asar archive as a folder; the disk has one file.
 const fs: typeof nodeFs = (process.getBuiltinModule?.("original-fs") as typeof nodeFs | undefined) ?? nodeFs;
+export { fs as diskFs };
 
 /**
  * Smaller files are most of the count and little of the space, and the time
@@ -129,7 +131,7 @@ async function look(paths: readonly string[]): Promise<Array<Look | null>> {
   return found;
 }
 
-function lstat(path: string): nodeFs.Stats | null {
+export function lstat(path: string): nodeFs.Stats | null {
   try {
     return fs.lstatSync(path);
   } catch {
@@ -137,7 +139,7 @@ function lstat(path: string): nodeFs.Stats | null {
   }
 }
 
-function realFolder(path: string): nodeFs.Stats | null {
+export function realFolder(path: string): nodeFs.Stats | null {
   const stat = lstat(path);
   return stat?.isDirectory() ? stat : null;
 }
@@ -158,7 +160,7 @@ interface Found {
 }
 
 /** False when something in it could not be read. */
-function walk(root: string, dev: number, visit: (found: Found) => void, skip?: (name: string) => boolean): boolean {
+export function walk(root: string, dev: number, visit: (found: Found) => void, skip?: (name: string) => boolean): boolean {
   let names: string[];
   try {
     names = fs.readdirSync(root);
@@ -184,11 +186,11 @@ interface Candidate {
   privateBytes: number;
 }
 
-/** Files of `modules` that may be the same as in `reference` and still use space of their own. */
-async function candidates(modules: string, reference: string): Promise<{ list: Candidate[]; supported: boolean }> {
+/** Files of `modules` with the same path, size and owner in `reference`, on one disk. */
+export function equalPairs(modules: string, reference: string): Array<{ path: string; source: string }> {
   const root = realFolder(modules);
   const other = realFolder(reference);
-  if (!root || !other || root.dev !== other.dev || root.ino === other.ino) return { list: [], supported: false };
+  if (!root || !other || root.dev !== other.dev || root.ino === other.ino) return [];
   const pairs: Array<{ path: string; source: string }> = [];
   walk(
     modules,
@@ -202,6 +204,15 @@ async function candidates(modules: string, reference: string): Promise<{ list: C
     // Tools keep their caches and the install record there.
     (name) => name.startsWith(".") && name !== ".pnpm",
   );
+  return pairs;
+}
+
+/** Those that may be the same as in `reference` and still use space of their own. */
+async function candidates(modules: string, reference: string): Promise<{ list: Candidate[]; supported: boolean }> {
+  const root = realFolder(modules);
+  const other = realFolder(reference);
+  if (!root || !other || root.dev !== other.dev || root.ino === other.ino) return { list: [], supported: false };
+  const pairs = equalPairs(modules, reference);
   const looks = await look(pairs.flatMap((pair) => [pair.path, pair.source]));
   const list: Candidate[] = [];
   pairs.forEach((pair, index) => {
@@ -218,7 +229,7 @@ export async function estimateShare(modules: string, reference: string): Promise
   return (await candidates(modules, reference)).list.reduce((total, file) => total + file.privateBytes, 0);
 }
 
-function sameBytes(a: string, b: string, size: number): boolean {
+export function sameBytes(a: string, b: string, size: number): boolean {
   const left = Buffer.allocUnsafe(Math.min(size, CHUNK_BYTES));
   const right = Buffer.allocUnsafe(left.length);
   const one = fs.openSync(a, "r");
@@ -240,7 +251,7 @@ function sameBytes(a: string, b: string, size: number): boolean {
   }
 }
 
-function unchanged(before: nodeFs.Stats, now: nodeFs.Stats | null): boolean {
+export function unchanged(before: nodeFs.Stats, now: nodeFs.Stats | null): boolean {
   return (
     now !== null &&
     now.ino === before.ino &&
