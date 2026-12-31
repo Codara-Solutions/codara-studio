@@ -43,7 +43,7 @@ export default function WorktreeCleanupHost({ activeWorkspaceId }: { activeWorks
       window.spark?.worktreeCleanup?.onPackagesRemoved?.((names) =>
         emitLocalToast(
           "Freed disk space",
-          `Removed the installed packages of ${names.length === 1 ? names[0] : `${names.length} worktrees`}, unused for a week. Your files are untouched.`,
+          `Removed the packages and builds of ${names.length === 1 ? names[0] : `${names.length} worktrees`}, unused for a week. Your files are untouched.`,
         ),
       ),
     [],

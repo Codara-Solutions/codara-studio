@@ -85,11 +85,15 @@ async function freeWorktree(deps: OldPackagesDeps, repo: RepoContext, workspace:
     const folders = await oldPackageFolders(check.path, now);
     if (!folders.length) return false;
 
-    const mark = join(setupDir, MARK);
-    assertCodaraOwnedWrite(mark);
-    await fsp.mkdir(setupDir, { recursive: true });
-    await fsp.rm(mark, { force: true });
-    await fsp.writeFile(mark, JSON.stringify(folders.map((folder) => relative(check.path, folder))), { flag: "wx" });
+    // A build comes back with the next build: only packages are worth a word.
+    const packages = folders.filter((folder) => basename(folder) === "node_modules");
+    if (packages.length) {
+      const mark = join(setupDir, MARK);
+      assertCodaraOwnedWrite(mark);
+      await fsp.mkdir(setupDir, { recursive: true });
+      await fsp.rm(mark, { force: true });
+      await fsp.writeFile(mark, JSON.stringify(packages.map((folder) => relative(check.path, folder))), { flag: "wx" });
+    }
     await fsp.mkdir(trash, { recursive: true });
     let moved = 0;
     for (const folder of folders) {
@@ -99,8 +103,7 @@ async function freeWorktree(deps: OldPackagesDeps, repo: RepoContext, workspace:
         (err: unknown) => logMain("worktree-cleanup", `old packages could not be moved: ${String(err)}`),
       );
     }
-    if (!moved) await fsp.rm(mark, { force: true });
-    else deps.forgetSize?.(await canonicalPath(check.path));
+    if (moved) deps.forgetSize?.(await canonicalPath(check.path));
     return moved > 0;
   });
 }
