@@ -165,6 +165,7 @@ function listTools(mode, extraEnv = {}, initParams = {}) {
   return new Promise((resolve, reject) => {
     const env = { ...process.env, SPARK_HOME_DIR: HOME };
     delete env.SPARK_RUN_ID;
+    delete env.SPARK_IN_CHAT;
     delete env.CODARA_HOME_DIR;
     Object.assign(env, extraEnv);
     if (mode) env.SPARK_MCP_MODE = mode;
@@ -305,7 +306,7 @@ function sortedEqual(actual, expected, label) {
     const visualTools = ["codara_present", "codara_html_preview", "codara_html_render"];
     assert.deepEqual(studio.tools.filter((name) => !plain.tools.includes(name)).sort(), [...visualTools].sort(),
       "visuals turned off in Settings are not offered");
-    assert.doesNotMatch(plain.init.instructions, /codara_html/);
+    assert.doesNotMatch(plain.init.instructions, /codara_html|codara_present/);
     const projectTool = "codara_project_context";
     assert.ok(!studio.tools.includes(projectTool));
     fs.writeFileSync(path.join(HOME, "projects.json"), JSON.stringify({ version: 1, projects: [] }));
@@ -340,17 +341,19 @@ function sortedEqual(actual, expected, label) {
     assert.match(studio.init.instructions, /codara_notify_user/);
     assert.match(studio.init.instructions, /codara_session_inbox.*sessionInbox.unread.*codara-tool session_inbox/);
     assert.match(studio.init.instructions, /codara:\/\/tab link or @mention of an agent: codara_session_inbox\(\{target: link, text\}\) wakes it.*Never poll/);
+    assert.match(studio.init.instructions, /Show pictures with codara_present, not in a tab/);
     assert.match(studio.init.instructions, /"open X".*codara_open_file/, "a terminal agent learns to open a file the user names in Codara's editor");
     assert.match(studio.init.instructions, /Never open notes, plans or docs/, "and leaves the rest closed");
     // Where the session runs decides how readily it draws.
     const chatStudio = await listTools(undefined, { SPARK_IN_CHAT: "1" });
     sortedEqual(chatStudio.tools, TERMINAL_STUDIO_TOOLS, "Chat has the terminal's tools");
+    assert.match(chatStudio.init.instructions, /Results go in the chat, not a tab .*codara_present/);
     const drawing = (roster) => roster.definitions.find((tool) => tool.name === "codara_html_render").description;
-    assert.match(chatStudio.init.instructions, /Chat, which shows pages\. Draw unasked with codara_html_render when .*Facts, short answers.*stay text, at once\. No tab, no saved file/);
+    assert.match(chatStudio.init.instructions, /Chat, which shows pages\. Draw unasked with codara_html_render when .*Facts, short answers.*stay text, at once\. No saved file/);
     assert.match(drawing(chatStudio), /in this conversation.*Draw unasked/, "for agents that read no instructions");
     assert.match(studio.init.instructions, /in a terminal: answer in text\. Draw with codara_html_render only when the user asks/);
     assert.match(drawing(studio), /over the terminal's output.*Draw only when the user asks/);
-    assert.match(studio.init.instructions, /view=preview for HTML or Markdown in Studio without a browser tab/);
+    assert.match(studio.init.instructions, /view=preview renders HTML, Markdown/);
     assert.deepEqual(studio.definitions.find(tool => tool.name === "codara_open_file").inputSchema.properties.view.enum, ["preview"]);
     assert.match(studio.init.instructions, /codara_worktree_remove/, "a terminal agent learns the worktree lifecycle");
     assert.match(studio.init.instructions, /Linked folders are shared with the main checkout/);
