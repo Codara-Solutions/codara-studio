@@ -384,6 +384,11 @@ export function indexOfItem(items: ChatItem[], id: string): number {
   return index;
 }
 
+/** A user's message begins a turn, unless it joined the one that ran. So does another agent. */
+export function beginsTurn(item: ChatItem): boolean {
+  return item.type === "agent-switch" || item.type === "user" && !item.steered && !item.parentId;
+}
+
 /**
  * The newest part of a chat. Its size counts what the agent itself said and
  * did: one busy subagent has more steps than the whole conversation, and would

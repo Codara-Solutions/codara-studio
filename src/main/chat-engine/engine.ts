@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  applyChatEvent, indexOfItem, newestItems, NO_CHAT_CAPABILITIES,
+  applyChatEvent, beginsTurn, indexOfItem, newestItems, NO_CHAT_CAPABILITIES,
   type ChatEngineRuntime, type ChatEngineState, type ChatEvent, type ChatEventEnvelope, type ChatHandoff, type ChatImage,
   type ChatInput, type ChatItem, type ChatOpenRequest, type ChatQueued, type ChatRequest, type ChatResponse, type ChatResult,
   type ChatSettings, type ChatSnapshot,
@@ -54,7 +54,7 @@ export const ENGINE_LIMITS = {
   page: 100,
   /** The newest steps of subagents that come with them. */
   steps: 300,
-  /** How far back a snapshot goes for a subagent that still works. */
+  /** How far back a snapshot goes for a whole turn, or for a subagent that still works. */
   most: 1_000,
   /** How far the window may outgrow itself before its oldest items leave it. */
   slack: 100,
@@ -399,7 +399,7 @@ export class OpenChat {
   private trim(): void {
     if (this.history) return;
     const all = this.all();
-    const items = newestItems(all, { own: ENGINE_LIMITS.window, steps: ENGINE_LIMITS.steps, most: ENGINE_LIMITS.most, keep: agentAtWork });
+    const items = newestItems(all, { own: ENGINE_LIMITS.window, steps: ENGINE_LIMITS.steps, most: ENGINE_LIMITS.most, starts: beginsTurn, keep: agentAtWork });
     this.trimmed = items.length;
     if (this.view.earlier === this.hasEarlier() && items.length === this.view.items.length && items.every((item, index) => item === this.view.items[index])) return;
     const kept = new Set(items);
