@@ -31,16 +31,11 @@ export default function ResultsButton({ groups, group, cwd, workspaceId, paneId 
   paneId?: string;
 }) {
   const [open, setOpen] = useState<{ workspaceId: string | null } | null>(null);
-  const items = group.items;
-  const label = (["image", "report"] as const).map(kind => {
-    const count = new Set(items.filter(item => item.kind === kind).map(item => item.text)).size;
-    return count ? count + " " + kind + (count > 1 ? "s" : "") : "";
-  }).filter(Boolean).join(" · ") || "View files";
-  const images = workspaceId ? [...new Set(items.filter(item => item.kind === "image").map(item => item.text))] : [];
+  const images = [...new Set(group.items.map(item => item.text))];
+  const label = images.length + (images.length > 1 ? " images" : " image");
   const previews = usePreviews(images.slice(0, PREVIEWS), workspaceId, cwd, paneId, group.at);
   const pictures = images.slice(0, PREVIEWS).filter(path => previews[path] !== null);
-  const rest = [images.length > pictures.length && "+" + (images.length - pictures.length), label.split(" · ").find(part => /report/.test(part))]
-    .filter(Boolean).join(" · ");
+  const rest = images.length > pictures.length && "+" + (images.length - pictures.length);
   const show = () => setOpen({ workspaceId: workspaceId ?? getAgentBoardSources().activeWorkspaceId });
   return <>
     {pictures.length > 0 ? <button type="button" className="catch-up__previews" aria-haspopup="dialog"

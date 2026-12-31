@@ -14,7 +14,7 @@ module.exports = {
       rpc: "preview.chrome",
       annotations: { openWorld: true },
       description:
-        "The user's own browser, signed in: first choice for real websites. status (link, shared tabs), open a URL in a grouped tab, close a tab an agent opened or the user shared, or activate one. All tools take chrome:/firefox: tabIds.",
+        "The user's own browser, for sites that need their sign-in. status (link, shared tabs), open a URL in a grouped tab, close a tab an agent opened or the user shared, or activate one. All tools take chrome:/firefox: tabIds.",
       inputSchema: {
         type: "object",
         required: ["action"],
