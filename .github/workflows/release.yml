@@ -222,8 +222,59 @@ jobs:
           RELEASES_S3_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_S3_SECRET_ACCESS_KEY }}
         run: node scripts/publish-release-bundle.cjs
 
+  # The server without a screen. npm trusts this workflow file by name
+  # (docs/releasing.md, "The server package"), so there is no token.
+  npm:
+    needs: [prepare, publish]
+    if: always() && !cancelled() && needs.publish.result == 'success'
+    # Open to main only, and npm asks for it: without it, a branch with its own
+    # release.yml could publish.
+    environment: npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      # Node 24 brings the npm that trusted publishing needs (11.5.1 or later).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Check | the version is not on npm yet
+        id: npm
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          if versions="$(npm view codara-studio versions --json 2>npm-error.txt)"; then
+            if grep -qF "\"$RELEASE_VERSION\"" <<<"$versions"; then
+              echo "::notice::codara-studio $RELEASE_VERSION is on npm already."
+            else
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            fi
+          elif grep -q E404 npm-error.txt; then
+            echo "::notice::codara-studio is not on npm yet. An owner publishes the first version by hand (docs/releasing.md)."
+          else
+            cat npm-error.txt
+            exit 1
+          fi
+      # No install scripts: they would run where npm's credentials can be asked for.
+      - if: steps.npm.outputs.publish == 'true'
+        run: npm ci --ignore-scripts
+      - if: steps.npm.outputs.publish == 'true'
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: node scripts/build-server-package.mjs --version "$RELEASE_VERSION"
+      - if: steps.npm.outputs.publish == 'true'
+        run: npm publish ./out/server-package --access public
+
   summary:
-    needs: [prepare, test, build, tag, publish]
+    needs: [prepare, test, build, tag, publish, npm]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -235,11 +286,17 @@ jobs:
           BUILD_RESULT: ${{ needs.build.result }}
           TAG_RESULT: ${{ needs.tag.result }}
           PUBLISH_RESULT: ${{ needs.publish.result }}
+          NPM_RESULT: ${{ needs.npm.result }}
           RELEASE_SKIPPED: ${{ needs.prepare.outputs.skip }}
         run: |
           failed=0
           if [ "$PUBLISH_RESULT" = success ]; then
             outcome="Public downloads updated successfully."
+            if [ "$NPM_RESULT" != success ]; then
+              outcome="Public downloads updated, but the server package did not reach npm. Re-run the failed job."
+              echo "::error::$outcome"
+              failed=1
+            fi
           elif [ "$PREPARE_RESULT" = success ] && [ "$RELEASE_SKIPPED" = true ]; then
             outcome="No unreleased changes. Public downloads were not updated."
           else
@@ -258,5 +315,6 @@ jobs:
             echo "| Build | $BUILD_RESULT |"
             echo "| Tag | $TAG_RESULT |"
             echo "| Publish | $PUBLISH_RESULT |"
+            echo "| npm | $NPM_RESULT |"
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"

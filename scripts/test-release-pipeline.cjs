@@ -305,14 +305,39 @@ test("every branch-filtered push and pull request trigger covers main", () => {
   }
 });
 
+test("npm gets a version once, and only when the package exists", () => {
+  const { npm } = yaml.load(fs.readFileSync(path.join(__dirname, "../.github/workflows/release.yml"), "utf8")).jobs;
+  assert.match(npm.if, /needs\.publish\.result == 'success'/);
+  assert.equal(npm.environment, "npm");
+  const check = npm.steps.find(({ id }) => id === "npm");
+  const publishes = npm.steps.slice(npm.steps.indexOf(check) + 1);
+  assert.ok(publishes.length && publishes.every((step) => step.if === "steps.npm.outputs.publish == 'true'"));
+  const dir = fs.mkdtempSync(path.join(temporary, "npm-"));
+  const run = (answer) => {
+    fs.writeFileSync(path.join(dir, "npm"), `#!/bin/sh\n${answer}\n`, { mode: 0o755 });
+    const output = path.join(dir, "output");
+    fs.writeFileSync(output, "");
+    const { status } = spawnSync("bash", ["-e", "-c", check.run], {
+      cwd: dir, env: { PATH: `${dir}${path.delimiter}${process.env.PATH}`, GITHUB_OUTPUT: output, RELEASE_VERSION: "3.0.1" },
+    });
+    return [status, fs.readFileSync(output, "utf8").trim()];
+  };
+  assert.deepEqual(run(`echo '["3.0.0","3.0.10"]'`), [0, "publish=true"]);
+  assert.deepEqual(run(`echo '["3.0.0","3.0.1"]'`), [0, ""], "a resumed release");
+  assert.deepEqual(run(`echo '"3.0.1"'`), [0, ""], "npm answers one version without a list");
+  assert.deepEqual(run("echo 'npm error code E404' >&2; exit 1"), [0, ""], "not there yet");
+  assert.deepEqual(run("echo 'npm error code ETIMEDOUT' >&2; exit 1"), [1, ""]);
+});
+
 test("release summary distinguishes publication from skipped and failed runs", () => {
   const workflow = yaml.load(fs.readFileSync(path.join(__dirname, "../.github/workflows/release.yml"), "utf8"));
   assert.equal(workflow.jobs.summary.if, "always()");
-  assert.deepEqual(workflow.jobs.summary.needs, ["prepare", "test", "build", "tag", "publish"]);
+  assert.deepEqual(workflow.jobs.summary.needs, ["prepare", "test", "build", "tag", "publish", "npm"]);
   const script = workflow.jobs.summary.steps[0].run;
   const summary = path.join(temporary, "summary.md");
-  for (const [publish, skipped, expected, message] of [
-    ["success", "false", 0, "updated successfully"],
+  for (const [publish, skipped, expected, message, npm = "skipped"] of [
+    ["success", "false", 0, "updated successfully", "success"],
+    ["success", "false", 1, "did not reach npm", "failure"],
     ["skipped", "true", 0, "were not updated"],
     ["failure", "false", 1, "did not finish publishing"],
     ["skipped", "false", 1, "did not finish publishing"],
@@ -321,7 +346,7 @@ test("release summary distinguishes publication from skipped and failed runs", (
     const result = spawnSync("bash", ["-c", script], { encoding: "utf8", env: {
       PATH: process.env.PATH, GITHUB_STEP_SUMMARY: summary, PREPARE_RESULT: "success",
       TEST_RESULT: "success", BUILD_RESULT: "success", TAG_RESULT: "success",
-      PUBLISH_RESULT: publish, RELEASE_SKIPPED: skipped,
+      PUBLISH_RESULT: publish, NPM_RESULT: npm, RELEASE_SKIPPED: skipped,
     } });
     assert.equal(result.status, expected, result.stderr);
     assert.ok(fs.readFileSync(summary, "utf8").includes(message));
