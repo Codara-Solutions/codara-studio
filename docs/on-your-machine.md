@@ -160,6 +160,11 @@ transcripts in `~/.claude/projects/`, `~/.codex/sessions/`,
 to build its search index, without changing them (see
 [agent-session-search.md](./agent-session-search.md)).
 
+The Usage page and the Activity widget read the same folders for token counts,
+compressed Codex sessions (`.jsonl.zst`) included. Claude Code deletes old
+transcripts, so days with none left come from the daily totals it keeps in
+`~/.claude/stats-cache.json`.
+
 For Codex panes, Codara also reads the session file Codex is writing
 (`~/.codex/sessions/.../rollout-*.jsonl`) from its end, looking only for the
 turn started, turn complete and turn aborted records, so a finished turn is
