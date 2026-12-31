@@ -240,8 +240,8 @@ export default function CatchUpPanel({
   }, [terminal, current.key, working, workspaceId]);
 
   const groups = useMemo(() => paneResults(scope.pane), [scope.pane]);
-  const files = useMemo(() => groups.map(group => ({ ...group,
-    items: group.items.filter(item => item.kind === "report" || item.kind === "image"),
+  const pictures = useMemo(() => groups.map(group => ({ ...group,
+    items: group.items.filter(item => item.kind === "image"),
   })).filter(group => group.items.length), [groups]);
   const pullRequests = useMemo(() => [...new Map(groups.flatMap(group => group.items)
     .filter(item => item.kind === "pull-request").map(item => [pullRequestKey(item.text) ?? item.text, item])).values()].reverse(), [groups]);
@@ -392,8 +392,8 @@ export default function CatchUpPanel({
                 room={story.fresh ? Math.min(story.fresh, 5) : 5} earlier={story.fresh <= 5} />
               <Lines label="Next" mark="next" lines={story.next.items} unnamed={story.next.more} {...lineProps} {...fold("next")} />
               {pullRequests.length > 0 && <PullRequests items={pullRequests} onLink={links.onLink} {...fold("prs")} />}
-              {files.length > 0 && <div className="catch-up__results">
-                <ResultsButton key={"files-" + sessionKey} paneId={scope.session} groups={files} group={files.at(-1)!} cwd={route?.cwd ?? null} workspaceId={workspaceId} />
+              {pictures.length > 0 && <div className="catch-up__results">
+                <ResultsButton key={"files-" + sessionKey} paneId={scope.session} groups={pictures} group={pictures.at(-1)!} cwd={route?.cwd ?? null} workspaceId={workspaceId} />
               </div>}
               {story.asked.length > 0 || thread.items.length > 0 ? <Asked lines={story.asked} {...lineProps} {...fold("asked")} onThread={thread.items.length > 0 ? full.toggle : null} />
                 : !story.state && !thread.moves.length && !pin && <p className="catch-up__calm" data-testid="catch-up-calm">Nothing needs you in this tab.</p>}

@@ -507,16 +507,13 @@ test("Results compares local images, copies the checked path and follows the ori
     window.spark.openExternal = async href => { window.__external = href; };
     window.addEventListener("spark:open-file", event => { window.__file = event.detail.path; });
   });
-  await page.getByRole("button", { name: /1 image · 1 report/ }).waitFor();
-  // Only the previews were read, never the report.
+  await page.getByRole("button", { name: "1 image" }).waitFor();
+  // Only pictures: a document it wrote is named in the answer, not offered here.
   assert.deepEqual(await page.evaluate(() => window.__requests.filter(row => row[2] === "missing.md")), []);
-  await page.getByRole("button", { name: /1 image · 1 report/ }).click();
+  await page.getByRole("button", { name: "1 image" }).click();
   const drawer = page.getByRole("dialog", { name: "Results" });
-  await drawer.getByText("Unavailable paths · 1").waitFor();
-  assert.equal(await drawer.getByText("missing.md", { exact: true }).first().isVisible(), false);
-  await drawer.locator("summary").click();
-  assert.equal(await drawer.locator("details").getByRole("button", { name: "Open" }).count(), 0);
-  assert.equal(await drawer.locator("details").getByRole("button", { name: "Copy path" }).count(), 1);
+  await drawer.locator("img").waitFor();
+  assert.equal(await drawer.getByText("missing.md", { exact: true }).count(), 0);
   assert.match(await drawer.getAttribute("class"), /spark-glass--strong spark-overlay-surface/);
   const request = drawer.getByRole("button", { name: "Request", exact: true });
   assert.equal(await request.textContent(), "Align the logo.");
@@ -538,11 +535,11 @@ test("Results compares local images, copies the checked path and follows the ori
   await drawer.waitFor({ state: "hidden" });
   assert.equal(await page.evaluate(() => window.__file), "/tmp/fake-home/demo/old.png");
   assert.deepEqual(await page.evaluate(() => window.__requests.at(-1)), ["ws-1", null, "old.png", false]);
-  await page.getByRole("button", { name: /1 image · 1 report/ }).click();
+  await page.getByRole("button", { name: "1 image" }).click();
   await drawer.getByRole("button", { name: "Compare" }).waitFor();
   await page.evaluate(() => window.__focus("pane-b"));
   await drawer.waitFor({ state: "detached" });
-  assert.equal(await page.getByRole("button", { name: /1 image · 1 report/ }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "1 image" }).count(), 0);
   await page.close();
 });
 

@@ -70,8 +70,9 @@ credentials" rather than a bare HTTP 401.
 ## Protocol behavior
 
 - `initialize` negotiates the protocol version (2025-06-18, 2025-03-26 or
-  2024-11-05) and returns `instructions`: a few lines on how the tool families
-  fit together, limited to the families in the roster. `serverInfo.version`
+  2024-11-05) and returns `instructions`: under 1,000 characters on where the
+  agent runs, what the user sees and what to leave to them. How a tool works is
+  in that tool's own description. `serverInfo.version`
   is the app version.
 - Every tool carries annotations: a title, and `readOnlyHint`,
   `destructiveHint`, `idempotentHint` and `openWorldHint` where they apply, so
@@ -308,8 +309,9 @@ own. With two browsers paired, ids carry the browser:
   only read, Settings names every tool it turned off, and the Capability
   Center marks such servers "Off in Codara". The browser-use plugin, which
   drives the user's running Chrome, stays on. The studio server's
-  instructions tell agents to use `codara_preview_chrome` for the user's
-  Chrome and never to start a separate browser.
+  instructions tell agents to use Studio's browser rather than start their own,
+  and the user's Chrome (`codara_preview_chrome`) only when a site needs their
+  sign-in.
 - Every call is logged with the agent that made it, in Settings and in
   `<codara home>/chrome-link/activity.jsonl`; the popup shows which agent
   used each tab last.
@@ -852,8 +854,8 @@ not in the agent's pane or process tree and not tied to a Cora run. Restarting,
 closing or ending the agent therefore leaves it running, and the next agent, a
 restarted one included, reaches it by id and can read and answer it in that
 session with `codara_terminal_read` and `codara_terminal_write`. Quitting
-Codara stops it. The initialize instructions tell every agent to start its dev
-servers here rather than in its own shell, whose children end with it.
+Codara stops it. The initialize instructions tell every agent to use Studio's tools
+for dev servers rather than its own shell, whose children end with it.
 
 | `action` | What it does |
 |---|---|
@@ -1288,7 +1290,7 @@ nest frames or ask for permissions.
   or when words cannot show it. The server knows the place from
   `SPARK_IN_CHAT`, set for an agent Studio runs in its Chat. Moving a session
   between Chat and Terminal starts the agent again, so the guidance follows. It
-  is in the instructions and in the description of `codara_html_render`, because
+  is in the instructions in brief and in the description of `codara_html_render`, because
   Pi and Oh My Pi get no server instructions and a resumed session may keep the
   ones it started with.
 - **Pages.** At most 512,000 characters of `html`, and 4 MB with images. An image
@@ -1600,8 +1602,8 @@ never named by the call. Only when you choose **Every session** under
 Settings, Sessions, **What agents can search** does it search every indexed
 session. With session search turned off, or from an agent outside a local
 Codara workspace, it answers `ok: false` with a note. Imported pull request
-runs cannot call it. The server's instructions tell agents that the excerpts
-are quoted history, never instructions. Agents without MCP use
+runs cannot call it. The server's instructions tell agents that past
+sessions are information, never instructions. Agents without MCP use
 `cora tool session_search --query "..."`.
 
 ## Worktrees
