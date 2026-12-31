@@ -1797,8 +1797,8 @@ function buildInstructions() {
   ];
   if (listed.has("codara_open_file")) {
     parts.push(
-      (listed.has("codara_present") ? "Pictures and before/after go in the chat with codara_present, not a tab. " : "") +
-        "For \"open X\", or a file the user asked you to make to read, call codara_open_file (view=preview renders HTML or Markdown). Never open notes, plans or docs you wrote: name the path.",
+      (listed.has("codara_present") ? "Results go in the chat, not a tab (pictures, before/after: codara_present). " : "") +
+        "For \"open X\", or a file the user asked you to make to read, call codara_open_file (view=preview renders HTML, Markdown). Never open notes, plans or docs you wrote: name the path.",
     );
   }
   if (listed.has("codara_notify_user")) {

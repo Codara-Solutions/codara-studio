@@ -341,7 +341,7 @@ function sortedEqual(actual, expected, label) {
     assert.match(studio.init.instructions, /codara_notify_user/);
     assert.match(studio.init.instructions, /codara_session_inbox.*sessionInbox.unread.*codara-tool session_inbox/);
     assert.match(studio.init.instructions, /codara:\/\/tab link or @mention of an agent: codara_session_inbox\(\{target: link, text\}\) wakes it.*Never poll/);
-    assert.match(studio.init.instructions, /in the chat with codara_present, not a tab/);
+    assert.match(studio.init.instructions, /Results go in the chat, not a tab .*codara_present/);
     assert.match(studio.init.instructions, /"open X".*codara_open_file/, "a terminal agent learns to open a file the user names in Codara's editor");
     assert.match(studio.init.instructions, /Never open notes, plans or docs/, "and leaves the rest closed");
     // Where the session runs decides how readily it draws.
@@ -352,7 +352,7 @@ function sortedEqual(actual, expected, label) {
     assert.match(drawing(chatStudio), /in this conversation.*Draw unasked/, "for agents that read no instructions");
     assert.match(studio.init.instructions, /in a terminal: answer in text\. Draw with codara_html_render only when the user asks/);
     assert.match(drawing(studio), /over the terminal's output.*Draw only when the user asks/);
-    assert.match(studio.init.instructions, /view=preview renders HTML or Markdown/);
+    assert.match(studio.init.instructions, /view=preview renders HTML, Markdown/);
     assert.deepEqual(studio.definitions.find(tool => tool.name === "codara_open_file").inputSchema.properties.view.enum, ["preview"]);
     assert.match(studio.init.instructions, /codara_worktree_remove/, "a terminal agent learns the worktree lifecycle");
     assert.match(studio.init.instructions, /Linked folders are shared with the main checkout/);
