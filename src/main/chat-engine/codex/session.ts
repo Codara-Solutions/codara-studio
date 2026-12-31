@@ -265,12 +265,18 @@ export class CodexSession implements ChatDriverSession {
   }
 
   private async history(turns: CodexTurn[]): Promise<ChatItem[]> {
-    return this.withAgents(historyItems(turns, { cwd: this.context.request.cwd }), 0);
+    return this.withAgents(historyItems(turns, { cwd: this.context.request.cwd }), 0, new Set([agentItemId(this.threadId)]));
   }
 
-  /** Codex keeps each subagent's work in a thread of its own, and so the work of theirs. */
-  private async withAgents(items: ChatItem[], depth: number): Promise<ChatItem[]> {
+  /**
+   * Codex keeps each subagent's work in a thread of its own, and so the work of theirs.
+   * One that writes to the main agent or to another subagent names it like one it
+   * started: `placed` holds who has a row, so nobody's work moves under the writer.
+   */
+  private async withAgents(all: ChatItem[], depth: number, placed: Set<string>): Promise<ChatItem[]> {
     const { cwd } = this.context.request;
+    const items = all.filter(item => !item.id.startsWith("agent:") || !placed.has(item.id));
+    for (const item of items) if (item.id.startsWith("agent:")) placed.add(item.id);
     const whole = await Promise.all(items.map(async (item): Promise<ChatItem[]> => {
       if (item.type !== "tool" || !item.id.startsWith("agent:") || depth >= MAX_AGENT_DEPTH) return [item];
       const page = await this.listTurns(item.id.slice("agent:".length), null, AGENT_HISTORY_TURNS).catch(() => null);
@@ -279,7 +285,7 @@ export class CodexSession implements ChatDriverSession {
       const asked = turns[0]?.items.find(entry => entry.type === "userMessage");
       const prompt = asked?.type === "userMessage" ? toChatInput(asked.content).text.trim() : "";
       const row = !item.detail && prompt && prompt !== item.title ? { ...item, detail: prompt } : item;
-      return [row, ...await this.withAgents(historyItems(turns, { cwd, parentId: item.id }), depth + 1)];
+      return [row, ...await this.withAgents(historyItems(turns, { cwd, parentId: item.id }), depth + 1, placed)];
     }));
     return whole.flat();
   }
