@@ -1,7 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MCP_SERVER } from "./in-pane-mcp";
@@ -155,7 +155,7 @@ test("a person sends feedback from Settings and sees each state", async () => {
       await expect(dialog.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
       const version = await app!.evaluate(({ app: electronApp }) => electronApp.getVersion());
       await expect(dialog.getByTestId("feedback-what-is-sent")).toHaveText(
-        `Sends your message, Studio ${version}, ${process.platform}-${process.arch}, an anonymous install id, and your email only if you add one. Nothing else.`,
+        `Sends your message, Studio ${version}, ${process.platform}-${process.arch}, and your email only if you add one. Nothing else.`,
       );
       await shots(page, "feedback-empty");
     });
@@ -172,7 +172,6 @@ test("a person sends feedback from Settings and sees each state", async () => {
       await dialog.getByRole("button", { name: "Send", exact: true }).click();
       await expect(dialog.getByRole("heading", { name: "Feedback sent" })).toBeVisible();
       expect(service.state.items).toHaveLength(1);
-      const stored = JSON.parse(await readFile(join(fixture.codaraHome, "feedback.json"), "utf8"));
       const body = JSON.parse(service.state.requests.at(-1).body);
       expect(body).toEqual({
         kind: "idea",
@@ -181,9 +180,7 @@ test("a person sends feedback from Settings and sees each state", async () => {
         appVersion: expect.any(String),
         platform: `${process.platform}-${process.arch}`,
         contact: "person@example.com",
-        installId: stored.installId,
       });
-      expect(stored.installId).toMatch(/^[0-9a-f-]{36}$/);
       await shots(page, "feedback-sent");
       await dialog.getByRole("button", { name: "Done" }).click();
       await expect(dialog).toBeHidden();

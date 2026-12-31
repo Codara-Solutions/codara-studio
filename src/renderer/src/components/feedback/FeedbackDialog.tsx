@@ -12,9 +12,8 @@ import {
 import "./feedback.css";
 
 // Send feedback: what the person types goes to Codara through main, with the
-// app version, the operating system and an anonymous install id, and the
-// email only when they give one. The line above the buttons says exactly
-// that. Lazy loaded by FeedbackHost, so it costs nothing until opened.
+// app version and the operating system, and the email only when they give
+// one. The line above the buttons says exactly that. Lazy loaded by FeedbackHost, so it costs nothing until opened.
 
 type Phase = { name: "editing"; error: string | null } | { name: "sending" } | { name: "sent" };
 
@@ -185,7 +184,7 @@ export default function FeedbackDialog({ onClose }: { onClose: () => void }): Re
               />
             </div>
             <p className="fb-note" data-testid="feedback-what-is-sent">
-              {`Sends your message, ${version}, ${system}, an anonymous install id, and your email only if you add one. Nothing else.`}
+              {`Sends your message, ${version}, ${system}, and your email only if you add one. Nothing else.`}
             </p>
             {phase.name === "editing" && phase.error ? (
               <p className="fb-error" role="alert">

@@ -24,7 +24,6 @@ export interface FeedbackBody {
   appVersion: string;
   platform: string;
   contact?: string | null;
-  installId?: string | null;
 }
 
 export interface FeedbackRequestOptions {
@@ -159,7 +158,6 @@ export async function sendFeedback(body: FeedbackBody, options: FeedbackRequestO
       appVersion: body.appVersion,
       platform: body.platform,
       ...(contact ? { contact } : {}),
-      ...(body.installId ? { installId: body.installId } : {}),
     },
     {},
     options,

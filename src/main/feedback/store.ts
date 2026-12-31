@@ -1,22 +1,19 @@
-// feedback.json in Studio's home: the anonymous install id the service rate
-// limits by. It is a random UUID made the first time feedback is sent and
-// kept from then on; nothing about the machine or the person goes into it.
-// A Codara admin's token is kept here too, only ever encrypted by the
-// system keyring (admin-token.ts).
+// feedback.json in Studio's home. Secrets are kept here only ever encrypted by
+// the system keyring: a Codara admin's token (admin-token.ts) and a
+// maintainer's session (maintainer.ts). An `installId` that earlier versions
+// wrote may still be in the file; nothing reads or sends it.
 
-import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 
 export const FEEDBACK_FILE = "feedback.json";
 
-const INSTALL_ID = /^[0-9A-Za-z_-]{8,64}$/;
-
 export interface FeedbackFileData {
-  installId?: string;
   /** One UTC day of problem reports and a week of what was sent, as hashes (issues.ts). */
   issueReports?: { day: string; recent?: Record<string, string>; sent?: string[]; skipped?: string[]; asked?: number };
   /** safeStorage ciphertext, base64. Never the token itself. */
   adminToken?: string;
+  /** safeStorage ciphertext, base64, of a maintainer's session. */
+  maintainerSession?: string;
 }
 
 export interface FeedbackStoreDeps {
@@ -40,23 +37,6 @@ export class FeedbackStore {
     }
     return this.data;
   }
-
-  // One id even when two reports start at once.
-  installId(): Promise<string> {
-    this.pendingId ??= (async () => {
-      const data = await this.read();
-      if (typeof data.installId === "string" && INSTALL_ID.test(data.installId)) return data.installId;
-      const installId = randomUUID();
-      // A disk that refuses the write still gets this id for the session.
-      await this.save({ ...data, installId }).catch(() => undefined);
-      return installId;
-    })().finally(() => {
-      this.pendingId = null;
-    });
-    return this.pendingId;
-  }
-
-  private pendingId: Promise<string> | null = null;
 
   /** Merges into the file; a field set to undefined is removed. */
   async update(patch: Partial<FeedbackFileData>): Promise<void> {
