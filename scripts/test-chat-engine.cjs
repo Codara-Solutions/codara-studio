@@ -1297,6 +1297,21 @@ test("a window that reloads while the chat starts sees the gap and reads again",
   assert.ok(world.events[0].seq > early.seq + 1);
 });
 
+test("a saved conversation is readable before its agent runs", async () => {
+  const world = setup({ auto: ["close"], history: long(2) });
+  const opening = world.registry.open(world.request({ nativeSessionId: "s1" }));
+  await tick();
+  const early = await world.registry.forPane("pane");
+  world.fake.last.context.historyRead();
+  assert.ok(world.events.at(-1).seq > early.seq + 1, "a view that waits reads again");
+  const shown = await world.registry.forPane("pane");
+  assert.deepEqual([shown.state, shown.items.map((item) => item.id)], ["starting", ["i0", "i1"]]);
+  const said = world.events.length;
+  world.fake.last.pending("open").resolve(world.fake.last.session);
+  assert.deepEqual(ok(await opening).items.map((item) => item.id), ["i0", "i1"]);
+  assert.ok(world.events[said].seq > shown.seq + 1);
+});
+
 test("huge tool output is clipped", async () => {
   const world = await working();
   const tool = { id: "x", turnId: "t1", at: 1, type: "tool", kind: "command", title: "yes", status: "running", output: "" };
