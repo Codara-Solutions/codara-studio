@@ -107,7 +107,8 @@ export default function HomeComposer({ agents, cwd, workspaceId, place, onSend, 
 
   const change = (id: ChatEngineRuntime, next: ChatSettings) => {
     rememberChosenAgent(id, next);
-    setChosen(chosenAgent());
+    // Not read back: a pick here is for this chat, even with a default set.
+    setChosen({ agent: id, settings: { ...chosen.settings, [id]: next } });
   };
 
   const choice = { agents: agents.map(([id]) => id), choose: (id: ChatEngineRuntime) => change(id, chosen.settings[id] ?? {}) };

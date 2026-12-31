@@ -118,9 +118,48 @@ export function agentPreview(
   };
 }
 
+const STARRED = "codara.chat.starred-models";
+
+/** The models the user starred, by agent: they come first in the model menu. */
+function starred(): Record<string, string[]> {
+  const saved = read(STARRED);
+  return saved && typeof saved === "object" ? saved as Record<string, string[]> : {};
+}
+
+export function starredModels(runtime: string): string[] {
+  const ids = starred()[runtime];
+  return Array.isArray(ids) ? ids : [];
+}
+
+export function starModel(runtime: string, model: string, on: boolean): string[] {
+  const ids = [...starredModels(runtime).filter((id) => id !== model), ...(on ? [model] : [])];
+  write(STARRED, { ...starred(), [runtime]: ids });
+  return ids;
+}
+
 interface Chosen { agent?: string; settings: Record<string, ChatSettings> }
 
-export function chosenAgent(): Chosen {
+const DEFAULTS = "codara.chat.default-models";
+
+/** What the user set new chats of an agent to start with. */
+export type ModelDefault = Pick<ChatSettings, "model" | "effort" | "fastMode">;
+
+function defaults(): Record<string, ModelDefault> {
+  const saved = read(DEFAULTS);
+  return saved && typeof saved === "object" ? saved as Record<string, ModelDefault> : {};
+}
+
+export function modelDefault(runtime: string): ModelDefault | null {
+  const saved = defaults()[runtime];
+  return typeof saved?.model === "string" ? saved : null;
+}
+
+export function setModelDefault(runtime: string, next: ModelDefault | null): void {
+  const { [runtime]: _old, ...rest } = defaults();
+  write(DEFAULTS, next ? { ...rest, [runtime]: next } : rest);
+}
+
+function lastChosen(): Chosen {
   const saved = read(CHOSEN) as Partial<Chosen> | null;
   return {
     ...(typeof saved?.agent === "string" ? { agent: saved.agent } : {}),
@@ -128,15 +167,29 @@ export function chosenAgent(): Chosen {
   };
 }
 
+/** What the next chat of each agent starts with: the last choices, with the user's default model over them. */
+export function chosenAgent(): Chosen {
+  const chosen = lastChosen();
+  const settings = { ...chosen.settings };
+  for (const agent of Object.keys(defaults())) {
+    const usual = modelDefault(agent);
+    if (!usual) continue;
+    // The default is a whole: an effort or speed chosen since for another model is not part of it.
+    const { model: _model, effort: _effort, fastMode: _fast, ...rest } = settings[agent] ?? {};
+    settings[agent] = { ...rest, ...usual };
+  }
+  return { ...chosen, settings };
+}
+
 /** A choice made in a chat is what the next chat of this agent starts with. Plan is for one task. */
 export function rememberChosenSettings(agent: ChatEngineRuntime, next: ChatSettings): void {
   const { permissionMode, ...rest } = next;
   const kept = permissionMode && permissionMode !== "plan" ? { ...rest, permissionMode } : rest;
   if (!Object.keys(kept).length) return;
-  const chosen = chosenAgent();
+  const chosen = lastChosen();
   write(CHOSEN, { ...chosen, settings: { ...chosen.settings, [agent]: { ...chosen.settings[agent], ...kept } } } satisfies Chosen);
 }
 
 export function rememberChosenAgent(agent: ChatEngineRuntime, settings: ChatSettings): void {
-  write(CHOSEN, { agent, settings: { ...chosenAgent().settings, [agent]: settings } } satisfies Chosen);
+  write(CHOSEN, { agent, settings: { ...lastChosen().settings, [agent]: settings } } satisfies Chosen);
 }

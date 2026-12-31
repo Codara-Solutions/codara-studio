@@ -117,6 +117,16 @@ test("the agent and its settings are remembered per agent", () => {
   assert.deepEqual(home.chosenAgent(), { agent: "claude", settings: { codex: { model: "gpt" }, claude: { model: "opus", effort: "high" } } });
 });
 
+test("a default model and effort start every new chat of that agent until it is removed", () => {
+  home.rememberChosenAgent("codex", { model: "gpt" });
+  home.rememberChosenAgent("claude", { model: "opus", effort: "high", permissionMode: "acceptEdits" });
+  home.setModelDefault("claude", { model: "sonnet", effort: "low" });
+  home.rememberChosenSettings("claude", { model: "opus", effort: "max", fastMode: true });
+  assert.deepEqual(home.chosenAgent().settings, { codex: { model: "gpt" }, claude: { model: "sonnet", effort: "low", permissionMode: "acceptEdits" } });
+  home.setModelDefault("claude", null);
+  assert.deepEqual(home.chosenAgent().settings.claude, { model: "opus", effort: "max", fastMode: true, permissionMode: "acceptEdits" });
+});
+
 test("a first message is given out once", () => {
   const draft = { text: "Hello", attachments: [] };
   home.keepFirstMessage("p", draft);

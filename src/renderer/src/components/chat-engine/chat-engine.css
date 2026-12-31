@@ -447,6 +447,17 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
 .ce-model-menu .ce-menu-list button { align-items: center; gap: 8px; min-height: 32px; padding: 4px 8px; border-radius: 6px; font-size: 14px; }
 .ce-model-menu .ce-menu-list [aria-selected=true]:not(:hover, :focus-visible) { background: none; }
 .ce-model-menu .ce-menu-list button > svg { margin: 0; }
+/* One column no wider than the list: a long name is cut, and nothing slides sideways. */
+.ce-model-menu .ce-menu-list { grid-template-columns: minmax(0, 1fr); overflow-x: hidden; }
+.ce-model-row { position: relative; }
+.ce-model-row[data-last-starred] { margin-bottom: 4px; padding-bottom: 5px; border-bottom: 1px solid var(--rule-soft); }
+.ce-model-menu .ce-menu-list .ce-model-row > [role=option] { padding-right: 36px; }
+.ce-model-row:hover > [role=option] { background: var(--hover-strong); }
+.ce-model-menu .ce-menu-list .ce-model-star { position: absolute; top: 2px; right: 4px; width: 28px; height: 28px; min-height: 0; padding: 0; justify-content: center; color: var(--ink-dim); opacity: 0; }
+.ce-model-menu .ce-menu-list .ce-model-star:hover { background: none; color: var(--ink); }
+.ce-model-menu .ce-menu-list .ce-model-row:hover > .ce-model-star, .ce-model-menu .ce-menu-list .ce-model-star:is(:focus-visible, [aria-pressed=true]) { opacity: 1; }
+.ce-model-star[aria-pressed=true] > svg { fill: currentColor; }
+@media (hover: none) { .ce-model-menu .ce-menu-list .ce-model-star { opacity: 1; } }
 .ce-menu-list button > .ce-mark { flex: none; }
 .ce-menu-list button > .ce-model-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ce-model-menu:has(.ce-agent-rail) { width: min(560px, calc(100vw - 16px)); }
@@ -469,10 +480,12 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
 .ce-menu .ce-effort button { width: 100%; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 32px; padding: 0 8px; border-radius: 6px; font-size: 14px; }
 .ce-menu .ce-effort button:hover { background: var(--hover-strong); }
 .ce-effort .ce-quiet { padding: 6px 8px; }
-.ce-speed { flex: none; display: flex; gap: 2px; padding: 7px 8px; border-top: 1px solid var(--rule-soft); }
-.ce-menu .ce-speed button { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 6px; font-size: 12px; color: var(--ink-dim); }
-.ce-menu .ce-speed button:hover { color: var(--ink); }
-.ce-menu .ce-speed [aria-checked=true] { background: var(--hover-strong); color: var(--ink); }
+.ce-model-foot { flex: none; display: flex; padding: 7px 8px; border-top: 1px solid var(--rule-soft); }
+.ce-speed { display: flex; gap: 2px; }
+.ce-menu .ce-model-usual { margin-left: auto; }
+.ce-menu .ce-model-foot button { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 6px; font-size: 12px; color: var(--ink-dim); }
+.ce-menu .ce-model-foot button:hover { color: var(--ink); }
+.ce-menu .ce-speed [aria-checked=true], .ce-menu .ce-model-usual:hover { background: var(--hover-strong); color: var(--ink); }
 @container (max-width: 420px) {
   .ce-model-columns { flex-direction: column; overflow: auto; }
   .ce-agent-rail { flex-direction: row; border: 0; border-bottom: 1px solid var(--rule-soft); }

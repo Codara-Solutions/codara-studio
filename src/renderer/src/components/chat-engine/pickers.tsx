@@ -4,6 +4,7 @@ import type { ChatCapabilities, ChatEngineRuntime, ChatModel, ChatSettings, Chat
 import AnchoredMenu, { type MenuCloseReason } from "../chat/composer/AnchoredMenu";
 import type { BrandRuntime } from "../BrandMarks";
 import { compactNumber } from "./turns";
+import { modelDefault, setModelDefault, starModel, starredModels, type ModelDefault } from "./agentMemory";
 import { AgentMark, Icon } from "./icons";
 import { resetText } from "./rows";
 
@@ -31,6 +32,12 @@ export function modelRows(models: ChatModel[], current?: ChatModel): ChatModel[]
   return twin ? models.filter(model => model !== (current === twin ? usual : twin)) : models;
 }
 
+/** The starred ones first, both parts in the agent's own order. */
+export function starredFirst(models: ChatModel[], starred: readonly string[]): ChatModel[] {
+  const first = models.filter(model => starred.includes(model.id));
+  return first.length ? [...first, ...models.filter(model => !first.includes(model))] : models;
+}
+
 export interface AgentChoice {
   agents: readonly ChatEngineRuntime[];
   choose(agent: ChatEngineRuntime): void;
@@ -55,7 +62,7 @@ export function modelSettings(model: ChatModel, settings: ChatSettings): ChatSet
   return next;
 }
 
-export function ModelPicker({ runtime, agents, change, models, settings, capabilities, open, setOpen, configure, returnFocus }: {
+export function ModelPicker({ runtime, agents, change, models, settings, capabilities, remote, open, setOpen, configure, returnFocus }: {
   runtime: BrandRuntime;
   /** Before a chat exists. A running one has `change`. */
   agents?: AgentChoice;
@@ -63,6 +70,8 @@ export function ModelPicker({ runtime, agents, change, models, settings, capabil
   models: ChatModel[];
   settings: ChatSettings;
   capabilities: ChatCapabilities;
+  /** A chat of another computer, whose new chats do not start from this one's default. */
+  remote?: boolean;
   open: boolean;
   setOpen(open: boolean): void;
   configure(settings: ChatSettings): void;
@@ -74,6 +83,18 @@ export function ModelPicker({ runtime, agents, change, models, settings, capabil
   const [next, setNext] = useState<ChatEngineRuntime | null>(null);
   const columns = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
+  const [starred, setStarred] = useState<string[]>([]);
+  const [usual, setUsual] = useState<ModelDefault | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    setStarred(starredModels(runtime));
+    setUsual(remote ? null : modelDefault(runtime));
+  }, [open, runtime, remote]);
+  useEffect(() => {
+    // A long list opens at the model in use.
+    if (open) list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [open, runtime, starred.length > 0]);
   const load = change?.load;
   useEffect(() => {
     if (!open || !load) return;
@@ -83,7 +104,12 @@ export function ModelPicker({ runtime, agents, change, models, settings, capabil
   }, [open, load]);
   const model = currentModel(models, settings);
   const effort = model?.efforts.find(item => item.id === (settings.effort ?? model.defaultEffort));
-  const shown = useMemo(() => filterModels(modelRows(models, model), query), [models, model, query]);
+  const shown = useMemo(() => starredFirst(filterModels(modelRows(models, model), query), starred), [models, model, query, starred]);
+  const lastStarred = shown.filter(item => starred.includes(item.id)).at(-1);
+  // The user's default takes the mark from the agent's own.
+  const usualModel = usual && models.some(item => item.id === usual.model) ? usual.model : models.find(item => item.isDefault)?.id;
+  const usualEffort = usual && usual.model === model?.id ? usual.effort : model?.defaultEffort;
+  const isUsual = !!usual && usual.model === model?.id && usual.effort === effort?.id && !!usual.fastMode === !!settings.fastMode;
   const name = model?.label ?? settings.model ?? (agents && runtime in AGENT_CLI_LABELS ? AGENT_CLI_LABELS[runtime as ChatEngineRuntime] : "Default model");
   const fixed = !agents && (!models.length || !(capabilities.modelChange || capabilities.effortChange || capabilities.fastMode));
   if (fixed && !change) {
@@ -147,14 +173,26 @@ export function ModelPicker({ runtime, agents, change, models, settings, capabil
                 close();
               }} />
           </label>
-          <div className="ce-menu-list" role="listbox" aria-label="Models">
-            {shown.map(item => <button key={item.id} type="button" role="option" aria-selected={item.id === model?.id} tabIndex={-1} title={item.description} onClick={() => {
-              configure(modelSettings(item, settings));
-              // A model with levels leaves the menu open to choose one.
-              if (item.efforts.length < 2) close();
-            }}>
-              <AgentMark runtime={runtime} /><span className="ce-model-name">{item.label}</span>{item.isDefault && <small className="ce-model-default">Default</small>}{item.id === model?.id && <Icon name="check" size={14} />}
-            </button>)}
+          <div ref={list} className="ce-menu-list" role="listbox" aria-label="Models">
+            {shown.map(item => {
+              const star = starred.includes(item.id);
+              return <div key={item.id} role="presentation" className="ce-model-row" data-last-starred={item === lastStarred && item !== shown.at(-1) || undefined}
+                onKeyDown={event => {
+                  // Up and down walk the models; right and left reach the star.
+                  if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+                  event.currentTarget.querySelector<HTMLElement>(event.key === "ArrowRight" ? ".ce-model-star" : "[role=option]")?.focus();
+                }}>
+                <button type="button" role="option" aria-selected={item.id === model?.id} tabIndex={-1} title={item.description ? `${item.label}\n${item.description}` : item.label} onClick={() => {
+                  configure(modelSettings(item, settings));
+                  // A model with levels leaves the menu open to choose one.
+                  if (item.efforts.length < 2) close();
+                }}>
+                  {!rail && <AgentMark runtime={runtime} />}<span className="ce-model-name">{item.label}</span>{item.id === usualModel && <small className="ce-model-default">Default</small>}{item.id === model?.id && <Icon name="check" size={14} />}
+                </button>
+                <button type="button" className="ce-model-star" tabIndex={-1} aria-pressed={star} aria-label={`Star ${item.label}`} title={star ? "Remove the star" : "Keep at the top"}
+                  onClick={() => setStarred(starModel(runtime, item.id, !star))}><Icon name="star" size={14} /></button>
+              </div>;
+            })}
             {!shown.length && <p className="ce-quiet">{models.length ? "No models found" : "Its models show here after its first chat."}</p>}
           </div>
         </div>}
@@ -164,15 +202,24 @@ export function ModelPicker({ runtime, agents, change, models, settings, capabil
             {model.efforts.map(item => <button key={item.id} type="button" role="radio" aria-checked={item.id === effort?.id}
               data-menu-autofocus={!capabilities.modelChange && item.id === effort?.id || undefined}
               onClick={() => configure({ effort: item.id })}>
-              <span>{item.label}</span>{item.id === effort?.id ? <Icon name="check" size={14} /> : item.id === model.defaultEffort && <small>Default</small>}
+              <span>{item.label}</span>{item.id === effort?.id ? <Icon name="check" size={14} /> : item.id === usualEffort && <small>Default</small>}
             </button>)}
           </div> : <p className="ce-quiet">No effort levels</p>}
         </div>}
       </div>
-      {!next && capabilities.fastMode && model?.fastMode && <div className="ce-speed" role="radiogroup" aria-label="Speed">
-        {[false, true].map(fast => <button key={String(fast)} type="button" role="radio" aria-checked={!!settings.fastMode === fast}
-          title={fast ? "Quicker replies that use your limits faster" : undefined} onClick={() => configure({ fastMode: fast })}>
-          {fast && <Icon name="bolt" size={13} />}{fast ? "Fast" : "Standard"}</button>)}
+      {!next && !fixed && model && (!remote || capabilities.fastMode && model.fastMode) && <div className="ce-model-foot">
+        {capabilities.fastMode && model.fastMode && <div className="ce-speed" role="radiogroup" aria-label="Speed">
+          {[false, true].map(fast => <button key={String(fast)} type="button" role="radio" aria-checked={!!settings.fastMode === fast}
+            title={fast ? "Quicker replies that use your limits faster" : undefined} onClick={() => configure({ fastMode: fast })}>
+            {fast && <Icon name="bolt" size={13} />}{fast ? "Fast" : "Standard"}</button>)}
+        </div>}
+        {!remote && <button type="button" className="ce-model-usual" aria-pressed={isUsual}
+          title={isUsual ? "Stop using it as the default" : `New ${AGENT_CLI_LABELS[runtime as ChatEngineRuntime] ?? "agent"} chats start with ${[model.label, effort?.label, settings.fastMode && "Fast"].filter(Boolean).join(", ")}`}
+          onClick={() => {
+            const chosen = isUsual ? null : { model: model.id, ...(effort ? { effort: effort.id } : {}), ...(settings.fastMode ? { fastMode: true } : {}) };
+            setModelDefault(runtime, chosen);
+            setUsual(chosen);
+          }}>{isUsual && <Icon name="check" size={13} />}{isUsual ? "Default for new chats" : "Make default"}</button>}
       </div>}
     </AnchoredMenu>
   </>;
