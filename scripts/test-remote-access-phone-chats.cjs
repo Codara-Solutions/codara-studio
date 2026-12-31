@@ -1,0 +1,450 @@
+#!/usr/bin/env node
+"use strict";
+
+// Every chat on a paired phone (src/main/remote-access/phone-chats.ts): the
+// real service, RPC session, chat engine and Studio's list of its chats, with
+// a scripted agent, fake streams, and the window's answers written by hand.
+// "Let other computers in" is never on here.
+//
+//   node scripts/test-remote-access-phone-chats.cjs [name filter]
+
+const assert = require("node:assert/strict");
+const { mkdtempSync, rmSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const { createWorld, loadStudio } = require("./chat-studio-harness.cjs");
+const { waitUntil } = require("./wait-until.cjs");
+
+const real = (name) => JSON.stringify(join(__dirname, "../src/main", name));
+const STUBS = {
+  storage: `export * from ${real("storage.ts")};
+    export const loadState = async () => ({ workspaces: globalThis.__PHONE.workspaces });
+    export const onStateSaved = (listener) => { globalThis.__PHONE.saved = listener; return () => {}; };`,
+  "terminal-bridge": `export * from ${real("terminal-bridge.ts")};
+    export const cachedStudioTerminalInventory = () => globalThis.__PHONE.tabs;
+    export const requestTerminalOp = (op, params) => globalThis.__PHONE.window(op, params);`,
+  "binary-resolver": `export * from ${real("binary-resolver.ts")};
+    export const resolveBinary = async (command) => (command === "codex" ? "/bin/codex" : null);`,
+  "chat-engine/ipc": `export * from ${real("chat-engine/ipc.ts")};
+    export const chatRegistry = async () => globalThis.__PHONE.registry;
+    export const openSessionChat = (request) => globalThis.__PHONE.open(request);`,
+  "chat-engine/launch-trust": `export * from ${real("chat-engine/launch-trust.ts")};
+    export const trustFolder = async (cwd) => { globalThis.__PHONE.trusted.push(cwd); };`,
+};
+const EXPORTS = `
+  export * as rpc from "./remote-access/rpc";
+  export { RemoteAccessService, CHAT_CALL_BURST } from "./remote-access/index";
+  export { PhoneChats } from "./remote-access/phone-chats";
+  export { createRemoteImageUpload } from "./remote-access/image-upload";
+  export { StudioChatsBackend } from "./computers/studio-chats";
+  export { applyChatEvent } from "@shared/chat-engine";
+`;
+
+const FRAME = 1024 * 1024;
+const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(300_000, 7)]);
+const said = (id, text, more = {}) => ({ type: "item", item: { id, turnId: null, at: 1_000, type: "assistant", text, streaming: false, ...more } });
+const approval = (id, title) => ({ type: "request", request: {
+  id, turnId: null, at: 2_000, type: "approval", kind: "command", title, options: [{ id: "yes", label: "Allow", role: "allow" }],
+} });
+
+const tests = [];
+const test = (name, run) => tests.push([name, run]);
+let mod;
+let worlds = 0;
+
+/** Studio with one running chat, one that rests, and a worktree. */
+async function studio(options = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "codara-phone-chats-"));
+  const prefix = `w${++worlds}`;
+  const { registry, fake } = createWorld(mod, options);
+  const listeners = new Set();
+  const state = globalThis.__PHONE = {
+    registry, trusted: [], asked: [], open: (request) => registry.open(request),
+    workspaces: [
+      { id: "ws", name: "App", cwd: "/work/app" },
+      { id: "tree", name: "App fix", cwd: "/work/tree", copyBranch: { branch: "fix", repoCwd: "/work/app" } },
+      { id: "far", name: "Server", cwd: "ssh://host/srv" },
+    ],
+    tabs: [
+      { paneId: `${prefix}-run`, tabId: "t1", workspaceId: "ws", title: "Running", chat: true },
+      { paneId: `${prefix}-rest`, tabId: "t2", workspaceId: "tree", title: "Yesterday", chat: true, resting: { runtime: "codex", sessionId: "s-1" } },
+      { paneId: `${prefix}-shell`, tabId: "t3", workspaceId: "ws", title: "zsh", profile: "shell" },
+    ],
+    async window(op, params) {
+      state.asked.push([op, params]);
+      if (op === "list") return state.tabs;
+      if (op === "wakeAgent") {
+        await registry.open({ runtime: "codex", cwd: "/work/tree", paneId: params.paneId, workspaceId: "tree", nativeSessionId: "s-1" });
+        return { refused: null };
+      }
+      if (op === "closePane") {
+        state.tabs = state.tabs.filter(({ paneId }) => paneId !== params.paneId);
+        const chat = registry.peekPane(params.paneId);
+        if (chat) await registry.close(chat.id, { force: true });
+        return { closed: true };
+      }
+      throw new Error(`unexpected ${op}`);
+    },
+  };
+  const backend = new mod.StudioChatsBackend();
+  const phones = new mod.PhoneChats({
+    backend: backend.backend, ready: () => backend.ready(), workspaces: () => backend.shown(),
+    agents: async (runtimes) => runtimes.map((runtime) => ({
+      runtime, favourites: ["m-2"], permissionModes: [{ id: "ask", label: "Ask" }], defaults: { model: "m-2" },
+      models: Array.from({ length: 3_000 }, (_, index) => ({ id: `m-${index}`, label: `Model ${index}`, efforts: [] })).reverse(),
+    })),
+    worktree: async (workspaceId) => {
+      state.asked.push(["worktree", workspaceId]);
+      state.workspaces = [...state.workspaces, { id: "made", name: "Made", cwd: "/work/made", copyBranch: { branch: "made", repoCwd: "/work/app" } }];
+      state.saved({ workspaces: state.workspaces });
+      return { ok: true, value: "made" };
+    },
+    close: (key, force) => backend.closeTab(key, force),
+    events: (listener) => {
+      listeners.add(listener);
+      const stop = mod.panes.onChatEvent(listener);
+      return () => { listeners.delete(listener); stop(); };
+    },
+  });
+  const logged = [];
+  const service = new mod.RemoteAccessService({
+    remoteDir: join(dir, "remote"), deviceName: "Test", appVersion: "test", listWorkspaces: async () => [],
+    phoneChats: phones,
+    engineChats: mod.createRemoteEngineChats({
+      chats: mod.panes.openChats, placement: (paneId) => (paneId === `${prefix}-run` ? { workspaceId: "ws", tabId: "t1" } : null),
+      started: (id) => backend.backend.chat(id),
+    }),
+    beginImageUpload: (request) => mod.createRemoteImageUpload(join(dir, "pictures"), request),
+    createTerminal: async () => { throw new Error("not used"); },
+    log: (line) => logged.push(line),
+  });
+  const opened = await registry.open({ runtime: "codex", cwd: "/work/app", paneId: `${prefix}-run`, workspaceId: "ws" });
+  assert.ok(opened.ok, opened.error);
+  const agent = fake.last;
+  const chatId = opened.value.id;
+
+  let keys = 0;
+  async function phone(key = ++keys) {
+    const on = { data: [], close: [], error: [], drain: [] };
+    const decoder = new mod.rpc.FrameDecoder();
+    const stream = {
+      remotePublicKey: Buffer.alloc(32, key), frames: [], stuck: false,
+      write(data) { stream.frames.push(...decoder.push(data)); return !stream.stuck; },
+      end() { for (const run of on.close) run(); },
+      destroy() { for (const run of on.close) run(); },
+      on(event, run) { on[event].push(run); },
+      drain() { stream.stuck = false; for (const run of on.drain) run(); },
+    };
+    service.onAuthorizedStream(stream);
+    let ids = 0;
+    const ask = async (method, params = {}) => {
+      const id = ++ids;
+      for (const run of on.data) run(mod.rpc.encodeFrame({ id, method, params }));
+      return waitUntil(() => stream.frames.find((frame) => frame.id === id), `the answer to ${method}`);
+    };
+    const call = async (method, params) => {
+      const answer = await ask(method, params);
+      assert.ok(answer.ok, `${method}: ${answer.error?.message}`);
+      return answer.result;
+    };
+    const events = () => stream.frames.filter(({ event }) => event === "chats.event").map(({ payload }) => payload.envelope);
+    await call("hello", { protocol: mod.rpc.RPC_PROTOCOL_VERSION, device: { publicKey: "claimed", name: "Phone", role: "phone", version: "1" } });
+    return { stream, ask, call, events };
+  }
+  return {
+    state, registry, fake, agent, chatId, phone, service, phones, listeners, logged, prefix,
+    current: () => registry.peek(chatId).current,
+    async end() {
+      for (const chat of mod.panes.openChats()) await registry.close(chat.id, { force: true });
+      await service.setEnabled(false).catch(() => undefined);
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("the overview has every chat, also one that rests, and what a new one can start with", async (it) => {
+  const { call } = await it.phone();
+  it.agent.emit(said("a1", "Sub steps", { parentId: "x" }));
+  it.agent.emit(said("a2", `Fixed\n  the ${"long ".repeat(100)}tail`, { at: 5_000 }));
+  const seen = await call("chats.overview");
+  assert.deepEqual(seen.workspaces, [{ id: "ws", name: "App" }, { id: "tree", name: "App fix", branch: "fix", parentId: "ws" }]);
+  const [running, resting] = seen.chats;
+  assert.deepEqual([running.key, running.workspaceId, running.state, running.at], [`${it.prefix}-run`, "ws", "idle", 5_000]);
+  assert.match(running.detail, /^Fixed the long/);
+  assert.equal(running.detail.length <= 140, true);
+  assert.deepEqual(resting, { key: `${it.prefix}-rest`, workspaceId: "tree", runtime: "codex", title: "Yesterday", state: "resting", requests: 0 });
+  assert.equal(seen.chats.length, 2);
+  const [agent] = seen.agents;
+  assert.deepEqual([agent.runtime, agent.favourites, agent.defaults, seen.agents.length], ["codex", ["m-2"], { model: "m-2" }, 1]);
+  assert.ok(agent.models.length < 3_000 && agent.models.some(({ id }) => id === "m-2"), "a long list keeps the favourites");
+  it.agent.emit(approval("r1", "npm publish"));
+  const [asking] = (await call("chats.overview")).chats;
+  assert.deepEqual([asking.requests, asking.detail], [1, "npm publish"]);
+});
+
+test("a chat that rests is opened once, and both can be closed", async (it) => {
+  const { call, ask } = await it.phone();
+  const { chatId } = await call("chats.open", { key: `${it.prefix}-rest` });
+  assert.equal((await call("chats.open", { key: `${it.prefix}-rest` })).chatId, chatId);
+  assert.equal(it.fake.running(), 2);
+  it.agent.turn("t1");
+  const busy = await ask("chats.close", { key: `${it.prefix}-run` });
+  assert.match(busy.error.message, /still working/);
+  it.agent.end("t1");
+  await call("chats.close", { key: `${it.prefix}-rest` });
+  it.state.tabs.push({ paneId: "p-old", tabId: "t9", workspaceId: "ws", chat: true, resting: { runtime: "codex", sessionId: "s-2" } });
+  await call("chats.close", { key: "p-old" });
+  assert.deepEqual((await call("chats.overview")).chats.map(({ key }) => key), [`${it.prefix}-run`]);
+});
+
+test("a start asked again joins the same chat, which can be stopped before it has a tab", async (it) => {
+  const { call } = await it.phone();
+  const start = (once) => call("chats.start", { once, workspaceId: "ws", runtime: "codex", settings: { model: "m-2" } });
+  const [first, second] = await Promise.all([start("o-1"), start("o-1")]);
+  assert.deepEqual([second, await start("o-1"), it.fake.running()], [first, first, 2]);
+  assert.equal(it.fake.last.context.request.settings.model, "m-2");
+  it.fake.last.turn("t1");
+  await call("chats.stop", { chatId: first.chatId });
+  assert.equal(it.fake.last.named("stop").length, 1);
+  assert.notEqual((await start("o-2")).key, first.key);
+});
+
+test("a folder that is not trusted asks first, and its worktree is made once", async (it) => {
+  const { ask, call } = await it.phone();
+  it.state.open = async (request) => (it.state.trusted.includes(request.cwd) ? it.registry.open(request)
+    : { ok: false, error: "Trust this folder first.", needsTrust: true });
+  const params = { once: "o-1", workspaceId: "ws", runtime: "codex", newWorktree: true };
+  assert.deepEqual((await ask("chats.start", params)).error, { code: "needs-trust", message: "Trust this folder first." });
+  await call("chats.trust", { workspaceId: "ws" });
+  const { chatId } = await call("chats.start", params);
+  assert.equal(it.registry.peek(chatId).current.cwd, "/work/made");
+  assert.equal(it.state.asked.filter(([op]) => op === "worktree").length, 1);
+});
+
+test("a phone removed while its worktree is made starts nothing", async (it) => {
+  const { ask, stream } = await it.phone();
+  const { worktree } = it.phones.deps;
+  let made;
+  it.phones.deps.worktree = async (from) => {
+    await new Promise((resolve) => { made = resolve; });
+    return worktree(from);
+  };
+  const start = { once: "o-1", workspaceId: "ws", runtime: "codex", newWorktree: true };
+  void ask("chats.start", start).catch(() => undefined);
+  void ask("chats.start", start).catch(() => undefined);
+  await waitUntil(() => made, "the worktree");
+  await it.service.revokeDevice(stream.remotePublicKey.toString("base64"));
+  // The same key may be paired again meanwhile.
+  await it.phone(1);
+  made();
+  await waitUntil(() => it.state.asked.some(([op]) => op === "worktree"), "the worktree to be there");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(it.fake.running(), 1);
+});
+
+test("a worktree the user removed does not keep the next one from being trusted", async (it) => {
+  const { ask, call } = await it.phone();
+  it.state.open = async (request) => (it.state.trusted.includes(request.cwd) ? it.registry.open(request)
+    : { ok: false, error: "Trust this folder first.", needsTrust: true });
+  const start = (once) => ask("chats.start", { once, workspaceId: "ws", runtime: "codex", newWorktree: true });
+  assert.equal((await start("o-1")).error.code, "needs-trust");
+  it.phones.deps.worktree = async () => {
+    it.state.saved({ workspaces: it.state.workspaces.map((each) => (each.id === "made" ? { ...each, id: "next", cwd: "/work/next" } : each)) });
+    return { ok: true, value: "next" };
+  };
+  assert.equal((await start("o-2")).error.code, "needs-trust");
+  await call("chats.trust", { workspaceId: "ws" });
+  assert.equal((await start("o-2")).ok, true);
+});
+
+test("a chat that rests is listed also while main has no copy of the panes", async (it) => {
+  const { call } = await it.phone();
+  const { window, tabs } = it.state;
+  it.state.window = async (op, params) => (op === "list" ? tabs : window(op, params));
+  it.state.tabs = null;
+  assert.equal((await call("chats.overview")).chats.length, 2);
+});
+
+test("a followed chat arrives live and ends up the same; unfollow and a lost connection end it", async (it) => {
+  const one = await it.phone();
+  const other = await it.phone();
+  assert.equal(it.listeners.size, 0, "nothing is followed yet");
+  let { snapshot } = await one.call("chats.follow", { chatId: it.chatId });
+  it.agent.turn("t1");
+  it.agent.emit(said("a1", "Hel", { streaming: true }));
+  it.agent.emit({ type: "delta", itemId: "a1", text: "lo" });
+  it.agent.end("t1");
+  await waitUntil(() => one.events().some(({ event }) => event.type === "turn-ended"), "the turn to end");
+  for (const envelope of one.events()) {
+    assert.equal(envelope.seq, snapshot.seq + 1, "no gap");
+    snapshot = mod.applyChatEvent(snapshot, envelope);
+  }
+  const text = (items) => items.find(({ id }) => id === "a1").text;
+  assert.deepEqual([text(snapshot.items), other.events().length], [text(it.current().items), 0]);
+
+  await one.call("chats.unfollow", { chatId: it.chatId });
+  assert.equal(it.listeners.size, 0);
+  const before = one.events().length;
+  it.agent.emit(said("a2", "unseen"));
+  await other.call("chats.follow", { chatId: it.chatId });
+  other.stream.destroy();
+  it.agent.emit(said("a3", "unseen"));
+  assert.deepEqual([one.events().length, other.events().length, it.listeners.size], [before, 0, 0]);
+});
+
+test("text longer than a phone gets grows live to the same cut", async (it) => {
+  const { call, events } = await it.phone();
+  it.agent.emit(said("a1", "x".repeat(15_990), { streaming: true }));
+  let { snapshot } = await call("chats.follow", { chatId: it.chatId });
+  for (const text of ["y".repeat(20), "z".repeat(20)]) {
+    const { length } = events();
+    it.agent.emit({ type: "delta", itemId: "a1", text });
+    await waitUntil(() => events().length > length, "the text");
+  }
+  for (const envelope of events()) snapshot = mod.applyChatEvent(snapshot, envelope);
+  const again = await call("chats.follow", { chatId: it.chatId });
+  assert.equal(snapshot.items[0].text, again.snapshot.items[0].text);
+  assert.equal(snapshot.items[0].text.length, 16_000);
+});
+
+test("an approval too large for a phone leaves a gap, and is never shortened", async (it) => {
+  const { call, events } = await it.phone();
+  const { snapshot } = await call("chats.follow", { chatId: it.chatId });
+  it.agent.emit(approval("r1", "y".repeat(300_000)));
+  await waitUntil(() => events().length, "a sign of the gap");
+  assert.ok(events().every(({ event }) => event.type !== "request"));
+  assert.ok(events().some(({ seq }) => seq > snapshot.seq && seq !== snapshot.seq + 1));
+  const again = await call("chats.follow", { chatId: it.chatId });
+  assert.deepEqual([again.snapshot.requests, again.pendingOnComputer], [[], 1]);
+});
+
+test("a phone that falls behind gets no more events until it can take them", async (it) => {
+  const { call, events, stream } = await it.phone();
+  await call("chats.follow", { chatId: it.chatId });
+  stream.stuck = true;
+  for (let index = 0; index < 200; index++) it.agent.emit(said(`a${index}`, "x".repeat(15_000)));
+  const { length } = events();
+  assert.ok(length > 0 && length < 120, `${length} events`);
+  stream.drain();
+  assert.equal(events().length, length + 1);
+  assert.ok(events().at(-1).seq > events().at(-2).seq + 1, "it sees the gap");
+  const { snapshot } = await call("chats.follow", { chatId: it.chatId });
+  assert.deepEqual([snapshot.items.at(-1).id, snapshot.earlier], ["a199", true]);
+  const older = await call("chats.earlier", { chatId: it.chatId, itemId: snapshot.items[0].id });
+  assert.equal(Number(older.items.at(-1).id.slice(1)), Number(snapshot.items[0].id.slice(1)) - 1);
+  it.agent.emit(said("last", "live again"));
+  assert.equal(events().at(-1).event.item.id, "last");
+});
+
+test("a snapshot fits a frame however much its chat holds", async (it) => {
+  const { call, stream, events } = await it.phone();
+  const nasty = "\u0001".repeat(300);
+  for (let index = 0; index < 100; index++) it.agent.emit(said(`a${index}`, "é\u0001".repeat(9_000)));
+  it.agent.emit(approval("r1", "y".repeat(150_000)));
+  it.agent.emit({ type: "patch", patch: {
+    models: Array.from({ length: 5_000 }, (_, index) => ({ id: `m-${index}`, label: nasty, efforts: [] })),
+    commands: Array.from({ length: 5_000 }, (_, index) => ({ name: `c-${index}`, kind: "skill", description: nasty })),
+  } });
+  const { snapshot, pendingOnComputer } = await call("chats.follow", { chatId: it.chatId });
+  assert.deepEqual([snapshot.earlier, pendingOnComputer, snapshot.requests.length], [true, 0, 1]);
+  const huge = (id, item) => it.agent.emit({ type: "item", item: { id, turnId: null, at: 1_000, ...item } });
+  const text = "\u0001".repeat(9_000);
+  const { length } = events();
+  huge("b1", { type: "todo", steps: Array.from({ length: 300 }, () => ({ text, status: "done" })) });
+  huge("b2", { type: "user", text: "look", files: Array.from({ length: 900 }, () => text), delivery: "sent" });
+  huge("b3", { type: "tool", kind: "edit", title: text, status: "done", output: text, changes: Array.from({ length: 30 }, () => ({ path: text, kind: "edit", diff: text })) });
+  assert.deepEqual(events().slice(length).map(({ event }) => [event.item?.id, event.item?.clipped]), [["b1", true], ["b2", true], ["b3", true]]);
+  assert.equal((await call("chats.follow", { chatId: it.chatId })).snapshot.items.at(-1).id, "b3");
+  assert.ok(stream.frames.every((frame) => Buffer.byteLength(JSON.stringify(frame)) <= FRAME));
+});
+
+test("a message arrives once with its picture, waits its turn, and comes back once", async (it) => {
+  const { call, ask } = await it.phone();
+  const { uploadId } = await call("files.imageUpload.begin", { workspaceId: "ws", name: "shot.png", mimeType: "image/png", size: PNG.length });
+  for (let offset = 0; offset < PNG.length; offset += 150_000) {
+    await call("files.imageUpload.chunk", { uploadId, offset, data: PNG.subarray(offset, offset + 150_000).toString("base64") });
+  }
+  const { imageId } = await call("files.imageUpload.finish", { uploadId });
+  const post = { chatId: it.chatId, clientId: "c-1", text: "What is this?", imageIds: [imageId] };
+  assert.deepEqual(await call("chats.post", post), { delivery: "accepted" });
+  assert.deepEqual(await call("chats.post", post), { delivery: "accepted" });
+  const sends = it.agent.named("send");
+  assert.equal(sends.length, 1);
+  assert.ok(Buffer.from(sends[0].args[0].images[0].bytes).equals(PNG));
+  assert.equal((await ask("chats.post", { ...post, clientId: "c-2", imageIds: ["other"] })).error.code, "invalid-params");
+  const stranger = await it.phone();
+  assert.equal((await stranger.ask("chats.post", { ...post, clientId: "c-3" })).error.code, "invalid-params", "a picture is its phone's own");
+
+  it.agent.turn("t1");
+  assert.deepEqual(await call("chats.post", { ...post, clientId: "c-4", text: "Later" }), { delivery: "queued" });
+  const [queued] = it.current().queue;
+  const shown = (await call("chats.follow", { chatId: it.chatId })).snapshot.queue;
+  assert.deepEqual(shown.map(({ text, imageCount, images }) => ({ text, imageCount, images })), [{ text: "Later", imageCount: 1, images: undefined }]);
+  const back = { chatId: it.chatId, queuedId: queued.id, once: "u-1" };
+  assert.deepEqual(await call("chats.unqueue", back), { text: "Later", imageCount: 1 });
+  assert.deepEqual(await call("chats.unqueue", back), { text: "Later", imageCount: 1 });
+  assert.equal((await ask("chats.unqueue", { ...back, once: "u-2" })).ok, false);
+});
+
+test("a chat is set up and compacted, and what is wrong is refused in words", async (it) => {
+  it.fake.auto.add("compact");
+  const { call, ask } = await it.phone();
+  await call("chats.configure", { chatId: it.chatId, settings: { model: "m-2", effort: "high", permissionMode: "ask" } });
+  assert.equal(it.current().settings.model, "m-2");
+  await call("chats.compact", { chatId: it.chatId });
+  assert.equal(it.agent.named("compact").length, 1);
+  for (const [method, params] of [
+    ["chats.start", { workspaceId: "ws", runtime: "codex" }], ["chats.start", { once: "o", workspaceId: "ws", runtime: "bash" }],
+    ["chats.post", { chatId: it.chatId, text: "no id" }], ["chats.post", { chatId: it.chatId, clientId: "c", text: " " }],
+    ["chats.post", { chatId: it.chatId, clientId: "c", text: "x", skill: { name: "none", path: "/etc/passwd" } }],
+    ["chats.configure", { chatId: it.chatId, settings: 5 }], ["chats.unqueue", { chatId: it.chatId, queuedId: "q" }], ["chats.follow", {}],
+  ]) assert.equal((await ask(method, params)).error?.code, "invalid-params", `${method} ${JSON.stringify(params)}`);
+  assert.match((await ask("chats.follow", { chatId: "gone" })).error.message, /no longer open/);
+  it.state.open = async () => { throw new Error("ENOENT /home/someone/secret"); };
+  const failed = await ask("chats.start", { once: "o-9", workspaceId: "ws", runtime: "codex" });
+  assert.deepEqual([failed.error.code, /secret/.test(failed.error.message + it.logged.join())], ["internal", false]);
+});
+
+test("each phone has its own budget, and a removed one gets nothing more", async (it) => {
+  const phone = await it.phone();
+  const other = await it.phone();
+  await phone.call("chats.follow", { chatId: it.chatId });
+  const answers = await Promise.all(Array.from({ length: 31 }, () => phone.ask("chats.unfollow", { chatId: "x" })));
+  assert.ok(answers.every(({ ok }) => ok));
+  let refused;
+  for (let index = 0; index < 5_000 && !refused; index++) {
+    const answer = await phone.ask("chats.unfollow", { chatId: "x" });
+    if (!answer.ok) refused = answer.error.code;
+  }
+  assert.equal(refused, "rate-limited");
+  assert.ok((await other.ask("chats.overview")).ok);
+  await it.service.revokeDevice(phone.stream.remotePublicKey.toString("base64"));
+  const { length } = phone.stream.frames;
+  it.agent.emit(said("a1", "after"));
+  assert.deepEqual([phone.stream.frames.length, phone.events().length, it.listeners.size], [length, 0, 0]);
+});
+
+test("a phone of an older version reads and writes as before", async (it) => {
+  const { call } = await it.phone();
+  assert.deepEqual((await call("chats.list")).chats.map(({ chatId }) => chatId), [it.chatId]);
+  assert.deepEqual(await call("chats.send", { chatId: it.chatId, message: "hello", clientMessageId: "m-1" }), { delivery: "accepted" });
+  assert.equal((await call("chats.read", { chatId: it.chatId })).chat.items.at(-1).text, "hello");
+});
+
+async function main() {
+  ({ mod } = await loadStudio({ exports: EXPORTS, stubs: STUBS }));
+  for (const [name, run] of tests.filter(([name]) => name.includes(process.argv[2] ?? ""))) {
+    const world = await studio();
+    try {
+      await run(world);
+    } finally {
+      await world.end();
+    }
+    console.log(`ok - ${name}`);
+  }
+}
+
+main().then(() => process.exit(0), (error) => {
+  console.error(error);
+  process.exit(1);
+});

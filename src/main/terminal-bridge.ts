@@ -40,6 +40,7 @@ import { holdUntilRendererReady, isRendererReady, isStartingUp, onRendererNotRea
 // the tab of an existing pane into a named tab group. "tabs" resolves a tab
 // or group link and "tabAct" focuses, closes, splits or unsplits what one
 // names (codara_tab). "wakeAgent" starts a pane's resting agent out of sight.
+// "phoneAgents" says what a new chat of each agent can start with.
 export type TerminalOpName =
   | "create"
   | "destroy"
@@ -57,7 +58,8 @@ export type TerminalOpName =
   | "tabAct"
   | "workspaceAction"
   | "openFile"
-  | "wakeAgent";
+  | "wakeAgent"
+  | "phoneAgents";
 
 export interface TerminalOpParams {
   [key: string]: unknown;
@@ -321,7 +323,7 @@ function acceptInventory(payload: unknown): boolean {
   // This push covers all answered operations, even when another is pending.
   mutationsSinceInventory = unansweredMutations.size;
   const fingerprint = JSON.stringify(
-    payload.map((entry) => [entry.paneId, entry.tabId, entry.workspaceId, entry.title ?? null, entry.profile ?? null]),
+    payload.map((entry) => [entry.paneId, entry.tabId, entry.workspaceId, entry.title ?? null, entry.profile ?? null, entry.chat ?? null, entry.resting != null]),
   );
   const changed = fingerprint !== phoneFingerprint;
   phoneFingerprint = fingerprint;

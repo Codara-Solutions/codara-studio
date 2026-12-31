@@ -61,7 +61,7 @@ const STUBS = {
     };`,
 };
 
-const stubs = {
+const stubbing = (stubs) => ({
   name: "chat-studio-stubs",
   setup(builder) {
     builder.onResolve({ filter: /.*/ }, (args) => {
@@ -69,16 +69,19 @@ const stubs = {
       if (args.path.startsWith("@shared/")) return { path: path.join(ROOT, "src/shared", args.path.slice(8) + ".ts") };
       if (!args.path.startsWith(".") || args.namespace === "stub") return undefined;
       const file = path.relative(MAIN, path.resolve(args.resolveDir, args.path)).split(path.sep).join("/").replace(/\/index$/, "");
-      return Object.hasOwn(STUBS, file) ? { path: file, namespace: "stub" } : undefined;
+      return Object.hasOwn(stubs, file) ? { path: file, namespace: "stub" } : undefined;
     });
     builder.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({
-      contents: STUBS[args.path], loader: "js", resolveDir: args.path === "notify" ? path.join(MAIN, "notify") : MAIN,
+      contents: stubs[args.path], loader: "js", resolveDir: args.path === "notify" ? path.join(MAIN, "notify") : MAIN,
     }));
   },
-};
+});
 
-async function loadStudio() {
-  const out = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "codara-chat-studio-"));
+/** `more`: what else a suite takes from the bundle, and replaces in it. Its native modules stay in this checkout. */
+async function loadStudio(more = { exports: "", stubs: {} }) {
+  const parent = more.exports ? path.join(ROOT, "node_modules", ".cache") : fs.realpathSync(os.tmpdir());
+  fs.mkdirSync(parent, { recursive: true });
+  const out = fs.mkdtempSync(path.join(parent, "codara-chat-studio-"));
   process.on("exit", () => fs.rmSync(out, { recursive: true, force: true }));
   globalThis.__CS = {
     terminals: new Map(), taps: new Map(), exits: new Map(), sessions: new Map(), records: [], states: [], alerts: [], writes: [],
@@ -104,9 +107,10 @@ async function loadStudio() {
       export { wakeInboxRecipient } from "./pane-agent";
       export { collectLiveWork } from "./quit-guard";
       export { callerAgentSession } from "@shared/agent-terminal-owner";
+      ${more.exports}
     `, resolveDir: MAIN, loader: "ts" },
-    bundle: true, platform: "node", format: "cjs", outfile, logLevel: "silent", plugins: [stubs],
-    external: ["node-pty", "ssh2", "cpu-features"],
+    bundle: true, platform: "node", format: "cjs", outfile, logLevel: "silent", plugins: [stubbing({ ...STUBS, ...more.stubs })],
+    external: ["node-pty", "ssh2", "cpu-features", "sodium-native", "@hyperswarm/secret-stream", "ws"],
   });
   return { mod: require(outfile), T: globalThis.__CS };
 }

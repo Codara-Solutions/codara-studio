@@ -37,9 +37,11 @@ A paired phone can:
   (review, publish, merge, auto-merge);
 - follow Cora runs, send messages, stop, resume and undo, and edit a run's
   board;
-- read agents open in Chat (not in Terminal), send them
-  messages, stop a turn and answer their approvals and questions. The computer
-  side of this is ready; the phone app must add screens for it;
+- use Chat as you do in Studio: see every chat, also the ones that rest, open
+  or start one (in a new worktree too), follow it live, send messages with
+  pictures, stop a turn, answer approvals and questions, change the model,
+  thinking and permissions, take back a waiting message, compact and close,
+  and trust a folder. The phone app must have the screens for it;
 - open, attach to and type into terminals (up to eight per device): a shell,
   or Claude Code, Codex, Grok, Pi, Oh My Pi or Antigravity (as the phone app
   offers them), new or resuming a past session of that workspace. Studio
@@ -132,6 +134,31 @@ encrypted stream, and `production.ts` binds it to the app's live services.
   names the chats to read again. An approval too large for a frame is counted, not
   shortened: it is answered on the computer. `chats.send` shares the
   `cora.send` budget.
+- A phone that shows Chat as Studio does uses these instead (`phone-chats.ts`;
+  the types are in `src/shared/chat-engine.ts` and `phone-chats.ts`). They work
+  without "Let other computers connect" and share its code (`computers/`):
+
+  | Method | Answer |
+  | --- | --- |
+  | `chats.overview {}` | `{ workspaces, chats, agents }`: every chat, the ones that rest too, and what a new chat of each agent can start with |
+  | `chats.open { key }` | `{ chatId }`; wakes a chat that rests |
+  | `chats.start { once, workspaceId, runtime, settings?, newWorktree? }` | `{ key, chatId }`; the same `once` is the same chat |
+  | `chats.trust { workspaceId }` | `{}`; after the error `needs-trust`, then start again with the same `once` |
+  | `chats.follow { chatId }` | `{ snapshot, pendingOnComputer }`, and `chats.event` from now on |
+  | `chats.unfollow { chatId }` | `{}` |
+  | `chats.earlier { chatId, itemId }` | `{ items, earlier }`; the ones before that item |
+  | `chats.post { chatId, clientId, text, imageIds?, skill?, steer? }` | `{ delivery }`; the same `clientId` is sent once |
+  | `chats.configure { chatId, settings }` | `{}` |
+  | `chats.unqueue { chatId, queuedId, once }` | `{ text, skill?, imageCount? }`; its pictures do not come back |
+  | `chats.compact { chatId }` | `{}` |
+  | `chats.close { key, force? }` | `{}`; closes its tab. Refused while the agent works, unless forced |
+
+  Pictures go through `files.imageUpload.*`, whose `finish` also answers with an
+  `imageId` for `imageIds`. Each `chats.event { envelope }` has the next `seq`.
+  Any other `seq` above the last one, a fraction too, means that events were
+  left out, because one was too large or the phone fell behind: call
+  `chats.follow` again. After `chats.changed`, call `chats.overview` again. All
+  of them share a budget per device; `chats.post` also spends `cora.send`'s.
 - Mutations carry idempotency keys recorded in a ledger
   (`mutation-ledger.ts`), so a retry over a flaky link never applies twice.
 - Notifications reach the phone through `phone-notify.ts`, which bridges the

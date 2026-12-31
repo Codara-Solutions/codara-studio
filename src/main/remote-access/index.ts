@@ -64,6 +64,7 @@ import {
   PREVIEW_ACTION_BURST,
   PREVIEW_ACTION_REFILL_MS,
 } from "./preview-policy";
+import type { PhoneChats } from "./phone-chats";
 import { SESSION_SEARCH_BURST, SESSION_SEARCH_REFILL_MS } from "./session-search-remote";
 import { stableRemoteAccessPortCandidates } from "./stable-port";
 import {
@@ -104,6 +105,9 @@ export { PREVIEW_ACTION_BURST, PREVIEW_ACTION_REFILL_MS };
 // cora.send budget per paired device: 20 at once, then one every 3 seconds.
 export const CORA_SEND_BURST = 20;
 export const CORA_SEND_REFILL_MS = 3_000;
+// A phone opens the app and a few chats at once, then follows them live.
+export const CHAT_CALL_BURST = 60;
+const CHAT_CALL_REFILL_MS = 100;
 
 export interface RemoteAccessDeps {
   // <spark-home>/remote in production; a temp dir in tests.
@@ -172,6 +176,7 @@ export interface RemoteAccessDeps {
   deleteCoraRun?(input: { workspaceId: string; runId: string }): Promise<void>;
   sendCoraMessage?: RemoteRpcServices["sendCoraMessage"];
   engineChats?: RemoteRpcServices["engineChats"];
+  phoneChats?: PhoneChats;
   resumeCoraRun?(input: {
     workspaceId: string;
     runId: string;
@@ -279,6 +284,7 @@ export class RemoteAccessService {
   // Remote session searches query the SQLite FTS worker; bound them per
   // paired device so reconnecting cannot reset the bucket.
   private readonly sessionSearchLimiter: DeviceRateLimiter;
+  private readonly chatLimiter: DeviceRateLimiter;
 
   constructor(private readonly deps: RemoteAccessDeps) {
     this.devices = new PairedDeviceStore(deps.remoteDir);
@@ -287,6 +293,7 @@ export class RemoteAccessService {
       refillMs: CORA_SEND_REFILL_MS,
       now: deps.now,
     });
+    this.chatLimiter = new DeviceRateLimiter({ burst: CHAT_CALL_BURST, refillMs: CHAT_CALL_REFILL_MS, now: deps.now });
     this.previewActionLimiter = new DeviceRateLimiter({
       burst: PREVIEW_ACTION_BURST,
       refillMs: PREVIEW_ACTION_REFILL_MS,
@@ -771,6 +778,8 @@ export class RemoteAccessService {
     this.coraSendLimiter.forget(publicKeyB64);
     this.previewActionLimiter.forget(publicKeyB64);
     this.sessionSearchLimiter.forget(publicKeyB64);
+    this.chatLimiter.forget(publicKeyB64);
+    this.deps.phoneChats?.forget(publicKeyB64);
     const sessions = this.sessions.get(publicKeyB64);
     if (sessions) {
       for (const session of sessions) {
@@ -1036,6 +1045,8 @@ export class RemoteAccessService {
       sendCoraMessage: this.deps.sendCoraMessage,
       allowCoraSend: () => this.coraSendLimiter.take(keyB64),
       engineChats: this.deps.engineChats,
+      ...(this.deps.phoneChats ? { phoneChats: { connect: (connection) => this.deps.phoneChats!.connect(keyB64, connection) } } : {}),
+      allowChatCall: () => this.chatLimiter.take(keyB64),
       resumeCoraRun: this.deps.resumeCoraRun
         ? (input) =>
             this.executeRecoverableMutation(

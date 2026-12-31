@@ -459,8 +459,9 @@ The chats of another computer in this Studio
 others in, on the phone's `RemoteListener` and `PairedDeviceStore` but with
 keys and a list of their own; `links.ts` and `link.ts` connect out;
 `protocol.ts` names every method and the level it needs; `clean.ts` rebuilds
-all that comes from the other side. `studio.ts` wires this app's workspaces and
-chats to it. The renderer reuses the Chat view: `components/computers/remoteChat.ts`
+all that comes from the other side. `studio.ts` wires this app to it, and
+`studio-chats.ts` is this app's workspaces and chats, also for a paired phone
+(`remote-access/phone-chats.ts`). The renderer reuses the Chat view: `components/computers/remoteChat.ts`
 is a `ChatEngineApi` over that connection.
 
 `src/main/computers/server/` is the host without Electron: `cli.ts` is what the

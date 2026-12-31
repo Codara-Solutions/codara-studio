@@ -24,6 +24,7 @@ import { tabLinkBridge } from "../../tabs/tabLinkBridge";
 import { editorOpenBridge } from "../../tabs/editorOpenBridge";
 import { previewTabOpener } from "../Preview/registry";
 import { sanitizeTerminalAgentOwner } from "@shared/agent-terminal-owner";
+import type { ChatEngineRuntime } from "@shared/chat-engine";
 import { isSafeSessionId } from "@shared/session-search";
 import { parseTabLink } from "@shared/tab-links";
 import type { TerminalLeafOrigin } from "../../tabs/types";
@@ -122,6 +123,8 @@ async function dispatch(req: BridgeRequest): Promise<unknown> {
       return destroy(req.params);
     case "closePane":
       return closePane(req.params);
+    case "phoneAgents":
+      return (await import("../chat-engine/phoneAgents")).phoneAgents(req.params.runtimes as ChatEngineRuntime[]);
     case "resize":
       return resize(req.params);
     case "overlay":
