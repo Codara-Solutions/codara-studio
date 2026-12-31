@@ -222,6 +222,9 @@ export class OpenChat {
     const state = this.view.state;
     return state === "working" || state === "waiting" ? state : null;
   }
+  accountsChanged(): void {
+    if (this.phase === "live") this.session?.accountsChanged?.();
+  }
   /** Idle, and due to go on by itself at a time it set. */
   wakesSoon(now: number): boolean {
     return this.phase === "live" && this.session?.wakesSoon?.(now) === true;
