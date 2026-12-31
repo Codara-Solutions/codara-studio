@@ -227,7 +227,11 @@ async function inChromium() {
     assert.equal(navigated.ok, true, JSON.stringify(navigated));
     assert.equal(navigated.navigation.url, server.url("/next"));
     assert.equal(navigated.element.text, "Next page");
+    // The action comes in the same millisecond as the navigation before it.
+    const { now } = Date;
+    Date.now = () => lib.pageActivity(page.session).navigations.at(-1).at;
     await lib.markAgentAction({});
+    Date.now = now;
     const none = await wait({ navigation: true, timeoutMs: 300 });
     assert.equal(none.error, "Timed out after 300 ms waiting for a navigation. Seen: no navigation since your last action.");
 
