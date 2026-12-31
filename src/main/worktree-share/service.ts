@@ -2,7 +2,7 @@
 // other checkout. One worktree at a time, whoever asks. No Electron import:
 // index.ts wires it into the app.
 
-import { promises as fsp } from "node:fs";
+import { promises as fsp, statfsSync } from "node:fs";
 import { join } from "node:path";
 import { isRemotePath } from "@shared/remote";
 import type { AppState } from "@shared/types";
@@ -29,7 +29,23 @@ export function isInstaller(command: string): boolean {
   return INSTALLER.test(command);
 }
 
+// statfs(2): Btrfs and XFS. An XFS made without reflink refuses the first clone.
+const CLONING_DISKS = new Set([0x9123683e, 0x58465342]);
+
+function diskClones(folder: string): boolean {
+  try {
+    return CLONING_DISKS.has(statfsSync(folder).type);
+  } catch {
+    return false;
+  }
+}
+
 export interface WorktreeShareDeps {
+  /** Where the worktrees are: on Linux its disk decides. */
+  home: string;
+  diskClones?: typeof diskClones;
+  /** Settings: may it run by itself. */
+  enabled(): Promise<boolean>;
   platform?: NodeJS.Platform;
   run: typeof runShareJob;
   loadState(): Promise<AppState>;
@@ -71,7 +87,8 @@ export async function referenceFor(worktree: string): Promise<string | null> {
 }
 
 export function createWorktreeShare(deps: WorktreeShareDeps) {
-  const supported = (deps.platform ?? process.platform) === "darwin";
+  const platform = deps.platform ?? process.platform;
+  const supported = platform === "darwin" || (platform === "linux" && (deps.diskClones ?? diskClones)(deps.home));
   // Waiting and running ones.
   const pending = new Set<{ real: Promise<string>; stop(): void; running: Promise<unknown> | null }>();
   const removing = new Set<string>();
@@ -124,6 +141,9 @@ export function createWorktreeShare(deps: WorktreeShareDeps) {
     }
   };
 
+  const sharedAlready = async (file: string, state: string): Promise<boolean> =>
+    (await fsp.readFile(file, "utf8").catch(() => "")) === JSON.stringify({ install: state });
+
   /** `quiet`: nobody asked for it, so only while nothing works there, and once per install. */
   const start = async (worktree: string, quiet: boolean, signal?: AbortSignal): Promise<ShareResult | null> => {
     const abort = new AbortController();
@@ -141,11 +161,11 @@ export function createWorktreeShare(deps: WorktreeShareDeps) {
         const file = await recordFile(real);
         // No git folder of its own: a main checkout, which is only read from.
         if (!supported || !state || !file) return null;
-        if (quiet && (await fsp.readFile(file, "utf8").catch(() => "")) === JSON.stringify({ install: state })) return null;
+        if ((quiet || platform === "linux") && (await sharedAlready(file, state))) return null;
         const reference = await referenceFor(real);
         if (!reference) return null;
         // Last, because its turn may come minutes after it was asked for.
-        if (quiet && (deps.onBattery() || (await agentAt(real)))) return null;
+        if (quiet && (deps.onBattery() || !(await deps.enabled()) || (await agentAt(real)))) return null;
         if (!(await free(real)) || abort.signal.aborted) return null;
         assertCodaraOwnedWrite(modules);
         const job = (async () => {
@@ -203,7 +223,10 @@ export function createWorktreeShare(deps: WorktreeShareDeps) {
     /** About how many bytes `share` could free there. */
     estimate: async (worktree: string, signal?: AbortSignal): Promise<number> => {
       const modules = join(await canonicalPath(worktree), "node_modules");
-      const reference = supported && installState(modules) ? await referenceFor(worktree) : null;
+      const state = supported ? installState(modules) : null;
+      const file = await recordFile(worktree);
+      if (!state || (platform === "linux" && file && (await sharedAlready(file, state)))) return 0;
+      const reference = await referenceFor(worktree);
       return (reference && (await deps.run({ mode: "estimate", modules, reference }, signal))) || 0;
     },
     /** Stops sharing in a worktree about to be removed, and waits until nothing writes there. */

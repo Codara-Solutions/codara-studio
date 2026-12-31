@@ -221,7 +221,7 @@ delete them from a worktree.
 
 ## Sharing disk space
 
-On macOS (APFS), once a worktree's setup succeeded, Codara compares its
+On macOS (APFS) and on Linux with a Btrfs or XFS disk, once a worktree's setup succeeded, Codara compares its
 `node_modules` with the one of another worktree of the repository (one with
 the same install when there is one, else the main checkout). A file of 16 KB
 or more that is byte for byte the same is replaced by a clone of the other:
@@ -238,7 +238,12 @@ in it, and works in a separate low-priority process. The code is in
 
 Not shared: the folders of packages inside a monorepo (only the
 `node_modules` at the root is), files pnpm hard links to its store, and
-anything on Windows, Linux or a disk that cannot clone.
+anything on Windows or a disk that cannot clone, such as ext4. On Linux the
+disk of `~/.codarastudio` decides, extended attributes are not kept, and the
+sizes in Clean up worktrees count shared files in full.
+
+**Settings, Git, Worktrees, Share installed packages between worktrees** turns
+it off.
 
 ## Things to know
 - `info/exclude` is shared by every worktree of the repository, so an entry

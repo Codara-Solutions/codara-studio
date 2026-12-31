@@ -1206,13 +1206,15 @@ logged to `logs/worktree-audit.jsonl`.
 
 ### Free up space
 
-On macOS, **Free up space** in Clean up worktrees makes the worktrees shown use
+On macOS, and on Linux with a Btrfs or XFS disk, **Free up space** in Clean up worktrees makes the worktrees shown use
 the disk once for installed packages they have in common (see
 [Sharing disk space](./worktree-setup.md#sharing-disk-space)). It first says
 about how much each one can free, and after how much was freed. A worktree in
 use is skipped, with the reason, and the main checkout is only read. **Stop**
 ends it after the current file. Nothing in a worktree changes, and no
 worktree is removed.
+**Settings, Git, Worktrees, Share installed packages between worktrees** turns
+off the sharing Codara does by itself; the button still works.
 
 ### Worktrees in the rail
 
