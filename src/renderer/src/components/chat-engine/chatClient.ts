@@ -1,8 +1,7 @@
 import {
-  applyChatEvent, newestItems, type ChatEngineApi, type ChatEngineId, type ChatEvent, type ChatEventEnvelope,
+  applyChatEvent, beginsTurn, newestItems, type ChatEngineApi, type ChatEngineId, type ChatEvent, type ChatEventEnvelope,
   type ChatInput, type ChatItem, type ChatOpenRequest, type ChatSettings, type ChatSnapshot,
 } from "@shared/chat-engine";
-import { beginsTurn } from "./turns";
 
 export function chatEngineApi(): ChatEngineApi {
   return (window.spark as unknown as { chatEngine: ChatEngineApi }).chatEngine;
