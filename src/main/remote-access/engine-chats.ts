@@ -12,6 +12,7 @@ const DIFF_CHARS = 8_000;
 const DIFFS = 20;
 // A reply must fit one 1 MiB frame, also when JSON escapes grow the text.
 const PAGE_BYTES = 480 * 1024;
+const ITEM_BYTES = 400 * 1024;
 export const REQUEST_BYTES = 192 * 1024;
 
 export interface RemoteEngineChatSummary {
@@ -147,6 +148,11 @@ export function requestsThatFit(requests: readonly ChatRequest[]): ChatRequest[]
   });
 }
 
+/** What is still too large after its long texts were cut: many files, steps or diffs. */
+const shortest = (item: ChatItem): ChatItem => JSON.parse(JSON.stringify(item, (_key, value: unknown) =>
+  typeof value === "string" ? value.slice(0, 500) : Array.isArray(value) ? value.slice(0, 40) : value)) as ChatItem;
+
+/** At most ITEM_BYTES. */
 export function forPhone(item: ChatItem): ChatItem & { clipped?: true } {
   let clipped = false;
   const clip = (text: string, max = TEXT_CHARS): string => {
@@ -189,5 +195,6 @@ export function forPhone(item: ChatItem): ChatItem & { clipped?: true } {
         return item;
     }
   })();
+  if (bytes(shown) > ITEM_BYTES) return { ...shortest(shown), clipped: true };
   return clipped ? { ...shown, clipped: true } : shown;
 }

@@ -221,6 +221,50 @@ test("a folder that is not trusted asks first, and its worktree is made once", a
   assert.equal(it.state.asked.filter(([op]) => op === "worktree").length, 1);
 });
 
+test("a phone removed while its worktree is made starts nothing", async (it) => {
+  const { ask, stream } = await it.phone();
+  const { worktree } = it.phones.deps;
+  let made;
+  it.phones.deps.worktree = async (from) => {
+    await new Promise((resolve) => { made = resolve; });
+    return worktree(from);
+  };
+  const start = { once: "o-1", workspaceId: "ws", runtime: "codex", newWorktree: true };
+  void ask("chats.start", start).catch(() => undefined);
+  void ask("chats.start", start).catch(() => undefined);
+  await waitUntil(() => made, "the worktree");
+  await it.service.revokeDevice(stream.remotePublicKey.toString("base64"));
+  // The same key may be paired again meanwhile.
+  await it.phone(1);
+  made();
+  await waitUntil(() => it.state.asked.some(([op]) => op === "worktree"), "the worktree to be there");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(it.fake.running(), 1);
+});
+
+test("a worktree the user removed does not keep the next one from being trusted", async (it) => {
+  const { ask, call } = await it.phone();
+  it.state.open = async (request) => (it.state.trusted.includes(request.cwd) ? it.registry.open(request)
+    : { ok: false, error: "Trust this folder first.", needsTrust: true });
+  const start = (once) => ask("chats.start", { once, workspaceId: "ws", runtime: "codex", newWorktree: true });
+  assert.equal((await start("o-1")).error.code, "needs-trust");
+  it.phones.deps.worktree = async () => {
+    it.state.saved({ workspaces: it.state.workspaces.map((each) => (each.id === "made" ? { ...each, id: "next", cwd: "/work/next" } : each)) });
+    return { ok: true, value: "next" };
+  };
+  assert.equal((await start("o-2")).error.code, "needs-trust");
+  await call("chats.trust", { workspaceId: "ws" });
+  assert.equal((await start("o-2")).ok, true);
+});
+
+test("a chat that rests is listed also while main has no copy of the panes", async (it) => {
+  const { call } = await it.phone();
+  const { window, tabs } = it.state;
+  it.state.window = async (op, params) => (op === "list" ? tabs : window(op, params));
+  it.state.tabs = null;
+  assert.equal((await call("chats.overview")).chats.length, 2);
+});
+
 test("a followed chat arrives live and ends up the same; unfollow and a lost connection end it", async (it) => {
   const one = await it.phone();
   const other = await it.phone();
@@ -293,7 +337,7 @@ test("a phone that falls behind gets no more events until it can take them", asy
 });
 
 test("a snapshot fits a frame however much its chat holds", async (it) => {
-  const { call, stream } = await it.phone();
+  const { call, stream, events } = await it.phone();
   const nasty = "\u0001".repeat(300);
   for (let index = 0; index < 100; index++) it.agent.emit(said(`a${index}`, "é\u0001".repeat(9_000)));
   it.agent.emit(approval("r1", "y".repeat(150_000)));
@@ -303,6 +347,14 @@ test("a snapshot fits a frame however much its chat holds", async (it) => {
   } });
   const { snapshot, pendingOnComputer } = await call("chats.follow", { chatId: it.chatId });
   assert.deepEqual([snapshot.earlier, pendingOnComputer, snapshot.requests.length], [true, 0, 1]);
+  const huge = (id, item) => it.agent.emit({ type: "item", item: { id, turnId: null, at: 1_000, ...item } });
+  const text = "\u0001".repeat(9_000);
+  const { length } = events();
+  huge("b1", { type: "todo", steps: Array.from({ length: 300 }, () => ({ text, status: "done" })) });
+  huge("b2", { type: "user", text: "look", files: Array.from({ length: 900 }, () => text), delivery: "sent" });
+  huge("b3", { type: "tool", kind: "edit", title: text, status: "done", output: text, changes: Array.from({ length: 30 }, () => ({ path: text, kind: "edit", diff: text })) });
+  assert.deepEqual(events().slice(length).map(({ event }) => [event.item?.id, event.item?.clipped]), [["b1", true], ["b2", true], ["b3", true]]);
+  assert.equal((await call("chats.follow", { chatId: it.chatId })).snapshot.items.at(-1).id, "b3");
   assert.ok(stream.frames.every((frame) => Buffer.byteLength(JSON.stringify(frame)) <= FRAME));
 });
 

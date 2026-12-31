@@ -36,6 +36,7 @@ const PICTURES_KEPT = 40;
 const FOLLOWED = 32;
 
 const GONE = { ok: false, error: "This chat is no longer open." } as const;
+const REMOVED = { ok: false, error: "This device is no longer paired." } as const;
 const DONE = { ok: true, value: {} } as const;
 
 type Params = Record<string, unknown>;
@@ -75,11 +76,15 @@ export class PhoneChats {
   /** Worktrees made for a start that has no chat yet, by its device and `once`. */
   private readonly worktrees = new Map<string, { from: string; workspaceId: string }>();
 
+  /** One object per pairing: a start outlives its connection, but not this. */
+  private readonly pairings = new Map<string, object>();
+
   constructor(readonly deps: PhoneChatsDeps) {
     this.once = new Once(deps.backend);
   }
 
   connect(device: string, connection: PhoneConnection): PhoneChatSession {
+    if (!this.pairings.has(device)) this.pairings.set(device, {});
     return new Session(this, device, connection);
   }
 
@@ -87,6 +92,8 @@ export class PhoneChats {
   forget(device: string): void {
     this.once.forget(device);
     this.pictures.delete(device);
+    this.pairings.delete(device);
+    for (const id of this.worktrees.keys()) if (id.startsWith(`${device} `)) this.worktrees.delete(id);
   }
 
   /** Studio's events are only listened to while a phone follows a chat. */
@@ -127,12 +134,16 @@ export class PhoneChats {
     const runtime = params.runtime as ChatEngineRuntime;
     if (!AGENT_SESSION_RUNTIMES.includes(runtime)) throw new ChatInputError("Invalid agent.");
     const settings = params.settings === undefined ? {} : { settings: parseSettings(params.settings) };
+    const pairing = this.pairings.get(device);
+    const removed = () => this.pairings.get(device) !== pairing;
     const opened = await this.once.start(device, once, async () => {
+      if (removed()) return REMOVED;
       const id = `${device} ${once}`;
       let made = this.worktrees.get(id);
       if (params.newWorktree === true && !made) {
         const worktree = await this.deps.worktree(from);
         if (!worktree.ok) return worktree;
+        if (removed()) return REMOVED;
         // A start that fails now is asked again, for this worktree and not for another one.
         this.worktrees.set(id, made = { from, workspaceId: worktree.value });
       }
@@ -147,7 +158,9 @@ export class PhoneChats {
 
   /** Trust is for one checkout, so the answer also counts for the worktree that asked. */
   async trust(workspaceId: string): Promise<ChatResult> {
-    const made = [...this.worktrees.values()].filter(({ from }) => from === workspaceId);
+    // One the user has removed since is not asked for.
+    const made = [...this.worktrees.values()].filter((worktree) =>
+      worktree.from === workspaceId && this.deps.workspaces().some(({ id }) => id === worktree.workspaceId));
     for (const id of [workspaceId, ...made.map((worktree) => worktree.workspaceId)]) {
       const trusted = await this.deps.backend.trustFolder(id);
       if (!trusted.ok) return trusted;
