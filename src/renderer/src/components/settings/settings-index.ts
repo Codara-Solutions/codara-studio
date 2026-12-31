@@ -183,6 +183,8 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   { tab: "about", title: "Software update", desc: "Check for a newer version.", section: "Details", keywords: "check for updates upgrade new version" },
   { tab: "about", title: "Earlier versions", desc: "Space freed from versions an update replaced.", section: "Details", keywords: "cleanup old versions disk" },
   { tab: "privacy", title: "When an agent finds a problem in Studio", desc: "Never report it to Codara, ask you every time, or send it automatically.", keywords: "privacy consent anonymous feedback agent permission confirm approval ask before automatic automatically report studio issues pain points friction bugs never send" },
+  { tab: "about", title: "Reports from users", desc: "For Codara Studio maintainers: sign in with GitHub to read reports.", section: "Feedback", keywords: "maintainer github sign in reports bugs ideas feedback problem inbox" },
+  { tab: "reports", title: "Reports", desc: "What people using Codara Studio have reported.", keywords: "maintainer reports bugs ideas problems feedback users inbox done" },
   { tab: "about", title: "Feedback admin token", desc: "For Codara staff: lets your agents read and manage feedback.", section: "Feedback", keywords: "feedback admin token staff list delete" },
   { tab: "about", title: "Send feedback", desc: "Tell Codara about a bug or an idea.", section: "Feedback", keywords: "feedback bug report idea suggestion contact support" },
   { tab: "about", title: "Freezes and crashes", desc: "How often Codara froze or crashed lately.", section: "Diagnostics", keywords: "hang hung unresponsive not responding crash dump minidump watchdog black box" },

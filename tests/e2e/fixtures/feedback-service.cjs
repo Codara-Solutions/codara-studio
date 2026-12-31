@@ -4,8 +4,10 @@
 // for scripts/test-feedback.cjs and the feedback e2e specs. It answers like
 // the real one, keeps what it accepted in memory, and can be told to answer
 // the next requests with a rate limit, an outage or nothing at all. Started
-// with { adminToken } it also serves the admin routes. Tests never call the
-// real service.
+// with { adminToken } it also serves the admin routes, and with { clientId }
+// the maintainer routes: `state.maintainer.code` is the one sign-in code it
+// takes, once, and `state.maintainer.access = false` takes the rights away.
+// Tests never call the real service.
 
 const http = require("node:http");
 
@@ -37,6 +39,7 @@ function startFeedbackService(options = {}) {
     // The next request's answer: null (follow the contract), "rate_limited",
     // "unavailable" or "hang" (never answer).
     next: [],
+    maintainer: { code: "FAKEcode1", access: true, sessions: new Set() },
   };
   const hanging = new Set();
   let counter = 0;
@@ -89,6 +92,49 @@ function startFeedbackService(options = {}) {
     return send(res, 405, { error: "method_not_allowed" }, { Allow: "PATCH, DELETE" });
   }
 
+  // The maintainer routes, as far as Studio uses them. Items carry no
+  // installId unless a test sets state.maintainer.leak.
+  function maintainer(req, res, url, raw) {
+    const me = state.maintainer;
+    if (!options.clientId) return send(res, 503, { error: "maintainer_disabled" });
+    if (url.pathname === "/v1/maintainer/config") return send(res, 200, { clientId: options.clientId });
+    if (url.pathname === "/v1/maintainer/session" && req.method === "POST") {
+      const body = JSON.parse(raw);
+      if (!me.code || body.code !== me.code) return send(res, 400, { error: "invalid_code" });
+      me.code = null;
+      if (!me.access) return send(res, 403, { error: "not_a_maintainer" });
+      const token = require("node:crypto").randomBytes(32).toString("base64url");
+      me.sessions.add(token);
+      return send(res, 201, { token, expiresAt: new Date(Date.UTC(2027, 0, 30)).toISOString() });
+    }
+    const token = (req.headers.authorization || "").replace(/^Bearer /, "");
+    if (!me.sessions.has(token)) return send(res, 401, { error: "unauthorized" });
+    if (url.pathname === "/v1/maintainer/session") {
+      me.sessions.delete(token);
+      return send(res, 200, { signedOut: true });
+    }
+    if (!me.access) {
+      me.sessions.delete(token);
+      return send(res, 403, { error: "not_a_maintainer" });
+    }
+    const view = ({ installId, ...item }) => (me.leak ? { ...item, installId } : item);
+    if (url.pathname === "/v1/maintainer/reports") {
+      const status = url.searchParams.get("status") ?? "open";
+      const limit = me.pageSize ?? Number(url.searchParams.get("limit") ?? "50");
+      const start = Number(url.searchParams.get("cursor") ?? "0");
+      const matching = state.items.filter((item) => status === "all" || item.status === status);
+      return send(res, 200, {
+        items: matching.slice(start, start + limit).map(view),
+        nextCursor: start + limit < matching.length ? String(start + limit) : null,
+      });
+    }
+    const item = state.items.find((entry) => `/v1/maintainer/reports/${entry.id}` === url.pathname);
+    if (!item || req.method !== "PATCH") return send(res, 404, { error: "not_found" });
+    item.status = JSON.parse(raw).status;
+    item.doneAt = item.status === "done" ? new Date(Date.UTC(2026, 10, 15, 13)).toISOString() : null;
+    return send(res, 200, { item: view(item) });
+  }
+
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on("data", (chunk) => chunks.push(chunk));
@@ -106,6 +152,7 @@ function startFeedbackService(options = {}) {
       if (url.pathname === "/v1/admin/feedback" || url.pathname.startsWith("/v1/admin/feedback/")) {
         return admin(req, res, url, raw);
       }
+      if (url.pathname.startsWith("/v1/maintainer/")) return maintainer(req, res, url, raw);
       if (url.pathname !== "/v1/feedback") return send(res, 404, { error: "not_found" });
       if (req.method !== "POST") return send(res, 405, { error: "method_not_allowed" }, { Allow: "POST" });
       if (!/^application\/json(;\s*charset=utf-8)?$/i.test(req.headers["content-type"] || "")) {

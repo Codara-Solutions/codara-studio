@@ -48,6 +48,8 @@ export const SETTINGS_PAGE_GROUPS = [
     pages: [
       { id: "machines", title: "Machines", description: "Other computers with Codara, and the ones you reach over SSH." },
       { id: "remote-access", title: "Remote access", description: "Reach this computer from the Codara phone app." },
+      // Shown only to a signed-in maintainer (SettingsNav's `hidden`).
+      { id: "reports", title: "Reports", description: "What people using Codara Studio have reported." },
       { id: "about", title: "About", description: "Version, platform, updates and diagnostics." },
     ],
   },

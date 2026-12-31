@@ -43,7 +43,7 @@ a `spark-` prefix keep the product's old name for compatibility.
 | `computers/` | [Other computers](./other-computers.md): this computer's identity (private key mode 0600), the computers it may connect to, the ones it lets in, and whether it lets any in. |
 | `server/` | Only on a computer that runs the server without a screen: its own `computers/`, its folders and chats (`server.json`), messages that wait (`sessions/`), the socket its commands use, and with the service a copy of the program (`app/`). `codara-studio service install` also writes `~/.config/systemd/user/codara-studio.service`, or on a Mac `~/Library/LaunchAgents/com.codara.studio.server.plist`. |
 | `remote/` | Remote access: the desktop's identity (private key mode 0600), paired devices and the mutation ledger. |
-| `feedback.json` | The random installation ID for feedback sent through the dialog. For automatic reports, local fingerprints of the last week of submissions, without report text. For Codara staff only, also the feedback admin token saved in Settings, About, encrypted by the system keyring (never in plain text). |
+| `feedback.json` | For automatic reports, local fingerprints of the last week of submissions, without report text. For Codara staff and maintainers only, also the feedback admin token or the GitHub-backed reports session from Settings, About, each encrypted by the system keyring (never in plain text). A random installation ID written by earlier versions may remain; nothing sends it. |
 | `logs/main.log` | The main-process log, capped at 1 MB with one rotation. |
 | `logs/worktree-audit.jsonl` | One line for every worktree an agent created, removed or was refused, and every removal from Clean up worktrees or from a row in the rail (mode 0600): ids, paths, branches, commits and the reason, never tokens. Rotated once at 5 MB. |
 | `diagnostics/` | The freeze and crash record shown in Settings, About (files mode 0600). `hangs.jsonl` has one line for each time the main process stopped answering for 5 s or more, and for up to 6 shorter stalls of 1 s or more an hour (marked `"kind":"stall"`): how long, whether it recovered, CPU and memory, the recent events, and the stack of the blocked JavaScript when it could be read; it is rotated once at 512 KB. `hang-pending.json` marks a freeze still under way, so one that ended in a quit or a crash is recorded at the next start. `breadcrumbs.json` and `breadcrumbs.previous.json` keep the last 200 notable log lines of this session and the one before, with tokens, email addresses and your home folder removed. |
@@ -285,8 +285,10 @@ webhooks and forwarding routes separately. Studio never changes those for you.
 Studio also connects to the sign-in providers you use and, if you turn on
 remote access, to the Codara relay. **Send feedback** (Settings, About, or the
 command of that name) sends `https://studio-feedback.codara.cloud` only what
-you type, the app version, your operating system, the anonymous install id in
-`feedback.json`, and your email if you add one.
+you type, the app version, your operating system, and your email if you add
+one. A maintainer who signs in under **Settings, About, Reports from users**
+also connects to the same service to read reports, and to GitHub in their own
+browser to sign in.
 
 Agent reports go to the same service with the app version and OS, without
 contact details or an installation ID. Studio always shows you feedback an
