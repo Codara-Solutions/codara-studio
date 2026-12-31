@@ -25,27 +25,20 @@ A link works once and for ten minutes.
 
 The server needs Linux or macOS, Node.js 22.22 or newer, and an agent that is
 installed and signed in (Claude Code, Codex, Grok, Pi, Oh My Pi or
-Antigravity). It is not on npm yet, so build the package in this repository and
-copy it to the server:
+Antigravity). On the server:
 
 ```sh
-node scripts/build-server-package.mjs
-npm pack ./out/server-package
-scp codara-studio-*.tgz my-server:
-```
-
-On the server:
-
-```sh
-npm install -g ./codara-studio-*.tgz
 cd ~/my-project
-codara-studio
+npx codara-studio
 ```
 
 It shows a link with **full control**. For a link that can only chat, start it
-with `codara-studio --chat-only`. Paste the link in **Add a computer** on your
+with `npx codara-studio --chat-only`. Paste the link in **Add a computer** on your
 computer. To add more
 folders, open **Settings, Machines** there and use **Add folder**.
+
+Every command below also starts with `npx`, unless you install the package with
+`npm install -g codara-studio`.
 
 | Command | What it does |
 |---|---|
