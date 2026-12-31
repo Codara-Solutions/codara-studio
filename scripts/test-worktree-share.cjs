@@ -276,7 +276,7 @@ async function cloningOnLinux(share) {
   const result = await share.shareFiles(b, a, {
     beforeSwap: (file) => file.endsWith("written.js") && fs.writeFileSync(file, bytes("n")),
   });
-  if (!result.supported) return console.log("skip - the temporary folder's disk cannot clone");
+  if (![0x9123683e, 0x58465342].includes(fs.statfsSync(b).type)) return console.log("skip - the temporary folder's disk cannot clone");
   await test("Linux: equal files are cloned and stay separate both ways", async () => {
     assert.deepEqual([result.files, result.stopped], [2, false]);
     assert.deepEqual(fs.readFileSync(path.join(b, "written.js")), bytes("n"));

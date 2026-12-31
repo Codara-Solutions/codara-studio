@@ -239,6 +239,7 @@ in it, and works in a separate low-priority process. The code is in
 Not shared: the folders of packages inside a monorepo (only the
 `node_modules` at the root is), files pnpm hard links to its store, and
 anything on Windows or a disk that cannot clone, such as ext4. On Linux the
+disk of `~/.codarastudio` decides, extended attributes are not kept, and the
 sizes in Clean up worktrees count shared files in full.
 
 **Settings, Git, Worktrees, Share installed packages between worktrees** turns
