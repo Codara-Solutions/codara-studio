@@ -311,7 +311,9 @@ function modelsThatFit(models: readonly ChatModel[], first: readonly (string | u
 const commandsThatFit = (commands: NonNullable<ChatSnapshot["commands"]>): NonNullable<ChatSnapshot["commands"]> =>
   thatFit(commands.map((command) => (command.description ? { ...command, description: command.description.slice(0, 160) } : command)), LIST_BYTES);
 
-const queueThatFits = (queue: readonly ChatQueued[]): ChatQueued[] => thatFit(queue.map((queued) => ({ ...queued, text: queued.text.slice(0, 500) })), QUEUE_BYTES);
+// One picture is larger than the whole queue may be; `imageCount` stays.
+const queueThatFits = (queue: readonly ChatQueued[]): ChatQueued[] =>
+  thatFit(queue.map(({ images: _images, ...queued }) => ({ ...queued, text: queued.text.slice(0, 500) })), QUEUE_BYTES);
 
 function snapshotForPhone(snapshot: ChatSnapshot): { snapshot: ChatSnapshot; pendingOnComputer: number } {
   const { items, cut } = newestThatFit(snapshot.items);

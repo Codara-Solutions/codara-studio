@@ -378,6 +378,8 @@ test("a message arrives once with its picture, waits its turn, and comes back on
   it.agent.turn("t1");
   assert.deepEqual(await call("chats.post", { ...post, clientId: "c-4", text: "Later" }), { delivery: "queued" });
   const [queued] = it.current().queue;
+  const shown = (await call("chats.follow", { chatId: it.chatId })).snapshot.queue;
+  assert.deepEqual(shown.map(({ text, imageCount, images }) => ({ text, imageCount, images })), [{ text: "Later", imageCount: 1, images: undefined }]);
   const back = { chatId: it.chatId, queuedId: queued.id, once: "u-1" };
   assert.deepEqual(await call("chats.unqueue", back), { text: "Later", imageCount: 1 });
   assert.deepEqual(await call("chats.unqueue", back), { text: "Later", imageCount: 1 });
