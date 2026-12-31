@@ -265,6 +265,7 @@ async function main() {
     for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "GpuDrawingRow.tsx")))) rendered.general.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "PiProvidersSection.tsx")))) rendered.agents.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "feedback", "FeedbackAdminTokenRow.tsx")))) rendered.about.add(row.name);
+    for (const row of renderedRows(read(path.join(COMPONENTS, "feedback", "ReportsFromUsersRow.tsx")))) rendered.about.add(row.name);
     rendered["remote-access"] = new Set(
       renderedRows(read(path.join(COMPONENTS, "RemoteAccessSettings.tsx"))).map((row) => row.name),
     );

@@ -164,6 +164,8 @@ test("Settings search finds, opens and flips settings from the keyboard", async 
 
 test("every registered Settings page opens from the nav and from a deep link", async ({}, testInfo) => {
   test.setTimeout(120_000);
+  // Reports is there for a signed-in maintainer only: maintainer-reports.spec.ts opens it.
+  const pages = SETTINGS_PAGES.filter((entry) => entry.id !== "reports");
   const root = await mkdtemp(join(tmpdir(), "codara-settings-pages-"));
   let app: ElectronApplication | null = null;
   try {
@@ -175,8 +177,8 @@ test("every registered Settings page opens from the nav and from a deep link", a
     const settings = await openSettings(page);
     const title = settings.locator(".st-topbar__title");
     const nav = settings.getByRole("navigation", { name: "Settings sections" });
-    await expect(nav.locator(".st-nav__item")).toHaveText(SETTINGS_PAGES.map((entry) => entry.title));
-    for (const entry of SETTINGS_PAGES) {
+    await expect(nav.locator(".st-nav__item")).toHaveText(pages.map((entry) => entry.title));
+    for (const entry of pages) {
       await nav.getByRole("button", { name: entry.title, exact: true }).click();
       await expect(title).toHaveText(entry.title);
       await expect(title).toHaveAttribute("data-settings-tab", entry.id);
@@ -186,7 +188,7 @@ test("every registered Settings page opens from the nav and from a deep link", a
 
     const deepLink = (detail: { section: string; anchor?: string }) =>
       page.evaluate((value) => window.dispatchEvent(new CustomEvent("spark:open-settings", { detail: value })), detail);
-    for (const entry of SETTINGS_PAGES) {
+    for (const entry of pages) {
       await settings.getByRole("button", { name: "Close", exact: true }).click();
       await expect(settings).toHaveCount(0);
       await deepLink({ section: entry.id });
