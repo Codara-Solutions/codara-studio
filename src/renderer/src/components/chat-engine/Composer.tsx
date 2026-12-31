@@ -416,7 +416,7 @@ export const Composer = forwardRef<ComposerHandle, {
         }} />
         <button type="button" className="ce-ghost ce-attach" aria-label={props.remote ? "Attach images" : "Attach files or images"} title={props.remote ? "Attach images" : "Attach files or images"} onClick={() => picker.current?.click()}><Icon name="attach" /></button>
         <span className="ce-hint">{props.decline && !empty ? "Declines the request" : ""}</span>
-        {capabilities && <ModelPicker runtime={props.runtime} agents={props.agentChoice} change={props.agentChange} models={snapshot.models} settings={settings} capabilities={capabilities} configure={configure}
+        {capabilities && <ModelPicker runtime={props.runtime} agents={props.agentChoice} change={props.agentChange} remote={props.remote} models={snapshot.models} settings={settings} capabilities={capabilities} configure={configure}
           open={open === "model"} setOpen={next => setOpen(next ? "model" : null)} returnFocus={textarea} />}
         {working && empty ? <button type="button" className="ce-round is-stop" aria-label={stopping ? "Stopping" : "Stop"} title={stopping ? "Stopping" : "Stop (Esc)"} disabled={stopping} onClick={props.stop}>
           {stopping ? <Spinner /> : <i />}

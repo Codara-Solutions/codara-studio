@@ -480,10 +480,12 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
 .ce-menu .ce-effort button { width: 100%; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 32px; padding: 0 8px; border-radius: 6px; font-size: 14px; }
 .ce-menu .ce-effort button:hover { background: var(--hover-strong); }
 .ce-effort .ce-quiet { padding: 6px 8px; }
-.ce-speed { flex: none; display: flex; gap: 2px; padding: 7px 8px; border-top: 1px solid var(--rule-soft); }
-.ce-menu .ce-speed button { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 6px; font-size: 12px; color: var(--ink-dim); }
-.ce-menu .ce-speed button:hover { color: var(--ink); }
-.ce-menu .ce-speed [aria-checked=true] { background: var(--hover-strong); color: var(--ink); }
+.ce-model-foot { flex: none; display: flex; padding: 7px 8px; border-top: 1px solid var(--rule-soft); }
+.ce-speed { display: flex; gap: 2px; }
+.ce-menu .ce-model-usual { margin-left: auto; }
+.ce-menu .ce-model-foot button { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 6px; font-size: 12px; color: var(--ink-dim); }
+.ce-menu .ce-model-foot button:hover { color: var(--ink); }
+.ce-menu .ce-speed [aria-checked=true], .ce-menu .ce-model-usual:hover { background: var(--hover-strong); color: var(--ink); }
 @container (max-width: 420px) {
   .ce-model-columns { flex-direction: column; overflow: auto; }
   .ce-agent-rail { flex-direction: row; border: 0; border-bottom: 1px solid var(--rule-soft); }

@@ -45,7 +45,7 @@ export default function WidgetMaker({ agents, widget, onAsk, onCancel }: {
       }} />
     <p>Your agent {widget ? "changes" : "builds"} it in a chat. It can use the internet, but not your files or accounts.</p>
     <div className="home-maker-bar">
-      <div className="home-maker-agent ce-root"><AgentPicker layer={1400} agents={agents} agent={entry[0]} choose={(id) => { rememberChosenAgent(id, chosen.settings[id] ?? {}); setChosen(chosenAgent()); }} /></div>
+      <div className="home-maker-agent ce-root"><AgentPicker layer={1400} agents={agents} agent={entry[0]} choose={(id) => { rememberChosenAgent(id, chosen.settings[id] ?? {}); setChosen({ ...chosen, agent: id }); }} /></div>
       <button type="button" className="spark-btn" onClick={onCancel}>Back</button>
       <button type="submit" className="spark-btn is-primary" disabled={!wanted}>{widget ? "Change" : "Create"}</button>
     </div>

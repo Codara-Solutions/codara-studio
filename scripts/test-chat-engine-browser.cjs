@@ -478,6 +478,28 @@ async function main() {
     await expect.poll(async () => (await names())[0]).toBe("Model 0");
   });
 
+  test("the model and effort in use become the default for new chats, and a later choice leaves it alone", async page => {
+    await start(page);
+    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("codara.chat.default-models") ?? "{}"));
+    const button = page.locator(".ce-model-usual");
+    await page.getByRole("button", { name: /^Model:/ }).click();
+    await page.getByRole("option", { name: /Medium 5/ }).click();
+    await page.getByRole("radio", { name: "Low" }).click();
+    await button.click();
+    await expectSoon(button).toHaveAttribute("aria-pressed", "true");
+    const [chosen] = Object.values(await saved());
+    assert.equal(chosen.effort, "low");
+    await expectSoon(page.getByRole("option", { name: /Medium 5/ })).toContainText("Default");
+    await page.getByRole("option", { name: /Small 4\.5/ }).click();
+    await page.getByRole("button", { name: /^Model:/ }).click();
+    await expectSoon(button).toHaveAttribute("aria-pressed", "false");
+    assert.deepEqual(Object.values(await saved()), [chosen]);
+    await page.getByRole("option", { name: /Medium 5/ }).click();
+    await page.getByRole("radio", { name: "Low" }).click();
+    await button.click();
+    assert.deepEqual(await saved(), {});
+  });
+
   test("dangerous permissions are marked", async page => {
     await start(page);
     await page.getByRole("button", { name: /^Permissions:/ }).click();
