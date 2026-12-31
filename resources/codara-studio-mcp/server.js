@@ -259,7 +259,7 @@ const NOTIFY_TOOL = {
 const PRESENT_TOOL = {
   name: "codara_present",
   description:
-    "Show a card in this chat instead of a long text answer. numbers (default) compares rows, or is a live calculator with starting quantities per column and unit rates in rows. bar, line, area, pie: rows are x labels, columns are series, null is a gap. table: cells. diagram: mermaid. gallery: images. compare: two images, before then after. choices: prompt and options; the pick comes back as the user's reply.",
+    "Show a card in this chat instead of a long text answer. numbers (default) compares rows, or is a live calculator with starting quantities per column and unit rates in rows. bar, line, area, pie: rows are x labels, columns are series, null is a gap. table: cells. diagram: mermaid. gallery: images, such as screenshots you took. compare: two images, before then after. choices: prompt and options; the pick comes back as the user's reply.",
   inputSchema: {
     type: "object", required: ["title"], additionalProperties: false,
     properties: {
@@ -279,7 +279,7 @@ const PRESENT_TOOL = {
       mermaid: { type: "string" },
       images: { type: "array", maxItems: 12, items: {
         type: "object", required: ["path"], additionalProperties: false,
-        properties: { path: { type: "string", description: "In this workspace." }, caption: { type: "string" } },
+        properties: { path: { type: "string", description: "In this workspace or the temp folder." }, caption: { type: "string" } },
       } },
       prompt: { type: "string", maxLength: 500 },
       options: { type: "array", maxItems: 8, items: {
@@ -754,7 +754,7 @@ const CATCH_UP_PIN_TOOL = {
 const OPEN_FILE_TOOL = {
   name: "codara_open_file",
   description:
-    "Show a file the user wants to see in Studio, not every file you write. Use view=preview to render HTML or Markdown. Path can be absolute, ~/ or cwd-relative.",
+    "Open a file the user asked to open, in a tab. Not for showing a picture or a result: that belongs in the chat. Use view=preview to render HTML or Markdown. Path can be absolute, ~/ or cwd-relative.",
   inputSchema: {
     type: "object",
     required: ["path"],
@@ -1797,7 +1797,8 @@ function buildInstructions() {
   ];
   if (listed.has("codara_open_file")) {
     parts.push(
-      "For \"open X\", or a file the user asked you to make to read, call codara_open_file with its path. Never open notes, plans or docs you wrote: name the path. Use view=preview for HTML or Markdown in Studio without a browser tab, or line for source.",
+      (listed.has("codara_present") ? "Show pictures and before/after in the chat with codara_present, not in a tab. " : "") +
+        "For \"open X\", or a file the user asked you to make to read, call codara_open_file (view=preview renders HTML or Markdown). Never open notes, plans or docs you wrote: name the path.",
     );
   }
   if (listed.has("codara_notify_user")) {
@@ -1815,7 +1816,7 @@ function buildInstructions() {
       (IN_CHAT
         ? "You are in Studio's Chat, which shows pages. Draw unasked with codara_html_render when the user compares, chooses, plans or designs, or asks for numbers, steps or how something works: the page, then a few words. Read its guide first. Facts, short answers, errors, code edits and status stay text, at once."
         : "You are in a terminal: answer in text. Draw with codara_html_render only when the user asks to see something or words cannot show it.") +
-        " No tab, no saved file unless asked.",
+        " No saved file unless asked.",
     );
   }
   if (listed.has("codara_home_widget")) parts.push("Asked for a widget? codara_home_widget.");

@@ -115,12 +115,13 @@ async function pictures(dir) {
 
   const read = name => main.sessionResultFile(work, undefined, name, true, async () => {});
   const gallery = (...names) => ({ type: "gallery", images: names.map(name => ({ path: name })) });
-  const { card } = await main.resolveCardImages(gallery("a.png"), read);
+  const none = async () => null;
+  const { card } = await main.resolveCardImages(gallery("a.png"), read, none);
   assert.deepEqual(card.images, [{ path: path.join(work, "a.png") }]);
   for (const name of ["../outside.png", path.join(dir, "outside.png"), "link.png", "up/outside.png", "fake.png",
     ".git/x.png", "big.png", "icon.svg", "missing.png", "https://example.org/a.png", "~/a.png"]) {
-    const { error } = await main.resolveCardImages(gallery("a.png", name), read);
-    assert.match(error ?? "", /^Can't show .*inside this local workspace\.$/, name);
+    const { error } = await main.resolveCardImages(gallery("a.png", name), read, none);
+    assert.match(error ?? "", /^Can't show .*inside this local workspace or the temp folder\.$/, name);
   }
 
   const allowed = async () => {};
@@ -132,6 +133,19 @@ async function pictures(dir) {
   await fs.symlink(path.join(dir, "outside.png"), path.join(work, "a.png"));
   assert.equal(await main.readCardImage(card, 0, allowed), null);
   assert.equal(await main.readCardImage(gallery("relative.png"), 0, allowed), null);
+
+  // A screenshot in the temp folder is kept with its card, so deleting the file does not empty it.
+  const shot = path.join(dir, "shot.png");
+  await fs.writeFile(shot, png);
+  const temporary = await main.resolveCardImages(gallery(shot), read);
+  await fs.rm(shot);
+  assert.match(await main.readCardImage(temporary.card, 0, allowed, temporary.content), /^data:image\/png;base64,/);
+  for (const name of [path.join(work, ".git", "x.png"), path.join(work, "fake.png"), "shot.png", __filename]) {
+    assert.ok((await main.resolveCardImages(gallery(name), none)).error, name);
+  }
+  const large = path.join(dir, "large.png");
+  await fs.writeFile(large, Buffer.concat([png, Buffer.alloc(3.5 * 1024 * 1024)]));
+  assert.match((await main.resolveCardImages(gallery(large), read)).error, /3 MB together/);
 }
 
 async function storage(root) {
