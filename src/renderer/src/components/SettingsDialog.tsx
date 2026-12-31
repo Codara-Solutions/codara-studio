@@ -1289,9 +1289,9 @@ function GitSettings({ workspaceCwd, selection, onSelect }: {
           {...bindToggle("worktreeAutoRemoveMerged", preferences, setPreference)}
         />
         <ToggleRow
-          title="Put old worktrees away on their own"
-          desc="After a week without use, the folder of a worktree an agent made leaves your disk. Its branch, uncommitted changes and private files stay saved on this computer, and Clean up worktrees brings it back in one click."
-          {...bindToggle("worktreePutAwayOld", preferences, setPreference)}
+          title="Free the space of old worktrees"
+          desc="After a week without use, the installed packages and build caches of a worktree an agent made are deleted. Your files stay. Opening it runs its setup again."
+          {...bindToggle("worktreeFreeOldPackages", preferences, setPreference)}
         />
         {workspaceCwd ? <WorktreeSetupFileField workspaceCwd={workspaceCwd} /> : null}
         {workspaceCwd ? (

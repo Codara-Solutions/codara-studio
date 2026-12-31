@@ -1,0 +1,174 @@
+// Integration test for freeing the space of old worktrees
+// (src/main/worktree-cleanup/old-packages.ts), against throwaway git
+// repositories and an in-memory AppState. A fake home and git config: nothing
+// reads or writes the user's own.
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const ROOT = path.join(__dirname, "..");
+const DAY = 24 * 60 * 60_000;
+const git = (cwd, args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+async function bundle(entry) {
+  const cacheDir = path.join(ROOT, "node_modules", ".cache");
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const outfile = path.join(cacheDir, `old-packages-${path.basename(entry, ".ts")}-${process.pid}.cjs`);
+  await require("esbuild").build({
+    entryPoints: [path.join(ROOT, entry)],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    outfile,
+    alias: { "@shared": path.join(ROOT, "src", "shared") },
+    external: ["electron", "ssh2", "cpu-features"],
+    logLevel: "silent",
+  });
+  try {
+    return require(outfile);
+  } finally {
+    fs.rmSync(outfile, { force: true });
+  }
+}
+
+async function main() {
+  const [packages, trees] = await Promise.all([bundle("src/main/worktree-cleanup/old-packages.ts"), bundle("src/main/git-worktrees.ts")]);
+  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codara-old-packages-")));
+  try {
+    const home = path.join(scratch, "home");
+    const repo = path.join(scratch, "repo");
+    const gitConfig = path.join(scratch, "gitconfig");
+    fs.mkdirSync(home);
+    fs.writeFileSync(gitConfig, "[user]\n\tname = Test\n\temail = test@example.com\n");
+    Object.assign(process.env, { GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: "1", HOME: home });
+    const write = (file, text = "x\n") => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+    };
+    execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    write(path.join(repo, ".gitignore"), "node_modules\n.next/\n.env.local\ndata/\ntarget/\nout/\n");
+    write(path.join(repo, "a.txt"));
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-qm", "init"]);
+
+    let state = { workspaces: [{ id: "ws-repo", name: "Repo", cwd: repo, color: "#123456", workers: [] }], activeWorkspaceId: "ws-repo" };
+    let held = false;
+    let processes = [];
+    // Everything made here is a month old by this clock.
+    let now = Date.now() + 30 * DAY;
+    const deps = {
+      codaraHome: () => home,
+      loadState: async () => structuredClone(state),
+      updateState: async () => assert.fail("the rows stay"),
+      publishState: () => undefined,
+      invalidateGitCache: () => undefined,
+      listRuns: async () => [],
+      sessionCwd: () => null,
+      sessionsUnderCwd: () => [],
+      listRendererTerminals: async () => [],
+      workspaceHeld: async () => held,
+      processesUnderCwds: async (dirs) => new Map(dirs.map((dir) => [dir, processes])),
+      runningServers: () => 0,
+      pullRequests: async () => ({ open: [], merged: [] }),
+      regenerableIgnored: async () => [],
+      appPaths: () => [path.join(scratch, "app-not-here")],
+      isProtectedPath: () => false,
+      audit: async () => undefined,
+      now: () => new Date(now),
+    };
+    const worktree = (id, kind = "agent") => {
+      const dir = path.join(trees.managedWorktreesRoot(home, repo), id);
+      fs.mkdirSync(path.dirname(dir), { recursive: true });
+      git(repo, ["worktree", "add", "-q", dir, "-b", `feature/${id}`]);
+      write(path.join(dir, "node_modules", ".package-lock.json"), "{}");
+      write(path.join(dir, "node_modules", "x", "index.js"));
+      state.workspaces.push({
+        id, name: `Work ${id}`, cwd: dir, color: "#123456", workers: [],
+        copyBranch: { repoCwd: repo, branch: `feature/${id}`, baseBranch: "main", city: id, mode: "fork", createdAt: new Date().toISOString(), createdBy: { kind } },
+      });
+      return dir;
+    };
+    const pass = (enabled = true) => packages.freeOldPackages(deps, async () => enabled);
+    const files = (dir) =>
+      fs.readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter((entry) => !entry.isDirectory())
+        .map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)).replaceAll("\\", "/"))
+        .sort();
+
+    const dir = worktree("full");
+    const mine = worktree("mine", "user");
+    write(path.join(dir, "app", "node_modules", ".modules.yaml"));
+    write(path.join(dir, ".next", "BUILD_ID"));
+    write(path.join(dir, "target", "CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55\n");
+    // All of this stays: work, private files, and folders no tool marked as its own.
+    write(path.join(dir, "a.txt"), "staged\n");
+    git(dir, ["add", "a.txt"]);
+    write(path.join(dir, "a.txt"), "edited\n");
+    write(path.join(dir, "new.txt"));
+    write(path.join(dir, ".env.local"), "PORT=1\n");
+    write(path.join(dir, "data", "node_modules", ".package-lock.json"));
+    write(path.join(dir, "out", "by-hand.txt"));
+    write(path.join(dir, "tools", "node_modules", "by-hand.js"));
+    // A link to the main checkout's packages.
+    write(path.join(repo, "node_modules", ".package-lock.json"));
+    fs.mkdirSync(path.join(dir, "linked"));
+    fs.symlinkSync(path.join(repo, "node_modules"), path.join(dir, "linked", "node_modules"), "junction");
+    const status = git(dir, ["status", "--porcelain"]);
+    const all = files(dir);
+
+    const stays = async (why, enabled) => {
+      assert.deepEqual(await pass(enabled), [], why);
+      assert.deepEqual(files(dir), all, why);
+    };
+    await stays("off", false);
+    held = true;
+    await stays("open tab");
+    held = false;
+    if (process.platform !== "win32") {
+      processes = [{ pid: 4242, name: "node" }];
+      await stays("a program runs in it");
+      processes = [];
+    }
+    state.activeWorkspaceId = "full";
+    await stays("on screen");
+    state.activeWorkspaceId = "ws-repo";
+    git(repo, ["worktree", "lock", dir]);
+    await stays("locked");
+    git(repo, ["worktree", "unlock", dir]);
+    now = Date.now() + 6 * DAY;
+    await stays("used this week");
+    now = Date.now() + 30 * DAY;
+    console.log("ok - a worktree that is used, recent, locked or on screen keeps everything");
+
+    assert.deepEqual(await pass(), ["Work full"]);
+    assert.deepEqual(
+      files(dir),
+      all.filter((file) => !/^(node_modules|app\/node_modules|\.next|target)\//.test(file)),
+      "only packages and caches are gone",
+    );
+    assert.equal(git(dir, ["status", "--porcelain"]), status);
+    assert.equal(git(dir, ["show", ":a.txt"]), "staged");
+    assert.ok(fs.existsSync(path.join(repo, "node_modules", ".package-lock.json")), "the main checkout keeps its packages");
+    assert.ok(fs.existsSync(path.join(mine, "node_modules")), "a worktree the user made is left alone");
+    assert.ok(!fs.existsSync(path.join(home, "worktree-packages-trash")));
+    console.log("ok - an old worktree loses its packages and nothing else");
+
+    assert.equal(await packages.takePackagesMark(state, "mine"), null);
+    assert.equal((await packages.takePackagesMark(state, "full"))?.id, "full");
+    assert.equal(await packages.takePackagesMark(state, "full"), null, "asked once");
+    write(path.join(dir, "node_modules", ".package-lock.json"));
+    const installed = new Date(now - DAY);
+    fs.utimesSync(path.join(dir, "node_modules", ".package-lock.json"), installed, installed);
+    assert.deepEqual(await pass(), [], "packages installed again yesterday stay");
+    console.log("ok - opening it asks for its packages once, and they are not taken again at once");
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

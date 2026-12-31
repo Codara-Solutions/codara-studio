@@ -6,13 +6,10 @@
 import { ipcRenderer } from "electron";
 
 import type {
-  PutAwayWorktree,
-  WorktreeBringBackResult,
   WorktreeCleanupRemoveRequest,
   WorktreeCleanupRemoveResult,
   WorktreeCleanupScan,
   WorktreeCleanupTarget,
-  WorktreePutAwayResult,
   WorktreeRailCleanupRequest,
   WorktreeRailCleanupResult,
   WorktreeRailOverview,
@@ -46,11 +43,10 @@ export const worktreeCleanupApi = {
     ipcRenderer.invoke("worktreeCleanup:railCleanUp", request),
   /** Merged worktrees main removed with no request from the rail (auto-sweep.ts), once per pass. */
   onAutoRemoved: subscribe<WorktreeRailCleanupResult[]>("worktreeCleanup:autoRemoved"),
-  /** The old worktrees put away (put-away.ts), newest first. */
-  putAwayList: (): Promise<PutAwayWorktree[]> => ipcRenderer.invoke("worktreeCleanup:putAwayList"),
-  bringBack: (id: string): Promise<WorktreeBringBackResult> => ipcRenderer.invoke("worktreeCleanup:bringBack", id),
-  /** What one pass put away. */
-  onPutAway: subscribe<WorktreePutAwayResult[]>("worktreeCleanup:putAway"),
+  /** The names of old worktrees whose packages one pass deleted (old-packages.ts). */
+  onPackagesRemoved: subscribe<string[]>("worktreeCleanup:packagesRemoved"),
+  /** This workspace is on screen: installs its packages again if they were deleted. */
+  opened: (workspaceId: string): Promise<"started" | "manual" | null> => ipcRenderer.invoke("worktreeCleanup:opened", workspaceId),
   /** About what each of these worktrees could free by sharing equal files. */
   spaceEstimate: (ids: string[]): Promise<WorktreeSpaceItem[]> => ipcRenderer.invoke("worktreeCleanup:spaceEstimate", ids),
   /** Frees it, one worktree at a time; answers when done or stopped. */

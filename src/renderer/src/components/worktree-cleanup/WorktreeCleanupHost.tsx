@@ -1,5 +1,4 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { putAwaySummary } from "@shared/worktree-cleanup";
 import type { WorktreeCleanupApprovalRequest } from "@shared/worktree-cleanup-agent";
 import { emitLocalToast } from "../../notifications/local-toast";
 import { recordFeatureUse } from "../feature-tips/feature-usage";
@@ -10,7 +9,7 @@ import { OPEN_WORKTREE_CLEANUP_EVENT, type OpenWorktreeCleanupDetail } from "./o
 const WorktreeCleanupDialog = lazy(() => import("./WorktreeCleanupDialog"));
 const WorktreeCleanupApproval = lazy(() => import("./WorktreeCleanupApproval"));
 
-export default function WorktreeCleanupHost(): React.ReactElement | null {
+export default function WorktreeCleanupHost({ activeWorkspaceId }: { activeWorkspaceId: string | null }): React.ReactElement | null {
   const [open, setOpen] = useState<OpenWorktreeCleanupDetail | null>(null);
   const [approvals, setApprovals] = useState<{ request: WorktreeCleanupApprovalRequest; finished: boolean }[]>([]);
   // Follow the queue unless the user minimized a request or opened a result.
@@ -41,12 +40,26 @@ export default function WorktreeCleanupHost(): React.ReactElement | null {
 
   useEffect(
     () =>
-      window.spark?.worktreeCleanup?.onPutAway?.((done) => {
-        const { title, body } = putAwaySummary(done);
-        emitLocalToast(title, body);
-      }),
+      window.spark?.worktreeCleanup?.onPackagesRemoved?.((names) =>
+        emitLocalToast(
+          "Freed disk space",
+          `Removed the installed packages of ${names.length === 1 ? names[0] : `${names.length} worktrees`}, unused for a week. Your files are untouched.`,
+        ),
+      ),
     [],
   );
+
+  useEffect(() => {
+    if (!activeWorkspaceId) return;
+    void window.spark?.worktreeCleanup?.opened?.(activeWorkspaceId).then(
+      (answer) => {
+        if (answer === "manual") {
+          emitLocalToast("Packages were removed", "Nobody used this worktree for a week. Install its packages again before you run it.");
+        }
+      },
+      () => undefined,
+    );
+  }, [activeWorkspaceId]);
 
   useEffect(() => {
     const api = window.spark?.worktreeCleanup;

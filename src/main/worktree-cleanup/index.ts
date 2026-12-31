@@ -46,7 +46,6 @@ import { publishState } from "../workspace-state-publish";
 import type { AgentCleanupDeps, ApprovalAsker } from "./agent-tool";
 import { pruneWorktreeArchive, worktreeArchiveRoot } from "./archive";
 import { startAutoSweep } from "./auto-sweep";
-import type { PutAwayDeps } from "./put-away";
 import type { RepoPullRequests, WorktreeCleanupDeps } from "./inspect";
 import { systemLeftovers } from "./leftovers";
 import { pullRequestReader, readRepoPullRequests } from "./pull-request-reads";
@@ -228,37 +227,47 @@ function startMergedWorktreeSweep(): void {
   );
 }
 
-// ── Put old worktrees away ─────────────────────────────────────────────────
+// ── Packages of old worktrees ──────────────────────────────────────────────
 
-const FIRST_PUT_AWAY_MS = 10 * 60_000;
-const PUT_AWAY_EVERY_MS = 6 * 60 * 60_000;
+const FIRST_PACKAGES_PASS_MS = 10 * 60_000;
+const PACKAGES_PASS_EVERY_MS = 6 * 60 * 60_000;
 
-async function putAwayDeps(): Promise<PutAwayDeps> {
-  const { store: cache } = await sizes();
-  return {
-    ...deps(await gitCacheInvalidator()),
-    codaraHome,
-    sizeOf: (id) => cache.get(id),
-    forgetSize: (id) => cache.delete(id),
-  };
-}
-
-function startPuttingAway(): void {
+function startFreeingOldPackages(): void {
   // Test launches never touch a worktree they did not ask about.
   if (E2E_BACKGROUND || process.env.SPARK_E2E_BACKGROUND !== undefined) return;
   const pass = async (): Promise<void> => {
-    const { putAwayOldWorktrees } = await import("./put-away");
-    const done = await putAwayOldWorktrees(await putAwayDeps(), async () => (await loadPreferences()).worktreePutAwayOld !== false);
-    if (done.length) broadcast("worktreeCleanup:putAway", done);
+    const { freeOldPackages } = await import("./old-packages");
+    const { store: cache } = await sizes();
+    const freed = await freeOldPackages(
+      { ...deps(await gitCacheInvalidator()), codaraHome, forgetSize: (id) => cache.delete(id) },
+      async () => (await loadPreferences()).worktreeFreeOldPackages !== false,
+    );
+    if (freed.length) broadcast("worktreeCleanup:packagesRemoved", freed);
   };
   const plan = (ms: number): void => {
     setTimeout(() => {
       void pass()
-        .catch((err: unknown) => logMain("worktree-cleanup", `putting old worktrees away failed: ${String(err)}`))
-        .finally(() => plan(PUT_AWAY_EVERY_MS));
+        .catch((err: unknown) => logMain("worktree-cleanup", `removing old packages failed: ${String(err)}`))
+        .finally(() => plan(PACKAGES_PASS_EVERY_MS));
     }, ms).unref();
   };
-  plan(FIRST_PUT_AWAY_MS);
+  plan(FIRST_PACKAGES_PASS_MS);
+}
+
+/** Runs the setup of a worktree whose packages were deleted. "manual" when its project has none. */
+async function restorePackages(workspaceId: string): Promise<"started" | "manual" | null> {
+  const { takePackagesMark } = await import("./old-packages");
+  const workspace = await takePackagesMark(await loadState(), workspaceId);
+  if (!workspace?.copyBranch) return null;
+  const started = await startWorktreeSetup({
+    sourceCwd: workspace.copyBranch.repoCwd,
+    worktreePath: workspace.cwd,
+    trigger: "agent",
+    workspaceId: workspace.id,
+    workspaceName: workspace.name,
+    branch: workspace.copyBranch.branch,
+  });
+  return started && "commands" in started && started.commands.length ? "started" : "manual";
 }
 
 // ── Free up space ──────────────────────────────────────────────────────────
@@ -321,7 +330,7 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
     void pruneWorktreeArchive(worktreeArchiveRoot(codaraHome()), new Date()).catch(() => undefined);
   }, 60_000).unref();
   startMergedWorktreeSweep();
-  startPuttingAway();
+  startFreeingOldPackages();
   startWorktreeSharing((path) => {
     void sizes().then(({ store: cache }) => cache.delete(path));
   });
@@ -396,20 +405,7 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
 
   handle("worktreeCleanup:railCleanUp", (_event, request: WorktreeRailCleanupRequest) => railCleanUp(request));
 
-  handle("worktreeCleanup:putAwayList", async () => (await import("./put-away")).listPutAway({ codaraHome, loadState }));
-  handle("worktreeCleanup:bringBack", async (_event, id: unknown) =>
-    (await import("./put-away")).bringBackWorktree(await putAwayDeps(), String(id), async (workspace) => {
-      const { repoCwd, branch } = workspace.copyBranch!;
-      await startWorktreeSetup({
-        sourceCwd: repoCwd,
-        worktreePath: workspace.cwd,
-        trigger: "agent",
-        workspaceId: workspace.id,
-        workspaceName: workspace.name,
-        branch,
-      });
-    }),
-  );
+  handle("worktreeCleanup:opened", (_event, workspaceId: unknown) => restorePackages(String(workspaceId)));
 
   // The approval dialog's answer. Resolves with what the removal did, so the
   // dialog can show it; null when the request is no longer waited for.

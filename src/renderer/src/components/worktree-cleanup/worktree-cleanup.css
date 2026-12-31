@@ -438,12 +438,6 @@
   border: 1px solid var(--rule);
   border-radius: 8px;
 }
-.wtc-put-away {
-  display: grid;
-  gap: 8px;
-  padding: 14px 16px;
-  border-top: 1px solid var(--rule);
-}
 .wtc-review-list {
   list-style: none;
   margin: 0;

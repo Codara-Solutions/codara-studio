@@ -7035,7 +7035,7 @@ export default function App() {
         <Suspense fallback={null}>
           <WorktreeSetupTray />
         </Suspense>
-        <WorktreeCleanupHost />
+        <WorktreeCleanupHost activeWorkspaceId={activeId} />
         {createCopyDialogWs && (
           <Suspense fallback={null}>
             <CreateCopyDialog
