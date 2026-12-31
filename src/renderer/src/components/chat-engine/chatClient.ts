@@ -7,6 +7,25 @@ export function chatEngineApi(): ChatEngineApi {
   return (window.spark as unknown as { chatEngine: ChatEngineApi }).chatEngine;
 }
 
+// A chat asleep or off screen has no view. What it last showed is there at once
+// when the user returns, while its agent starts again.
+const KEPT_CHATS = 8;
+const kept = new Map<string, ChatSnapshot>();
+
+/** What this chat last showed. It has no id until the engine names the chat, so nothing is sent to one that ended. */
+export function keptChat(key: string, { runtime, nativeSessionId }: ChatOpenRequest): ChatSnapshot | null {
+  const last = kept.get(key);
+  if (!last || !nativeSessionId || last.runtime !== runtime || last.nativeSessionId !== nativeSessionId) return null;
+  return { ...last, id: "", seq: 0, state: "starting", turnId: null, requests: [], queue: [], earlier: false, error: undefined };
+}
+
+function keepChat(key: string, snapshot: ChatSnapshot | null) {
+  if (!snapshot?.items.length) return;
+  kept.delete(key);
+  kept.set(key, { ...snapshot, items: trimItems(snapshot.items) });
+  if (kept.size > KEPT_CHATS) kept.delete(kept.keys().next().value!);
+}
+
 /** A message the agent has not confirmed yet, or may not have received. */
 export interface PendingSend {
   clientId: string;
@@ -139,6 +158,7 @@ export class ChatClient {
     this.unsubscribe?.();
     this.unsubscribe = null;
     this.attempt++;
+    keepChat(this.options.key, this.view.snapshot);
     // Nobody else knows a message that never left this view.
     this.returnHeld("");
     this.returnUnsure();
@@ -169,7 +189,7 @@ export class ChatClient {
     let needsTrust = false;
     try {
       const failed = this.view.snapshot;
-      if (restart && failed && failed.state !== "closed") await this.api.close(failed.id, { force: true });
+      if (restart && failed?.id && failed.state !== "closed") await this.api.close(failed.id, { force: true });
       if (chatId && !restart) snapshot = await this.api.snapshot(chatId);
       if (!snapshot && request.paneId && !restart) snapshot = await this.api.forPane(request.paneId);
       if (!snapshot || snapshot.state === "closed") {
@@ -187,7 +207,7 @@ export class ChatClient {
     }
     if (attempt !== this.attempt) return null;
     if (!snapshot) {
-      this.set({ opening: false, openError: error ?? "This chat could not be opened.", needsTrust });
+      this.set({ ...this.notStarted(), opening: false, openError: error ?? "This chat could not be opened.", needsTrust });
       return null;
     }
     this.adopt(snapshot, { opening: false });
@@ -202,7 +222,13 @@ export class ChatClient {
     if (!result || result.ok || attempt !== this.attempt) return;
     const state = this.view.snapshot?.state;
     if (state !== "starting" && state !== "closed") return;
-    this.set({ snapshot: null, openError: result.error, needsTrust: !!result.needsTrust });
+    this.set({ snapshot: null, ...this.notStarted(), openError: result.error, needsTrust: !!result.needsTrust });
+  }
+
+  /** The conversation stays readable when its agent does not start. */
+  private notStarted(): Partial<ChatView> {
+    const { snapshot } = this.view;
+    return snapshot?.items.length ? { snapshot: { ...snapshot, state: "failed" } } : {};
   }
 
   /** Resolves with the reason when the answer could not be kept. */
@@ -212,6 +238,9 @@ export class ChatClient {
   }
 
   private adopt(snapshot: ChatSnapshot, patch: Partial<ChatView> = {}) {
+    const shown = this.view.snapshot;
+    // An agent that starts has not read its conversation yet.
+    if (snapshot.state === "starting" && !snapshot.items.length && shown?.items.length) snapshot = { ...snapshot, items: shown.items };
     const late = this.queue.filter(item => item.id === snapshot.id && item.seq > snapshot.seq);
     this.queue = late;
     this.answered = true;

@@ -14,7 +14,7 @@ import { openSubagent } from "../../lib/subagentPanels";
 import type { PaneAgentChild } from "@shared/pane-agent";
 import { openAgentRow, publishPaneAgents, sameChildren } from "../Terminal/paneAgentsStore";
 import SubagentMenu from "../Terminal/SubagentMenu";
-import { ChatClient, chatEngineApi, type ChatView } from "./chatClient";
+import { ChatClient, chatEngineApi, keptChat, type ChatView } from "./chatClient";
 import { ChatRows, type ChatActions } from "./chatContext";
 import { ChatFind } from "./ChatFind";
 import { askedToContinue, continueText } from "./continueAgents";
@@ -195,7 +195,7 @@ export default function EngineChat(props: EngineChatProps) {
     seedDraft(draftKey, props.initialDraft ?? "");
     // The key is fixed for this client: a message returned after a switch
     // still lands in the draft it came from.
-    return new ChatClient(engine, {
+    const made = new ChatClient(engine, {
       key: draftKey,
       onReturned(_, input, reason) {
         writeDraft(draftKey, mergeDraft(inputDraft(input), readDraft(draftKey)));
@@ -207,6 +207,9 @@ export default function EngineChat(props: EngineChatProps) {
         latest.current.onUnsure?.();
       } } : {}),
     });
+    const last = props.saved ? null : keptChat(draftKey, opening);
+    if (last) made.show(last);
+    return made;
   });
   const current = useSyncExternalStore(client.subscribe, client.getView);
   // A hidden pane keeps its data current but does not render it.
@@ -612,7 +615,7 @@ export default function EngineChat(props: EngineChatProps) {
           {state === "failed" && props.onOpenInTerminal && <button type="button" className="ce-btn" onClick={props.onOpenInTerminal}>Open in Terminal</button>}
           {!(props.saved && state === "closed") && <button type="button" className="ce-btn" onClick={() => void open(null, true)}>{state === "closed" ? "Reopen" : nothing ? "Try again" : "Restart"}</button>}
         </div>}
-        {view.opening && snapshot && <p className="ce-reconnect ce-banner" role="status"><Spinner />Reconnecting to {label}…</p>}
+        {(view.opening || state === "starting") && !nothing && <p className="ce-reconnect ce-banner" role="status"><Spinner />Reconnecting to {label}…</p>}
         {request && !inTimeline(request) && panel}
         <Composer ref={composer} draftKey={draftKey} cwd={opening.cwd} label={label} runtime={opening.runtime} history={history} decline={decline} snapshot={snapshot} settings={settings}
           working={working} stopping={stopping} compacting={compacting} visible={visible} paneControls={props.paneControls}

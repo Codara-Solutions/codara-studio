@@ -168,6 +168,7 @@ export class ClaudeSession implements ChatDriverSession {
     this.timeline.continueFrom(history.timeline);
     this.title = title ?? null;
     this.context.emit({ type: "patch", patch: { earlier: history.items.length > HISTORY_WINDOW, ...(title ? { title } : {}) } });
+    this.context.historyRead?.();
   }
 
   private async withSteps(path: string, items: ChatItem[]): Promise<ChatItem[]> {

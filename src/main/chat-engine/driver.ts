@@ -20,6 +20,8 @@ export interface ChatDriverContext {
   signal?: AbortSignal;
   /** Ordered. The engine numbers and forwards; a driver never sets seq. */
   emit(event: ChatEvent): void;
+  /** The saved conversation is all emitted and its process still has to start: it can be shown already. */
+  historyRead?(): void;
   /** Called once when the process is gone, expected or not. */
   exited(info: { expected: boolean; message?: string }): void;
   log(message: string): void;

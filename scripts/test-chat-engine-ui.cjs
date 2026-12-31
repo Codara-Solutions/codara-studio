@@ -227,6 +227,30 @@ async function main() {
     assert.deepEqual(state.calls.at(-1), ["trust", "/w"]);
   });
 
+  test("a chat the user returns to shows its conversation while its agent starts, and keeps it if that fails", async () => {
+    const back = { ...request, nativeSessionId: "n" };
+    const before = rig();
+    before.state.live = snapshot({ items: [asked("u"), said("a")] });
+    await before.client.open(null, back);
+    before.client.stop();
+    const { key } = before.client.options;
+    assert.equal(lib.keptChat(key, { ...back, nativeSessionId: "other" }), null);
+
+    let answer;
+    const { client, state, items } = rig({
+      forPane: async () => snapshot({ id: "d", state: "starting" }), open: () => new Promise(resolve => { answer = resolve; }),
+    });
+    client.show(lib.keptChat(key, back));
+    assert.deepEqual(items().map(item => item.id), ["u", "a"]);
+    client.send({ text: "next" });
+    await client.open(null, back);
+    assert.deepEqual([client.getView().snapshot.state, items().length], ["starting", 2]);
+    assert.equal(state.calls.some(call => call[0] === "send"), false, "nothing goes to a chat that is not open");
+    answer({ ok: false, error: "No login." });
+    await settle();
+    assert.deepEqual([client.getView().snapshot.state, items().length, client.getView().openError], ["failed", 2, "No login."]);
+  });
+
   test("stopping the view hands back a message that never left", async () => {
     const { client, state } = rig({ open: () => new Promise(() => {}) });
     void client.open(null, request);

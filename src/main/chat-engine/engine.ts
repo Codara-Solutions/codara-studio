@@ -122,6 +122,9 @@ export class OpenChat {
   /** Non-null while the history arrives: applying it event by event would copy it each time. */
   private history: { items: ChatItem[]; index: Map<string, number> } | null = { items: [], index: new Map() };
 
+  /** The saved conversation, for whoever looks before the agent runs. */
+  private preview: ChatItem[] | null = null;
+
   private driver: ChatDriver | null = null;
   private session: ChatDriverSession | null = null;
   private launch: ChatLaunch | null = null;
@@ -290,6 +293,7 @@ export class OpenChat {
       ...(this.launch.mcpServer ? { mcpServer: this.launch.mcpServer } : {}),
       signal: this.abort.signal,
       emit: (event) => this.receive(event),
+      historyRead: () => this.showPreview(),
       exited: (info) => this.exited(info),
       log: (message) => this.deps.log(`${this.runtime}: ${message}`),
     });
@@ -361,6 +365,7 @@ export class OpenChat {
     const shown = new Set(this.past?.items.flatMap((item) => item.type === "visual" ? [item.visual.id] : []));
     const visuals = listed.filter((visual) => !shown.has(visual.id));
     this.history = null;
+    this.preview = null;
     const placed = placeVisuals(history, visuals, this.positions, this.agentEarlier);
     this.unplaced = placed.left;
     // A snapshot handed out while starting held no items. The gap in seq makes its holder read again.
@@ -395,7 +400,18 @@ export class OpenChat {
   snapshot(): ChatSnapshot {
     this.deltas.flush();
     this.trim();
-    return this.view;
+    return this.history && this.preview ? { ...this.view, items: this.preview } : this.view;
+  }
+
+  private showPreview(): void {
+    // One that changed agents shows its parts together, once it is open.
+    if (!this.history?.items.length || this.phase !== "starting" || this.past) return;
+    this.preview = newestItems(this.history.items, {
+      own: ENGINE_LIMITS.window, steps: ENGINE_LIMITS.steps, most: ENGINE_LIMITS.most, starts: beginsTurn, keep: agentAtWork,
+    });
+    // The gap in seq makes every view that is waiting read it.
+    this.view = { ...this.view, seq: this.view.seq + 2 };
+    this.deps.publish({ id: this.id, seq: this.view.seq, event: { type: "patch", patch: { state: "starting" } } });
   }
 
   // Views trim by themselves, so what leaves the window here is not announced.
