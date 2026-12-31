@@ -4,6 +4,7 @@ import type { ChatCapabilities, ChatEngineRuntime, ChatModel, ChatSettings, Chat
 import AnchoredMenu, { type MenuCloseReason } from "../chat/composer/AnchoredMenu";
 import type { BrandRuntime } from "../BrandMarks";
 import { compactNumber } from "./turns";
+import { starModel, starredModels } from "./agentMemory";
 import { AgentMark, Icon } from "./icons";
 import { resetText } from "./rows";
 
@@ -29,6 +30,12 @@ export function modelRows(models: ChatModel[], current?: ChatModel): ChatModel[]
   const usual = models.find(model => model.isDefault);
   const twin = usual && models.find(model => model !== usual && model.label === usual.label);
   return twin ? models.filter(model => model !== (current === twin ? usual : twin)) : models;
+}
+
+/** The starred ones first, both parts in the agent's own order. */
+export function starredFirst(models: ChatModel[], starred: readonly string[]): ChatModel[] {
+  const first = models.filter(model => starred.includes(model.id));
+  return first.length ? [...first, ...models.filter(model => !first.includes(model))] : models;
 }
 
 export interface AgentChoice {
@@ -74,6 +81,15 @@ export function ModelPicker({ runtime, agents, change, models, settings, capabil
   const [next, setNext] = useState<ChatEngineRuntime | null>(null);
   const columns = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
+  const [starred, setStarred] = useState<string[]>([]);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open) setStarred(starredModels(runtime));
+  }, [open, runtime]);
+  useEffect(() => {
+    // A long list opens at the model in use.
+    if (open) list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [open, runtime, starred.length > 0]);
   const load = change?.load;
   useEffect(() => {
     if (!open || !load) return;
@@ -83,7 +99,8 @@ export function ModelPicker({ runtime, agents, change, models, settings, capabil
   }, [open, load]);
   const model = currentModel(models, settings);
   const effort = model?.efforts.find(item => item.id === (settings.effort ?? model.defaultEffort));
-  const shown = useMemo(() => filterModels(modelRows(models, model), query), [models, model, query]);
+  const shown = useMemo(() => starredFirst(filterModels(modelRows(models, model), query), starred), [models, model, query, starred]);
+  const lastStarred = shown.filter(item => starred.includes(item.id)).at(-1);
   const name = model?.label ?? settings.model ?? (agents && runtime in AGENT_CLI_LABELS ? AGENT_CLI_LABELS[runtime as ChatEngineRuntime] : "Default model");
   const fixed = !agents && (!models.length || !(capabilities.modelChange || capabilities.effortChange || capabilities.fastMode));
   if (fixed && !change) {
@@ -147,14 +164,26 @@ export function ModelPicker({ runtime, agents, change, models, settings, capabil
                 close();
               }} />
           </label>
-          <div className="ce-menu-list" role="listbox" aria-label="Models">
-            {shown.map(item => <button key={item.id} type="button" role="option" aria-selected={item.id === model?.id} tabIndex={-1} title={item.description} onClick={() => {
-              configure(modelSettings(item, settings));
-              // A model with levels leaves the menu open to choose one.
-              if (item.efforts.length < 2) close();
-            }}>
-              <AgentMark runtime={runtime} /><span className="ce-model-name">{item.label}</span>{item.isDefault && <small className="ce-model-default">Default</small>}{item.id === model?.id && <Icon name="check" size={14} />}
-            </button>)}
+          <div ref={list} className="ce-menu-list" role="listbox" aria-label="Models">
+            {shown.map(item => {
+              const star = starred.includes(item.id);
+              return <div key={item.id} role="presentation" className="ce-model-row" data-last-starred={item === lastStarred && item !== shown.at(-1) || undefined}
+                onKeyDown={event => {
+                  // Up and down walk the models; right and left reach the star.
+                  if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+                  event.currentTarget.querySelector<HTMLElement>(event.key === "ArrowRight" ? ".ce-model-star" : "[role=option]")?.focus();
+                }}>
+                <button type="button" role="option" aria-selected={item.id === model?.id} tabIndex={-1} title={item.description ? `${item.label}\n${item.description}` : item.label} onClick={() => {
+                  configure(modelSettings(item, settings));
+                  // A model with levels leaves the menu open to choose one.
+                  if (item.efforts.length < 2) close();
+                }}>
+                  {!rail && <AgentMark runtime={runtime} />}<span className="ce-model-name">{item.label}</span>{item.isDefault && <small className="ce-model-default">Default</small>}{item.id === model?.id && <Icon name="check" size={14} />}
+                </button>
+                <button type="button" className="ce-model-star" tabIndex={-1} aria-pressed={star} aria-label={`Star ${item.label}`} title={star ? "Remove the star" : "Keep at the top"}
+                  onClick={() => setStarred(starModel(runtime, item.id, !star))}><Icon name="star" size={14} /></button>
+              </div>;
+            })}
             {!shown.length && <p className="ce-quiet">{models.length ? "No models found" : "Its models show here after its first chat."}</p>}
           </div>
         </div>}

@@ -447,6 +447,17 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
 .ce-model-menu .ce-menu-list button { align-items: center; gap: 8px; min-height: 32px; padding: 4px 8px; border-radius: 6px; font-size: 14px; }
 .ce-model-menu .ce-menu-list [aria-selected=true]:not(:hover, :focus-visible) { background: none; }
 .ce-model-menu .ce-menu-list button > svg { margin: 0; }
+/* One column no wider than the list: a long name is cut, and nothing slides sideways. */
+.ce-model-menu .ce-menu-list { grid-template-columns: minmax(0, 1fr); overflow-x: hidden; }
+.ce-model-row { position: relative; }
+.ce-model-row[data-last-starred] { margin-bottom: 4px; padding-bottom: 5px; border-bottom: 1px solid var(--rule-soft); }
+.ce-model-menu .ce-menu-list .ce-model-row > [role=option] { padding-right: 36px; }
+.ce-model-row:hover > [role=option] { background: var(--hover-strong); }
+.ce-model-menu .ce-menu-list .ce-model-star { position: absolute; top: 2px; right: 4px; width: 28px; height: 28px; min-height: 0; padding: 0; justify-content: center; color: var(--ink-dim); opacity: 0; }
+.ce-model-menu .ce-menu-list .ce-model-star:hover { background: none; color: var(--ink); }
+.ce-model-menu .ce-menu-list .ce-model-row:hover > .ce-model-star, .ce-model-menu .ce-menu-list .ce-model-star:is(:focus-visible, [aria-pressed=true]) { opacity: 1; }
+.ce-model-star[aria-pressed=true] > svg { fill: currentColor; }
+@media (hover: none) { .ce-model-menu .ce-menu-list .ce-model-star { opacity: 1; } }
 .ce-menu-list button > .ce-mark { flex: none; }
 .ce-menu-list button > .ce-model-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ce-model-menu:has(.ce-agent-rail) { width: min(560px, calc(100vw - 16px)); }

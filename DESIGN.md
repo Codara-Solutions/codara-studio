@@ -152,6 +152,9 @@ its name or logo. When a detail is open, use T3 Code's value.
 - Selecting words in an agent's reply shows one small "Quote" button below
   them. It adds them to the message as a Markdown quote, with their lines and
   code, and puts the cursor after it. Several quotes follow each other.
+- The model menu puts starred models first, over a thin line. The star shows on
+  the row under the pointer. Long names are cut; the list never slides sideways,
+  and the agent's logo is not repeated on each row beside the rail.
 - A running chat changes its agent in the model menu, with the same rail of
   logos as Home, holding only agents that are installed and signed in. A logo
   there first shows what will happen; one button does it. While the agent

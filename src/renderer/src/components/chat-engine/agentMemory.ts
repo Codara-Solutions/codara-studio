@@ -118,6 +118,25 @@ export function agentPreview(
   };
 }
 
+const STARRED = "codara.chat.starred-models";
+
+/** The models the user starred, by agent: they come first in the model menu. */
+function starred(): Record<string, string[]> {
+  const saved = read(STARRED);
+  return saved && typeof saved === "object" ? saved as Record<string, string[]> : {};
+}
+
+export function starredModels(runtime: string): string[] {
+  const ids = starred()[runtime];
+  return Array.isArray(ids) ? ids : [];
+}
+
+export function starModel(runtime: string, model: string, on: boolean): string[] {
+  const ids = [...starredModels(runtime).filter((id) => id !== model), ...(on ? [model] : [])];
+  write(STARRED, { ...starred(), [runtime]: ids });
+  return ids;
+}
+
 interface Chosen { agent?: string; settings: Record<string, ChatSettings> }
 
 export function chosenAgent(): Chosen {

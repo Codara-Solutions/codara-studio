@@ -456,6 +456,28 @@ async function main() {
     await expectSoon(page.getByRole("button", { name: "Model: Medium 5, Low" })).toBeVisible();
   });
 
+  test("a starred model comes first and stays so, and long names do not slide the list", async page => {
+    const model = (id, label) => ({ id, label, efforts: [] });
+    const models = [...Array.from({ length: 30 }, (_, at) => model(`m${at}`, `Model ${at}`)), model("long", "A model with a name so long that no menu of this size could ever show all of it at once")];
+    await start(page, { models, settings: { model: "m20" } });
+    const open = () => page.getByRole("button", { name: /^Model:/ }).click();
+    const list = page.getByRole("listbox", { name: "Models" });
+    const names = () => list.getByRole("option").allInnerTexts();
+    await open();
+    await expectSoon(list.getByRole("option", { name: "Model 20" })).toBeInViewport();
+    await list.getByRole("option", { name: "Model 25" }).hover();
+    await list.getByRole("button", { name: "Star Model 25" }).click();
+    await expect.poll(async () => (await names())[0]).toBe("Model 25");
+    assert.equal((await calls(page, "configure")).length, 0, "a star chooses nothing");
+    assert.equal(await list.evaluate(node => { node.scrollLeft = 50; return node.scrollLeft; }), 0);
+    assert.ok(await list.getByRole("option", { name: /^A model with/ }).evaluate(node => node.getBoundingClientRect().width <= node.closest("[role=listbox]").clientWidth));
+    await page.keyboard.press("Escape");
+    await open();
+    assert.deepEqual((await names()).slice(0, 2), ["Model 25", "Model 0"]);
+    await list.getByRole("button", { name: "Star Model 25" }).click();
+    await expect.poll(async () => (await names())[0]).toBe("Model 0");
+  });
+
   test("dangerous permissions are marked", async page => {
     await start(page);
     await page.getByRole("button", { name: /^Permissions:/ }).click();
