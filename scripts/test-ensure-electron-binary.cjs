@@ -227,7 +227,7 @@ try {
     const call = "node scripts/ensure-electron-binary.cjs";
     assert.ok(scripts.postinstall.startsWith(`${call} && `), `postinstall starts with the check: ${scripts.postinstall}`);
     assert.ok(!scripts.postinstall.includes("--strict"), "a failed download must not fail npm install");
-    assert.ok(scripts.predev.startsWith(`${call} --strict && `), `predev starts with the strict check: ${scripts.predev}`);
+    assert.ok(scripts.predev.startsWith(`node scripts/ensure-packages.cjs && ${call} --strict && `), `predev installs packages, then checks: ${scripts.predev}`);
   }
 
   console.log("ensure-electron-binary: ok");

@@ -41,6 +41,9 @@ npm install     # also installs the git hooks and patches the bundled Pi sign-in
 npm run dev     # starts the app with hot reload
 ```
 
+After a `git pull`, `npm run dev` and `npm run build` first install the packages
+the new code needs.
+
 CI tests every pull request into `main` and every push to it on macOS
 (`ci.yml`: typechecks, build, every unit suite, split across four runners; a
 merge whose pull request passed on the same tree is not repeated) and on Linux, headless under
