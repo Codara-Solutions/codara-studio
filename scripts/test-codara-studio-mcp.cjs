@@ -341,7 +341,7 @@ function sortedEqual(actual, expected, label) {
     assert.match(studio.init.instructions, /codara_notify_user/);
     assert.match(studio.init.instructions, /codara_session_inbox.*sessionInbox.unread.*codara-tool session_inbox/);
     assert.match(studio.init.instructions, /codara:\/\/tab link or @mention of an agent: codara_session_inbox\(\{target: link, text\}\) wakes it.*Never poll/);
-    assert.match(studio.init.instructions, /in the chat with codara_present, not in a tab/);
+    assert.match(studio.init.instructions, /in the chat with codara_present, not a tab/);
     assert.match(studio.init.instructions, /"open X".*codara_open_file/, "a terminal agent learns to open a file the user names in Codara's editor");
     assert.match(studio.init.instructions, /Never open notes, plans or docs/, "and leaves the rest closed");
     // Where the session runs decides how readily it draws.
