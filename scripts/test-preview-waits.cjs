@@ -94,7 +94,7 @@ function hmrSignals() {
 function verdicts() {
   const { checkWait, normalizeWaitRequest } = lib;
   const activity = (over = {}) => ({
-    lastActionAt: 0, lastActionDoneAt: 0, navigations: [], loadingStartedAt: 0, loadingStoppedAt: 0, navigationRequestedAt: 0,
+    lastActionAt: 0, lastActionDoneAt: 0, navigations: [], navigatedSinceAction: false, loadingStartedAt: 0, loadingStoppedAt: 0, navigationRequestedAt: 0,
     inFlight: new Map(), lastNetworkAt: 0, hmr: [], lastHmrAt: 0, ...over,
   });
   const probe = (over = {}) => ({ href: "http://x/a", readyState: "complete", title: "", quietMs: 5000, ...over });
@@ -103,7 +103,7 @@ function verdicts() {
   const nav = normalizeWaitRequest({ navigation: true });
   assert.deepEqual(checkWait(nav, activity({ lastActionAt: 90_000, navigations: [{ at: 80_000, url: "http://x/a" }] }), probe(), now, 99_000).waiting,
     ["no navigation since your last action"]);
-  assert.equal(checkWait(nav, activity({ lastActionAt: 90_000, navigations: [{ at: 95_000, url: "http://x/b" }] }), probe(), now, 99_000).ok, true);
+  assert.equal(checkWait(nav, activity({ lastActionAt: 90_000, navigations: [{ at: 95_000, url: "http://x/b" }], navigatedSinceAction: true }), probe(), now, 99_000).ok, true);
 
   const load = normalizeWaitRequest({ load: "load" });
   assert.deepEqual(checkWait(load, activity({ navigationRequestedAt: 99_000 }), probe(), now, now).waiting, ["a navigation is still loading"]);
@@ -113,7 +113,7 @@ function verdicts() {
   // The settle window runs from when the action's input landed, not from
   // when the agent cursor started gliding toward its target.
   assert.deepEqual(checkWait(load, activity({ lastActionAt: now - 600, lastActionDoneAt: now - 100 }), probe(), now, now).waiting, ["the last action just happened"]);
-  assert.equal(checkWait(nav, activity({ lastActionAt: 90_000, lastActionDoneAt: 96_000, navigations: [{ at: 95_000, url: "http://x/b" }] }), probe(), now, 99_000).ok, true,
+  assert.equal(checkWait(nav, activity({ lastActionAt: 90_000, lastActionDoneAt: 96_000, navigations: [{ at: 95_000, url: "http://x/b" }], navigatedSinceAction: true }), probe(), now, 99_000).ok, true,
     "a navigation the action caused before it returned counts");
   assert.deepEqual(checkWait(load, activity(), probe({ readyState: "interactive" }), now, now).waiting, ["document.readyState is interactive"]);
   assert.equal(checkWait(normalizeWaitRequest({ load: "domcontentloaded" }), activity(), probe({ readyState: "interactive" }), now, now).ok, true);
