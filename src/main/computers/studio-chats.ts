@@ -22,6 +22,8 @@ import { ownName } from "./names";
 
 const WAKE_MS = 60_000;
 const CLOSE_MS = 5_000;
+/** A list without the resting chats is better than none. */
+const LIST_MS = 3_000;
 /** For so long after a window starts to load, a chat it does not list may still come. */
 const TABS_MS = 15_000;
 const TABS_POLL_MS = 250;
@@ -85,7 +87,7 @@ export class StudioChatsBackend {
     });
   }
 
-  private resting(panes = cachedStudioTerminalInventory() ?? []): RestingChat[] {
+  private resting(panes: StudioTerminalInventoryEntry[]): RestingChat[] {
     const known = new Set(this.shown().map(({ id }) => id));
     const running = new Set(this.chats().map(({ chat }) => chat.paneId));
     return panes.flatMap(({ paneId, workspaceId, title, chat, resting }) => {
@@ -119,19 +121,25 @@ export class StudioChatsBackend {
     return {
       server: false,
       name: ownName,
-      overview: async () => ({
-        workspaces: this.shown().map(({ id, name, cwd }) => ({ id, name, folder: cwd })),
-        chats: [
-          ...this.chats().map(({ chat, workspaceId }): ComputerChat => ({
-            key: keyOf(chat), workspaceId, runtime: chat.runtime, state: chat.current.state, requests: chat.current.requests.length,
-            title: chat.current.title ?? (chat.paneId && terminalPanePlacement(chat.paneId)?.tabTitle || null),
-          })),
-          ...this.resting().map(({ paneId, workspaceId, runtime, title }): ComputerChat => ({
-            key: paneId, workspaceId, runtime, title: title ?? null, state: "resting", requests: 0,
-          })),
-        ],
-        agents: await this.installed(),
-      }),
+      overview: async () => {
+        const agents = await this.installed();
+        // Main has no copy after a change that left the panes as they were.
+        const panes = cachedStudioTerminalInventory()
+          ?? await requestTerminalOp<StudioTerminalInventoryEntry[]>("list", {}, { timeoutMs: LIST_MS, holdWithinTimeout: true }).catch(() => []);
+        return {
+          workspaces: this.shown().map(({ id, name, cwd }) => ({ id, name, folder: cwd })),
+          chats: [
+            ...this.chats().map(({ chat, workspaceId }): ComputerChat => ({
+              key: keyOf(chat), workspaceId, runtime: chat.runtime, state: chat.current.state, requests: chat.current.requests.length,
+              title: chat.current.title ?? (chat.paneId && terminalPanePlacement(chat.paneId)?.tabTitle || null),
+            })),
+            ...this.resting(panes).map(({ paneId, workspaceId, runtime, title }): ComputerChat => ({
+              key: paneId, workspaceId, runtime, title: title ?? null, state: "resting", requests: 0,
+            })),
+          ],
+          agents,
+        };
+      },
       chat: (id) => this.chats().find(({ chat }) => chat.id === id || chat.paneId === id)?.chat ?? null,
       key: keyOf,
       registry: chatRegistry,
