@@ -1,5 +1,5 @@
-// Feedback in the running app: what Studio adds to a report (its version, the
-// operating system and the install id) and where feedback.json lives. Loaded
+// Feedback in the running app: what Studio adds to a report (its version and the
+// operating system) and where feedback.json lives. Loaded
 // the first time feedback is opened or sent, never at startup (ipc.ts).
 
 import { app } from "electron";
@@ -41,9 +41,9 @@ export function feedbackDraftOf(raw: unknown): FeedbackDraft | null {
 export async function sendStudioFeedback(draft: FeedbackDraft, source: FeedbackSource): Promise<FeedbackSendResult> {
   const result = await sendFeedback({
     source, kind: draft.kind, message: draft.message, ...feedbackInfo(),
-    ...(source === "user" ? { contact: draft.contact, installId: await feedbackStore().installId() } : {}),
+    ...(source === "user" ? { contact: draft.contact } : {}),
   });
-  // The outcome only: never the text, the contact or the id.
+  // The outcome only: never the text or the contact.
   logMain("feedback", `${source} report ${result.ok ? "sent" : `not sent (${result.error})`}`);
   return result;
 }

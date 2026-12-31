@@ -54,6 +54,8 @@ function mapping({ items, limits, requests, settings }) {
   assert.deepEqual(engine({ ...spawned, model: "gpt-6.1-sol", reasoningEffort: "high" }, { type: "subAgentActivity", id: "j", kind: "completed", agentThreadId: "k", agentPath: "/root/look" }),
     { runtime: "codex", model: "gpt-6.1-sol", effort: "high" }, "a later report without them keeps the model and effort");
   assert.deepEqual(engine({ type: "subAgentActivity", id: "j", kind: "started", agentThreadId: "k", agentPath: "/root/look", reasoningEffort: "low" }), { runtime: "codex", effort: "low" });
+  const started = items.agentItem({ threadId: "k", title: "look", status: "running" }, { turnId: "t", at: 1, cwd: "/w" });
+  assert.equal(items.agentItem({ threadId: "k", title: "look", status: "running" }, { turnId: "t2", at: 2, cwd: "/w", parentId: "agent:z" }, started).parentId, undefined, "a message from another subagent does not adopt it");
   assert.deepEqual(engine(spawned), { runtime: "codex" }, "an effort Codex does not tell is not guessed");
   const cut = { ...command, status: "inProgress", exitCode: null };
   assert.deepEqual(ends({}, cut), ["stopped", (start + 60) * 1000]);
@@ -278,6 +280,23 @@ async function rare(lab) {
     assert.deepEqual([status("c"), status("before")], ["stopped", "error"], `process ${processId}, ${itemFirst ? "item" : "turn"} first`);
     await chat.session.close();
   }
+
+  // A subagent that wrote to the main agent, or to another one, names it like one of its own.
+  // The conversation still loads once, and nobody's words move under the writer.
+  chat = await lab.open({ nativeSessionId: "root" }, stub(lab, `
+    const said = (id, text) => ({ type: "agentMessage", id, text });
+    const wrote = (id, kind, thread, path) => ({ type: "subAgentActivity", id, kind, agentThreadId: thread, agentPath: path });
+    const threads = {
+      root: [{ type: "userMessage", id: "u", content: [{ type: "text", text: "go" }] }, wrote("s1", "started", "one", "/root/one"), wrote("s2", "started", "two", "/root/two"), said("answer", "done")],
+      one: [said("a1", "from one"), wrote("m1", "interacted", "root", "/root"), wrote("m2", "interacted", "two", "/root/two")],
+      two: [said("a2", "from two"), wrote("m3", "interacted", "one", "/root/one")],
+    };
+    if (method === "thread/resume") return answer(opened);
+    if (method === "thread/turns/list") return answer({ data: [{ ...turn, id: "t-" + params.threadId, status: "completed", items: threads[params.threadId] }], nextCursor: null });
+  `));
+  assert.deepEqual(chat.snapshot.items.map(({ id, parentId }) => [id, parentId]),
+    [["u", undefined], ["agent:one", undefined], ["a1", "agent:one"], ["agent:two", undefined], ["a2", "agent:two"], ["answer", undefined]]);
+  await chat.session.close();
 
   // A long chat does not pile up in the driver, and can still go back to a message with a picture.
   const bytes = Buffer.alloc(3_000, 7);

@@ -371,9 +371,11 @@ export function agentItem(agent: AgentEntry, context: ItemContext, prior: ToolIt
   const model = agent.model ?? prior?.agent?.model;
   const effort = agent.effort ?? prior?.agent?.effort;
   const at = prior?.at ?? startedAt ?? context.at;
+  // A message from another subagent does not make it that one's.
+  const parentId = prior ? prior.parentId : context.parentId;
   return {
     id: agentItemId(agent.threadId), turnId: prior?.turnId ?? context.turnId, at,
-    ...(prior?.parentId ?? context.parentId ? { parentId: prior?.parentId ?? context.parentId } : {}),
+    ...(parentId ? { parentId } : {}),
     type: "tool", kind: "subagent", title, status: agent.status, agent: { runtime: "codex", ...(model ? { model } : {}), ...(effort ? { effort } : {}) },
     ...(detail && detail !== title ? { detail } : {}),
     ...(agent.status === "running" && prior?.background ? { background: true } : {}),

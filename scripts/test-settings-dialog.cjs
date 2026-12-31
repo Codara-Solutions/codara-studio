@@ -94,7 +94,8 @@ check("every search result points at something the page renders", () => {
   const sessionSearch = read(...components, "session-search", "SessionSearchSettings.tsx");
   const savedOutput = read(...components, "settings", "SavedTerminalOutputRow.tsx");
   const gpuDrawing = read(...components, "settings", "GpuDrawingRow.tsx");
-  const feedbackAdmin = read(...components, "feedback", "FeedbackAdminTokenRow.tsx");
+  const feedbackAdmin = read(...components, "feedback", "FeedbackAdminTokenRow.tsx") +
+    read(...components, "feedback", "ReportsFromUsersRow.tsx");
   const machines = read(...components, "machines", "MachinesSettings.tsx") + read(...components, "computers", "ComputersSettings.tsx");
   const crossWorkspace = read(...components, "cross-workspace", "CrossWorkspaceTerminalsSetting.tsx");
   const agentTools = read(...components, "agent-cli-updates", "AgentToolsSection.tsx") +

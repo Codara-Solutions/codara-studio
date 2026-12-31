@@ -13,7 +13,7 @@ export const FEEDBACK_KIND_LABELS: Record<FeedbackKind, string> = { bug: "Bug", 
 export const FEEDBACK_MESSAGE_MAX = 4000;
 export const FEEDBACK_CONTACT_MAX = 254;
 
-/** What the dialog asks main to send. Main adds the version, platform and install id. */
+/** What the dialog asks main to send. Main adds the version and platform. */
 export interface FeedbackDraft {
   kind: FeedbackKind;
   message: string;
@@ -151,4 +151,43 @@ export interface FeedbackAdminTokenState {
 export interface FeedbackAskClosed {
   id: string;
   reason: "expired" | "withdrawn";
+}
+
+/** A report as the maintainer routes give it: nothing ties it to a sender. */
+export type MaintainerReport = Omit<FeedbackItem, "installId" | "contact">;
+
+/** What the window may know about a maintainer's sign-in: never the token. */
+export interface MaintainerState {
+  signedIn: boolean;
+  signingIn: boolean;
+  /** False when no keyring can encrypt a sign-in on this system. */
+  canSave: boolean;
+}
+
+export type MaintainerProblem = "signed_out" | "no_access" | "offline" | "unavailable";
+export type MaintainerFailure = { ok: false; problem: MaintainerProblem; message: string };
+
+export type MaintainerSignIn = { ok: true } | { ok: false; message: string };
+export type MaintainerPage = { ok: true; items: MaintainerReport[]; nextCursor: string | null } | MaintainerFailure;
+
+export const PROBLEM_REPORT_PREFIX = "[Studio issue] ";
+
+export function isProblemReport(report: Pick<MaintainerReport, "source" | "message">): boolean {
+  return report.source === "agent" && report.message.startsWith(PROBLEM_REPORT_PREFIX);
+}
+
+/**
+ * Agents' problem reports with the same first line and description become one
+ * group; everything else stands alone. Order and each group's first member
+ * follow the input, which is newest first.
+ */
+export function groupReports(reports: readonly MaintainerReport[]): MaintainerReport[][] {
+  const groups = new Map<string, MaintainerReport[]>();
+  for (const report of reports) {
+    const key = isProblemReport(report) ? report.message.replace(/\r\n?/g, "\n").trim() : `id:${report.id}`;
+    const group = groups.get(key);
+    if (group) group.push(report);
+    else groups.set(key, [report]);
+  }
+  return [...groups.values()];
 }

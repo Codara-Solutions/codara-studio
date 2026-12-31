@@ -145,7 +145,10 @@ import { useDiagnostics } from "./settings/DiagnosticsControls";
 import WorktreeSetupSettingsControl from "./worktree-setup/WorktreeSetupSettingsControl";
 import CrossWorkspaceTerminalsSetting from "./cross-workspace/CrossWorkspaceTerminalsSetting";
 import CrossWorkspaceGrantsList, { tabActionGrantSource } from "./cross-workspace/CrossWorkspaceGrantsList";
+import type { MaintainerState } from "@shared/feedback";
 import FeedbackAdminTokenRow from "./feedback/FeedbackAdminTokenRow";
+import ReportsFromUsersRow from "./feedback/ReportsFromUsersRow";
+import ReportsPage from "./feedback/ReportsPage";
 
 // Settings is a single in-app dialog: a grouped nav with search on the left,
 // one page at a time on the right. Every page is drawn with the primitives
@@ -211,7 +214,27 @@ export default function SettingsDialog({
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const searching = query.trim().length > 0;
-  const results = useMemo(() => rankSettings(query).map((hit) => hit.entry), [query]);
+  // The Reports page exists for a signed-in maintainer only.
+  const [maintainer, setMaintainer] = useState<MaintainerState | null>(null);
+  const refreshMaintainer = useCallback(async () => {
+    const next = await window.spark.feedback.maintainerState();
+    setMaintainer(next);
+    return next;
+  }, []);
+  useEffect(() => {
+    void refreshMaintainer().then(
+      (state) => {
+        // Reopened on the page it was closed on, after the session went.
+        if (!state.signedIn) setActiveTab((tab) => (tab === "reports" ? "about" : tab));
+      },
+      () => undefined,
+    );
+  }, [refreshMaintainer]);
+  const signedIn = maintainer?.signedIn === true;
+  const results = useMemo(
+    () => rankSettings(query).map((hit) => hit.entry).filter((entry) => signedIn || entry.tab !== "reports"),
+    [query, signedIn],
+  );
   const [activeResult, setActiveResult] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -433,7 +456,19 @@ export default function SettingsDialog({
     machines: () => <MachinesSettings onClose={onClose} />,
     "remote-access": () => <RemoteAccessSettings />,
     keybindings: () => <KeybindingsTab />,
-    about: () => <AboutSettings onClose={onClose} />,
+    reports: () => <ReportsPage onSessionLost={refreshMaintainer} onOpenAbout={() => selectTab("about")} />,
+    about: () => (
+      <AboutSettings
+        onClose={onClose}
+        reports={
+          <ReportsFromUsersRow
+            state={maintainer}
+            refresh={refreshMaintainer}
+            onOpenReports={() => selectTab("reports")}
+          />
+        }
+      />
+    ),
   };
 
   return (
@@ -462,6 +497,7 @@ export default function SettingsDialog({
           }}
           onQueryChange={setQuery}
           onSelect={selectTab}
+          hidden={signedIn ? undefined : NO_REPORTS}
         />
 
         <div
@@ -558,6 +594,7 @@ export default function SettingsDialog({
 }
 
 const SEARCH_LISTBOX_ID = "settings-search-results";
+const NO_REPORTS: ReadonlySet<SettingsTab> = new Set(["reports"]);
 
 function searchOptionId(index: number): string {
   return `settings-search-result-${index}`;
@@ -3731,7 +3768,7 @@ function PrivacySettings() {
   );
 }
 
-function AboutSettings({ onClose }: { onClose: () => void }) {
+function AboutSettings({ onClose, reports }: { onClose: () => void; reports: React.ReactNode }) {
   const [platform, setPlatform] = useState<string>("");
   const [checking, setChecking] = useState(false);
   const [checkResult, setCheckResult] = useState<string | null>(null);
@@ -3817,7 +3854,7 @@ function AboutSettings({ onClose }: { onClose: () => void }) {
       <SettingsSection title="Feedback" description="Tell Codara about a bug or an idea.">
         <SettingRow
           title="Send feedback"
-          desc="Sends your message, the app version, your operating system and an anonymous install id, and your email only if you add one."
+          desc="Sends your message, the app version and your operating system, and your email only if you add one."
           control={
             <button
               type="button"
@@ -3831,6 +3868,7 @@ function AboutSettings({ onClose }: { onClose: () => void }) {
             </button>
           }
         />
+        {reports}
         <FeedbackAdminTokenRow />
       </SettingsSection>
       <SettingsSection

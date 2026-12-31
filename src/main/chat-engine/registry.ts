@@ -183,6 +183,10 @@ export class ChatRegistry implements Omit<ChatEngineApi, "onEvent" | "trustFolde
     for (const [key, owner] of this.owners) if (owner === chat) this.owners.delete(key);
   }
 
+  accountsChanged(): void {
+    for (const chat of this.chats.values()) chat.accountsChanged();
+  }
+
   peek(id: string): OpenChat | null { return this.chats.get(id) ?? null; }
   peekPane(paneId: string): OpenChat | null { return this.panes.get(paneId) ?? null; }
 
