@@ -1492,6 +1492,9 @@ export interface AppPreferences {
   // merged and nothing is left in it or using it. Default on. Off leaves such
   // a worktree in its project's merged group, one click from removal.
   worktreeAutoRemoveMerged?: boolean;
+  // Lets worktrees of a repository use the disk once for installed packages
+  // they have in common (macOS, Btrfs, XFS). Default on.
+  worktreeSharePackages?: boolean;
   // Deletes node_modules and .next from a worktree an agent
   // made once nobody used it for a week. Default on.
   worktreeFreeOldPackages?: boolean;
@@ -1704,6 +1707,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   agentsMayRemoveUserWorktrees: false,
   agentProblemReports: "ask",
   worktreeAutoRemoveMerged: true,
+  worktreeSharePackages: true,
   worktreeFreeOldPackages: true,
   agentWorktreeRegenerableIgnoredByRepo: {},
   restoreTerminalOutput: true,

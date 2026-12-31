@@ -10,6 +10,11 @@
 // it) and `cp -c` falls back to a copy without saying so. clonefile(2) clones
 // or fails, and getattrlist(2) knows how much of a file no other file shares;
 // macOS's own osascript can call both.
+//
+// On Linux, Btrfs and XFS clone the same way and Node can ask for it
+// (FICLONE), but nothing there says what is shared already: the service
+// shares each install once. Ext4 cannot clone, and hard links are no way
+// out: npm makes files writable again, and a write would then reach the other.
 
 import { spawn } from "node:child_process";
 import * as nodeFs from "node:fs";
@@ -97,6 +102,20 @@ function bridge<T>(job: object): Promise<T | null> {
   });
 }
 
+/** Clones each source to its new place, or says that it could not. */
+async function clone(pairs: Array<[source: string, place: string]>): Promise<boolean[] | null> {
+  if (process.platform !== "linux") return bridge<boolean[]>({ clone: pairs });
+  return pairs.map(([source, place]) => {
+    try {
+      fs.copyFileSync(source, place, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE_FORCE);
+      // Studio run as root would hand the user's file to root.
+      return lstat(place)?.uid === lstat(source)?.uid && lstat(place)?.gid === lstat(source)?.gid;
+    } catch {
+      return false;
+    }
+  });
+}
+
 interface Look {
   /** Bytes no other file shares. */
   privateBytes: number;
@@ -107,6 +126,9 @@ interface Look {
 }
 
 async function look(paths: readonly string[]): Promise<Array<Look | null>> {
+  if (process.platform === "linux") {
+    return paths.map((path, index) => ({ privateBytes: (lstat(path)?.blocks ?? 0) * 512, cloneId: BigInt(index), plain: true }));
+  }
   const found: Array<Look | null> = [];
   for (let i = 0; i < paths.length; i += 2_000) {
     const batch = paths.slice(i, i + 2_000);
@@ -295,7 +317,7 @@ export async function shareFiles(
       // Fails when an install just took node_modules away: it is not made again.
       fs.mkdirSync(tmp);
       const batch = list.slice(i, i + BATCH);
-      const cloned = await bridge<boolean[]>({ clone: batch.map((file, k) => [file.source, join(tmp, String(k))]) });
+      const cloned = await clone(batch.map((file, k) => [file.source, join(tmp, String(k))]));
       if (!cloned?.includes(true)) {
         // The first batch says whether this disk clones at all.
         if (i === 0) result.supported = false;

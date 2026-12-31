@@ -268,6 +268,28 @@ async function cloning(share, workerFile) {
   });
 }
 
+async function cloningOnLinux(share) {
+  const { a, b } = pair();
+  for (const name of ["one.js", "two.js", "written.js"]) for (const modules of [a, b]) put(modules, name, bytes("x"), modules === b ? 0o755 : 0o644);
+  put(a, "differs.js", bytes("a"));
+  put(b, "differs.js", bytes("b"));
+  const result = await share.shareFiles(b, a, {
+    beforeSwap: (file) => file.endsWith("written.js") && fs.writeFileSync(file, bytes("n")),
+  });
+  if (![0x9123683e, 0x58465342].includes(fs.statfsSync(b).type)) return console.log("skip - the temporary folder's disk cannot clone");
+  await test("Linux: equal files are cloned and stay separate both ways", async () => {
+    assert.deepEqual([result.files, result.stopped], [2, false]);
+    assert.deepEqual(fs.readFileSync(path.join(b, "written.js")), bytes("n"));
+    assert.deepEqual(fs.readFileSync(path.join(b, "differs.js")), bytes("b"));
+    assert.equal(fs.statSync(path.join(b, "one.js")).mode & 0o777, 0o755);
+    fs.writeFileSync(path.join(b, "one.js"), "changed in b");
+    fs.writeFileSync(path.join(a, "two.js"), "changed in a");
+    assert.deepEqual(fs.readFileSync(path.join(a, "one.js")), bytes("x"));
+    assert.deepEqual(fs.readFileSync(path.join(b, "two.js")), bytes("x"));
+    assert.equal(fs.existsSync(tmpOf(b)), false);
+  });
+}
+
 function git(cwd, ...args) {
   execFileSync("git", ["-C", cwd, "-c", "user.name=T", "-c", "user.email=t@example.com", ...args], { stdio: "ignore" });
 }
@@ -299,8 +321,11 @@ async function deciding(service) {
   let busy = false;
   let programs = [];
   let hold = null;
+  let enabled = true;
   const deps = {
     platform: "darwin",
+    home: root,
+    enabled: async () => enabled,
     run: async (job, signal) => {
       jobs.push(job);
       if (hold) await new Promise((next) => signal.addEventListener("abort", next));
@@ -411,7 +436,7 @@ async function deciding(service) {
   });
 
   await test("other systems do nothing", async () => {
-    const linux = service.createWorktreeShare({ ...deps, platform: "linux" });
+    const linux = service.createWorktreeShare({ ...deps, platform: "linux", diskClones: () => false });
     assert.equal(linux.supported, false);
     assert.equal(await linux.share(trees[1]), null);
     assert.equal(await linux.estimate(trees[1]), 0);
@@ -419,6 +444,24 @@ async function deciding(service) {
     linux.turnEnded();
     await settled();
     assert.equal(jobs.length, 0);
+  });
+
+  await test("a Linux disk that clones is shared once per install, also when asked for", async () => {
+    const linux = service.createWorktreeShare({ ...deps, platform: "linux", diskClones: () => true });
+    install(trees[0], "linux");
+    await linux.share(trees[0]);
+    assert.equal(jobs.splice(0).length, 1);
+    assert.equal(await linux.share(trees[0]), null);
+    assert.equal(await linux.estimate(trees[0]), 0);
+    assert.equal(jobs.length, 0);
+  });
+
+  await test("turned off, nothing is shared by itself", async () => {
+    install(trees[0], "off");
+    enabled = false;
+    assert.equal(await turn(), 0);
+    enabled = true;
+    assert.equal(await turn(), 1);
   });
 
   await test("installers are told from other programs", async () => {
@@ -449,6 +492,7 @@ async function deciding(service) {
     const service = require(await bundle("src/main/worktree-share/service.ts", "service"));
     const space = require(await bundle("src/main/worktree-cleanup/space.ts", "space"));
     if (MAC) await cloning(share, await bundle("src/main/worktree-share/share-worker.ts", "worker"));
+    if (process.platform === "linux") await cloningOnLinux(share);
     await deciding(service);
     await test("a size says what a removal frees, and falls back to du", async () => {
       const dir = path.join(root, "one");
