@@ -11,6 +11,7 @@ import { stableRemoteAccessPortCandidates } from "../remote-access/stable-port";
 import { localName, mayPairFrom, ownAddresses, type OwnAddress } from "./addresses";
 import { HostSession } from "./host-session";
 import { cleanName } from "./names";
+import { Once } from "./once";
 import { encodeLink, LIMITS, Peer } from "./protocol";
 
 /** The computer behind the host: Studio, or the server without a screen. */
@@ -52,9 +53,6 @@ const MAX_GUESTS = 32;
 const MAX_UNGREETED = 8;
 /** One silent address leaves most of the places for a handshake free. */
 const MAX_PENDING_PER_ADDRESS = 2;
-/** Long enough for a guest to come back after a break. The message can hold pictures. */
-const TAKEN_MS = 5 * 60_000;
-const MAX_STARTS = 500;
 const OVERVIEW_DELAY_MS = 300;
 /** Only while it listens: no event tells a program that its address changed. */
 const ADDRESS_CHECK_MS = 60_000;
@@ -66,10 +64,7 @@ export class ComputerHost {
   private readonly listeners = new Map<string, RemoteListener>();
   private readonly sessions = new Set<HostSession>();
   private readonly limiter = new DeviceRateLimiter({ burst: 200, refillMs: 25 });
-  /** The key of each chat a guest started, by the id the guest gave the start. */
-  private readonly starts = new Map<string, Promise<string | null>>();
-  /** The last message each guest took back. */
-  private readonly taken = new Map<string, { once: string; answer: Promise<ChatResult<unknown>> }>();
+  readonly once: Once;
   private invited: { window: PairingWindow; access: ComputerAccess; wrong: number; timer: NodeJS.Timeout } | null = null;
   private own: OwnAddress[] = [];
   private port = 0;
@@ -82,6 +77,7 @@ export class ComputerHost {
 
   constructor(readonly options: ComputerHostOptions) {
     this.devices = new PairedDeviceStore(options.dir);
+    this.once = new Once(options.backend);
   }
 
   private now(): number { return this.options.now?.() ?? Date.now(); }
@@ -258,35 +254,6 @@ export class ComputerHost {
   greeted({ key }: HostSession): void {
     this.devices.touchLastSeen(Buffer.from(key, "base64"), this.now());
     this.options.changed();
-  }
-
-  /** Asked again with the same id, it joins the chat the first one started. */
-  async startOnce(guest: string, once: string | null, request: Parameters<ComputerBackend["start"]>[0]): Promise<ChatResult<ChatSnapshot>> {
-    const { backend } = this.options;
-    if (!once) return backend.start(request);
-    const id = `${guest} ${once}`;
-    const started = await this.starts.get(id);
-    const joined = started ? await backend.open(started) : null;
-    if (joined?.ok) return joined;
-    const starting = backend.start(request);
-    this.starts.set(id, starting.then((opened) => {
-      const chat = opened.ok ? backend.chat(opened.value.id) : null;
-      return chat && backend.key(chat);
-    }).catch(() => null));
-    if (this.starts.size > MAX_STARTS) this.starts.delete(this.starts.keys().next().value!);
-    return starting;
-  }
-
-  /** Asked again with the same id, it gets the message that is no longer in the chat. */
-  takeOnce(guest: string, once: string | null, take: () => Promise<ChatResult<unknown>>): Promise<ChatResult<unknown>> {
-    const known = this.taken.get(guest);
-    if (once && known?.once === once) return known.answer;
-    const answer = take();
-    if (!once) return answer;
-    const entry = { once, answer };
-    this.taken.set(guest, entry);
-    setTimeout(() => { if (this.taken.get(guest) === entry) this.taken.delete(guest); }, TAKEN_MS).unref();
-    return answer;
   }
 
   accessOf(key: string): ComputerAccess | null {

@@ -106,7 +106,7 @@ export class HostSession {
           workspaceId: parseId(params.workspaceId, "workspace"), runtime,
           ...(params.settings !== undefined ? { settings: parseSettings(params.settings) } : {}),
         };
-        return this.opened(await this.host.startOnce(this.key, onceOf(params), request), access);
+        return this.opened(await this.host.once.start(this.key, onceOf(params), () => backend.start(request)), access);
       }
       case "chat.open": return this.opened(await backend.open(parseId(params.key)), access);
       case "folder.trust": return backend.trustFolder(parseId(params.workspaceId, "workspace"));
@@ -155,7 +155,7 @@ export class HostSession {
           ? registry.respond(id, requestId, access === "full" ? response : answerWithoutMentions(chat, requestId, response)) : DECLINE_ONLY;
       }
       case "chat.dismiss": return registry.dismiss(id, itemId());
-      case "chat.unqueue": return this.host.takeOnce(this.key, onceOf(params), async () => {
+      case "chat.unqueue": return this.host.once.take(this.key, onceOf(params), async () => {
         const waiting = chat.queuedInput(itemId());
         return waiting && !fitsBack(waiting) ? TOO_LARGE : messageBack(await registry.unqueue(id, itemId()));
       });
@@ -164,7 +164,7 @@ export class HostSession {
       case "chat.stopBackground": return registry.stopBackground(id, params.itemIds == null ? undefined : parseIds(params.itemIds));
       case "chat.configure": return registry.configure(id, parseSettings(params.settings));
       case "chat.compact": return registry.compact(id);
-      case "chat.rewind": return this.host.takeOnce(this.key, onceOf(params), async () => {
+      case "chat.rewind": return this.host.once.take(this.key, onceOf(params), async () => {
         const item = chat.current.items.find((entry) => entry.id === itemId());
         // A picture without its bytes here was too large to show.
         const pictures = item?.type === "user" ? item.images ?? [] : [];
@@ -209,6 +209,15 @@ export class HostSession {
   }
 }
 
+/** A skill is a file its agent reads. Only the ones the agent listed itself. */
+export function skillOf(chat: OpenChat, value: unknown): ChatInput["skill"] {
+  if (!value) return undefined;
+  const wanted = value as { name?: unknown; path?: unknown };
+  const known = chat.current.commands?.find(({ name, path, kind }) => kind === "skill" && name === wanted.name && (!wanted.path || path === wanted.path));
+  if (!known) throw new ChatInputError("That computer does not have this skill.");
+  return { name: known.name, ...(known.path ? { path: known.path } : {}) };
+}
+
 /** A message from another computer: its pictures come as text, its file paths mean nothing here. */
 function inputFor(access: ComputerAccess, chat: OpenChat, value: unknown, keepsPictures = false): ChatInput {
   const { files: _files, images, skill, ...raw } = (value !== null && typeof value === "object" ? value : {}) as Params;
@@ -217,14 +226,11 @@ function inputFor(access: ComputerAccess, chat: OpenChat, value: unknown, keepsP
       ? images.map((image) => ({ name: image?.name, mime: image?.mime, bytes: Buffer.from(String(image?.data ?? ""), "base64") }))
       : images,
   };
-  // A skill is a file its agent reads. Only the ones the agent listed itself.
-  const wanted = skill as { name?: unknown; path?: unknown } | undefined;
-  const known = wanted && chat.current.commands?.find(({ name, path, kind }) => kind === "skill" && name === wanted.name && (!wanted.path || path === wanted.path));
-  if (wanted && access !== "full") throw new ChatInputError(NO_COMMANDS);
-  if (wanted && !known) throw new ChatInputError("That computer does not have this skill.");
+  if (skill && access !== "full") throw new ChatInputError(NO_COMMANDS);
+  const known = skillOf(chat, skill);
   refuseCommand(access, raw.text);
   const text = access === "full" || typeof raw.text !== "string" ? raw.text : withoutMentions(raw.text);
-  return parseInput({ text, ...pictures, ...(known ? { skill: { name: known.name, ...(known.path ? { path: known.path } : {}) } } : {}) }, keepsPictures);
+  return parseInput({ text, ...pictures, ...(known ? { skill: known } : {}) }, keepsPictures);
 }
 
 /**
