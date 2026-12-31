@@ -107,9 +107,5 @@ export interface ComputersApi {
 
 export const COMPUTER_LINK_PREFIX = "codara-connect:";
 
-/**
- * What the app and the docs tell a user to run on a computer without a screen.
- * Null until the package is on npm under Codara's own account: before that,
- * whoever takes the name would run code on that computer.
- */
-export const SERVER_COMMAND: string | null = null;
+/** What the app and the docs tell a user to run on a computer without a screen. */
+export const SERVER_COMMAND = "npx codara-studio";

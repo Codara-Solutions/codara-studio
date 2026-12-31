@@ -1025,8 +1025,13 @@ async function main() {
   test("earlier history loads above without moving the line being read", async page => {
     await page.evaluate(items => { window.engine.earlierPages = [{ items, earlier: false }]; }, long(20).map(item => ({ ...item, id: "old" + item.id, text: "Old " + item.text })));
     await start(page, { items: long(20), earlier: true });
-    await page.locator(".ce-scroll").evaluate(node => { node.scrollTop = 0; });
     const mark = page.getByText("Question 0", { exact: true });
+    // A chat that still opens goes to its end once more.
+    await expect.poll(() => page.locator(".ce-scroll").evaluate(async node => {
+      node.scrollTop = 0;
+      for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+      return node.scrollTop;
+    })).toBe(0);
     const before = (await mark.boundingBox()).y;
     await page.getByRole("button", { name: "Load earlier turns" }).click();
     await page.getByText("Old Question 0").waitFor({ state: "attached" });
