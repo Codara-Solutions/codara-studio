@@ -7,7 +7,6 @@ import type {
   FeedbackAsk,
   FeedbackInfo,
   FeedbackSendResult,
-  MaintainerDone,
   MaintainerPage,
   MaintainerSignIn,
   MaintainerState,
@@ -43,9 +42,5 @@ export function registerFeedbackIpc(handle: IpcHandle): void {
     const query = raw as { status?: unknown; cursor?: unknown } | null;
     const cursor = typeof query?.cursor === "string" ? query.cursor : null;
     return (await maintainer()).reports(query?.status === "done" ? "done" : "open", cursor);
-  });
-  handle("feedback:maintainerDone", async (_event, raw: unknown): Promise<MaintainerDone> => {
-    const ids = Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string") : [];
-    return (await maintainer()).markDone(ids);
   });
 }

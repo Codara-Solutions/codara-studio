@@ -154,7 +154,7 @@ export interface FeedbackAskClosed {
 }
 
 /** A report as the maintainer routes give it: nothing ties it to a sender. */
-export type MaintainerReport = Omit<FeedbackItem, "installId">;
+export type MaintainerReport = Omit<FeedbackItem, "installId" | "contact">;
 
 /** What the window may know about a maintainer's sign-in: never the token. */
 export interface MaintainerState {
@@ -169,8 +169,6 @@ export type MaintainerFailure = { ok: false; problem: MaintainerProblem; message
 
 export type MaintainerSignIn = { ok: true } | { ok: false; message: string };
 export type MaintainerPage = { ok: true; items: MaintainerReport[]; nextCursor: string | null } | MaintainerFailure;
-/** `done` lists what was marked before any failure. */
-export type MaintainerDone = { done: string[]; failure?: MaintainerFailure };
 
 export const PROBLEM_REPORT_PREFIX = "[Studio issue] ";
 

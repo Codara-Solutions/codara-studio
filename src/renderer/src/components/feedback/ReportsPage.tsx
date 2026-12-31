@@ -28,15 +28,7 @@ function day(iso: string): string {
     : date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 
-function Report({
-  group,
-  busy,
-  onDone,
-}: {
-  group: MaintainerReport[];
-  busy: boolean;
-  onDone: (ids: string[]) => void;
-}): React.ReactElement {
+function Report({ group }: { group: MaintainerReport[] }): React.ReactElement {
   const [open, setOpen] = useState(false);
   const last = group[0]!;
   const [first = "", ...rest] = last.message.split(/\r?\n/);
@@ -51,21 +43,13 @@ function Report({
   ].filter(Boolean);
   return (
     <li className="rp-report">
-      <div className="rp-report__head">
-        <button type="button" className="rp-report__summary" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-          <span className="rp-report__title">{title}</span>
-          <span className="rp-report__meta">{meta.join(" · ")}</span>
-        </button>
-        {last.status === "open" ? (
-          <button type="button" className="spark-btn" disabled={busy} onClick={() => onDone(group.map((report) => report.id))}>
-            Mark done
-          </button>
-        ) : null}
-      </div>
+      <button type="button" className="rp-report__summary" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <span className="rp-report__title">{title}</span>
+        <span className="rp-report__meta">{meta.join(" · ")}</span>
+      </button>
       {open ? (
         <div className="rp-report__body">
           <p className="rp-report__text">{last.message}</p>
-          {last.contact ? <p className="rp-report__contact">Reply to {last.contact}</p> : null}
         </div>
       ) : null}
     </li>
@@ -83,7 +67,6 @@ export default function ReportsPage({
   const [items, setItems] = useState<MaintainerReport[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [marking, setMarking] = useState(false);
   const [failure, setFailure] = useState<MaintainerFailure | null>(null);
   // Answers for a list the person has since left are dropped.
   const listing = useRef(0);
@@ -123,25 +106,6 @@ export default function ReportsPage({
   useEffect(() => {
     void load(status, null);
   }, [load, status]);
-
-  // Marking a whole page done can leave nothing to show while more remain.
-  const more = items.length === 0 && cursor !== null && !failure;
-  useEffect(() => {
-    if (more && !loading) void load(status, cursor);
-  }, [more, loading, cursor, load, status]);
-
-  const markDone = async (ids: string[]): Promise<void> => {
-    setMarking(true);
-    setFailure(null);
-    try {
-      const result = await window.spark.feedback.maintainerDone(ids);
-      const gone = new Set(result.done);
-      setItems((current) => current.filter((report) => !gone.has(report.id)));
-      if (result.failure) lost(result.failure);
-    } finally {
-      setMarking(false);
-    }
-  };
 
   const ended = failure?.problem === "signed_out" || failure?.problem === "no_access";
   if (ended) {
@@ -190,10 +154,10 @@ export default function ReportsPage({
       {groups.length > 0 ? (
         <ul className="rp-list">
           {groups.map((group) => (
-            <Report key={group[0]!.id} group={group} busy={marking} onDone={(ids) => void markDone(ids)} />
+            <Report key={group[0]!.id} group={group} />
           ))}
         </ul>
-      ) : loading || more ? (
+      ) : loading ? (
         <SettingsCard>
           <div className="st-loading" role="status">Loading reports…</div>
         </SettingsCard>
@@ -208,8 +172,8 @@ export default function ReportsPage({
       ) : (
         <SettingsCard>
           <EmptyState
-            title={status === "open" ? "No open reports" : "Nothing marked done yet"}
-            body={status === "open" ? "New reports from users show up here." : "Reports you mark done move here."}
+            title={status === "open" ? "No open reports" : "Nothing done yet"}
+            body={status === "open" ? "New reports from users show up here." : "Reports that have been dealt with show up here."}
           />
         </SettingsCard>
       )}

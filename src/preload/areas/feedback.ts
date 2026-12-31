@@ -14,7 +14,6 @@ import type {
   FeedbackInfo,
   FeedbackSendResult,
   FeedbackStatus,
-  MaintainerDone,
   MaintainerPage,
   MaintainerSignIn,
   MaintainerState,
@@ -43,5 +42,4 @@ export const feedbackApi = {
   maintainerSignOut: (): Promise<void> => ipcRenderer.invoke("feedback:maintainerSignOut"),
   maintainerReports: (query: { status: FeedbackStatus; cursor?: string | null }): Promise<MaintainerPage> =>
     ipcRenderer.invoke("feedback:maintainerReports", query),
-  maintainerDone: (ids: string[]): Promise<MaintainerDone> => ipcRenderer.invoke("feedback:maintainerDone", ids),
 };

@@ -162,7 +162,7 @@ async function main() {
         message: `Made-up report ${n}`,
         appVersion: "1.0.0",
         platform: "linux-x64",
-        contact: null,
+        contact: "sender@example.com",
         installId: "install-must-not-arrive",
         status: "open",
         doneAt: null,
@@ -174,11 +174,7 @@ async function main() {
     assert.equal(first.items.length, 2);
     const second = keep(await maintainer.reports("open", first.nextCursor));
     assert.deepEqual([second.items.length, second.nextCursor], [1, null]);
-    assert.ok(!JSON.stringify([first, second]).includes("install"));
-
-    const ids = first.items.map((item) => item.id);
-    assert.deepEqual(keep(await maintainer.markDone([...ids, "../../admin"])), { done: ids });
-    assert.equal(keep(await maintainer.reports("done")).items.length, 2);
+    assert.ok(!/install|contact|sender@/.test(JSON.stringify([first, second])));
 
     // An outage keeps the session.
     service.state.next.push("unavailable");

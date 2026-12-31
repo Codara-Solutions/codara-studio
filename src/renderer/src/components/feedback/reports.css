@@ -22,18 +22,11 @@
 .rp-report + .rp-report {
   border-top: 1px solid var(--st-line);
 }
-.rp-report__head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 12px 0 0;
-}
 .rp-report__summary {
   display: flex;
-  flex: 1 1 auto;
   flex-direction: column;
   gap: 3px;
-  min-width: 0;
+  width: 100%;
   padding: 10px 12px;
   border: none;
   border-radius: 8px;
@@ -73,10 +66,6 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   unicode-bidi: plaintext;
-}
-.rp-report__contact {
-  margin: 8px 0 0;
-  color: var(--st-desc);
 }
 .rp-more {
   align-self: center;

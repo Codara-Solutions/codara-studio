@@ -7,8 +7,8 @@ import { takeScreenshot } from "./screenshot";
 
 const { startFeedbackService } = require("./fixtures/feedback-service.cjs");
 
-// Reports from users: a maintainer signs in from Settings, reads made-up
-// reports and marks one group done, against a local stand-in for the service.
+// Reports from users: a maintainer signs in from Settings and reads made-up
+// reports, against a local stand-in for the service.
 // Neither GitHub nor the real service is called: the test stands in for the
 // browser. REPORTS_SHOTS=<dir> saves the screenshots there.
 
@@ -43,7 +43,7 @@ async function shots(page: Page, name: string): Promise<void> {
   await page.evaluate(() => window.spark.preferences.set("theme", "codara-classic"));
 }
 
-test("a maintainer signs in, reads reports as plain text and marks a group done", async () => {
+test("a maintainer signs in, reads reports as plain text", async () => {
   test.setTimeout(120_000);
   const root = await mkdtemp(join(tmpdir(), "codara-reports-"));
   const home = join(root, "home");
@@ -124,6 +124,9 @@ test("a maintainer signs in, reads reports as plain text and marks a group done"
     await settings.getByRole("button", { name: /loses its place/ }).click();
     await expect(settings.locator(".rp-report__text")).toContainText("<b>not bold</b> [not a link](https://example.com)");
     await expect(settings.locator(".rp-list a, .rp-list b")).toHaveCount(0);
+    // Read only, and no way to reach the sender.
+    await expect(settings.getByRole("button", { name: "Mark done" })).toHaveCount(0);
+    await expect(settings.getByText("person@example.com")).toHaveCount(0);
 
     // Neither what main tells the window nor the saved file holds the session.
     const [token] = [...service.state.maintainer.sessions] as string[];
@@ -138,21 +141,10 @@ test("a maintainer signs in, reads reports as plain text and marks a group done"
     expect(await readFile(join(codaraHome, "feedback.json"), "utf8")).not.toContain(token);
     await shots(page, "reports");
 
-    await settings.locator(".rp-report").filter({ hasText: "3 reports" }).getByRole("button", { name: "Mark done" }).click();
-    await expect(settings.locator(".rp-report")).toHaveCount(3);
-    expect(service.state.items.filter((item: { status: string }) => item.status === "done")).toHaveLength(3);
     await settings.getByRole("button", { name: "Done", exact: true }).first().click();
-    await expect(settings.getByText("3 reports")).toBeVisible();
-
-    // Marking the only group on a page done brings the next page, not "no reports".
+    await expect(settings.getByText("Nothing done yet")).toBeVisible();
     await settings.getByRole("button", { name: "Open", exact: true }).click();
-    await expect(settings.locator(".rp-report")).toHaveCount(3);
-    service.state.maintainer.pageSize = 1;
-    await settings.getByRole("button", { name: "Refresh" }).click();
-    await expect(settings.locator(".rp-report")).toHaveCount(1);
-    await settings.locator(".rp-report").getByRole("button", { name: "Mark done" }).click();
-    await expect(settings.getByRole("button", { name: /pin a terminal tab/ })).toBeVisible();
-    await expect(settings.getByText("No open reports")).toHaveCount(0);
+    await expect(settings.locator(".rp-report")).toHaveCount(4);
 
     // A call that fails outright ends the loading and says so.
     await app.evaluate(({ ipcMain }) => {
@@ -170,7 +162,7 @@ test("a maintainer signs in, reads reports as plain text and marks a group done"
     await expect(settings.getByText("Studio could not load the reports. Try again.")).toBeVisible();
     await expect(settings.getByText("Loading reports…")).toHaveCount(0);
     await settings.getByRole("button", { name: "Try again" }).click();
-    await expect(settings.locator(".rp-report")).toHaveCount(1);
+    await expect(settings.locator(".rp-report")).toHaveCount(4);
 
     service.state.maintainer.access = false;
     await settings.getByRole("button", { name: "Refresh" }).click();

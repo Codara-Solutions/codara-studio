@@ -11,7 +11,6 @@
 import {
   retryAfterText,
   type FeedbackStatus,
-  type MaintainerDone,
   type MaintainerFailure,
   type MaintainerPage,
   type MaintainerReport,
@@ -27,7 +26,6 @@ export const REPORTS_PAGE_SIZE = 50;
 // The service may ask GitHub a few things before it answers.
 const TIMEOUT_MS = 25_000;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export interface Keyring {
   encryptString(text: string): Buffer;
@@ -55,7 +53,7 @@ const SIGN_IN_STOPPED: Record<Exclude<LoopbackResult, { ok: true }>["reason"], s
 export function createMaintainer(deps: MaintainerDeps) {
   let pending: { abort: AbortController; done: Promise<MaintainerSignIn> } | null = null;
 
-  const call = (method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body: unknown, token: string | null, signal?: AbortSignal) =>
+  const call = (method: "GET" | "POST" | "DELETE", path: string, body: unknown, token: string | null, signal?: AbortSignal) =>
     feedbackRequest(method, path, body, token ? { Authorization: `Bearer ${token}` } : {}, {
       timeoutMs: TIMEOUT_MS,
       ...deps.request,
@@ -180,24 +178,11 @@ export function createMaintainer(deps: MaintainerDeps) {
       for (const raw of result.body.items as unknown[]) {
         const item = feedbackItemOf(raw);
         if (!item) continue;
-        const { installId: _never, ...report } = item;
+        const { installId: _install, contact: _contact, ...report } = item;
         items.push(report);
       }
       const next = result.body.nextCursor;
       return { ok: true, items, nextCursor: typeof next === "string" ? next : null };
-    },
-
-    async markDone(ids: readonly string[]): Promise<MaintainerDone> {
-      const done: string[] = [];
-      for (const id of ids.filter((value) => UUID.test(value))) {
-        const token = await sessionToken();
-        if (!token) return { done, failure: { ok: false, problem: "signed_out", message: "Sign in under Settings, About to read reports." } };
-        const result = await call("PATCH", `/v1/maintainer/reports/${id}`, { status: "done" }, token);
-        // Gone already (an admin deleted it): nothing left to mark.
-        if (!("failure" in result) && (result.status === 200 || result.status === 404)) done.push(id);
-        else return { done, failure: await failure(result, token) };
-      }
-      return { done };
     },
   };
 }

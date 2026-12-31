@@ -117,7 +117,7 @@ function startFeedbackService(options = {}) {
       me.sessions.delete(token);
       return send(res, 403, { error: "not_a_maintainer" });
     }
-    const view = ({ installId, ...item }) => (me.leak ? { ...item, installId } : item);
+    const view = ({ installId, contact, ...item }) => (me.leak ? { ...item, installId, contact } : item);
     if (url.pathname === "/v1/maintainer/reports") {
       const status = url.searchParams.get("status") ?? "open";
       const limit = me.pageSize ?? Number(url.searchParams.get("limit") ?? "50");
@@ -131,11 +131,7 @@ function startFeedbackService(options = {}) {
         nextCursor: matching.length > page.length ? page[page.length - 1].id : null,
       });
     }
-    const item = state.items.find((entry) => `/v1/maintainer/reports/${entry.id}` === url.pathname);
-    if (!item || req.method !== "PATCH") return send(res, 404, { error: "not_found" });
-    item.status = JSON.parse(raw).status;
-    item.doneAt = item.status === "done" ? new Date(Date.UTC(2026, 10, 15, 13)).toISOString() : null;
-    return send(res, 200, { item: view(item) });
+    return send(res, 404, { error: "not_found" });
   }
 
   const server = http.createServer((req, res) => {
