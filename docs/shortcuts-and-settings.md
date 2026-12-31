@@ -1275,6 +1275,27 @@ you were elsewhere does not leave its worktree behind. That pass takes only
 worktrees an agent made inside `~/.codarastudio/worktrees/`, under the same
 conditions and the same setting; one you made waits for the rail.
 
+### Old worktrees put away
+
+A worktree an agent made that nobody has worked in for a week gives its disk
+space back, merged or not. Every six hours Codara looks for them and takes
+only those with no open tab, terminal, run, dev server or program using them.
+The folder and the row go. Kept on this computer until you bring it back:
+
+- its branch;
+- uncommitted changes, as a commit under `refs/codara/put-away/`;
+- ignored files a fresh checkout lacks (`.env.local`, `data/`), in
+  `~/.codarastudio/worktree-put-away/`. Installed packages and build output
+  are not kept.
+
+A worktree whose changes cannot be saved (over 50 MB or 5,000 new files, an
+unfinished merge or rebase, submodules) stays. **Clean up worktrees** lists
+what was put away; **Bring back** makes the folder and the row again and runs
+the repository's worktree setup. If the branch got newer commits meanwhile, the
+saved changes are not put over them: you are told where they are.
+**Settings, Git, Worktrees, Put old worktrees away on their own** turns it off
+(on by default).
+
 A workspace whose folder is gone is struck through and reads **Folder gone**.
 Hovering it shows **×** (**Remove from rail** in its menu), which drops the
 row and git's record of the worktree; for a worktree it deletes the branch

@@ -1492,6 +1492,10 @@ export interface AppPreferences {
   // merged and nothing is left in it or using it. Default on. Off leaves such
   // a worktree in its project's merged group, one click from removal.
   worktreeAutoRemoveMerged?: boolean;
+  // Puts a worktree an agent made away once nobody worked in it for a week
+  // and nothing uses it: the folder goes, its branch and everything in it
+  // stay saved. Default on.
+  worktreePutAwayOld?: boolean;
   // Extra git-ignored paths, per repo, that removal may delete because a
   // build regenerates them (on top of node_modules/, dist/, ...). Entries are
   // a first path segment ("generated/") or a basename glob ("*.log").
@@ -1701,6 +1705,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   agentsMayRemoveUserWorktrees: false,
   agentProblemReports: "ask",
   worktreeAutoRemoveMerged: true,
+  worktreePutAwayOld: true,
   agentWorktreeRegenerableIgnoredByRepo: {},
   restoreTerminalOutput: true,
   catchUpPanel: true,

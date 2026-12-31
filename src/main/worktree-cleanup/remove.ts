@@ -116,6 +116,12 @@ export interface RemoveOptions {
    * Needs deps.archiveRoot.
    */
   archiveIgnored?: boolean;
+  /**
+   * The worktree is put away, not thrown away (put-away.ts). Changes that
+   * cannot be saved then refuse the removal, and this runs on the folder
+   * moved aside, last before git deletes it. A reason puts the folder back.
+   */
+  keep?: (saved: { changes: string | null; files: string | null }) => Promise<string | null>;
 }
 
 // The rows as they are now, read under the lock: a row removed, or a new
@@ -481,6 +487,7 @@ async function removeOne(
         );
         if ("ref" in saved) changesRef = saved.ref;
         else outcome.message = `Uncommitted changes were not saved: ${saved.skipped}.`;
+        if (options.keep && !changesRef) return refuse("DIRTY_NOT_CONFIRMED", outcome.message!);
       }
     } else if (check.localWork) {
       outcome.message = "Uncommitted changes were not saved: the worktree has no commit to save them on.";
@@ -497,7 +504,12 @@ async function removeOne(
       removeOrphanDir: false,
       timeoutMs: REMOVE_TIMEOUT_MS,
       aside: {
-        recheck: async (aside) => (await changedWhileAside(ctx, check, real, aside, before!, options)) ?? archiveFrom(aside),
+        recheck: async (aside) => {
+          const changed = (await changedWhileAside(ctx, check, real, aside, before!, options)) ?? (await archiveFrom(aside));
+          if (changed || !options.keep) return changed;
+          const changes = changesRef && !onlyIgnoredWork(check.localWork!) ? await revParse(repo.root, changesRef) : null;
+          return options.keep({ changes, files: archived?.path ?? null });
+        },
       },
     });
     // Every held link stays named: the message before them is cut, never

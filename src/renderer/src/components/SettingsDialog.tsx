@@ -1288,6 +1288,11 @@ function GitSettings({ workspaceCwd, selection, onSelect }: {
           desc="Once its work is merged, it has been quiet for 30 minutes and nothing is left in it or using it, a worktree leaves the rail with its branch. Its last commit stays recoverable for 30 days. Off keeps it in its project's merged group, one click from removal."
           {...bindToggle("worktreeAutoRemoveMerged", preferences, setPreference)}
         />
+        <ToggleRow
+          title="Put old worktrees away on their own"
+          desc="After a week without use, the folder of a worktree an agent made leaves your disk. Its branch, uncommitted changes and private files stay saved on this computer, and Clean up worktrees brings it back in one click."
+          {...bindToggle("worktreePutAwayOld", preferences, setPreference)}
+        />
         {workspaceCwd ? <WorktreeSetupFileField workspaceCwd={workspaceCwd} /> : null}
         {workspaceCwd ? (
           <Advanced name="Worktrees advanced" hint="Your setup command, files agents may delete">

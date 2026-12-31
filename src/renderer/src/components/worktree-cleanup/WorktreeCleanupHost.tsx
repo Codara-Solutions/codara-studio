@@ -1,5 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { putAwaySummary } from "@shared/worktree-cleanup";
 import type { WorktreeCleanupApprovalRequest } from "@shared/worktree-cleanup-agent";
+import { emitLocalToast } from "../../notifications/local-toast";
 import { recordFeatureUse } from "../feature-tips/feature-usage";
 import { OPEN_WORKTREE_CLEANUP_EVENT, type OpenWorktreeCleanupDetail } from "./open-worktree-cleanup";
 
@@ -36,6 +38,15 @@ export default function WorktreeCleanupHost(): React.ReactElement | null {
     window.addEventListener(OPEN_WORKTREE_CLEANUP_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_WORKTREE_CLEANUP_EVENT, onOpen);
   }, []);
+
+  useEffect(
+    () =>
+      window.spark?.worktreeCleanup?.onPutAway?.((done) => {
+        const { title, body } = putAwaySummary(done);
+        emitLocalToast(title, body);
+      }),
+    [],
+  );
 
   useEffect(() => {
     const api = window.spark?.worktreeCleanup;

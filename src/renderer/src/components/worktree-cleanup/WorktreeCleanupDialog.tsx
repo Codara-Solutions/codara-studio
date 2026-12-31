@@ -19,6 +19,7 @@ import {
   type WorktreeSpaceItem,
 } from "@shared/worktree-cleanup";
 import { Spinner } from "../git/git-ui";
+import { PutAwayList } from "./PutAwayList";
 import { WorktreeRow } from "./WorktreeRow";
 import { SpaceView, spaceTotal } from "./WorktreeSpace";
 import { checkKey, isReady, ResultsView, ReviewView, type Confirmation } from "./WorktreeReview";
@@ -682,7 +683,8 @@ export default function WorktreeCleanupDialog({
 
         <div className="wtc-body" ref={bodyRef}>
           {view === "list" ? (
-            !scan ? (
+            <>
+            {!scan ? (
               <div className="wtc-empty" role="status">
                 {loading ? <Spinner size={14} /> : null}
                 <span>{loading ? "Reading worktrees…" : "The worktrees could not be read."}</span>
@@ -744,7 +746,9 @@ export default function WorktreeCleanupDialog({
                   ))
                 )}
               </div>
-            )
+            )}
+            {scan ? <PutAwayList now={now} onBack={() => void load()} /> : null}
+            </>
           ) : view === "review" ? (
             <ReviewView
               checks={checks}

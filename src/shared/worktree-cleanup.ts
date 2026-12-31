@@ -596,6 +596,40 @@ export function autoCleanSummary(
   };
 }
 
+/** A worktree whose folder was put away (src/main/worktree-cleanup/put-away.ts). */
+export interface PutAwayWorktree {
+  id: string;
+  name: string;
+  repoCwd: string;
+  repoName: string;
+  branch: string;
+  /** When it was put away. */
+  at: number;
+  freedBytes?: number;
+  /** It had changes nobody had committed; they come back with it. */
+  uncommitted?: boolean;
+}
+
+export interface WorktreePutAwayResult {
+  status: "put-away" | "kept";
+  workspaceName: string;
+  freedBytes?: number;
+  /** Why it was kept. */
+  message?: string;
+}
+
+export function putAwaySummary(done: readonly WorktreePutAwayResult[]): { title: string; body: string } {
+  const freed = done.reduce((sum, entry) => sum + (entry.freedBytes ?? 0), 0);
+  return {
+    title: `Put away ${done.length === 1 ? done[0].workspaceName : `${done.length} old worktrees`}`,
+    body: `${freed ? `About ${formatBytes(freed)} freed. ` : ""}Everything in ${done.length === 1 ? "it" : "them"} is saved. Clean up worktrees brings ${done.length === 1 ? "it" : "them"} back.`,
+  };
+}
+
+export type WorktreeBringBackResult =
+  | { ok: true; workspaceId: string; message?: string }
+  | { ok: false; message: string };
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "?";
   if (bytes < 1024) return `${bytes} B`;

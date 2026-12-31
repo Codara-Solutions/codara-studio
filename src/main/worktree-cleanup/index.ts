@@ -39,13 +39,14 @@ import { serversService } from "../servers/service";
 import { loadState, updateState } from "../storage";
 import { requestTerminalOp } from "../terminal-bridge";
 import { windowHoldsFolder } from "../window-held";
-import { worktreeSetupService } from "../worktree-setup";
+import { startWorktreeSetup, worktreeSetupService } from "../worktree-setup";
 import { startWorktreeSharing, worktreeShare } from "../worktree-share";
 import { runShareJob } from "../worktree-share/worker-client";
 import { publishState } from "../workspace-state-publish";
 import type { AgentCleanupDeps, ApprovalAsker } from "./agent-tool";
 import { pruneWorktreeArchive, worktreeArchiveRoot } from "./archive";
 import { startAutoSweep } from "./auto-sweep";
+import type { PutAwayDeps } from "./put-away";
 import type { RepoPullRequests, WorktreeCleanupDeps } from "./inspect";
 import { systemLeftovers } from "./leftovers";
 import { pullRequestReader, readRepoPullRequests } from "./pull-request-reads";
@@ -227,6 +228,39 @@ function startMergedWorktreeSweep(): void {
   );
 }
 
+// ── Put old worktrees away ─────────────────────────────────────────────────
+
+const FIRST_PUT_AWAY_MS = 10 * 60_000;
+const PUT_AWAY_EVERY_MS = 6 * 60 * 60_000;
+
+async function putAwayDeps(): Promise<PutAwayDeps> {
+  const { store: cache } = await sizes();
+  return {
+    ...deps(await gitCacheInvalidator()),
+    codaraHome,
+    sizeOf: (id) => cache.get(id),
+    forgetSize: (id) => cache.delete(id),
+  };
+}
+
+function startPuttingAway(): void {
+  // Test launches never touch a worktree they did not ask about.
+  if (E2E_BACKGROUND || process.env.SPARK_E2E_BACKGROUND !== undefined) return;
+  const pass = async (): Promise<void> => {
+    const { putAwayOldWorktrees } = await import("./put-away");
+    const done = await putAwayOldWorktrees(await putAwayDeps(), async () => (await loadPreferences()).worktreePutAwayOld !== false);
+    if (done.length) broadcast("worktreeCleanup:putAway", done);
+  };
+  const plan = (ms: number): void => {
+    setTimeout(() => {
+      void pass()
+        .catch((err: unknown) => logMain("worktree-cleanup", `putting old worktrees away failed: ${String(err)}`))
+        .finally(() => plan(PUT_AWAY_EVERY_MS));
+    }, ms).unref();
+  };
+  plan(FIRST_PUT_AWAY_MS);
+}
+
 // ── Free up space ──────────────────────────────────────────────────────────
 
 let spaceJob: AbortController | null = null;
@@ -287,6 +321,7 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
     void pruneWorktreeArchive(worktreeArchiveRoot(codaraHome()), new Date()).catch(() => undefined);
   }, 60_000).unref();
   startMergedWorktreeSweep();
+  startPuttingAway();
   startWorktreeSharing((path) => {
     void sizes().then(({ store: cache }) => cache.delete(path));
   });
@@ -360,6 +395,21 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
   });
 
   handle("worktreeCleanup:railCleanUp", (_event, request: WorktreeRailCleanupRequest) => railCleanUp(request));
+
+  handle("worktreeCleanup:putAwayList", async () => (await import("./put-away")).listPutAway({ codaraHome, loadState }));
+  handle("worktreeCleanup:bringBack", async (_event, id: unknown) =>
+    (await import("./put-away")).bringBackWorktree(await putAwayDeps(), String(id), async (workspace) => {
+      const { repoCwd, branch } = workspace.copyBranch!;
+      await startWorktreeSetup({
+        sourceCwd: repoCwd,
+        worktreePath: workspace.cwd,
+        trigger: "agent",
+        workspaceId: workspace.id,
+        workspaceName: workspace.name,
+        branch,
+      });
+    }),
+  );
 
   // The approval dialog's answer. Resolves with what the removal did, so the
   // dialog can show it; null when the request is no longer waited for.

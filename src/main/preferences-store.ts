@@ -378,6 +378,8 @@ function normalize(
       typeof src.worktreeAutoRemoveMerged === "boolean"
         ? src.worktreeAutoRemoveMerged
         : DEFAULT_PREFERENCES.worktreeAutoRemoveMerged,
+    worktreePutAwayOld:
+      typeof src.worktreePutAwayOld === "boolean" ? src.worktreePutAwayOld : DEFAULT_PREFERENCES.worktreePutAwayOld,
     agentWorktreeRegenerableIgnoredByRepo: normalizeStringListMap(
       src.agentWorktreeRegenerableIgnoredByRepo,
     ),
