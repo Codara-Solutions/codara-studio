@@ -121,11 +121,14 @@ function startFeedbackService(options = {}) {
     if (url.pathname === "/v1/maintainer/reports") {
       const status = url.searchParams.get("status") ?? "open";
       const limit = me.pageSize ?? Number(url.searchParams.get("limit") ?? "50");
-      const start = Number(url.searchParams.get("cursor") ?? "0");
-      const matching = state.items.filter((item) => status === "all" || item.status === status);
+      // Like the real one, the cursor names the last item seen, so marking
+      // reports done does not move the next page.
+      const seen = state.items.findIndex((item) => item.id === url.searchParams.get("cursor"));
+      const matching = state.items.slice(seen + 1).filter((item) => status === "all" || item.status === status);
+      const page = matching.slice(0, limit);
       return send(res, 200, {
-        items: matching.slice(start, start + limit).map(view),
-        nextCursor: start + limit < matching.length ? String(start + limit) : null,
+        items: page.map(view),
+        nextCursor: matching.length > page.length ? page[page.length - 1].id : null,
       });
     }
     const item = state.items.find((entry) => `/v1/maintainer/reports/${entry.id}` === url.pathname);

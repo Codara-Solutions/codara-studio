@@ -4,21 +4,40 @@
 // exchanged. Electron-free (scripts/test-maintainer-reports.cjs).
 
 import { createHash, randomBytes } from "node:crypto";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer, type Server } from "node:http";
 
 export const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
 export const GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize";
+// GitHub matches the callback address exactly, port included. These are the
+// ones registered in the App and accepted by the service, tried in order.
+export const LOOPBACK_PORTS: readonly number[] = [17893, 23719, 29461];
 
 export type LoopbackResult =
   | { ok: true; code: string; codeVerifier: string; redirectUri: string }
-  | { ok: false; reason: "cancelled" | "denied" | "timeout" | "browser" };
+  | { ok: false; reason: "cancelled" | "denied" | "timeout" | "browser" | "ports" };
 
 export interface LoopbackOptions {
   clientId: string;
   openExternal(url: string): Promise<void>;
   signal: AbortSignal;
   timeoutMs?: number;
+  ports?: readonly number[];
+}
+
+function listen(server: Server, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const failed = () => {
+      server.off("listening", listening);
+      resolve(false);
+    };
+    const listening = () => {
+      server.off("error", failed);
+      resolve(true);
+    };
+    server.once("error", failed);
+    server.once("listening", listening);
+    server.listen(port, "127.0.0.1");
+  });
 }
 
 // Static: nothing from the request is ever echoed.
@@ -35,7 +54,6 @@ export async function githubLoopbackSignIn(options: LoopbackOptions): Promise<Lo
   let redirectUri = "";
 
   const server = createServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const reply = (status: number, body: string) => {
       res.writeHead(status, {
         "content-type": "text/html; charset=utf-8",
@@ -46,6 +64,12 @@ export async function githubLoopbackSignIn(options: LoopbackOptions): Promise<Lo
       });
       res.end(body);
     };
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://127.0.0.1");
+    } catch {
+      return reply(400, "");
+    }
     // The Host check keeps a page that rebinds a name to this address out.
     if (req.method !== "GET" || url.pathname !== "/callback" || req.headers.host !== new URL(redirectUri).host) {
       return reply(404, "");
@@ -67,11 +91,12 @@ export async function githubLoopbackSignIn(options: LoopbackOptions): Promise<Lo
   const cancel = () => finish({ ok: false, reason: "cancelled" });
   const timer = setTimeout(() => finish({ ok: false, reason: "timeout" }), options.timeoutMs ?? SIGN_IN_TIMEOUT_MS);
   try {
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", resolve);
-    });
-    redirectUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}/callback`;
+    for (const port of options.ports ?? LOOPBACK_PORTS) {
+      if (!(await listen(server, port))) continue;
+      redirectUri = `http://127.0.0.1:${port}/callback`;
+      break;
+    }
+    if (!redirectUri) return { ok: false, reason: "ports" };
     if (options.signal.aborted) cancel();
     else {
       options.signal.addEventListener("abort", cancel);

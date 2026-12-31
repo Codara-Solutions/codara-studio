@@ -108,7 +108,9 @@ export default function ReportsPage({
         setItems([]);
         setCursor(null);
       }
-      const page = await window.spark.feedback.maintainerReports({ status: next, cursor: from });
+      const page = await window.spark.feedback
+        .maintainerReports({ status: next, cursor: from })
+        .catch((): MaintainerFailure => ({ ok: false, problem: "unavailable", message: "Studio could not load the reports. Try again." }));
       if (ticket !== listing.current) return;
       setLoading(false);
       if (!page.ok) return lost(page);
@@ -121,6 +123,12 @@ export default function ReportsPage({
   useEffect(() => {
     void load(status, null);
   }, [load, status]);
+
+  // Marking a whole page done can leave nothing to show while more remain.
+  const more = items.length === 0 && cursor !== null && !failure;
+  useEffect(() => {
+    if (more && !loading) void load(status, cursor);
+  }, [more, loading, cursor, load, status]);
 
   const markDone = async (ids: string[]): Promise<void> => {
     setMarking(true);
@@ -185,7 +193,7 @@ export default function ReportsPage({
             <Report key={group[0]!.id} group={group} busy={marking} onDone={(ids) => void markDone(ids)} />
           ))}
         </ul>
-      ) : loading ? (
+      ) : loading || more ? (
         <SettingsCard>
           <div className="st-loading" role="status">Loading reports…</div>
         </SettingsCard>

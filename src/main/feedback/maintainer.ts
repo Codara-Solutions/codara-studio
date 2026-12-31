@@ -20,7 +20,7 @@ import {
 } from "../../shared/feedback";
 import { feedbackItemOf } from "./admin";
 import { feedbackRequest, feedbackServiceUrl, type FeedbackHttpResult, type FeedbackRequestOptions } from "./client";
-import { githubLoopbackSignIn, type LoopbackResult } from "./maintainer-loopback";
+import { githubLoopbackSignIn, LOOPBACK_PORTS, type LoopbackResult } from "./maintainer-loopback";
 import type { FeedbackStore } from "./store";
 
 export const REPORTS_PAGE_SIZE = 50;
@@ -41,6 +41,7 @@ export interface MaintainerDeps {
   openExternal(url: string): Promise<void>;
   request?: FeedbackRequestOptions;
   signInTimeoutMs?: number;
+  signInPorts?: readonly number[];
 }
 
 const SIGN_IN_STOPPED: Record<Exclude<LoopbackResult, { ok: true }>["reason"], string> = {
@@ -48,6 +49,7 @@ const SIGN_IN_STOPPED: Record<Exclude<LoopbackResult, { ok: true }>["reason"], s
   denied: "GitHub did not authorise the sign-in.",
   timeout: "The sign-in was not finished within 5 minutes. Try again.",
   browser: "Could not open your browser.",
+  ports: `Studio could not start the sign-in: ports ${LOOPBACK_PORTS.join(", ")} on this computer are all in use. Close the program using one of them and try again.`,
 };
 
 export function createMaintainer(deps: MaintainerDeps) {
@@ -110,6 +112,7 @@ export function createMaintainer(deps: MaintainerDeps) {
       openExternal: deps.openExternal,
       signal,
       ...(deps.signInTimeoutMs ? { timeoutMs: deps.signInTimeoutMs } : {}),
+      ...(deps.signInPorts ? { ports: deps.signInPorts } : {}),
     });
     if (!redirect.ok) return no(SIGN_IN_STOPPED[redirect.reason]);
     const { code, codeVerifier, redirectUri } = redirect;
@@ -161,9 +164,9 @@ export function createMaintainer(deps: MaintainerDeps) {
 
     async signOut(): Promise<void> {
       const token = await sessionToken();
-      // Signed out here even when the service cannot be told.
-      if (token) await call("DELETE", "/v1/maintainer/session", undefined, token);
+      // Forgotten here first: telling the service can take a while, or fail.
       await deps.store.update({ maintainerSession: undefined });
+      if (token) await call("DELETE", "/v1/maintainer/session", undefined, token);
     },
 
     async reports(status: FeedbackStatus, cursor?: string | null): Promise<MaintainerPage> {

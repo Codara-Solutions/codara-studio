@@ -144,6 +144,34 @@ test("a maintainer signs in, reads reports as plain text and marks a group done"
     await settings.getByRole("button", { name: "Done", exact: true }).first().click();
     await expect(settings.getByText("3 reports")).toBeVisible();
 
+    // Marking the only group on a page done brings the next page, not "no reports".
+    await settings.getByRole("button", { name: "Open", exact: true }).click();
+    await expect(settings.locator(".rp-report")).toHaveCount(3);
+    service.state.maintainer.pageSize = 1;
+    await settings.getByRole("button", { name: "Refresh" }).click();
+    await expect(settings.locator(".rp-report")).toHaveCount(1);
+    await settings.locator(".rp-report").getByRole("button", { name: "Mark done" }).click();
+    await expect(settings.getByRole("button", { name: /pin a terminal tab/ })).toBeVisible();
+    await expect(settings.getByText("No open reports")).toHaveCount(0);
+
+    // A call that fails outright ends the loading and says so.
+    await app.evaluate(({ ipcMain }) => {
+      const channel = "feedback:maintainerReports";
+      const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, never> })._invokeHandlers;
+      const real = handlers.get(channel)!;
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, () => {
+        ipcMain.removeHandler(channel);
+        handlers.set(channel, real);
+        throw new Error("made-up failure");
+      });
+    });
+    await settings.getByRole("button", { name: "Refresh" }).click();
+    await expect(settings.getByText("Studio could not load the reports. Try again.")).toBeVisible();
+    await expect(settings.getByText("Loading reports…")).toHaveCount(0);
+    await settings.getByRole("button", { name: "Try again" }).click();
+    await expect(settings.locator(".rp-report")).toHaveCount(1);
+
     service.state.maintainer.access = false;
     await settings.getByRole("button", { name: "Refresh" }).click();
     await expect(settings.getByText("You no longer have access")).toBeVisible();

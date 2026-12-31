@@ -16,6 +16,7 @@
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
 const http = require("node:http");
+const net = require("node:net");
 const path = require("node:path");
 const esbuild = require("esbuild");
 const { startFeedbackService } = require("../tests/e2e/fixtures/feedback-service.cjs");
@@ -25,7 +26,7 @@ const ROOT = path.resolve(__dirname, "..");
 async function load() {
   const output = await esbuild.build({
     stdin: {
-      contents: 'export * from "./src/main/feedback/maintainer"; export * from "./src/shared/feedback";',
+      contents: 'export * from "./src/main/feedback/maintainer"; export * from "./src/shared/feedback"; export { LOOPBACK_PORTS } from "./src/main/feedback/maintainer-loopback";',
       resolveDir: ROOT,
       loader: "ts",
     },
@@ -53,8 +54,25 @@ function visit(url, headers = {}) {
   });
 }
 
+// Ports nobody holds right now, standing in for the registered three.
+async function freePorts(count) {
+  const held = await Promise.all(
+    Array.from({ length: count }, () => new Promise((resolve) => {
+      const server = net.createServer().listen(0, "127.0.0.1", () => resolve(server));
+    })),
+  );
+  const ports = held.map((server) => server.address().port);
+  await Promise.all(held.map((server) => new Promise((resolve) => server.close(resolve))));
+  return ports;
+}
+
+const occupy = (port) =>
+  new Promise((resolve) => {
+    const server = net.createServer().listen(port, "127.0.0.1", () => resolve(server));
+  });
+
 async function main() {
-  const { createMaintainer, groupReports } = await load();
+  const { createMaintainer, groupReports, LOOPBACK_PORTS } = await load();
   const service = await startFeedbackService({ clientId: "FAKEclient" });
   const fake = service.state.maintainer;
   const data = {};
@@ -68,6 +86,7 @@ async function main() {
   const returned = [];
   const keep = (value) => (returned.push(JSON.stringify(value ?? null)), value);
 
+  const ports = await freePorts(3);
   let opened;
   let browserOpened;
   const nextBrowser = () => new Promise((resolve) => (browserOpened = resolve));
@@ -80,6 +99,7 @@ async function main() {
         browserOpened?.(opened);
       },
       request: { env: { CODARA_FEEDBACK_URL: service.url } },
+      signInPorts: ports,
       ...extra,
     });
   const redirect = (authorize, query) => {
@@ -101,7 +121,11 @@ async function main() {
     assert.equal(authorize.origin + authorize.pathname, "https://github.com/login/oauth/authorize");
     assert.equal(authorize.searchParams.get("client_id"), "FAKEclient");
     assert.equal(authorize.searchParams.get("code_challenge_method"), "S256");
-    assert.match(authorize.searchParams.get("redirect_uri"), /^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+    assert.equal(authorize.searchParams.get("redirect_uri"), `http://127.0.0.1:${ports[0]}/callback`);
+    const malformed = await new Promise((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port: ports[0], path: "//", agent: false }, (res) => resolve(res.resume().statusCode)).on("error", reject);
+    });
+    assert.equal(malformed, 400);
     assert.equal((await visit(redirect(authorize, { code: fake.code, state: "wrong" }))).status, 400);
     assert.equal((await visit(redirect(authorize, { code: fake.code }), { host: "evil.example" })).status, 404);
     assert.ok(!service.state.requests.some((r) => r.path === "/v1/maintainer/session"), "nothing was exchanged");
@@ -185,9 +209,20 @@ async function main() {
     assert.equal(keep(await maintainer.reports("open")).problem, "signed_out");
     assert.equal(keep(await maintainer.state()).signedIn, false);
 
-    // Sign out tells the service and forgets.
+    // Sign out forgets first, then tells the service.
+    let savedWhenTold = "never told";
+    const leaving = make({
+      request: {
+        env: { CODARA_FEEDBACK_URL: service.url },
+        fetchImpl: (url, init) => {
+          if (init.method === "DELETE") savedWhenTold = data.maintainerSession;
+          return fetch(url, init);
+        },
+      },
+    });
     await signIn();
-    keep(await maintainer.signOut());
+    keep(await leaving.signOut());
+    assert.equal(savedWhenTold, undefined);
     assert.equal(fake.sessions.size, 0);
     assert.equal(data.maintainerSession, undefined);
 
@@ -215,6 +250,20 @@ async function main() {
     assert.match(keep(await done).message, /cancelled/);
     await gone(redirect(cancelled, { code: "late" }));
     assert.equal(data.maintainerSession, undefined);
+
+    // A busy port moves to the next; all three busy says so.
+    const held = [await occupy(ports[0])];
+    try {
+      browser = nextBrowser();
+      done = maintainer.signIn();
+      assert.equal((await browser).searchParams.get("redirect_uri"), `http://127.0.0.1:${ports[1]}/callback`);
+      await maintainer.cancelSignIn();
+      held.push(await occupy(ports[1]), await occupy(ports[2]));
+      assert.match(keep(await maintainer.signIn()).message, /all in use/);
+    } finally {
+      for (const server of held) server.close();
+    }
+    assert.deepEqual(LOOPBACK_PORTS, [17893, 23719, 29461]);
 
     const issued = service.state.requests
       .map((r) => (r.headers.authorization || "").replace(/^Bearer /, ""))

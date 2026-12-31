@@ -288,7 +288,8 @@ command of that name) sends `https://studio-feedback.codara.cloud` only what
 you type, the app version, your operating system, and your email if you add
 one. A maintainer who signs in under **Settings, About, Reports from users**
 also connects to the same service to read reports, and to GitHub in their own
-browser to sign in.
+browser to sign in; GitHub returns the browser to Studio on `127.0.0.1`, port
+17893, 23719 or 29461, which is open only while signing in.
 
 Agent reports go to the same service with the app version and OS, without
 contact details or an installation ID. Studio always shows you feedback an
