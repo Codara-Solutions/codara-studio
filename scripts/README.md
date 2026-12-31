@@ -598,8 +598,11 @@ types, launch arguments, the open queue and its checks, generated entries).
 
 `test-feedback` (Send feedback's client against a local fake of the
 feedback service, `tests/e2e/fixtures/feedback-service.cjs`: the exact fields
-sent, each error as a plain sentence, the install id; the dialog itself is
-`tests/e2e/feedback.spec.ts`), `test-feedback-agent` (`codara_feedback_send`:
+sent, each error as a plain sentence; the dialog itself is
+`tests/e2e/feedback.spec.ts`), `test-maintainer-reports` (the maintainer's
+GitHub sign-in over a loopback address: wrong state, second use, timeout; the
+session never leaving main; grouping; the page is
+`tests/e2e/maintainer-reports.spec.ts`), `test-feedback-agent` (`codara_feedback_send`:
 nothing reaches the service without a yes on a question showing the exact
 text, except a problem report under Send automatically; no, no answer, a
 closed window and a withdrawn call send nothing; when problem reports ask,

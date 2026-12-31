@@ -1,11 +1,23 @@
 // window.spark.feedback: the renderer side of src/main/feedback/ (Send
 // feedback, and the question an agent's report waits on). The renderer hands
-// over what the person typed or answered; main adds the version, platform and
-// install id and talks to the service.
+// over what the person typed or answered; main adds the version and platform
+// and talks to the service.
 
 import { ipcRenderer } from "electron";
 
-import type { FeedbackAdminTokenState, FeedbackAnswer, FeedbackAsk, FeedbackAskClosed, FeedbackDraft, FeedbackInfo, FeedbackSendResult } from "@shared/feedback";
+import type {
+  FeedbackAdminTokenState,
+  FeedbackAnswer,
+  FeedbackAsk,
+  FeedbackAskClosed,
+  FeedbackDraft,
+  FeedbackInfo,
+  FeedbackSendResult,
+  FeedbackStatus,
+  MaintainerPage,
+  MaintainerSignIn,
+  MaintainerState,
+} from "@shared/feedback";
 import { subscribe } from "../subscribe";
 
 export const feedbackApi = {
@@ -23,4 +35,11 @@ export const feedbackApi = {
   saveAdminToken: (token: string): Promise<{ ok: true; state: FeedbackAdminTokenState } | { ok: false; message: string }> =>
     ipcRenderer.invoke("feedback:adminTokenSave", token),
   removeAdminToken: (): Promise<FeedbackAdminTokenState> => ipcRenderer.invoke("feedback:adminTokenRemove"),
+  /** Reports from users, for maintainers. The session never reaches the window. */
+  maintainerState: (): Promise<MaintainerState> => ipcRenderer.invoke("feedback:maintainerState"),
+  maintainerSignIn: (): Promise<MaintainerSignIn> => ipcRenderer.invoke("feedback:maintainerSignIn"),
+  maintainerCancel: (): Promise<void> => ipcRenderer.invoke("feedback:maintainerCancel"),
+  maintainerSignOut: (): Promise<void> => ipcRenderer.invoke("feedback:maintainerSignOut"),
+  maintainerReports: (query: { status: FeedbackStatus; cursor?: string | null }): Promise<MaintainerPage> =>
+    ipcRenderer.invoke("feedback:maintainerReports", query),
 };

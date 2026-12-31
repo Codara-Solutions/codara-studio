@@ -13,7 +13,7 @@ import { feedbackAdminEnvToken } from "./admin-env";
 import { feedbackStore } from "./service";
 
 // With CODARA_DISABLE_KEYCHAIN=1 (tests) the keyring is never touched.
-function keyring(): typeof safeStorage | null {
+export function keyring(): typeof safeStorage | null {
   if (process.env.CODARA_DISABLE_KEYCHAIN === "1") return null;
   try {
     return safeStorage?.isEncryptionAvailable() ? safeStorage : null;

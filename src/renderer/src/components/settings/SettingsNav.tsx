@@ -126,6 +126,13 @@ function NavIcon({ tab }: { tab: SettingsTab }) {
           <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" />
         </svg>
       );
+    case "reports":
+      return (
+        <svg {...common}>
+          <path d="M4 14.5 6.5 5.5h11L20 14.5v4a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5z" />
+          <path d="M4 14.5h4.5l1.5 2.5h4l1.5-2.5H20" />
+        </svg>
+      );
     case "about":
       return (
         <svg {...common}>
@@ -174,6 +181,7 @@ export default function SettingsNav({
   searchKeys,
   onQueryChange,
   onSelect,
+  hidden,
 }: {
   activeTab: SettingsTab;
   query: string;
@@ -181,6 +189,8 @@ export default function SettingsNav({
   searchKeys: SettingsSearchKeys;
   onQueryChange: (next: string) => void;
   onSelect: (tab: SettingsTab) => void;
+  /** Pages this person does not have. */
+  hidden?: ReadonlySet<SettingsTab>;
 }) {
   const searching = query.trim().length > 0;
   const expanded = searching && searchKeys.resultCount > 0;
@@ -246,6 +256,7 @@ export default function SettingsNav({
               {group.label}
             </div>
             {group.pages.map(({ id: tab, title }) => {
+              if (hidden?.has(tab)) return null;
               const active = !searching && tab === activeTab;
               return (
                 <button
