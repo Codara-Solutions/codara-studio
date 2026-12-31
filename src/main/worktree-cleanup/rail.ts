@@ -197,7 +197,7 @@ async function quietRefusal(path: string, head: string | null, root: string, now
 // can open this workspace and start typing in a buffer nothing in main can see,
 // or open a file inside it from another workspace (an agent's codara_open_file
 // lands in the agent's own workspace).
-async function lastMomentRefusal(deps: WorktreeCleanupDeps, workspace: Workspace, path: string, aside?: string): Promise<string | null> {
+export async function lastMomentRefusal(deps: WorktreeCleanupDeps, workspace: Workspace, path: string, aside?: string): Promise<string | null> {
   const state = await deps.loadState().catch(() => null);
   if (!state || state.activeWorkspaceId === workspace.id) return "It is the workspace on screen.";
   const current = state.workspaces.find((row) => row.id === workspace.id);
@@ -213,7 +213,7 @@ async function lastMomentRefusal(deps: WorktreeCleanupDeps, workspace: Workspace
   return held === false ? null : "It has open tabs, a tab shows a file in it, or the window did not answer.";
 }
 
-function isLocalCopy(workspace: Workspace): workspace is Workspace & { copyBranch: NonNullable<Workspace["copyBranch"]> } {
+export function isLocalCopy(workspace: Workspace): workspace is Workspace & { copyBranch: NonNullable<Workspace["copyBranch"]> } {
   return Boolean(workspace.copyBranch && !workspace.remote && workspace.cwd && !isRemotePath(workspace.cwd));
 }
 
@@ -237,7 +237,7 @@ async function parentHoldsFolders(path: string): Promise<boolean> {
 
 // canonicalPath falls back to the path as given once it is gone, which no
 // longer matches git's real path when a parent folder is a symlink.
-async function registrationOf(repo: RepoContext, cwd: string): Promise<WorktreeRegistration | undefined> {
+export async function registrationOf(repo: RepoContext, cwd: string): Promise<WorktreeRegistration | undefined> {
   const key = pathKey(await canonicalMaybeMissing(cwd));
   for (const entry of repo.registrations) {
     if (pathKey(await canonicalMaybeMissing(entry.path)) === key) return entry;
@@ -520,13 +520,13 @@ const cautiousClock: ActivityClock = (workspace, head, root) => lastActivity(wor
 
 // The row's "stale": its last commit, changed file or agent turn, not the
 // times git gives its own files with nobody there.
-function workClock(deps: WorktreeCleanupDeps): ActivityClock {
+export function workClock(deps: WorktreeCleanupDeps): ActivityClock {
   return (workspace, head, root) => lastWorkAt(workspace.cwd, head, root, deps.lastAgentTurnAt?.([workspace.id], [workspace.cwd]) ?? null);
 }
 
 // Created long ago and not touched since. A worktree of no known age is not
 // old enough to offer: only a row that says when it was made counts.
-async function isStale(workspace: Workspace, head: string, root: string, now: number, clock: ActivityClock): Promise<boolean> {
+export async function isStale(workspace: Workspace, head: string, root: string, now: number, clock: ActivityClock): Promise<boolean> {
   const createdAt = Date.parse(workspace.copyBranch?.createdAt ?? "");
   if (!Number.isFinite(createdAt) || now - createdAt < STALE_AFTER_MS) return false;
   const active = await clock(workspace, head, root).catch(() => null);
