@@ -77,7 +77,10 @@ export function createChatRegistry(waitsFile: string): { registry: ChatRegistry;
   void visuals.then(({ apps }) => apps.setMcpHostResolver((chatId) => registry.mcpHost(chatId)))
     .catch(() => logMain("chat-engine", "MCP Apps are not available"));
   onChatStopped(({ paneId }) => waits.cancel(paneId));
-  onActiveAccountsChanged(() => waits.accountsChanged());
+  onActiveAccountsChanged(() => {
+    registry.accountsChanged();
+    return waits.accountsChanged();
+  });
   powerMonitor.on("resume", () => { setTimeout(() => waits.check(), AFTER_SLEEP_MS); });
   void waits.load();
   return { registry, store, waits };

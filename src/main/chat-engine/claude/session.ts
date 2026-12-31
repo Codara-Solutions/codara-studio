@@ -29,6 +29,8 @@ const ACCEPT_MS = 30_000;
 const STOP_MS = 10_000;
 /** The plan's numbers come from the network, so they are not asked for after every turn. */
 const LIMITS_EVERY_MS = 5 * 60_000;
+// Right after a switch Claude still repeats the last account's numbers for a moment.
+const NEW_ACCOUNT_LIMITS_MS = 3_000;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** What stop, steer and delivery rest on. Claude Code names them when it starts a turn. */
@@ -112,6 +114,7 @@ export class ClaudeSession implements ChatDriverSession {
   private planning: PermissionMode | null = null;
   private blockedBy: SDKRateLimitInfo | undefined;
   private limitsAt = 0;
+  private accountTimer: NodeJS.Timeout | undefined;
   private listing: Promise<void> | null = null;
   private readonly notes = new Map<string, string>();
   /** Where the conversation was cut back to, while nothing was said since. */
@@ -836,16 +839,26 @@ export class ClaudeSession implements ChatDriverSession {
     this.publishUsage();
   }
 
+  /** Claude takes the new login with its next request by itself. Only the numbers shown are the old account's. */
+  accountsChanged(): void {
+    clearTimeout(this.accountTimer);
+    this.accountTimer = setTimeout(() => void this.refreshLimits(true), NEW_ACCOUNT_LIMITS_MS);
+    this.accountTimer.unref();
+  }
+
   /** Claude asks with the user's own login; Studio only reads the percentages. */
-  private async refreshLimits(): Promise<void> {
-    if (Date.now() - this.limitsAt < LIMITS_EVERY_MS) return;
+  private async refreshLimits(newAccount = false): Promise<void> {
+    if (!newAccount && Date.now() - this.limitsAt < LIMITS_EVERY_MS) return;
     this.limitsAt = Date.now();
     try {
       const { rate_limits: limits } = await this.query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
       const shown = planLimits(limits);
-      if (shown.length) this.setLimits(shown);
+      // What the last account had says nothing about this one, a limit it no longer lists included.
+      if (newAccount) this.usage.limits = [];
+      if (shown.length || newAccount) this.setLimits(shown);
     } catch {
       // An older Claude Code, or no network. The chat works without it.
+      if (newAccount) this.limitsAt = 0;
     }
   }
 

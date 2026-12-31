@@ -329,7 +329,8 @@ function scripted(children, on = {}) {
           if (frame.type !== "control_request") continue;
           const { subtype } = frame.request;
           const response = subtype === "initialize" ? { commands: [], models: on.models ?? [{ value: "default", displayName: "D", description: "" }], current_permission_mode: on.mode ?? "default", capabilities: ["msg_lifecycle_v1", "interrupt_cancel_queued_v1"] }
-            : subtype === "get_settings" ? { applied: { model: child.model ?? on.models?.[0].value }, effective: on.own ? { permissions: { defaultMode: on.own } } : {} } : {};
+            : subtype === "get_settings" ? { applied: { model: child.model ?? on.models?.[0].value }, effective: on.own ? { permissions: { defaultMode: on.own } } : {} }
+            : subtype === "get_usage" ? { rate_limits: on.limits?.() ?? null } : {};
           if (subtype === "set_model") child.model = frame.request.model;
           say({ type: "control_response", response: subtype === on.refuses ? { subtype: "error", request_id: frame.request_id, error: "refused" } : { subtype: "success", request_id: frame.request_id, response } });
           on[subtype]?.(child);
@@ -412,6 +413,27 @@ async function startsInAuto(built) {
   assert.deepEqual([chat.view.settings.permissionMode, asked.length], ["default", 2], "nothing switches back by itself");
   await chat.session.close();
   pass("a new chat starts in Auto where the model has it and nothing else chose a mode");
+}
+
+async function otherAccount(built) {
+  let limits = { five_hour: { utilization: 93 }, seven_day_opus: { utilization: 40 } };
+  const driver = built.createClaudeDriver(scripted([], {
+    limits: () => limits,
+    user(child, frame) {
+      child.say({ type: "command_lifecycle", command_uuid: frame.uuid, state: "started" });
+      child.say({ type: "result", subtype: "success", is_error: false, num_turns: 1, result: "ok" });
+    },
+  }));
+  const chat = await openChat(built, driver, { env: { HOME: TMP, CLAUDE_CONFIG_DIR: path.join(TMP, "config") }, cwd: CWD });
+  const shown = () => chat.view.usage?.limits?.map(({ label, usedPercent }) => [label, usedPercent]);
+  await chat.session.send({ text: "go" }, randomUUID());
+  await chat.until("the first account's limits", () => shown()?.length === 2);
+  limits = { five_hour: { utilization: 3 } };
+  chat.session.accountsChanged();
+  await chat.until("the new account's limits", () => shown()?.[0][1] === 3);
+  assert.deepEqual(shown(), [["5-hour limit", 3]], "a limit only the last account had is gone");
+  await chat.session.close();
+  pass("after an account switch the limits are the new account's");
 }
 
 async function unreadMessage(built) {
@@ -652,6 +674,7 @@ async function main() {
   await liveEffort(built);
   await launchArguments(built);
   limits(built);
+  await otherAccount(built);
   mcpNames(built);
   await savedConversations(built);
   await closedWhileGoingBack(built);
