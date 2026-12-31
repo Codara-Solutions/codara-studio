@@ -44,7 +44,7 @@ function OtherComputers() {
     {adding && <form className="computers-add" onSubmit={(event) => { event.preventDefault(); void add(); }}>
       <ol>
         <li>On the other computer, open Studio, then Settings, Machines. Turn on “Let other computers connect” and create a link.
-          {SERVER_COMMAND && <> On a computer without a screen, run <code>{SERVER_COMMAND}</code> instead.</>}</li>
+          On a computer without a screen, run <code>{SERVER_COMMAND}</code> instead.</li>
         <li>Paste the link here. Both computers must be on the same network, or both on Tailscale.</li>
       </ol>
       <div>
