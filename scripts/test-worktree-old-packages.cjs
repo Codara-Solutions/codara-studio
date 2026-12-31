@@ -1,10 +1,11 @@
 // Integration test for freeing the space of old worktrees
 // (src/main/worktree-cleanup/old-packages.ts), against throwaway git
 // repositories and an in-memory AppState. A fake home and git config: nothing
-// reads or writes the user's own.
+// reads or writes the user's own. It runs under the Electron binary as Node,
+// whose fs reads an .asar file as a folder and could not delete one.
 const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
-const fs = require("node:fs");
+const { execFileSync, spawnSync } = require("node:child_process");
+const fs = process.versions.electron ? require("original-fs") : require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
@@ -33,6 +34,17 @@ async function bundle(entry) {
   }
 }
 
+// The smallest .asar archive: two length headers around the JSON index.
+function writeAsar(file) {
+  const json = Buffer.from(JSON.stringify({ files: { "main.js": { size: 0, offset: "0" } } }));
+  const padded = Math.ceil(json.length / 4) * 4;
+  const header = Buffer.alloc(16 + padded);
+  [4, 8 + padded, 4 + padded, json.length].forEach((value, index) => header.writeUInt32LE(value, index * 4));
+  json.copy(header, 16);
+  fs.writeFileSync(file, header);
+  assert.ok(require("node:fs").statSync(file).isDirectory(), "Electron reads the archive as a folder");
+}
+
 async function main() {
   const [packages, trees] = await Promise.all([bundle("src/main/worktree-cleanup/old-packages.ts"), bundle("src/main/git-worktrees.ts")]);
   const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codara-old-packages-")));
@@ -48,7 +60,7 @@ async function main() {
       fs.writeFileSync(file, text);
     };
     execFileSync("git", ["init", "-q", "-b", "main", repo]);
-    write(path.join(repo, ".gitignore"), "node_modules\n.next/\n.env.local\ndata/\ntarget/\nout/\n");
+    write(path.join(repo, ".gitignore"), "node_modules\n.next/\n.env.local\ndata/\ntarget/\n");
     write(path.join(repo, "a.txt"));
     git(repo, ["add", "."]);
     git(repo, ["commit", "-qm", "init"]);
@@ -91,17 +103,19 @@ async function main() {
       return dir;
     };
     const pass = (enabled = true) => packages.freeOldPackages(deps, async () => enabled);
-    const files = (dir) =>
-      fs.readdirSync(dir, { recursive: true, withFileTypes: true })
-        .filter((entry) => !entry.isDirectory())
-        .map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)).replaceAll("\\", "/"))
+    const files = (dir, under = "") =>
+      fs.readdirSync(path.join(dir, under), { withFileTypes: true })
+        .flatMap((entry) => (entry.isDirectory() ? files(dir, `${under}${entry.name}/`) : [under + entry.name]))
         .sort();
 
     const dir = worktree("full");
     const mine = worktree("mine", "user");
     write(path.join(dir, "app", "node_modules", ".modules.yaml"));
     write(path.join(dir, ".next", "BUILD_ID"));
-    write(path.join(dir, "target", "CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55\n");
+    fs.mkdirSync(path.join(dir, "node_modules", "electron"));
+    writeAsar(path.join(dir, "node_modules", "electron", "default_app.asar"));
+    write(path.join(dir, "node_modules", "read-only", "index.js"));
+    fs.chmodSync(path.join(dir, "node_modules", "read-only"), 0o555);
     // All of this stays: work, private files, and folders no tool marked as its own.
     write(path.join(dir, "a.txt"), "staged\n");
     git(dir, ["add", "a.txt"]);
@@ -109,7 +123,7 @@ async function main() {
     write(path.join(dir, "new.txt"));
     write(path.join(dir, ".env.local"), "PORT=1\n");
     write(path.join(dir, "data", "node_modules", ".package-lock.json"));
-    write(path.join(dir, "out", "by-hand.txt"));
+    write(path.join(dir, "target", ".env"));
     write(path.join(dir, "tools", "node_modules", "by-hand.js"));
     // A link to the main checkout's packages.
     write(path.join(repo, "node_modules", ".package-lock.json"));
@@ -145,30 +159,35 @@ async function main() {
     assert.deepEqual(await pass(), ["Work full"]);
     assert.deepEqual(
       files(dir),
-      all.filter((file) => !/^(node_modules|app\/node_modules|\.next|target)\//.test(file)),
+      all.filter((file) => !/^(node_modules|app\/node_modules|\.next)\//.test(file)),
       "only packages and caches are gone",
     );
     assert.equal(git(dir, ["status", "--porcelain"]), status);
     assert.equal(git(dir, ["show", ":a.txt"]), "staged");
     assert.ok(fs.existsSync(path.join(repo, "node_modules", ".package-lock.json")), "the main checkout keeps its packages");
     assert.ok(fs.existsSync(path.join(mine, "node_modules")), "a worktree the user made is left alone");
-    assert.ok(!fs.existsSync(path.join(home, "worktree-packages-trash")));
+    assert.ok(!fs.existsSync(path.join(home, "worktrees", ".removed-packages")));
     console.log("ok - an old worktree loses its packages and nothing else");
 
-    assert.equal(await packages.takePackagesMark(state, "mine"), null);
-    assert.equal((await packages.takePackagesMark(state, "full"))?.id, "full");
-    assert.equal(await packages.takePackagesMark(state, "full"), null, "asked once");
+    assert.equal(await packages.packagesMissing(state, "mine"), false);
+    assert.equal(await packages.packagesMissing(state, "full"), true);
+    assert.equal(await packages.packagesMissing(state, "full"), false, "said once");
     write(path.join(dir, "node_modules", ".package-lock.json"));
     const installed = new Date(now - DAY);
     fs.utimesSync(path.join(dir, "node_modules", ".package-lock.json"), installed, installed);
     assert.deepEqual(await pass(), [], "packages installed again yesterday stay");
-    console.log("ok - opening it asks for its packages once, and they are not taken again at once");
+    console.log("ok - opening it says once that packages are missing, and new ones are not taken again at once");
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (process.versions.electron) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+} else {
+  const run = spawnSync(require("electron"), [__filename], { stdio: "inherit", env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } });
+  process.exit(run.status ?? 1);
+}

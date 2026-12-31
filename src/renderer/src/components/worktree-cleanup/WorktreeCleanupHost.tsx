@@ -51,9 +51,9 @@ export default function WorktreeCleanupHost({ activeWorkspaceId }: { activeWorks
 
   useEffect(() => {
     if (!activeWorkspaceId) return;
-    void window.spark?.worktreeCleanup?.opened?.(activeWorkspaceId).then(
-      (answer) => {
-        if (answer === "manual") {
+    void window.spark?.worktreeCleanup?.packagesMissing?.(activeWorkspaceId).then(
+      (missing) => {
+        if (missing) {
           emitLocalToast("Packages were removed", "Nobody used this worktree for a week. Install its packages again before you run it.");
         }
       },

@@ -1492,7 +1492,7 @@ export interface AppPreferences {
   // merged and nothing is left in it or using it. Default on. Off leaves such
   // a worktree in its project's merged group, one click from removal.
   worktreeAutoRemoveMerged?: boolean;
-  // Deletes the installed packages and build caches of a worktree an agent
+  // Deletes node_modules and .next from a worktree an agent
   // made once nobody used it for a week. Default on.
   worktreeFreeOldPackages?: boolean;
   // Extra git-ignored paths, per repo, that removal may delete because a

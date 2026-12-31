@@ -39,7 +39,7 @@ import { serversService } from "../servers/service";
 import { loadState, updateState } from "../storage";
 import { requestTerminalOp } from "../terminal-bridge";
 import { windowHoldsFolder } from "../window-held";
-import { startWorktreeSetup, worktreeSetupService } from "../worktree-setup";
+import { worktreeSetupService } from "../worktree-setup";
 import { startWorktreeSharing, worktreeShare } from "../worktree-share";
 import { runShareJob } from "../worktree-share/worker-client";
 import { publishState } from "../workspace-state-publish";
@@ -254,22 +254,6 @@ function startFreeingOldPackages(): void {
   plan(FIRST_PACKAGES_PASS_MS);
 }
 
-/** Runs the setup of a worktree whose packages were deleted. "manual" when its project has none. */
-async function restorePackages(workspaceId: string): Promise<"started" | "manual" | null> {
-  const { takePackagesMark } = await import("./old-packages");
-  const workspace = await takePackagesMark(await loadState(), workspaceId);
-  if (!workspace?.copyBranch) return null;
-  const started = await startWorktreeSetup({
-    sourceCwd: workspace.copyBranch.repoCwd,
-    worktreePath: workspace.cwd,
-    trigger: "agent",
-    workspaceId: workspace.id,
-    workspaceName: workspace.name,
-    branch: workspace.copyBranch.branch,
-  });
-  return started && "commands" in started && started.commands.length ? "started" : "manual";
-}
-
 // ── Free up space ──────────────────────────────────────────────────────────
 
 let spaceJob: AbortController | null = null;
@@ -405,7 +389,9 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
 
   handle("worktreeCleanup:railCleanUp", (_event, request: WorktreeRailCleanupRequest) => railCleanUp(request));
 
-  handle("worktreeCleanup:opened", (_event, workspaceId: unknown) => restorePackages(String(workspaceId)));
+  handle("worktreeCleanup:packagesMissing", async (_event, workspaceId: unknown) =>
+    (await import("./old-packages")).packagesMissing(await loadState(), String(workspaceId)),
+  );
 
   // The approval dialog's answer. Resolves with what the removal did, so the
   // dialog can show it; null when the request is no longer waited for.

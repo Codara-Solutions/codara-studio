@@ -1290,7 +1290,7 @@ function GitSettings({ workspaceCwd, selection, onSelect }: {
         />
         <ToggleRow
           title="Free the space of old worktrees"
-          desc="After a week without use, the installed packages and build caches of a worktree an agent made are deleted. Your files stay. Opening it runs its setup again."
+          desc="After a week without use, node_modules and .next are deleted from a worktree an agent made. Your files stay. When you open it again, Codara reminds you to install its packages."
           {...bindToggle("worktreeFreeOldPackages", preferences, setPreference)}
         />
         {workspaceCwd ? <WorktreeSetupFileField workspaceCwd={workspaceCwd} /> : null}
