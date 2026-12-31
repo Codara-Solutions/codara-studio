@@ -287,6 +287,9 @@ export async function repairSparkBuiltinEntries(
 
 export type SparkMcpMode = "studio" | "execute";
 
+/** Tells the server its agent answers in Chat, where a page can be shown, and not in a terminal. */
+export const CHAT_ENV = { SPARK_IN_CHAT: "1" } as const;
+
 /** The server as a launch passes it: command, argv and environment. */
 export function codaraStudioServerSpec(mode: SparkMcpMode): {
   command: string;
@@ -1142,7 +1145,8 @@ export function antigravityChatServer(): { name: string; command: string; args: 
   } catch {
     // No settings, or an empty or damaged file, name no server.
   }
-  return { name: SERVER_NAME, ...codaraStudioServerSpec("studio") };
+  const spec = codaraStudioServerSpec("studio");
+  return { name: SERVER_NAME, ...spec, env: { ...spec.env, ...CHAT_ENV } };
 }
 
 async function setAntigravityBuiltin(install: boolean): Promise<SparkBuiltinActionResult> {

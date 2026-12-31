@@ -11,7 +11,8 @@ export type ChatVisual = {
   at: number;
 } & (
   | { kind: "card"; card: ChatCard }
-  | { kind: "html"; height?: number; width?: number; summary?: string }
+  /** `kit`: made of Studio's own parts, which are served with it and not stored. */
+  | { kind: "html"; height?: number; width?: number; summary?: string; kit?: true }
   | { kind: "mcp-app"; server: string; tool: string; resourceUri: string; height?: number; toolItemId?: string }
 );
 

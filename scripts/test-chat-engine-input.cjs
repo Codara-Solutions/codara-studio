@@ -231,7 +231,7 @@ async function launch() {
   const { prepareChatLaunch } = await bundle("launch", `export * from ${JSON.stringify(source("chat-engine", "launch.ts"))};`, {
     electron: `export const app = { isPackaged: false, getAppPath: () => ${JSON.stringify(ROOT)} };`,
     "../binary-resolver": "export const resolveBinary = async (name) => (globalThis.__launch.missing ? null : `/tools/${name}`);",
-    "../mcp-installer": "export const antigravityChatServer = () => globalThis.__launch.server ?? null;",
+    "../mcp-installer": "export const antigravityChatServer = () => globalThis.__launch.server ?? null; export const CHAT_ENV = { SPARK_IN_CHAT: '1' };",
     "../agent-launch-integration": `
       export const integrationFilesReady = async () => {};
       export const claudeLaunchArgs = (input) => ["--settings", "s", JSON.stringify(input)];
@@ -281,7 +281,8 @@ async function launch() {
   assert.equal(codex.env.SPARK_PANE_TOKEN, "mine");
   for (const key of ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "TERM_PROGRAM", "SPARK_AGENT_TOKEN", "OPENAI_API_KEY"]) assert.equal(codex.env[key], undefined, key);
   assert.ok(codex.env.PATH.startsWith(`/tools${path.delimiter}`));
-  assert.deepEqual(JSON.parse(codex.launchArgs[2]), { userArgs: [], trustCwd: ROOT });
+  assert.deepEqual(JSON.parse(codex.launchArgs[2]), { userArgs: [], chat: true, trustCwd: ROOT });
+  assert.equal(codex.env.SPARK_IN_CHAT, "1", "Studio's tools learn their agent answers in Chat");
   assert.deepEqual(calls.leases, [["Codex", "work", "chat:chat-1"]]);
   codex.release();
   codex.release();

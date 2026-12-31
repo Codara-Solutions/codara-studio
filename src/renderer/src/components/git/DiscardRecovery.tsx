@@ -8,11 +8,13 @@ interface Props {
   cwd: string;
   disabled: boolean;
   runAction: (id: string, fn: () => Promise<GitOpResult>) => Promise<boolean>;
+  /** The checkpoint tool is on this computer, so the panel's menu can offer it. */
+  onAvailable: (available: boolean) => void;
 }
 
 // Keyed by checkout. Opening the list, refreshing it and attempting a restore
 // are the only reasons to run the tool. A status poll must never launch it.
-export default function DiscardRecovery({ cwd, disabled, runAction }: Props): React.ReactElement | null {
+export default function DiscardRecovery({ cwd, disabled, runAction, onAvailable }: Props): React.ReactElement | null {
   const [available, setAvailable] = useState(false);
   const [open, setOpen] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -21,6 +23,8 @@ export default function DiscardRecovery({ cwd, disabled, runAction }: Props): Re
   useEffect(() => {
     void window.spark.git.hasDiscardCheckpointTool?.().then(setAvailable, () => setAvailable(false));
   }, []);
+
+  useEffect(() => onAvailable(available), [available, onAvailable]);
 
   useEffect(() => {
     if (!open) return;
@@ -96,7 +100,7 @@ export default function DiscardRecovery({ cwd, disabled, runAction }: Props): Re
                   {row.restorable && (
                     <button
                       type="button"
-                      className="lane-action"
+                      className="tree-do"
                       disabled={disabled}
                       aria-label={`Restore ${row.files.join(", ")} from ${day} ${time}`}
                       onClick={() => void restore(row.id)}

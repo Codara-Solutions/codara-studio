@@ -20,6 +20,7 @@ const STUBS = {
     module.exports = {
       saveVisual: async (entry) => { if (globalThis.storeFull) throw new Error("full"); saved.set(entry.visual.id, entry); return entry.visual; },
       readVisual: async (id) => saved.get(id)?.visual ?? null,
+      readVisualState: async () => null,
       readVisualContent: async (id) => saved.get(id)?.content ?? null,
     };`,
 };

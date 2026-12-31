@@ -499,14 +499,6 @@ async function lowContrast(page: Page, scope = "body") {
       for (const node of chain.reverse()) {
         const bg = rgba(getComputedStyle(node).backgroundColor);
         if (bg[3] > 0) color = over(bg, color);
-        // The lanes and commit surfaces are painted behind their content by a
-        // pseudo-element.
-        const card = getComputedStyle(node, "::before");
-        const painted = ["lane", "lane-head", "scm-own-commit"].some((name) => node.classList.contains(name));
-        if (painted && card.content !== "none" && card.display !== "none") {
-          const fill = rgba(card.backgroundColor);
-          if (fill[3] > 0) color = over(fill, color);
-        }
       }
       return color;
     };
@@ -563,29 +555,9 @@ async function around(page: Page, selectors: string[], pad = 8, fullWidth = fals
   );
 }
 
-// Moves this checkout's lane among the lanes ("first" or "middle"), or back
-// where it was ("back"). Only for pictures: in the app the checkout's lane
-// comes after the others, so the marker is checked in every row position.
-async function moveOwnLane(page: Page, where: "first" | "middle" | "back") {
-  await page.evaluate((where) => {
-    const own = document.querySelector<HTMLElement>('[data-testid="source-lane"][data-own]');
-    const list = own?.parentElement;
-    if (!own || !list) return;
-    const w = window as unknown as { __ownNext?: Node | null };
-    if (!("__ownNext" in w)) w.__ownNext = own.nextSibling;
-    const others = Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-testid="source-lane"]:not([data-own])'));
-    if (where === "first") list.insertBefore(own, others[0] ?? null);
-    else if (where === "middle") list.insertBefore(own, others[others.length - 1] ?? null);
-    else list.insertBefore(own, w.__ownNext ?? null);
-  }, where);
-  await page.waitForTimeout(200);
-}
-
 // The pictures the owner compares (DESIGN.md, "Soft depth, edge to edge"):
 // the window, Settings and the session picker at 1x; the rail and Source
-// Control at 2x; this checkout's lane as the last, a middle and the first row
-// of the lanes surface at 4x, and hover and press on a lane row and a rail
-// row; then Source Control showing a repository line and its picker. Each set
+// Control at 2x; hover and press on a branch of the tree and on a rail row at 4x; then Source Control showing a repository line and its picker. Each set
 // also writes every text under 4.5:1 to <set>-contrast.json.
 test("look pictures: screens, close-ups and states", async () => {
   const dir = process.env.LOOK_SHOTS;
@@ -663,49 +635,24 @@ test("look pictures: screens, close-ups and states", async () => {
       return;
     }
 
-    // 4x: this checkout's lane as the last row of the lanes surface (where
-    // the old stripe bent around the corner), with the row above it.
-    await page.locator("#source-control-tab-agents").click();
-    const lanes = '[data-testid="source-lane"]';
-    const own = `${lanes}[data-own]`;
-    const ownRow = `${own} .lane-row`;
-    const lastOther = `${lanes}:not([data-own]):nth-last-child(1 of ${lanes}:not([data-own]))`;
-    const ownHead = `${own} :is(.lane-head, .lane-row)`;
-    const ownActions = `${own} .lane-own-actions`;
-    await shot4("x4-own-last", await around(page, [lastOther, ownHead, ownActions], 6, true));
-    await page.hover(ownRow);
+    // Hover and press on a branch in the tree.
+    const branch = '[data-testid="source-lane"][data-lane-branch="fix/login-redirect"]';
+    const tree = '[data-testid="source-tree"]';
+    await page.locator(branch).scrollIntoViewIfNeeded();
+    await page.hover(branch);
     await page.waitForTimeout(250);
-    await shot4("x4-own-hover", await around(page, [lastOther, ownHead, ownActions], 6, true));
-
-    // Hover and press on a lane row in the middle of the surface.
-    const middleRow = `${lanes}[data-lane-branch="fix/login-redirect"] .lane-row`;
-    const allLanes = [`${lanes}:not([data-own])`, ownHead, ownActions];
-    await page.hover(middleRow);
-    await page.waitForTimeout(250);
-    await shot4("x4-lane-hover", await around(page, [...allLanes, lastOther], 6, true));
+    await shot4("x4-tree-hover", await around(page, [branch], 40, true));
     await page.mouse.down();
     await page.waitForTimeout(150);
-    await shot4("x4-lane-press", await around(page, [...allLanes, lastOther], 6, true));
+    await shot4("x4-tree-press", await around(page, [branch], 40, true));
     // Released off the row, so nothing unfolds.
     await page.mouse.move(WIDTH / 2, 6);
     await page.mouse.up();
-
-    // Folded, the checkout's lane is one row.
-    await page.locator(ownRow).click();
+    await page.locator(branch).getByRole("button").click();
     await page.mouse.move(WIDTH / 2, 6);
     await page.waitForTimeout(400);
-    await shot("crop-scm-folded", scmClip);
-    // Folded and last, its row ends the surface: the tint's bottom corners
-    // follow the surface's.
-    await shot4("x4-own-folded", await around(page, [lastOther, ownHead], 6, true));
-    await moveOwnLane(page, "middle");
-    await shot4("x4-own-middle", await around(page, [`${lanes}:not([data-own])`, ownHead], 6, true));
-    await moveOwnLane(page, "first");
-    await shot4("x4-own-first", await around(page, [`${lanes}:not([data-own])`, ownHead], 6, true));
-    await moveOwnLane(page, "back");
-    await page.locator(ownRow).click();
-    await page.mouse.move(WIDTH / 2, 6);
-    await page.waitForTimeout(400);
+    await shot("crop-scm-open", scmClip);
+    report.tree = await lowContrast(page, tree);
 
     // Hover and press on a rail row inside a folder, beside the selected one.
     const railRow = '[data-workspace-id="wt-login"]';

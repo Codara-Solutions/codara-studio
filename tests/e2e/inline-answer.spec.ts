@@ -64,7 +64,7 @@ test("An inline comparison stays with its pane, beside the terminal", async () =
     await page.getByRole("button", { name: "Show comparison: Plan <img>" }).click();
     await card.getByRole("button", { name: "Earlier visual" }).click();
     await expect(card).toContainText("28 USD");
-    // It stays until closed: moving, clicking and typing in the terminal leave it.
+    // Moving, clicking and typing in the terminal leave it.
     const left = (await screen.boundingBox())!;
     await page.mouse.move(left.x + 40, left.y + 200, { steps: 5 });
     await page.mouse.click(left.x + 40, left.y + 200);
@@ -91,6 +91,28 @@ test("An inline comparison stays with its pane, beside the terminal", async () =
     await test.info().attach("Comparison beside the terminal", {
       body: await takeScreenshot(panel), contentType: "image/png",
     });
+
+    // Once the line it came with has scrolled away it folds into its button, but not while it is in use.
+    const print = (lines: number) => app.evaluate(({ BrowserWindow }, [paneId, text]) => {
+      for (const window of BrowserWindow.getAllWindows()) window.webContents.send(`pty:data:${paneId}`, text);
+    }, [id!, "more output\r\n".repeat(lines)] as const);
+    await panel.hover();
+    await print(3);
+    await print(200);
+    await page.waitForTimeout(500);
+    await expect(panel).toBeVisible();
+    await page.mouse.click(left.x + 40, left.y + left.height - 10);
+    await expect(panel).toHaveCount(0);
+    const toggle = page.getByRole("button", { name: "Show comparison: Changes by feature" });
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    // Opened by hand it does not fold right away.
+    await toggle.click();
+    await expect(panel).toBeVisible();
+    await page.mouse.move(left.x + 40, left.y + left.height - 10);
+    await print(200);
+    await page.waitForTimeout(1_000);
+    await expect(panel).toBeVisible();
+    await expect(panel).toHaveCount(0, { timeout: 15_000 });
   } finally {
     await app.close();
   }

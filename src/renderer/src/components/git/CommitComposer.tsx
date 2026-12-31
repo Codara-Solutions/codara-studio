@@ -2,11 +2,8 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   CommitIcon,
   IconButton,
-  PullIcon,
-  PushIcon,
   SparkleIcon,
   Spinner,
-  SyncIcon,
 } from "./git-ui";
 import "./source-control.css";
 
@@ -31,15 +28,7 @@ interface Props {
   /** The repository committed to, named when it is not the workspace's own. */
   repoName?: string;
   detached: boolean;
-  upstream?: string;
-  ahead: number;
-  behind: number;
-  onPush: () => void;
-  onPull: () => void;
-  onFetch: () => void;
 }
-
-type CommitBoxProps = Omit<Props, "upstream" | "ahead" | "behind" | "onPush" | "onPull" | "onFetch">;
 
 // Button labels sit in half-width flex children, so they clip with an ellipsis
 // instead of pushing their icon out of the button when the panel is narrow.
@@ -49,7 +38,7 @@ const ELLIPSIS: React.CSSProperties = {
   whiteSpace: "nowrap",
 };
 
-// The commit box at the top of Source Control's Changes tab, VS Code's way:
+// The commit box of Source Control, under the work not saved yet, VS Code's way:
 // the message, with its generate button inside, and one Commit button whose
 // arrow holds Amend. Commit is the panel's one accent-filled action.
 export default function CommitComposer({
@@ -67,7 +56,7 @@ export default function CommitComposer({
   branch,
   repoName,
   detached,
-}: CommitBoxProps): React.ReactElement {
+}: Props): React.ReactElement {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -99,6 +88,30 @@ export default function CommitComposer({
   useEffect(() => {
     if (!moreOpen && held && !boxRef.current?.contains(document.activeElement)) setHeld(false);
   }, [moreOpen, held]);
+  // The same for a press on a row below the box: it takes focus out of the
+  // message, and the row must not move away before the release.
+  const pressed = useRef(false);
+  useEffect(() => {
+    if (!writing) return;
+    const down = () => {
+      pressed.current = true;
+    };
+    const up = () => {
+      pressed.current = false;
+      // After the click this release makes.
+      window.setTimeout(() => {
+        if (!boxRef.current?.contains(document.activeElement)) setHeld(false);
+      }, 0);
+    };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+    };
+  }, [writing]);
   useEffect(() => {
     const ta = taRef.current;
     if (!ta) return;
@@ -163,7 +176,7 @@ export default function CommitComposer({
       data-writing={writing ? "true" : undefined}
       onBlur={(event) => {
         const next = event.relatedTarget as Node | null;
-        if (!next || !event.currentTarget.contains(next)) setHeld(false);
+        if (!next || !event.currentTarget.contains(next)) setHeld(pressed.current);
       }}
       style={{
         position: "relative",
@@ -382,174 +395,5 @@ export default function CommitComposer({
         </div>
       )}
     </div>
-  );
-}
-
-/** Pull, Push and Fetch beside the branch, as small icons with their counts. */
-export function GitSyncButtons({
-  busy,
-  upstream,
-  ahead,
-  behind,
-  onPush,
-  onPull,
-  onFetch,
-}: Pick<Props, "busy" | "upstream" | "ahead" | "behind" | "onPush" | "onPull" | "onFetch">): React.ReactElement {
-  const anyBusy = busy !== null;
-  const tracking = upstream ? ` (tracking ${upstream})` : "";
-  return (
-    <div aria-label="Remote repository actions" style={{ display: "flex", gap: 2, padding: "0 6px 0 2px", flex: "0 0 auto" }}>
-      <SyncButton
-        label="Pull"
-        title={`Pull: download remote commits and integrate them into this branch${tracking}`}
-        onClick={onPull}
-        disabled={anyBusy}
-        count={behind}
-        busy={busy === "pull"}
-      >
-        <PullIcon />
-      </SyncButton>
-      <SyncButton
-        label="Push"
-        title={`Push: upload this branch's local commits to the remote${tracking}`}
-        onClick={onPush}
-        disabled={anyBusy}
-        count={ahead}
-        busy={busy === "push"}
-      >
-        <PushIcon />
-      </SyncButton>
-      <SyncButton
-        label="Fetch"
-        title="Fetch: download remote updates without changing this branch or your files"
-        onClick={onFetch}
-        disabled={anyBusy}
-        busy={busy === "fetch"}
-      >
-        <SyncIcon />
-      </SyncButton>
-    </div>
-  );
-}
-
-// A compact pill button for push / pull / fetch, with an optional ahead/behind
-// count riding alongside the icon.
-function SyncButton({
-  label,
-  title,
-  onClick,
-  disabled,
-  busy = false,
-  count,
-  children,
-}: {
-  label: string;
-  title: string;
-  onClick: () => void;
-  disabled: boolean;
-  busy?: boolean;
-  count?: number;
-  children: React.ReactNode;
-}): React.ReactElement {
-  const [hover, setHover] = useState(false);
-  const lit = hover && !disabled;
-  return (
-    <button
-      type="button"
-      title={title}
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => {
-        if (!disabled) onClick();
-      }}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      style={{
-        appearance: "none",
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 3,
-        height: 22,
-        minWidth: 22,
-        padding: "0 3px",
-        borderRadius: 5,
-        border: "none",
-        background: lit ? "var(--hover)" : "transparent",
-        color: disabled ? "var(--muted-2)" : lit ? "var(--ink)" : "var(--muted)",
-        cursor: "default",
-        opacity: disabled ? 0.5 : 1,
-        transition:
-          "background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)",
-      }}
-    >
-      {busy ? <Spinner size={11} /> : children}
-      {count ? (
-        <span
-          style={{
-            fontFamily: "var(--font-mono)",
-            fontSize: 10,
-            fontWeight: 700,
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          {count}
-        </span>
-      ) : null}
-    </button>
-  );
-}
-
-/**
- * The branch's sync state in a word, beside its name: "in sync" when there is
- * nothing to pull or push, "not published" when the remote has no copy yet.
- * Counts to pull or push already ride on the branch and on Pull and Push.
- */
-export function GitSyncNote({
-  upstream,
-  ahead,
-  behind,
-  detached,
-}: {
-  upstream?: string;
-  ahead: number;
-  behind: number;
-  detached: boolean;
-}): React.ReactElement | null {
-  if (detached) return null;
-  const style: React.CSSProperties = {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: 3,
-    // Drop whole words before shortening the branch name on a narrow rail.
-    containerType: "inline-size",
-    flex: upstream ? "0 200 56px" : "0 200 84px",
-    minWidth: 0,
-    overflow: "hidden",
-    fontFamily: "var(--font-sans)",
-    fontSize: 11.5,
-    fontWeight: 400,
-    color: "var(--muted)",
-    whiteSpace: "nowrap",
-  };
-  if (!upstream) {
-    return (
-      <span data-testid="git-sync-note" title="The remote has no copy of this branch. Push publishes it" style={style}>
-        <span className="scm-unpublished">not published</span>
-      </span>
-    );
-  }
-  if (ahead > 0 || behind > 0) return null;
-  return (
-    <span
-      data-testid="git-sync-note"
-      title={`Nothing to pull or push: matches ${upstream} as of the last fetch`}
-      style={style}
-    >
-      <span aria-hidden style={{ color: "color-mix(in oklab, var(--ok) 80%, var(--muted))" }}>
-        ✓
-      </span>
-      <span className="scm-synced">in sync</span>
-    </span>
   );
 }

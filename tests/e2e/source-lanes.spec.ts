@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { openCommitBox } from "./source-control-fixture";
 
 // Source Control's agent lanes (DESIGN.md, "Source Control"), against real git
 // worktrees of one repository and a scripted `gh` with one failing and one
@@ -210,12 +211,14 @@ cat "$file"
 }
 
 const lane = (page: Page, branch: string) => page.locator(`[data-testid="source-lane"][data-lane-branch="${branch}"]`);
-// Where an element sits as it is, with no scrolling here: fully inside the Changes
-// tab's scroller, and what a click at its centre would really land on.
+// One row is unfolded at a time.
+const detail = (page: Page) => page.getByTestId("source-lane-detail");
+// Where an element sits as it is, with no scrolling here: fully inside the
+// tree's scroller, and what a click at its centre would really land on.
 async function inView(page: Page, testId: string) {
-  return page.getByTestId("source-lanes").getByTestId(testId).first().evaluate((node) => {
+  return page.getByTestId("source-tree").getByTestId(testId).first().evaluate((node) => {
     const box = node.getBoundingClientRect();
-    const scroller = (document.getElementById("source-control-tabpanel-agents") as HTMLElement).getBoundingClientRect();
+    const scroller = (document.getElementById("source-control-tabpanel-tree") as HTMLElement).getBoundingClientRect();
     const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
     return {
       clickable: node === hit || node.contains(hit),
@@ -227,7 +230,7 @@ async function inView(page: Page, testId: string) {
 }
 
 const laneOrder = (page: Page) =>
-  page.getByTestId("source-lanes").getByTestId("source-lane").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-lane-branch")));
+  page.getByTestId("source-tree").getByTestId("source-lane").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-lane-branch")));
 
 async function shots(page: Page, name: string): Promise<void> {
   const dir = process.env.SOURCE_LANES_SHOTS;
@@ -241,7 +244,7 @@ async function shots(page: Page, name: string): Promise<void> {
   await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
 }
 
-test("every checkout is a lane with its changes, its PR and its next step", async () => {
+test("every checkout is on the tree with its changes, its pull request and its next step", async () => {
   test.skip(process.platform === "win32", "the fake gh is a POSIX script");
   test.setTimeout(180_000);
   const fixture = await prepare();
@@ -250,68 +253,56 @@ test("every checkout is a lane with its changes, its PR and its next step", asyn
     app = await electron.launch({ args: ["."], env: fixture.env });
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
-    const agents = page.locator("#source-control-tab-agents");
-    const changes = page.locator("#source-control-tab-changes");
-    await agents.click({ timeout: 45_000 });
-    await expect(page.getByTestId("source-lanes")).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByTestId("source-tree")).toBeVisible({ timeout: 45_000 });
 
-    await test.step("lanes are ordered by what needs the user, the active checkout last", async () => {
-      await expect(lane(page, "feat/failing").getByTestId("workspace-pull-request")).toHaveAttribute("data-checks", "failing", { timeout: 30_000 });
-      await expect(lane(page, "feat/ready").getByTestId("workspace-pull-request")).toHaveAttribute("data-checks", "passing", { timeout: 30_000 });
-      await expect.poll(() => laneOrder(page)).toEqual(["feat/failing", "feat/ready", "feat/idle", "main"]);
-      await expect(lane(page, "main")).toHaveAttribute("data-own", "true");
-      await expect(lane(page, "main")).toContainText("this checkout");
-      await expect(lane(page, "feat/idle")).toContainText("+3", { timeout: 20_000 });
-      await expect(lane(page, "feat/idle")).toContainText("no PR");
-      // A lane's size stays over the copy holding its place, also beside a PR mark.
-      const size = lane(page, "feat/failing").getByTestId("source-lane-size");
-      const [shown, held] = await Promise.all([size.boundingBox(), lane(page, "feat/failing").locator(".lane-size-spacer").boundingBox()]);
-      expect({ x: Math.round(shown!.x), y: Math.round(shown!.y) }).toEqual({ x: Math.round(held!.x), y: Math.round(held!.y) });
+    await test.step("each branch says its state, this checkout's own work on top", async () => {
+      await expect(lane(page, "feat/failing")).toContainText("A check failed", { timeout: 30_000 });
+      await expect(lane(page, "feat/failing")).toHaveAttribute("data-tone", "bad");
+      await expect(lane(page, "feat/ready")).toContainText("Ready to merge", { timeout: 30_000 });
+      await expect(lane(page, "feat/ready")).toHaveAttribute("data-tone", "ok");
+      await expect(lane(page, "feat/idle")).toContainText("2 files changed", { timeout: 20_000 });
+      await expect(lane(page, "feat/idle")).toHaveAttribute("data-tone", "quiet");
+      expect([...(await laneOrder(page))].sort()).toEqual(["feat/failing", "feat/idle", "feat/ready"]);
+      await expect(page.getByTestId("source-changes")).toContainText("1 file not saved yet");
     });
 
-    await test.step("today's detail lives in Changes, merged lanes in their fold", async () => {
-      await changes.click();
-      const panel = page.locator("#source-control-tabpanel-changes");
-      await expect(panel.getByText("notes.md")).toBeVisible({ timeout: 15_000 });
-      await expect(panel.getByRole("button", { name: "Pull", exact: true })).toBeVisible();
-      await expect(panel.getByText("History", { exact: true })).toBeVisible();
-      await agents.click();
-      await expect(page.getByRole("tablist", { name: "GitHub rooms" })).toHaveCount(0);
-      await expect(page.getByTestId("source-lanes").getByTestId("workspace-merged-fold")).toContainText("1 already in main", { timeout: 30_000 });
+    await test.step("a merged worktree waits in its fold, and its commits stay as a loop", async () => {
+      await expect(page.getByTestId("source-tree").getByTestId("workspace-merged-fold")).toContainText("1 already in main", { timeout: 30_000 });
       await expect(lane(page, "feat/old")).toHaveCount(0);
+      await expect(page.getByTestId("commit-row").filter({ hasText: "merged work" })).toBeVisible();
     });
 
     await test.step("the row unfolds a lane and stays in this workspace", async () => {
       await lane(page, "feat/idle").getByRole("button", { expanded: false }).click();
-      await expect(lane(page, "feat/idle").getByTestId("source-lane-file")).toHaveCount(2);
-      await expect(lane(page, "feat/idle").getByTestId("source-lane-file").first()).toContainText("idle.ts");
+      await expect(detail(page).getByTestId("source-lane-file")).toHaveCount(2);
+      await expect(detail(page).getByTestId("source-lane-file").first()).toContainText("idle.ts");
       await expect(page.locator('[data-workspace-id="ws-app"]')).toHaveAttribute("data-active", "true");
     });
 
     await test.step("each lane offers its next step", async () => {
       await lane(page, "feat/failing").getByRole("button", { expanded: false }).click();
-      const fix = lane(page, "feat/failing").locator('[data-git-fix="checks"]');
-      await expect(fix).toHaveText("Fix checks");
+      const fix = detail(page).locator('[data-git-fix="checks"]');
+      await expect(fix).toHaveText("Ask an agent to fix it");
       await lane(page, "feat/ready").getByRole("button", { expanded: false }).click();
       // Unfolding near the bottom of the narrow panel brings the buttons into view.
       await expect.poll(() => inView(page, "source-lane-merge")).toMatchObject({ clickable: true, above: true, below: true });
       expect((await inView(page, "source-lane-merge")).panelWidth).toBeLessThan(300);
-      await lane(page, "feat/ready").getByTestId("source-lane-merge").scrollIntoViewIfNeeded();
+      await detail(page).getByTestId("source-lane-merge").scrollIntoViewIfNeeded();
       await shots(page, "lanes");
-      await lane(page, "feat/ready").getByTestId("source-lane-merge").click();
+      await detail(page).getByTestId("source-lane-merge").click();
       const dialog = page.getByRole("dialog");
       await expect(dialog).toContainText("#43", { timeout: 20_000 });
       await page.keyboard.press("Escape");
       await expect(dialog).toHaveCount(0);
     });
 
-    await test.step("the commit box sits at the top of the active lane and commits this checkout", async () => {
-      await changes.click();
+    await test.step("the commit box sits above the files and commits this checkout", async () => {
+      await openCommitBox(page);
       const dock = page.getByTestId("commit-box");
       const message = dock.getByRole("textbox", { name: "Commit message" });
       await message.scrollIntoViewIfNeeded();
       await expect(message).toBeVisible();
-      const firstFile = page.locator("#source-control-tabpanel-changes").getByText("notes.md");
+      const firstFile = page.getByTestId("source-changes-detail").getByText("notes.md");
       expect((await dock.boundingBox())!.y).toBeLessThan((await firstFile.boundingBox())!.y);
       await dock.getByRole("button", { name: "More commit options" }).click();
       // A click needs the item on screen: the panel scrolls and must not clip the menu.
@@ -327,30 +318,31 @@ test("every checkout is a lane with its changes, its PR and its next step", asyn
     });
 
     await test.step("a lane's committed file opens in that lane's workspace", async () => {
-      await agents.click();
-      await lane(page, "feat/idle").getByTestId("source-lane-file").filter({ hasText: "idle.ts" }).click();
+      await lane(page, "feat/idle").getByTestId("source-lane-row").click();
+      await detail(page).getByTestId("source-lane-file").filter({ hasText: "idle.ts" }).click();
+      await expect(page.getByTestId("file-lines")).toContainText("+a");
+      await page.getByTestId("file-open-tab").click();
       await expect(page.locator('[data-workspace-id="wt-idle"]')).toHaveAttribute("data-active", "true", { timeout: 15_000 });
       // idle.ts is committed, so there is no working-tree diff to show.
       await expect(page.getByRole("tab", { name: /^idle\.ts/ })).toBeVisible({ timeout: 20_000 });
       await expect(page.locator(".cm-content")).toContainText("a", { timeout: 20_000 });
-      await expect.poll(() => laneOrder(page)).toContain("main");
       await expect(lane(page, "feat/idle")).toHaveAttribute("data-own", "true");
     });
 
-    await test.step("the journey marks failed checks as failed, with no green tick", async () => {
+    await test.step("the branch you are on names its failed check", async () => {
       await page.locator('[data-workspace-id="wt-failing"]').click();
       await expect(lane(page, "feat/failing")).toHaveAttribute("data-own", "true", { timeout: 15_000 });
-      const current = page.getByRole("button", { name: /#42.*into main.*1 failed/ });
-      await expect(current).toBeVisible({ timeout: 30_000 });
+      await expect(lane(page, "feat/failing")).toContainText("A check failed", { timeout: 30_000 });
       await shots(page, "branch-checks");
-      await current.click();
-      await expect(page.getByRole("list", { name: "Pull request checks" })).toContainText("build");
-      const journey = page.getByRole("list", { name: "Review journey" });
-      const failed = journey.locator('[role="listitem"][data-state="failed"]');
-      await expect(failed).toContainText("Checks found problems", { timeout: 30_000 });
-      await expect(failed).toContainText("✕");
-      await expect(failed).not.toContainText("✓");
-      await journey.scrollIntoViewIfNeeded();
+      await page.locator("#source-control-tab-pull-requests").click();
+      const own = page.getByTestId("pull-request-row").first();
+      await expect(own).toContainText("A check failed", { timeout: 30_000 });
+      await own.locator("[aria-expanded]").first().click();
+      const checks = page.getByRole("list", { name: "Pull request checks" });
+      await expect(checks).toContainText("build", { timeout: 30_000 });
+      await expect(checks).toContainText("failed");
+      await expect(own).toContainText("0 of 1 passed");
+      await expect(checks).not.toContainText("✓");
       await shots(page, "own-lane-failed");
     });
   } finally {

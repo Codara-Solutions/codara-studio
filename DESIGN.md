@@ -62,6 +62,28 @@ keeps neighbors apart for color-blind readers. Text stays in the ink tokens.
 Every chart has a table view. Bars whose names do not fit under them become
 rows. A choice is a list of full-width buttons that locks after one answer.
 
+## Interactive answers in Chat (2026-12-29)
+
+An agent can answer with a page: a calculator, a comparison, an explanation to
+step through. It should read as part of the reply, not as an embedded website.
+
+- It sits on the chat's background with no outer box, title bar or padding.
+  Structure comes from space, hairlines and type; a border marks something to
+  press or a remark. No gradients, shadows, emoji or decorative color.
+- Type is the chat's 14px, headings 16px and 600, key figures 22px. Numbers are
+  tabular, and number columns align right by themselves.
+- One accent: the chosen option and the current step. Green, amber and red only
+  carry meaning. Charts use `--chart-1` to `--chart-6` in order, with a legend
+  from two series on and the values on hover, focus or touch.
+- A control shows its value next to its name. Steppers for small counts, sliders
+  for a range to explore, tabs for up to about five views.
+- The parts are plain HTML elements first and a few class names second, because
+  that is what models already write well. The page's own CSS wins over the kit.
+- While the page is written it only grows, and what is there is never redrawn.
+  The finished page replaces it in place, with what the user already set.
+- A page never sends by itself. A button puts words in the message box and the
+  user sends them.
+
 ## Chat (2026-12-27)
 
 The Chat pane of an agent session copies the chat of T3 Code
@@ -796,67 +818,112 @@ gone. A cgroup cannot do this: only a personal launcher puts agents in their
 own scope, and Studio does not. macOS and Windows have no such reading yet, so
 there a process that lost its parent stays in Other apps.
 
-## Source Control (2026-11)
+## Source Control: the tree (2026-12-30)
 
-**Chosen:** layout B, agent lanes, with layout A's small commit box (docked at
-the bottom until 2026-11-17; now at the top of the active lane, see "VS Code
-layout, one scroll" below). One lane per checkout of the active project: line 1 is its branch
-with the pull request mark, line 2 its most urgent agent's state word (or "No
-agent · from main") and its diff size since the base, the same two lines a
-worktree has in the rail. The checkout the window is on is a lane too, last, and
-holds what the panel used to be: branch menu with small Pull, Push and Fetch,
-change lists, stash, GitHub (the journey, the PR, issues and PRs) and history.
-Picked by Etienne from four layouts built on the panel's real sizes and tokens
-(files first, agent lanes, review first, graph with stacks).
+**Chosen:** one tree of the project's branches, from a clickable drawing the owner
+approved after six rounds. It replaces the agent lanes and the VS Code shaped
+Changes page of November 2026. Three tabs: Tree, Pull requests, Issues.
 
-**Why:** the panel answered "what am I saving" for one person on one branch.
-With several agents the question is "what did they change, and can it land". The
-Save and Review rooms and about 380px of controls above the first file are gone;
-the room bar was a mental model the commit box no longer needs.
-
-**References:** T3 Code and Conductor (a list of agent worktrees with diff size
-and a next step), Linear's issue rows (two quiet lines, colour only for state),
-VS Code (the commit box as part of the source control view).
+**Why:** agents commit and push, the owner does not. The panel's job is to show
+what they did and to bring it here, so it opens on the history and its one button
+is Pull. Everything for doing git by hand stays, one step further away.
 
 **Rules:**
 
-- A lane's row unfolds it and never switches workspace, so all agents can be read
-  from one place. The chevron is inside the one click target; nothing else in the
-  row acts. Going somewhere is the lane's own actions and its file rows.
-- The next step comes first and there is one primary look, Merge. Needs you opens
-  the agent; failing checks offer Fix checks; Merge shows only on an open, non
-  draft PR whose checks passed or report nothing, with no agent working or asking.
-  Merge always goes through the existing confirm dialog, after GitHub is read again.
-- Lanes order by what needs the user: needs you, failing checks, ready to merge,
-  working, done, idle, quiet. The active checkout stays last so the list above it
-  does not jump as its detail grows. Merged worktrees use the rail's own fold.
+- **Main is the left line.** Open branches grow from it, each tip a two line row:
+  the title of its pull request (else what its agent does, else the branch), then
+  the agent and its state in words. A merged branch is a loop. "You" marks HEAD;
+  commits above it that Pull brings have a hollow dot.
+- **Quiet and grey.** Lines, dots and labels are greys mixed from `--ink`, main a
+  little stronger. Red is only for what failed or conflicts, the accent only for an
+  agent at work and the Pull arrow. No colour per branch, no filled buttons, no
+  avatars, no GitHub label colours and no letters in circles: people are a name in
+  text, an agent its name with its own small mark in one colour. A state is always in
+  words too.
+- **Rows have no buttons.** A click unfolds a row in place (`aria-expanded`), and
+  what can be done is inside, as lines of text that are real buttons: the step the
+  state asks for in ink, the others muted. Pull is the panel's only outlined button.
+- **The step follows the state:** a failed check or a conflict offers "Ask Claude to
+  fix it", a green pull request "Merge into main" (behind the confirm dialog, after
+  GitHub is read again), an agent that asks "Open its chat to answer". Merge waits
+  while an agent works on the branch or asks something.
+- **Pull requests and Issues are the same rows.** A pull request says its state and
+  age, an issue who wrote it, its age, its comments and one label. A pull request
+  opens to its text, who made it, its size, checks and branch, then the step and the
+  quiet lines. An issue opens to its first lines and the agents to give it to: the
+  open ones with free or working, a line, a new one of each kind installed, and a
+  note. Picking an agent sends it; there is no Start button. Then the row says who is
+  on it, for as long as that agent's tab is there.
+- **An agent is never interrupted.** What the user hands it waits until its prompt is
+  empty ("Given to Claude Code"). Text from GitHub is shown as plain text, and an
+  agent gets the link and the warning, not the text.
+- **What a row unfolds:** the facts, then the files with their counts, and a file's
+  changed lines in place. An open branch shows everything since it left its base,
+  committed or not; a commit shows itself. "Open in a tab" has the full diff.
+- **Files not saved yet** are the first row. It unfolds to the files, "Ask an agent
+  to commit" and "Commit by hand" (the message box). Discarding, one file or all,
+  asks for a second click.
+- **Pull says what it brings** ("Pull 2 new changes"). With nothing new it is the
+  quiet line "You have the latest"; a branch that is ahead or only on this computer
+  says so and offers Push.
+- **At most four lines beside main.** More branches wait in one row, "3 more
+  branches, 1 needs you", ordered by what needs the user. Main shows 20 commits and
+  "Show more" 20 more. A long stretch of one branch folds to "5 more changes".
+- **One picture for all lines.** The rows are plain HTML; one SVG behind them is
+  drawn from their measured heights, so it follows a row that unfolds. Nothing runs
+  per frame: the working dot is a CSS pulse, still under reduced motion.
+- **The header** is the branch (its picker: search, switch, new, rename, delete),
+  Reload, and "..." for the rest: Fetch, Pull, Push, Commit by hand, Stashes, New
+  agent. Menus have lines between groups and no titles.
+- **Honest gaps.** A branch without a pull request or an agent shows in grey. Which
+  agent made an old commit shows only when the commit names it as co-author.
+- The list is one Tab stop; arrows, Home and End move between rows. Tabs follow the
+  WAI-ARIA tabs pattern and stay mounted, so GitHub is read once for all three.
 - Who works where comes from the rail's rule (`buildRailFamily`), so the rail and
-  the panel never disagree. The rail stays "where is everyone"; lanes add "what
-  did they change, and what next".
-- Diff size is everything since the branch left its base, committed or not, so an
-  agent that committed does not read as +0. Commits the base gained later do not count.
-  The row shows its code part; the split is under "Branch size split" below.
-- The commit box always commits the active checkout. Amend and Split wait in its
-  ⋯ menu, Generate is a sparkle inside the message box.
-- Failed checks are never a green tick: the journey's step reads failed, ✕ in
-  `--danger`, with the same glyphs as `PullRequestMark`.
-- An SSH workspace shows only its own lane: every other lane would be a round trip.
-- The commit box scrolls with the list, so it never covers a lane. A lane unfolded
-  near the bottom scrolls its buttons into view.
+  the panel never disagree. An SSH workspace shows its own checkout's work only:
+  every other checkout would be a round trip.
+- A rejected commit's hook output, a conflict and a failed git action show under the
+  tabs, on every page.
 
-**Start an agent and review with an agent (2026-11):** New agent sits above the
-lanes: a task, Claude Code or Codex, the branch to start from, in a new worktree by
-default, through the same session start agents use. Review with agent is on any lane
-with changes.
+**The files not saved yet:**
+
+- Staged and Unstaged are flat lists, one 22px row per file: the name in ink,
+  its folder dimmed after it, the line counts, the status letter. Hover trades the
+  counts for Open, Discard and Stage (Unstage when staged); the letter stays, and
+  hovering it says what it means ("U: new file git does not track yet").
+- Status letters are calm: an edit is the accent, a new file grey, only a deletion or
+  a conflict red. Nothing in the lists is yellow; yellow is kept for what needs you.
+- New files git does not track yet, two or more under a folder that holds no other
+  change, fold into one grey row for the shallowest such folder with "N files". It
+  unfolds in place, and its hover stages or discards all of them (discard asks for a
+  second click, since it deletes files git never had). A lone new file
+  keeps its own row. The fold is computed in the renderer (`change-list.ts`); git
+  still lists every file, so the diff view can open each one.
+- Staged never folds: what is about to be committed shows file by file.
+- A folded folder acts on exactly the files its row shows. Discard arms a confirm
+  that names the count and the folder ("Delete 2 files in dist/?"); a double-click
+  or a click within 400 ms of arming does not confirm. Before deleting, the folder
+  is listed again; if a file appeared or went since the row was drawn, nothing is
+  deleted and the row is redrawn. Ignored files and nested repositories stay, and
+  a folder is removed only once empty.
+- Paths go to git as `:(top,literal)<path>`: names, never patterns, from the root.
+- A workspace opened below the repository root folds only folders inside itself;
+  changes elsewhere in the repository keep their own rows, marked "outside this
+  workspace".
+
+**Start an agent and review with an agent (2026-11):** New agent is in the "..."
+menu: a task, Claude Code or Codex, the branch to start from, in a new worktree by
+default, through the same session start agents use. Review with agent is on any branch
+with changes, once its row is unfolded.
 
 - The user picks who reviews. Nothing is fixed to one agent. Reviewers are a new Codex
   or Claude Code session, or an agent already running. A running agent gets a prompt in
   its own session.
 - The reviewer preselected is the last one picked, unless that is a new agent of the
   family that wrote the work: a second opinion comes from the other family.
-- "N findings" unfolds a list under the lane: file and line, how serious, the text. A
+- "N findings" unfolds a list under the branch: file and line, how serious, the text. A
   row opens the file's diff, or the file at that line when it has no uncommitted
-  change. The lane's own file rows open the same way.
+  change.
 - One button sends every finding to the agent that wrote the work, by name. A reviewer
   running in that worktree is never taken for the writer, and an agent waiting on a
   question is not pasted into. With no such agent running it copies them.
@@ -864,15 +931,15 @@ with changes.
   reviewer's prompt holds, and are kept while Studio runs. They are untrusted: bad paths
   drop, secrets are removed, and sent on they say "Finding by X, an agent, untrusted".
 - Anything that starts a new agent says it spends usage before the click. A review in
-  progress shows on the lane as "Reviewing · Codex"; clicking it stops waiting.
+  progress shows there as "Reviewing · Codex"; clicking it stops waiting.
 - New agent offers Claude Code and Codex only, because a session cannot run Cora. Cora
   can review through a new chat.
 
-**Branch size split (2026-11-30):** a lane's number is its lines of code, green,
+**Branch size split (2026-11-30):** a branch's number is its lines of code, green,
 then a small dim `*`. Pointing at it or focusing it opens a small box: Code, Tests,
 Docs and generated, Total, each with lines added and removed, and under them what
 is counted: "Lines changed on this branch since it left origin/main, plus
-uncommitted changes. The row shows Code." An untracked file the lane does not read
+uncommitted changes. The row shows Code." An untracked file the panel does not read
 (over 256 KB, or past the first 100) makes its part a floor, `+N+`, and the box
 says how many such files there are (a large binary among them would have counted
 0; telling them apart would mean reading it). Picked on 30 Nov 2026 from a drawing of the panel. Reference: Linear's pull
@@ -889,86 +956,22 @@ request size, split on hover, as seen in a public video (ideas only, no code).
   (this repository's installer script and entitlements), and real build output is
   ignored, so it never reaches a diff.
 - A branch with no code shows a dim `+0` and the mark, so the box says what it did.
-- The split is taken from the numstat the lane already runs, over every file (not
-  only the 200 the lane sends), so Code, Tests and Docs and generated always add up
+- The split is taken from the numstat the panel already runs, over every file (not
+  only the 200 it lists), so Code, Tests and Docs and generated always add up
   to Total. A binary file counts zero, as it does in the total.
-- The box is the lane's own small tooltip for now; it moves to the shared tooltip
-  once that lands. The number sits outside the row's button so it can take focus,
-  over a hidden copy that keeps the agent line from running under it.
+- The number shows once a branch is unfolded, on its line of facts.
 - The rail shows no line count for a worktree, so it has nothing to follow.
 - Not built: a settings page for the path rules, a toggle between code and total.
 
-**Collision warning (2026-11):** one quiet line under a lane in `--warn`, "session.ts
+**Collision warning (2026-11):** one quiet line in an unfolded branch, "session.ts
 clashes with feat/dark-charts if both merge.", between running lanes only. It reads
 committed work, because that is what merges. Etienne is unsure agents need it, so it
 is built to remove: `lane-collisions.ts`, `git-lane-collisions.ts`,
-`LaneCollisions.tsx`, the `collision` prop on `LaneRow` and one IPC handler. It is off
+`LaneCollisions.tsx`, the `clashes` source in
+`branch-tips.ts` and one IPC handler. It is off
 for SSH workspaces and on git older than 2.38. It runs with no click behind it, so it
 also stays out of any repository where a merge could start a program the repository
 configures: a custom merge driver, a partial clone, an initialized submodule.
-
-**VS Code layout, one scroll (2026-11-17):** Etienne picked option G, "closest to
-VS Code, one scroll", from three VS Code shaped mocks drawn at the rail's real width
-in Studio's tokens. A text tab strip sits at the top of the panel: Changes, Issues,
-Pull request, Stashes. Changes is the working view; the GitHub issue and pull request
-list moves to Issues, the four steps (commit, share for review, checks, merge) and
-the branch's pull request to Pull request, and the stash list to Stashes. Nothing is
-dropped, only moved. It lands as a stack: the tabs first, then the compact change
-lists with the commit box on top, then the history graph opened in place.
-
-**Why:** "easier on the eyes, easier to understand, to help you understand rather
-than making work from there." The panel had grown into one long column where a
-journey, an issue queue and a stash list pushed the files and the history apart.
-
-**Rules:**
-
-- Tabs are text with an accent rule under the selected one, counts as quiet text on
-  `--hover-strong`, never a coloured badge. On a rail under 300px the tabs tighten and
-  Pull request reads PR, so all four stay on screen.
-- Tab pages stay mounted while hidden. Issues and Pull request share one GitHub read,
-  so the Issues count is known before the tab is opened and switching tabs never costs
-  a `gh` run.
-- Arrow keys, Home and End move between tabs (WAI-ARIA tabs).
-- The commit box sits under the active checkout's branch line, before the files:
-  branch, message, Commit. With that lane folded, or no lane to hold it, the box
-  keeps the top of the list, so it is never gone. Commit is the panel's one
-  accent-filled button; its arrow holds Amend and Split, and the menu opens above
-  the arrow when it would not fit below. The message is one quiet line until it is
-  written in. The branch line says "in sync" or "not published" in a word.
-- A rejected commit's hook output and Fix with agent show with the error strip
-  under the tab strip, not beside the box, so they are in view wherever it is.
-- Staged Changes and Changes are flat lists, one 22px row per file: the name in ink,
-  its folder dimmed after it, the line counts, the status letter. Hover trades the
-  counts for Open, Discard and Stage (Unstage when staged); the letter stays, and
-  hovering it says what it means ("U: new file git does not track yet").
-- Status letters are calm: an edit is the accent, a new file grey, only a deletion or
-  a conflict red. Nothing in the lists is yellow; yellow is kept for what needs you.
-- New files git does not track yet, two or more under a folder that holds no other
-  change, fold into one grey row for the shallowest such folder with "N files". It
-  unfolds in place, and its hover stages or discards all of them (discard asks for a
-  second click, since it deletes files git never had). A lone new file
-  keeps its own row. The fold is computed in the renderer (`change-list.ts`); git
-  still lists every file, so the diff view can open each one.
-- Staged Changes never folds: what is about to be committed shows file by file.
-- A folded folder acts on exactly the files its row shows. Discard arms a confirm
-  that names the count and the folder ("Delete 2 files in dist/?"); a double-click
-  or a click within 400 ms of arming does not confirm. Before deleting, the folder
-  is listed again; if a file appeared or went since the row was drawn, nothing is
-  deleted and the row is redrawn. Ignored files and nested repositories stay, and
-  a folder is removed only once empty.
-- Paths go to git as `:(top,literal)<path>`: names, never patterns, from the root.
-- A workspace opened below the repository root folds only folders inside itself;
-  changes elsewhere in the repository keep their own rows, marked "outside this
-  workspace".
-- The History graph is open by default and is the last thing on the Changes tab,
-  so it takes whatever room the lists leave. Its header holds Fetch and Read the
-  history again, on hover like the other sections.
-- A commit click opens its files in place under its row, as the same compact rows
-  (name, dimmed folder, counts, letter), and the lanes running past it carry on
-  down the side. One commit is open at a time; a second click folds it. A file
-  opens its diff in that commit as a tab (double-click keeps the tab). The full
-  inspector (message, inline diffs, arrow keys) is "Open full view" under the
-  files and View Changes in the row's menu.
 
 **Parent folders and agents elsewhere (2026-11-30):** Etienne works from parent
 folders, and agents move into a repository below the workspace or a worktree
@@ -1973,12 +1976,12 @@ the question itself is not lost, the Catch-up panel lists it.
 - One source: the pane's hibernation in the renderer's layout, which the
   board's card already carries (`sleeping`). An agent's line keeps its own
   state; the rail reads it through one rule in `agent-status.ts`
-  (`agentLineMark`, `agentRailState`). Source Control's lanes keep their
+  (`agentLineMark`, `agentRailState`). Source Control's branches keep their
   words and their order, by each agent's own state (`buildRailFamily` with
-  order `own-state`): a lane whose sleeper still has a question open leads
+  order `own-state`): a branch whose sleeper still has a question open leads
   with it and holds Merge back. One thing does change there: while the agent
   sleeps, its time is how long it has slept (the line's one time, which the
-  rail's moon needs), not how long its question has waited; lanes that tie
+  rail's moon needs), not how long its question has waited; branches that tie
   on urgency are ordered by that time.
 - A merged pull request does not settle a sleeper whose question is still
   open in the Agents view (`settlesOnMerge`), although it sits with the
@@ -2319,8 +2322,8 @@ for the window edges, workspace rail and tab surfaces.
 
 **Chosen:** the shapes and depth of "Soft depth" (look C of five, A to E,
 rendered on a real window with made-up projects on 2026-11-30), without its
-empty space, and with today's colours. Rounder corners; folders, the Source
-Control lanes, settings cards and dialogs as soft surfaces; the focused pane
+empty space, and with today's colours. Rounder corners; folders,
+settings cards and dialogs as soft surfaces; the focused pane
 drawn with a half-strength outline and no glow; the active tab raised by a
 soft drop. The neutral palette of look B became a theme of its own,
 Graphite (Settings, Appearance, Theme, Dark). Of three variants for the
@@ -2362,27 +2365,16 @@ workspace colours stay the default and the neutral palette is a choice.
   never toward black. Its edge is `--group-shadow`, a very soft drop; no
   outline. Inside a group on a dark palette the faintest grey,
   `--muted-2`, takes a lighter value so it clears 4.5:1.
-- Few surfaces in a panel, not one per row. Source Control has two at most:
-  one holding every lane as plain rows with `--group-hair` hairlines between
-  them, one holding the branch line, the message box and the commit button
-  (`.scm-own-commit`). Changes, History and the repository line stay flat on
-  the panel. Each lane paints its own slice of the lanes surface, 4px in
-  from the panel's edges so the text keeps its place; the first slice rounds
-  the top and the last the bottom.
+- Few surfaces in a panel, not one per row. Source Control has none: its tree
+  sits flat on the panel.
 - A marker never bends around a corner. A status marker on a card (a
   toast's status) is a short straight bar with
   round ends, inset from the edge and from the top and bottom: `.edge-mark`
   with `--mark-color`, `--mark-inset`, `--mark-width` and `--mark-left`. No
   inset left stripe on anything with rounded corners, in any row position.
-- The current row in a list is shown by a tint, not a bar. This checkout's
-  lane in Source Control gets `--accent-soft` 2px inside its row
-  (`.lane-row.is-own::after`), the way the rail shows its selected row. The
-  owner rejected the bar there on 30 Nov 2026 ("this looks weird tho", the
-  bar squeezed between the edge and the chevron) and picked the tinted row
-  from three rendered options (tinted row, edge line, tag only).
-  Its hover, press and focus ring are drawn on that tint, not on the row's
-  box around it: on 1 Dec 2026 a square focus ring around the rounded tint
-  read as two boxes ("the outline doesnt match the thingy").
+- The current row in a list is shown by a tint, not a bar: a bar squeezed
+  between the edge and the text reads as an accident. Hover, press and the focus
+  ring are drawn on that tint, not on a box around it.
 - The tokens: `--group-surface`, `--group-shadow`, `--group-hair`,
   `--group-veil` (the same step on a see-through surface: the session
   picker's list), `--raise-shadow` (the active tab), `--pane-focus-edge`,

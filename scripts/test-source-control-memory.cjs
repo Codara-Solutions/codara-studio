@@ -57,19 +57,23 @@ test("each repository keeps its own draft, and an empty one leaves no entry", ({
   assert.deepEqual([...store.map.keys()], ["codara.scm.draft:/work/beta"]);
 });
 
-test("the view is kept unless it is Changes, and an unknown stored view reads as Changes", ({ mod }) => {
+test("the view is kept unless it is the tree, and a view that is gone reads as the tree", ({ mod }) => {
   const store = storage();
   globalThis.localStorage = store;
-  assert.equal(mod.readView("/work/alpha"), "changes");
+  assert.equal(mod.readView("/work/alpha"), "tree");
   mod.writeView("/work/alpha", "issues");
   assert.equal(mod.readView("/work/alpha"), "issues");
-  mod.writeView("/work/alpha", "agents");
-  assert.equal(mod.readView("/work/alpha"), "agents");
-  assert.equal(mod.readView("/work/beta"), "changes");
-  mod.writeView("/work/alpha", "changes");
+  mod.writeView("/work/alpha", "pull-requests");
+  assert.equal(mod.readView("/work/alpha"), "pull-requests");
+  assert.equal(mod.readView("/work/beta"), "tree");
+  mod.writeView("/work/alpha", "tree");
   assert.equal(store.map.size, 0);
-  store.setItem("codara.scm.view:/work/alpha", "graph");
-  assert.equal(mod.readView("/work/alpha"), "changes");
+  for (const gone of ["agents", "changes", "graph"]) {
+    store.setItem("codara.scm.view:/work/alpha", gone);
+    assert.equal(mod.readView("/work/alpha"), "tree");
+  }
+  store.setItem("codara.scm.view:/work/alpha", "pull-request");
+  assert.equal(mod.readView("/work/alpha"), "pull-requests");
 });
 
 test("storage that throws keeps the defaults", ({ mod }) => {
@@ -80,11 +84,11 @@ test("storage that throws keeps the defaults", ({ mod }) => {
   mod.writeDraft("/work/alpha", "wip");
   mod.writeView("/work/alpha", "issues");
   assert.equal(mod.readDraft("/work/alpha"), "");
-  assert.equal(mod.readView("/work/alpha"), "changes");
+  assert.equal(mod.readView("/work/alpha"), "tree");
 });
 
 test("folds and scroll are kept per repository, for the 32 last shown", ({ mod }) => {
-  const folded = { staged: false, changes: true, history: false };
+  const folded = { staged: false, changes: true };
   mod.rememberRepo("/work/alpha", { sections: folded });
   mod.rememberRepo("/work/alpha", { scrollTop: 150 });
   assert.deepEqual(mod.recallRepo("/work/alpha"), { sections: folded, scrollTop: 150 });

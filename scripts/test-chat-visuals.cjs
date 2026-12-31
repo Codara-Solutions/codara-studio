@@ -206,6 +206,12 @@ async function storage(root) {
   assert.equal((await store.content(id(5))).length, 1300);
   assert.equal((await store.get(id(4))).kind, "html");
 
+  await store.saveState(id(5), '{"seats":4}');
+  for (const [n, json] of [[5, "[1]"], [5, "{"], [5, JSON.stringify({ a: "x".repeat(17_000) })], [9, "{}"], ["../x", "{}"]]) await store.saveState(typeof n === "number" ? id(n) : n, json);
+  assert.deepEqual([await open().state(id(5)), await store.state(id(9)), await store.state("../x")], ['{"seats":4}', null, null], "what the user set in a page comes back");
+  await store.remove(id(5));
+  assert.deepEqual((await fs.readdir(dir)).filter(name => name.includes(id(5))), [], "and goes with it");
+
   dir = path.join(root, "d");
   const late = main.VISUAL_LIMITS.unownedAge + 10;
   await open().save({ paneId: "p" }, visual(1));

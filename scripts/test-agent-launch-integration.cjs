@@ -323,6 +323,8 @@ async function main() {
         { command: claude.command, args: claude.args, env: claude.env },
         `${mode}: the same tools for every runtime`,
       );
+      const chat = parseToml(launch.codexStudioServerOverride(mode, true)).mcp_servers["codara-studio"];
+      assert.deepEqual({ ...chat.env }, { ...codex.env, SPARK_IN_CHAT: "1" }, "Codex clears the environment, so its own entry says it is in Chat");
     }
   });
 

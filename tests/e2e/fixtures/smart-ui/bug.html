@@ -1,0 +1,17 @@
+<ol class="flow">
+<li><b>Two tabs reload</b> Both send the same old refresh token
+<li><b>First request</b> Gets a new token, the old one is voided
+<li class="bad"><b>Second request</b> Its token was voided 40 ms ago, so the server ends the session
+<li><b>User</b> Signed out in both tabs
+</ol>
+<p>The token may be used once, and nothing makes the second tab wait for the first.</p>
+<label><input type="checkbox" name="fixed"> Show with the fix</label>
+<svg viewBox="0 0 700 170" aria-label="Requests of both tabs over time">
+<text x="0" y="44">Tab 1</text><text x="0" y="94">Tab 2</text><text x="0" y="144" style="fill:var(--muted-foreground)">Time</text>
+<path d="M60 140H690" stroke="var(--input)"/>
+<rect x="80" y="28" width="200" height="24" rx="6" fill="var(--chart-1)"/><text x="90" y="44" style="fill:var(--background)">Refresh with token A</text>
+<g v-if="!fixed"><rect x="130" y="78" width="200" height="24" rx="6" fill="var(--destructive)"/><text x="140" y="94" style="fill:var(--background)">Refresh with token A</text><text x="342" y="94" style="fill:var(--destructive)">Refused, session ended</text></g>
+<g v-if="fixed"><rect x="130" y="78" width="150" height="24" rx="6" fill="none" stroke="var(--input)" stroke-dasharray="4 4"/><text x="140" y="94" style="fill:var(--muted-foreground)">Waits for tab 1</text><rect x="288" y="78" width="170" height="24" rx="6" fill="var(--success)"/><text x="298" y="94" style="fill:var(--background)">Uses token B as well</text></g>
+<path d="M280 24v120" stroke="var(--muted-foreground)" stroke-dasharray="3 4"/><text x="286" y="158">Token A voided</text>
+</svg>
+<button ask="Apply the fix: let the second tab wait for the refresh of the first.">Apply this fix</button>

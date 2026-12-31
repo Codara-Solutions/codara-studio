@@ -60,7 +60,7 @@ function statusFor(clean) {
   return { isRepo: true, branch: "main", detached: false, ahead: 0, behind: 0, staged: [], unstaged: clean ? [] : [change], hasConflicts: false };
 }
 function logFor(head) {
-  return { isRepo: true, rows: [{ graph: "", hash: head, shortHash: head.slice(0, 7), subject: "s", isHead: true, parentHashes: [] }] };
+  return { isRepo: true, rows: [{ graph: "", hash: head, shortHash: head.slice(0, 7), subject: "s", isHead: true, refs: ["main"], parentHashes: [] }] };
 }
 
 function Ages() {
@@ -165,13 +165,13 @@ async function main() {
       outfile: path.join(directory, "harness.js"),
       jsx: "automatic",
       alias: { "@shared": path.join(ROOT, "src", "shared") },
-      loader: { ".css": "empty", ".svg": "dataurl", ".png": "dataurl" },
+      loader: { ".svg": "dataurl", ".png": "dataurl" },
       logLevel: "silent",
       define: { "process.env.NODE_ENV": '"production"' },
     });
     fs.writeFileSync(
       path.join(directory, "harness.html"),
-      `<!doctype html><html><body><div id="root"></div><script src="harness.js"></script></body></html>`,
+      `<!doctype html><html><head><link rel="stylesheet" href="harness.css"></head><body><div id="root"></div><script src="harness.js"></script></body></html>`,
     );
     browser = await launchBrowser();
 
@@ -181,8 +181,17 @@ async function main() {
       page.on("pageerror", (err) => errors.push(err.message));
       await page.addInitScript(sparkStub);
       await page.goto("file://" + path.join(directory, "harness.html"));
-      await page.getByLabel("Commit message").waitFor({ timeout: 10_000 });
+      await openBox(page);
       return { page, errors };
+    };
+    // Unfolds the files not saved yet and the commit box under them.
+    const openBox = async (page) => {
+      const row = page.getByTestId("source-changes").getByRole("button");
+      await row.waitFor({ timeout: 10_000 });
+      if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
+      const byHand = page.getByTestId("commit-by-hand");
+      if (await byHand.count()) await byHand.click();
+      await page.getByLabel("Commit message").waitFor({ timeout: 5_000 });
     };
     const message = (page) => page.getByLabel("Commit message");
     const commitButton = (page) => page.locator("button.scm-split-part").first();
@@ -222,7 +231,9 @@ async function main() {
     };
     const moveTo = async (page, cwd) => {
       await page.evaluate((cwd) => window.__setCwd(cwd), cwd);
-      await page.waitForFunction(() => document.querySelector('[aria-label="Commit message"]').value === "");
+      // A repository seen for the first time opens with its changes folded.
+      await page.locator('[data-testid="source-changes"] [aria-expanded="false"]').waitFor({ timeout: 5_000 });
+      await openBox(page);
     };
     const bodyText = (page) => page.evaluate(() => document.body.innerText);
 
@@ -233,9 +244,8 @@ async function main() {
         headCommitOid: "a".repeat(40), checks: { total: 0 }, mergeStateStatus: "CLEAN",
       };
       await waitPending(page, "github.status");
-      await settle(page, "github.status", { kind: "ready", repository: { url: "https://github.com/owner/" + repo } });
-      await page.locator("#source-control-tab-github").click({ timeout: 3000 });
-      await page.getByRole("button", { name: /^Issues & PRs/ }).click({ timeout: 3000 });
+      await settle(page, "github.status", { kind: "ready", repository: { nameWithOwner: "owner/" + repo, url: "https://github.com/owner/" + repo } });
+      await page.locator("#source-control-tab-pull-requests").click({ timeout: 3000 });
       await waitPending(page, "github.workQueue");
       await settle(page, "github.workQueue", {
         kind: "ready", errors: [], truncated: {}, items: [{
@@ -244,6 +254,7 @@ async function main() {
         }],
       });
       await page.getByText("Queued review").click({ timeout: 3000 });
+      await page.getByRole("button", { name: "See the changes" }).click({ timeout: 3000 });
       await waitPending(page, "github.pullRequestDetails");
       assert.deepEqual(await page.evaluate(() => window.__calls.find(([name]) => name === "github.pullRequestDetails").slice(1)), ["/" + repo, 7]);
       await settle(page, "github.pullRequestDetails", {
@@ -258,17 +269,21 @@ async function main() {
     await scenario("GitHub follows the branch, shows named checks and reuses the panel read", async (page) => {
       await waitPending(page, "github.status");
       await settle(page, "github.status", {
-        kind: "ready", repository: { url: "https://github.com/owner/repo-a" },
+        kind: "ready", repository: { nameWithOwner: "owner/repo-a", url: "https://github.com/owner/repo-a" },
         pullRequest: { number: 42, headBranch: "main", baseBranch: "stable", state: "OPEN", title: "Check changes",
-          checks: { total: 1, failed: 1, rows: [{ name: "Chat smoke test", state: "failed" }] } },
+          checks: { total: 1, successful: 0, failed: 1, pending: 0, rows: [{ name: "Chat smoke test", state: "failed" }] } },
       });
-      await page.getByRole("button", { name: /#42.*stable.*1 failed/ }).click({ timeout: 3000 });
+      await page.locator("#source-control-tab-pull-requests").click({ timeout: 3000 });
+      const row = page.getByTestId("pull-request-row").getByRole("button");
+      assert.match(await row.innerText(), /A check failed/, "a failed check is seen without opening the row");
+      await row.click({ timeout: 3000 });
+      assert.match(await bodyText(page), /#42/);
       assert.match(await bodyText(page), /Chat smoke test/);
       assert.equal(await page.evaluate(() => window.__calls.filter(([name]) => name === "github.status").length), 1);
       await page.evaluate(() => window.__setUpdates({ branch: "other" }));
       await waitPending(page, "github.status");
       assert.doesNotMatch(await bodyText(page), /#42|Chat smoke test/);
-      await page.locator("#source-control-tab-changes").click();
+      await page.locator("#source-control-tab-tree").click();
       assert.doesNotMatch(await bodyText(page), /#42/);
     });
 
@@ -278,13 +293,15 @@ async function main() {
       await settle(page, "git.laneChanges", { "/other": {
         fileCount: 2, files: [{ path: "old.txt", status: "modified" }, { path: "sub/a.txt", status: "modified" }],
       } });
-      await page.locator(".scm-overlap").click({ timeout: 3000 });
-      await page.getByRole("button", { name: "Review my copy of new.txt" }).click({ timeout: 3000 });
+      await page.locator('[data-lane-branch="fix/shared"]').getByRole("button").click({ timeout: 3000 });
+      const detail = page.getByTestId("source-lane-detail");
+      await detail.getByText(/^old\.txt also changed on main/).waitFor({ timeout: 3000 });
+      await detail.getByRole("button", { name: "See my copy" }).click({ timeout: 3000 });
       assert.equal(await page.evaluate(() => window.__diff.path), "new.txt");
       assert.equal(await page.evaluate(() => window.__diff.staged), true);
-      await page.getByRole("button", { name: /Review staged/ }).click({ timeout: 3000 });
-      assert.equal(await page.getByTestId("change-row").count(), 1);
-      assert.equal(await page.getByTestId("change-row").getAttribute("data-path"), "new.txt");
+      const staged = page.getByRole("list", { name: "Staged changes" }).getByTestId("change-row");
+      assert.equal(await staged.count(), 1);
+      assert.equal(await staged.getAttribute("data-path"), "new.txt");
     });
 
     await scenario("a same-number PR from another repository cannot replace the queue revision", async (page) => {
@@ -357,8 +374,7 @@ async function main() {
     await scenario("a generated message lands only where it was asked for", async (page) => {
       await page.locator('[title="Draft a commit message with your configured model"]').click();
       await waitPending(page, "git.generateCommitMessage");
-      await page.evaluate(() => window.__setCwd("/repo-b"));
-      await page.waitForTimeout(50);
+      await moveTo(page, "/repo-b");
       await settle(page, "git.generateCommitMessage", { ok: true, message: "generated for a" });
       await page.waitForTimeout(100);
       assert.equal(await message(page).inputValue(), "", "b's box stays empty");
@@ -366,6 +382,7 @@ async function main() {
 
     await scenario("Amend rewords on a clean tree, and its tick clears when HEAD moves", async (page) => {
       await page.evaluate(() => window.__setClean(true));
+      await page.getByText("Everything is saved").waitFor({ timeout: 5_000 });
       await message(page).fill("better wording");
       assert.equal(await commitButton(page).isDisabled(), true, "nothing to commit without Amend");
       await page.getByLabel("More commit options").click();
@@ -441,8 +458,9 @@ async function main() {
 
     await scenario("a repository with no GitHub remote says so", async (page) => {
       await waitPending(page, "github.status");
-      await settle(page, "github.status", { kind: "not-repository", message: "none" });
-      await page.getByRole("button", { name: /Not on GitHub/ }).waitFor({ timeout: 3000 });
+      await settle(page, "github.status", { kind: "not-repository", message: "Not on GitHub" });
+      await page.locator("#source-control-tab-pull-requests").click();
+      await page.getByText("Not on GitHub").waitFor({ timeout: 3000 });
     });
 
     await scenario("line counts follow edits to a file that is already listed", async (page) => {
@@ -459,7 +477,9 @@ async function main() {
     await scenario("a stash made in a terminal is counted", async (page) => {
       await answer(page, { "git.stashes": { isRepo: true, entries: [{ index: 0, ref: "stash@{0}", message: "WIP" }] }, "git.signatures": { "/repo-a": "moved" } });
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await page.getByRole("button", { name: "Stashes · 1" }).waitFor({ timeout: 8000 });
+      await page.waitForFunction(() => window.__calls.some(([name]) => name === "git.stashes"), null, { timeout: 8000 });
+      await page.getByRole("button", { name: "More", exact: true }).click();
+      await page.getByRole("menuitem", { name: /Stashes\s*1/ }).waitFor({ timeout: 8000 });
     });
 
     await scenario("a commit's age moves while the history does not", async (page) => {
@@ -474,8 +494,10 @@ async function main() {
 
     await scenario("a local branch keeps its whole name", async (page) => {
       await page.evaluate(() => window.__setRow({ refs: ["feat/search", "origin/fix/cart"], refKinds: { "origin/fix/cart": "remote" } }));
-      await row(page).getByText("feat/search", { exact: true }).waitFor({ timeout: 3000 });
-      await row(page).getByText("fix/cart", { exact: true }).waitFor({ timeout: 3000 });
+      await row(page).click();
+      const facts = page.locator(".tree-detail");
+      await facts.getByText("feat/search", { exact: true }).waitFor({ timeout: 3000 });
+      await facts.getByText("origin/fix/cart", { exact: true }).waitFor({ timeout: 3000 });
     });
 
     await scenario("the commit menu leaves out what git refuses", async (page) => {

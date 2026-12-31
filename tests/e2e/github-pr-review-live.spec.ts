@@ -55,17 +55,16 @@ test("a real PR opens as a review before any local copy or merge action", async 
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
 
-    await page.locator("#source-control-tab-github").click({ timeout: 30_000 });
-    const issuesTab = page.getByRole("button", { name: /^Issues & PRs/ });
-    await expect(issuesTab).toBeVisible({ timeout: 30_000 });
-    await issuesTab.click();
+    await page.locator("#source-control-tab-pull-requests").click({ timeout: 30_000 });
 
+    const seeChanges = () => page.getByRole("button", { name: "See the changes" }).click();
     const readyRow = page.getByRole("button", {
       name: /Add an agent-friendly merge review checklist/,
     });
     await expect(readyRow).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText("How this works", { exact: true })).toHaveCount(0);
     await readyRow.click();
+    await seeChanges();
 
     const readyDialog = page.getByRole("dialog", { name: "Review pull request 1" });
     await expect(readyDialog).toBeVisible();
@@ -93,6 +92,7 @@ test("a real PR opens as a review before any local copy or merge action", async 
     await page.getByRole("button", {
       name: /Prototype a beginner-friendly PR dashboard summary/,
     }).click();
+    await seeChanges();
     const draftDialog = page.getByRole("dialog", { name: "Review pull request 2" });
     await expect(draftDialog.getByText("Draft", { exact: true })).toBeVisible();
     await expect(draftDialog.getByText("1 pending", { exact: true })).toBeVisible();
@@ -102,6 +102,7 @@ test("a real PR opens as a review before any local copy or merge action", async 
     await page.getByRole("button", {
       name: /Lower the automated merge threshold/,
     }).click();
+    await seeChanges();
     const conflictDialog = page.getByRole("dialog", { name: "Review pull request 3" });
     await expect(conflictDialog.getByText("1 failed", { exact: true })).toBeVisible();
     await expect(conflictDialog.getByRole("button", { name: "Review merge" })).toHaveCount(0);

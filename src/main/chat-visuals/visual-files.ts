@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { isChatVisual, isVisualId } from "@shared/chat-cards";
+import { isVisualState } from "@shared/chat-html";
 import type { ChatVisual } from "@shared/chat-visuals";
 import { writeFileAtomic } from "../fs-atomic";
 import { assertCodaraOwnedWrite } from "../outside-write-guard";
@@ -52,7 +53,7 @@ export class ChatVisualStore {
 
   private get limits() { return { ...VISUAL_LIMITS, ...this.deps.limits }; }
 
-  private file(id: string, kind: "json" | "content"): string {
+  private file(id: string, kind: "json" | "content" | "state"): string {
     if (!isVisualId(id)) throw new Error("Invalid visual id.");
     return join(this.deps.dir, `${id}.${kind}`);
   }
@@ -88,7 +89,7 @@ export class ChatVisualStore {
     for (const [id, size] of contents) {
       const entry = entries.get(id);
       if (entry) entry.bytes += size;
-      else if (!names.includes(`${id}.json`)) await fs.rm(this.file(id, "content"), { force: true }).catch(() => undefined);
+      else if (!names.includes(`${id}.json`)) await this.dropFiles(id, "content", "state").catch(() => undefined);
     }
     this.entries = entries;
     await this.prune();
@@ -120,7 +121,11 @@ export class ChatVisualStore {
 
   private async drop(id: string): Promise<void> {
     this.entries?.delete(id);
-    for (const kind of ["json", "content"] as const) {
+    await this.dropFiles(id, "json", "content", "state");
+  }
+
+  private async dropFiles(id: string, ...kinds: ("json" | "content" | "state")[]): Promise<void> {
+    for (const kind of kinds) {
       const path = this.file(id, kind);
       assertCodaraOwnedWrite(path);
       await fs.rm(path, { force: true });
@@ -148,7 +153,7 @@ export class ChatVisualStore {
     if (!record) return this.drop(entry.id);
     const { id, title, at } = record.visual;
     const bytes = await this.write({ id, title, at, kind: "html" }, { ...entry, gone: true });
-    await fs.rm(this.file(id, "content"), { force: true });
+    await this.dropFiles(id, "content", "state");
     Object.assign(entry, { bytes, gone: true });
   }
 
@@ -242,6 +247,24 @@ export class ChatVisualStore {
 
   async content(id: string): Promise<string | null> {
     return isVisualId(id) ? fs.readFile(this.file(id, "content"), "utf8").catch(() => null) : null;
+  }
+
+  /** What the user set in a page: ticked boxes, a chosen tab. */
+  state(id: string): Promise<string | null> {
+    if (!isVisualId(id)) return Promise.resolve(null);
+    // Behind a save that is still under way: a page reopened at once must not miss it.
+    return this.serial(async () => {
+      const json = await fs.readFile(this.file(id, "state"), "utf8").catch(() => null);
+      return isVisualState(json) ? json : null;
+    });
+  }
+
+  saveState(id: string, json: string): Promise<void> {
+    if (!isVisualId(id) || !isVisualState(json)) return Promise.resolve();
+    return this.serial(async () => {
+      const entry = (await this.load()).get(id);
+      if (entry && !entry.gone) await writeFileAtomic(this.file(id, "state"), json, { mode: 0o600 });
+    });
   }
 
   remove(id: string): Promise<void> {

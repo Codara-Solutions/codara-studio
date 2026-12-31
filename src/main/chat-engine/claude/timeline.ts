@@ -1,5 +1,6 @@
 import type { ChatDelivery, ChatEvent, ChatImage, ChatInput, ChatItem, ChatStatus } from "@shared/chat-engine";
 import { joinImagePart } from "@shared/image-marks";
+import { drawsPage } from "../drawing";
 import {
   contentText, describeTool, failureStatus, isRecord, isSubagentTool, isTodoTool, text, toolOutcome, type McpServer, type ToolItem,
 } from "./tools";
@@ -82,6 +83,8 @@ export class Timeline {
   private readonly given = new Set<string>();
   private readonly calls = new Map<string, Call>();
   private readonly drafts = new Map<string, Draft>();
+  /** The call whose page is being written, and its block in the message. */
+  private drawing: { index: number; id: string } | null = null;
   /** Ends of background work that came before the result saying it was in the background. */
   private readonly early = new Map<string, { status: string; report: string; at: number }>();
   private tasks: (TodoStep & { id: string })[] = [];
@@ -186,11 +189,18 @@ export class Timeline {
     if (event.type === "content_block_start" && isRecord(event.content_block)) {
       const block = event.content_block;
       if (block.type === "text" || block.type === "thinking") draft.open.set(index, this.nextId(draft, draft.started, block.type));
-      else if (block.type === "tool_use") this.toolCall(block, Date.now(), parentId);
+      else if (block.type === "tool_use") {
+        this.toolCall(block, Date.now(), parentId);
+        if (!parentId) this.drawing = drawsPage(block.name) ? { index, id: text(block.id) } : null;
+      }
       return;
     }
     if (event.type === "message_delta" && !parentId) this.countContext(event.usage);
     if (event.type !== "content_block_delta" || !isRecord(event.delta)) return;
+    if (!parentId && this.drawing?.index === index && text(event.delta.partial_json)) {
+      this.emit({ type: "drawing", itemId: this.drawing.id, json: text(event.delta.partial_json) });
+      return;
+    }
     const added = text(event.delta.text) || text(event.delta.thinking);
     const id = draft.open.get(index);
     if (!added || !id) return;

@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
 import { ChevronIcon } from "../icons";
 import { isHeldActivation } from "../../lib/listKeyboard";
+import ConfirmIconButton from "./ConfirmIconButton";
 import { IconButton } from "./git-ui";
 import { focusAfterKeyboardAction, useKeyboardWithin, useSectionFocusHandover } from "./row-focus";
 
@@ -19,13 +20,14 @@ interface Props {
     title: string;
     icon: React.ReactNode;
     onClick: () => void;
-    danger?: boolean;
+    /** Asked in the button's place first; the second click acts. */
+    confirm?: { question: string; title: string };
   }>;
   disabled: boolean;
   children: React.ReactNode;
 }
 
-// A collapsible group: "Staged Changes", "Changes", the history graph. VS
+// A collapsible group: "Staged", "Unstaged". VS
 // Code's section header in Studio's tokens: a small uppercase title, the
 // group's actions on hover and its size as a quiet pill.
 export default function ChangeSection({
@@ -96,17 +98,24 @@ export default function ChangeSection({
             }}
             style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
           >
-            {actions.map((item) => (
-              <IconButton
-                key={item.key}
-                title={item.title}
-                onClick={item.onClick}
-                danger={item.danger}
-                size={20}
-              >
-                {item.icon}
-              </IconButton>
-            ))}
+            {actions.map((item) =>
+              item.confirm ? (
+                <ConfirmIconButton
+                  key={item.key}
+                  title={item.title}
+                  question={item.confirm.question}
+                  confirmTitle={item.confirm.title}
+                  owner={toggleRef}
+                  onConfirm={item.onClick}
+                >
+                  {item.icon}
+                </ConfirmIconButton>
+              ) : (
+                <IconButton key={item.key} title={item.title} onClick={item.onClick} size={20}>
+                  {item.icon}
+                </IconButton>
+              ),
+            )}
           </span>
         )}
         <span

@@ -20,7 +20,9 @@ import {
   type LaneFile,
   type LaneFileStatus,
 } from "@shared/source-lanes";
+import type { GitDiff } from "@shared/types";
 import { errorText, runGit } from "./git-exec";
+import { parseDiff, readUntrackedAsDiff } from "./git-ops";
 
 const MAX_PARALLEL = 3;
 /** Untracked files whose lines are counted. The rest still list, with no count, as uncounted. */
@@ -131,6 +133,26 @@ async function resolveCompare(cwd: string, deps: LaneBaseDeps): Promise<{ commit
     return { commit: shared || resolved, base: name };
   }
   return { commit: head, base: null };
+}
+
+/** One changed file of a checkout, compared the way its counts are (computeLaneChanges). */
+export async function readLaneFileDiff(cwd: string, path: string, deps: LaneBaseDeps = {}): Promise<GitDiff> {
+  if (isRemotePath(cwd)) return { path, binary: false, lines: [], error: "Lanes read local checkouts only." };
+  try {
+    const compare = await resolveCompare(cwd, deps);
+    const spec = `:(top,literal)${path}`;
+    const raw = compare ? await text(cwd, ["diff", ...DIFF_FLAGS, compare.commit, "--", spec]) : "";
+    if (raw.trim()) return parseDiff(path, raw);
+    // Untracked files are listed from the folder itself (ls-files), not from the top.
+    const loose = await text(cwd, ["ls-files", "--others", "--exclude-standard", "-z", "--", `:(literal)${path}`]);
+    if (!loose) return { path, binary: false, lines: [] };
+    const info = await lstat(join(cwd, path));
+    if (!info.isFile()) return { path, binary: false, lines: [] };
+    if (info.size > MAX_COUNTED_BYTES) return { path, binary: false, lines: [], error: "This file is too big to show here." };
+    return await readUntrackedAsDiff(cwd, path);
+  } catch (cause) {
+    return { path, binary: false, lines: [], error: errorText(cause) };
+  }
 }
 
 /** null: not a text file, so no lines, as git counts a binary file. "unread": too big to read. */

@@ -1,0 +1,418 @@
+/* The Source Control tree (DESIGN.md, "Source Control"). --tree-inset is where
+   the rows' text starts, clear of the furthest lane drawn. */
+.tree {
+  position: relative;
+  padding-bottom: 8px;
+  font-family: var(--font-sans);
+}
+
+.tree-graph {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.tree-graph [data-live] {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: spark-pulse 1.8s ease-in-out infinite;
+}
+
+.tree-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding-right: 12px;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.tree-row.is-tip {
+  min-height: 44px;
+}
+
+.tree-row:hover,
+.tree-row[data-open] {
+  background: var(--hover);
+}
+
+/* The commit the full view was closed on: one flash, then gone. */
+.tree-row[data-flash] {
+  animation: tree-flash 1s var(--ease-out);
+}
+
+@keyframes tree-flash {
+  from {
+    background: color-mix(in oklab, var(--ink) 14%, transparent);
+  }
+}
+
+.tree-open {
+  appearance: none;
+  align-self: stretch;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 0 0 var(--tree-inset);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink-dim);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 18px;
+  text-align: left;
+  cursor: default;
+}
+
+.tree-open:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.tree-title,
+.tree-sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.is-tip .tree-title {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.tree-row[data-main] .tree-title {
+  color: var(--ink);
+}
+
+.tree-sub {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 16px;
+}
+
+.tree-sub[data-tone="bad"] {
+  color: var(--danger);
+}
+
+.tree-sub[data-tone="wait"] {
+  color: var(--ink);
+}
+
+.tree-side {
+  flex: 0 0 auto;
+  color: var(--muted-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tree-here,
+.tree-tag {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 15px;
+}
+
+.tree-tag {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What an unfolded row says, under its text. */
+.tree-detail {
+  padding: 2px 12px 10px var(--tree-inset);
+  color: var(--ink-dim);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.tree-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.tree-facts > * {
+  min-width: 0;
+}
+
+.tree-branch {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-text {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0 0 5px;
+  color: var(--muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow-wrap: anywhere;
+}
+
+.tree-warn {
+  margin-bottom: 4px;
+  color: var(--ink-dim);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.tree-file {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: calc(100% + 16px);
+  height: 25px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink-dim);
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+
+.tree-file:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.tree-file:focus-visible,
+.tree-link:focus-visible,
+.tree-lines pre:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.tree-file-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-lines {
+  margin: 1px 0 6px;
+}
+
+.tree-lines pre {
+  max-height: 260px;
+  margin: 0 0 3px;
+  padding: 6px 0;
+  overflow: auto;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--ink) 4%, transparent);
+  font: 11px/1.6 var(--font-mono);
+}
+
+.tree-lines pre span {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  padding: 0 10px;
+  color: var(--ink-dim);
+}
+
+.tree-lines pre [data-kind="add"] {
+  background: color-mix(in oklab, var(--ok) 15%, transparent);
+  color: var(--ink);
+}
+
+.tree-lines pre [data-kind="del"] {
+  background: color-mix(in oklab, var(--danger) 13%, transparent);
+  color: var(--ink);
+}
+
+.tree-lines pre [data-kind="hunk"],
+.tree-lines pre [data-kind="meta"] {
+  color: var(--muted-2);
+}
+
+.tree-note {
+  padding: 2px 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.tree-note.is-bad {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+/* Quiet words that do something, such as "Show more". */
+.tree-link {
+  appearance: none;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: default;
+}
+
+.tree-link:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+/* What can be done with an opened row, in plain words, one to a line. */
+.tree-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding-top: 5px;
+}
+
+.tree-do {
+  appearance: none;
+  max-width: 100%;
+  min-height: 24px;
+  margin: 0 -4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: 12px/18px var(--font-sans);
+  text-align: left;
+  cursor: default;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+
+.tree-do.is-main {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.tree-do:hover:enabled {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.tree-do:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.tree-do:disabled {
+  opacity: 0.6;
+}
+
+.tree-more {
+  display: block;
+  margin: 2px 0 0 var(--tree-inset);
+}
+
+/* Changes that are not committed yet sit in the row's detail with their own
+   indent, so the lines beside them stay clear. */
+.tree-changes {
+  padding: 0 0 8px calc(var(--tree-inset) - 8px);
+}
+
+.tree-changes .tree-actions {
+  padding: 0 12px 6px 8px;
+}
+
+/* Pull, or what is true instead of it. */
+.pull {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-height: 34px;
+  margin: 10px 12px 6px;
+  color: var(--muted);
+  font: 12px/1.45 var(--font-sans);
+}
+
+.pull > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.pull-go {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  font: 500 12.5px var(--font-sans);
+  cursor: default;
+}
+
+.pull-go > svg {
+  color: var(--accent-text);
+}
+
+.pull-go:hover:enabled {
+  background: var(--hover);
+}
+
+.pull-go:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.pull-go:disabled {
+  opacity: 0.6;
+}
+
+.pull-ok {
+  flex: 0 0 auto;
+  display: inline-flex;
+  color: var(--muted);
+}
+
+.scm-made-by {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.scm-made-by .scm-truncate {
+  flex: 0 1 auto;
+}
