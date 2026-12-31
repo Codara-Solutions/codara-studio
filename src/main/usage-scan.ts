@@ -22,6 +22,8 @@
 import { createReadStream, promises as fs, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { pipeline, type Readable, type Transform } from "node:stream";
+import * as zlib from "node:zlib";
 import { antigravityHistory, antigravityProjects } from "./antigravity-usage";
 import { sweepAtomicTemps, writeFileAtomic } from "./fs-atomic";
 import { lookupUsagePrice } from "./model-prices";
@@ -174,7 +176,8 @@ export async function listTranscriptFiles(
       if (!entry.isFile()) continue;
       if (provider === "grok" ? entry.name !== "updates.jsonl"
           : provider === "antigravity" ? !entry.name.endsWith(".db")
-          : !entry.name.endsWith(".jsonl")) continue;
+          : !entry.name.endsWith(".jsonl")
+            && !(provider === "codex" && entry.name.endsWith(".jsonl.zst"))) continue;
       try {
         const stats = await fs.stat(child);
         const file: TranscriptFile = { path: child, size: stats.size, mtimeMs: stats.mtimeMs };
@@ -225,6 +228,18 @@ async function grokHistoryModel(file: string): Promise<string | null> {
   }
 }
 
+// In Electron's Node, but not yet in the pinned @types/node.
+const { createZstdDecompress } = zlib as unknown as { createZstdDecompress(): Transform };
+
+// Codex compresses its older sessions in place.
+function openTranscript(filePath: string): Readable {
+  if (!filePath.endsWith(".zst")) return createReadStream(filePath, { encoding: "utf8" });
+  const unpacked = createZstdDecompress();
+  // pipeline hands a read error on to the reader, which pipe() would not.
+  pipeline(createReadStream(filePath), unpacked, () => undefined);
+  return unpacked.setEncoding("utf8");
+}
+
 /**
  * Streams one transcript and returns the usage records it holds, or null when
  * the file could not be read.
@@ -258,7 +273,7 @@ export async function readTranscriptRecords(
 
   try {
     const lines = createInterface({
-      input: createReadStream(filePath, { encoding: "utf8" }),
+      input: openTranscript(filePath),
       crlfDelay: Infinity,
     });
 
@@ -611,6 +626,57 @@ export async function readFileRecords(
   return records;
 }
 
+/**
+ * Claude Code deletes transcripts after `cleanupPeriodDays` but keeps daily
+ * token totals per model in its own stats-cache.json. The file is private to
+ * Claude Code, so anything unexpected in it reads as no history.
+ *
+ * A day has one total per model, split here by that model's all-time shares:
+ * a model's cost is right over the whole file and approximate on one day.
+ */
+export function claudeDailyRecords(raw: string): UsageRecord[] {
+  const count = (value: unknown): number =>
+    typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+  const records: UsageRecord[] = [];
+  try {
+    const stats = JSON.parse(raw);
+    for (const { date, tokensByModel } of stats.dailyModelTokens) {
+      const timestampMs = DAY_PATTERN.test(date) ? Date.parse(`${date}T12:00:00Z`) : NaN;
+      if (Number.isNaN(timestampMs)) continue;
+      for (const [model, value] of Object.entries(tokensByModel)) {
+        const tokens = count(value);
+        const all = stats.modelUsage?.[model];
+        const input = count(all?.inputTokens);
+        const cached = count(all?.cacheReadInputTokens);
+        const creation = count(all?.cacheCreationInputTokens);
+        const output = count(all?.outputTokens);
+        const sum = input + cached + creation + output;
+        if (tokens === 0 || sum === 0) continue;
+        const share = (part: number): number => Math.round((tokens * part) / sum);
+        records.push({
+          provider: "claude",
+          timestampMs,
+          model,
+          sessionId: "",
+          project: null,
+          totals: {
+            uncachedInputTokens: share(input),
+            cachedInputTokens: share(cached),
+            cacheCreationTokens: share(creation),
+            outputTokens: share(output),
+            reasoningTokens: 0,
+          },
+          reportedCostUsd: null,
+          dedupeKey: null,
+        });
+      }
+    }
+  } catch {
+    return [];
+  }
+  return records;
+}
+
 /* ── Entry point ─────────────────────────────────────────────────────────── */
 
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -714,7 +780,7 @@ async function scanUsageNow(
 
     for (const file of files) {
       livePaths.add(file.path);
-      const codexName = root.provider === "codex" ? basename(file.path) : null;
+      const codexName = root.provider === "codex" ? basename(file.path).replace(/\.zst$/, "") : null;
       if (codexName !== null && codexFileNames.has(codexName)) continue;
       const read = await readFileRecords(fileCache, file, root.provider);
       if (read === null) failed += 1;
@@ -757,6 +823,16 @@ async function scanUsageNow(
       message: failed ? `Could not read ${failed} session ${failed === 1 ? "file" : "files"}. Usage may be incomplete.`
         : skippedFiles && !scannedFiles ? "No recorded token counts in the scanned sessions." : null,
     });
+  }
+
+  // Only days with no transcript left: on any other both would count.
+  const claude = roots.find((root) => root.provider === "claude" && !root.observeOnly && walkedRoots.includes(root.dir));
+  const stats = claude ? await fs.readFile(join(dirname(claude.dir), "stats-cache.json"), "utf8").catch(() => null) : null;
+  if (stats !== null) {
+    const known = new Set(aggregator.finish().buckets.filter((bucket) => bucket.provider === "claude").map((bucket) => bucket.day));
+    for (const record of claudeDailyRecords(stats)) {
+      if (!known.has(new Date(record.timestampMs).toISOString().slice(0, 10))) aggregator.add(record);
+    }
   }
 
   const pruned = pruneScanCache(fileCache, {
