@@ -297,8 +297,8 @@ export function checkWait(
 ): Verdict {
   const waiting: string[] = [];
   let unread = false;
-  const since = activity.lastActionAt || startedAt;
-  if (request.navigation && !activity.navigations.some((nav) => nav.at >= since)) {
+  const navigated = activity.lastActionAt ? activity.navigatedSinceAction : activity.navigations.some((nav) => nav.at >= startedAt);
+  if (request.navigation && !navigated) {
     waiting.push(activity.lastActionAt ? "no navigation since your last action" : "no navigation since the wait started");
   }
   if (request.url) {

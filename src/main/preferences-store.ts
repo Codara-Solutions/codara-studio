@@ -374,10 +374,14 @@ function normalize(
       src.agentProblemReports,
       (src as Record<string, unknown>).autoReportStudioIssues,
     ),
+    worktreeSharePackages:
+      typeof src.worktreeSharePackages === "boolean" ? src.worktreeSharePackages : DEFAULT_PREFERENCES.worktreeSharePackages,
     worktreeAutoRemoveMerged:
       typeof src.worktreeAutoRemoveMerged === "boolean"
         ? src.worktreeAutoRemoveMerged
         : DEFAULT_PREFERENCES.worktreeAutoRemoveMerged,
+    worktreeFreeOldPackages:
+      typeof src.worktreeFreeOldPackages === "boolean" ? src.worktreeFreeOldPackages : DEFAULT_PREFERENCES.worktreeFreeOldPackages,
     agentWorktreeRegenerableIgnoredByRepo: normalizeStringListMap(
       src.agentWorktreeRegenerableIgnoredByRepo,
     ),

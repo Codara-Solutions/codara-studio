@@ -44,6 +44,8 @@ export interface PageActivity {
    */
   lastActionDoneAt: number;
   navigations: NavigationRecord[];
+  /** Times cannot tell: a navigation and the next action can share a millisecond. */
+  navigatedSinceAction: boolean;
   /** Main frame loading started / stopped (Page.frameStartedLoading / frameStoppedLoading). */
   loadingStartedAt: number;
   loadingStoppedAt: number;
@@ -104,6 +106,7 @@ export function pageActivity(session: CdpSession): PageActivity {
       lastActionAt: 0,
       lastActionDoneAt: 0,
       navigations: [],
+      navigatedSinceAction: false,
       loadingStartedAt: 0,
       loadingStoppedAt: 0,
       navigationRequestedAt: 0,
@@ -119,7 +122,9 @@ export function pageActivity(session: CdpSession): PageActivity {
 
 /** An agent is about to act on the tab. */
 export function noteAgentAction(session: CdpSession): void {
-  pageActivity(session).lastActionAt = Date.now();
+  const activity = pageActivity(session);
+  activity.lastActionAt = Date.now();
+  activity.navigatedSinceAction = false;
 }
 
 /** The agent's action on the tab finished. */
@@ -172,10 +177,12 @@ export function startPageActivity(session: CdpSession): void {
     }
     mainFrameId = frame.id;
     activity.navigationRequestedAt = 0;
+    activity.navigatedSinceAction = true;
     pushCapped(activity.navigations, { at: Date.now(), url: `${frame.url ?? ""}${frame.urlFragment ?? ""}`, sameDocument: false });
   });
   session.on("Page.navigatedWithinDocument", (params) => {
     if (!isMain(params.frameId)) return;
+    activity.navigatedSinceAction = true;
     pushCapped(activity.navigations, { at: Date.now(), url: typeof params.url === "string" ? params.url : "", sameDocument: true });
   });
   session.on("Page.frameRequestedNavigation", (params) => {

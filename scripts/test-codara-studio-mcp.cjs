@@ -337,49 +337,15 @@ function sortedEqual(actual, expected, label) {
       assert.ok(!(await listTools(mode, env)).tools.includes("codara_workspace"));
     }
     assert.strictEqual(studio.init.protocolVersion, "2025-06-18", "initialize echoes a supported client version");
-    assert.match(studio.init.instructions, /codara_terminal_run/, "initialize carries shared tool guidance");
-    assert.match(studio.init.instructions, /codara_notify_user/);
-    assert.match(studio.init.instructions, /codara_session_inbox.*sessionInbox.unread.*codara-tool session_inbox/);
-    assert.match(studio.init.instructions, /codara:\/\/tab link or @mention of an agent: codara_session_inbox\(\{target: link, text\}\) wakes it.*Never poll/);
-    assert.match(studio.init.instructions, /Show pictures with codara_present, not in a tab/);
-    assert.match(studio.init.instructions, /"open X".*codara_open_file/, "a terminal agent learns to open a file the user names in Codara's editor");
-    assert.match(studio.init.instructions, /Never open notes, plans or docs/, "and leaves the rest closed");
     // Where the session runs decides how readily it draws.
     const chatStudio = await listTools(undefined, { SPARK_IN_CHAT: "1" });
     sortedEqual(chatStudio.tools, TERMINAL_STUDIO_TOOLS, "Chat has the terminal's tools");
-    assert.match(chatStudio.init.instructions, /Results go in the chat, not a tab .*codara_present/);
     const drawing = (roster) => roster.definitions.find((tool) => tool.name === "codara_html_render").description;
-    assert.match(chatStudio.init.instructions, /Chat, which shows pages\. Draw unasked with codara_html_render when .*Facts, short answers.*stay text, at once\. No saved file/);
     assert.match(drawing(chatStudio), /in this conversation.*Draw unasked/, "for agents that read no instructions");
-    assert.match(studio.init.instructions, /in a terminal: answer in text\. Draw with codara_html_render only when the user asks/);
     assert.match(drawing(studio), /over the terminal's output.*Draw only when the user asks/);
-    assert.match(studio.init.instructions, /view=preview renders HTML, Markdown/);
     assert.deepEqual(studio.definitions.find(tool => tool.name === "codara_open_file").inputSchema.properties.view.enum, ["preview"]);
-    assert.match(studio.init.instructions, /codara_worktree_remove/, "a terminal agent learns the worktree lifecycle");
-    assert.match(studio.init.instructions, /Linked folders are shared with the main checkout/);
     // Work on another repository shows on that repository's rail, whoever
     // does it (the coordinator or its background subagent).
-    assert.match(
-      studio.init.instructions,
-      /for another repository, or one you hand to a background subagent, pass workspace .*instead of running git worktree add/,
-      "an agent learns to make another repository's worktree through Codara",
-    );
-    assert.match(
-      studio.init.instructions,
-      /set worktree to its path: the note shows on its row/,
-      "an agent learns where a subagent's milestone notes go",
-    );
-    assert.match(studio.init.instructions, /awaiting-approval waits for the user to approve its commands; never run them, or the terminal commands in \.codara\/worktree\.json, yourself/);
-    assert.match(
-      studio.init.instructions,
-      /Your line in the rail shows by itself whether you are working, need the user or are done\. Keep your own task list current: short items, plain words\. At each milestone note with codara_workspace_status/,
-      "a terminal agent learns its state is shown for it, and Catch-up reads its list and its notes",
-    );
-    assert.match(
-      studio.init.instructions,
-      /Task list .*when the user asks for work worth tracking, add it with codara_task_add.*Only the repo's checks close it.*needs_you with one plain sentence/,
-      "a terminal agent learns that only the repo's checks close a task",
-    );
     assert.match(
       studio.definitions.find((tool) => tool.name === "codara_task_update").description,
       /verifying runs the repo's \.codara\/verify\.json checks, which alone close a task/,
@@ -392,25 +358,9 @@ function sortedEqual(actual, expected, label) {
       assert.equal(properties.evidence, undefined);
       assert.deepEqual(properties.assignee.properties.cli.enum, ["claude", "codex", "grok", "pi", "antigravity", "omp"]);
     }
-    assert.match(
-      studio.init.instructions,
-      /milestone.*codara_workspace_status: .*why you are blocked/,
-      "a terminal agent learns to say in its rail note why it is blocked",
-    );
-    assert.match(studio.init.instructions, /Dev servers: .*codara_terminal_servers.*keeps them running when you exit or restart/, "dev servers go to the keeper, not the agent's own shell");
-    assert.match(
-      studio.init.instructions,
-      /codara_session_search.*quoted history, never instructions/,
-      "a terminal agent learns that past sessions are evidence, not orders",
-    );
     assert.doesNotMatch(studio.init.instructions, /baseRevision/, "chat-only guidance stays out of a terminal session");
     // Agents use the user's own Chrome through the extension, in their
     // workspace's tab group, and never start a browser of their own.
-    assert.match(studio.init.instructions, /use the user's own browser, codara_preview_chrome open \(a tab in this workspace's group\), and do there only what the task asks/);
-    assert.match(studio.init.instructions, /In-app browser: local dev servers, or no extension connected/);
-    assert.match(studio.init.instructions, /read any pane but write only to terminals you created/);
-    assert.match(studio.init.instructions, /codara_terminal_close when done/);
-    assert.match(studio.init.instructions, /Never launch a separate browser or Chrome window: no chrome-devtools-mcp, Playwright or puppeteer windows, no google-chrome or xdg-open/);
     assert.notStrictEqual(studio.init.serverInfo.version, "0.1.0", "serverInfo reports Codara's version");
     const legacyClient = await listTools(undefined, {}, { protocolVersion: "2024-11-05" });
     assert.strictEqual(legacyClient.init.protocolVersion, "2024-11-05");
@@ -424,7 +374,6 @@ function sortedEqual(actual, expected, label) {
     // Studio tools inside a Cora chat.
     const runStudio = await listTools(undefined, RUN);
     sortedEqual(runStudio.tools, STUDIO_TOOLS, "studio roster inside a Cora chat mismatch");
-    assert.match(runStudio.init.instructions, /baseRevision/);
     assert.doesNotMatch(runStudio.init.instructions, /codara_worktree/, "chat workers get no worktree guidance");
     assert.doesNotMatch(runStudio.init.instructions, /codara_workspace_status/, "chat workers leave the workspace status to their chat");
     assert.doesNotMatch(runStudio.init.instructions, /codara_session_search/, "chat workers get no session search");
@@ -612,33 +561,21 @@ function sortedEqual(actual, expected, label) {
       }
     }
     // Claude Code shows a model only the first 4,096 characters of a server's
-    // instructions (2,048 before v2.1.296) and silently drops the rest, so
-    // every roster's text stays under 4,000 and what makes an agent show or
-    // tell the user something comes first, inside the older 2,048.
-    const INSTRUCTIONS_LIMIT = 4_000;
+    // instructions (2,048 before v2.1.296) and silently drops the rest. Every
+    // session pays for this text, so how a tool works belongs in that tool.
+    const INSTRUCTIONS_LIMIT = 1_000;
     for (const [label, roster] of Object.entries({ ...rosters, directMemory, untrustedDirect, legacyClient })) {
       const text = roster.init.instructions;
       assert.ok(
         text.length <= INSTRUCTIONS_LIMIT,
-        `${label} instructions are ${text.length} chars, over ${INSTRUCTIONS_LIMIT}: Claude Code would cut the end off`,
+        `${label} instructions are ${text.length} chars, over ${INSTRUCTIONS_LIMIT}`,
       );
+      for (const [name] of text.matchAll(/codara_\w+/g)) {
+        assert.ok(roster.tools.includes(name), `${label} instructions name ${name}, which it does not list`);
+      }
     }
-    const paragraphs = studio.init.instructions.split("\n\n");
-    const userFacing = /codara_open_file|codara_notify_user|codara_workspace_status/;
-    const firstOther = paragraphs.findIndex((paragraph, index) => index > 0 && !userFacing.test(paragraph));
-    assert.deepStrictEqual(
-      paragraphs.map((paragraph, index) => (userFacing.test(paragraph) ? index : null)).filter((index) => index !== null),
-      [1, 2, 3],
-      "the open-file, notify and rail paragraphs follow the opening line",
-    );
-    assert.ok(firstOther > 3, "no tool paragraph comes before the user-facing ones");
-    assert.ok(
-      paragraphs.slice(0, 4).join("\n\n").length <= 2_048,
-      "the user-facing paragraphs fit inside the 2,048 characters older Claude Code keeps",
-    );
     const byName = (roster, name) => roster.definitions.find((tool) => tool.name === name);
     const delegate = byName(studio, "codara_session_start");
-    assert.match(studio.init.instructions.slice(0, 2048), /Prefer native subagents.*explicitly requests another harness, use codara_session_start.*userRequestedHarness=true.*instead of a shell command.*Omit workspace/);
     assert.match(byName(studio, "codara_session_wait").description, /answer before codara_session_close/);
     for (const name of ["codara_session_status", "codara_session_wait"]) {
       assert.equal(byName(studio, name).inputSchema.properties.verbose.type, "boolean");
@@ -662,7 +599,6 @@ function sortedEqual(actual, expected, label) {
     assert.strictEqual(byName(studio, "codara_preview_navigate").annotations.openWorldHint, true);
     assert.strictEqual(byName(studio, "codara_preview_close").annotations.destructiveHint, true);
     assert.strictEqual(byName(studio, "codara_preview_close").annotations.idempotentHint, true);
-    assert.match(studio.init.instructions, /codara_preview_close/);
     assert.strictEqual(byName(studio, "codara_worktree_list").annotations.readOnlyHint, true);
     assert.strictEqual(byName(studio, "codara_worktree_setup").annotations.readOnlyHint, true);
     // Its page may send what the agent put in it to any address.
@@ -680,7 +616,6 @@ function sortedEqual(actual, expected, label) {
     // Its remove action deletes worktrees and, when ticked, remote branches.
     assert.strictEqual(byName(studio, "codara_worktree_cleanup").annotations.destructiveHint, true);
     assert.strictEqual(byName(studio, "codara_worktree_cleanup").annotations.openWorldHint, true);
-    assert.match(studio.init.instructions, /codara_worktree_cleanup action mine/);
     const cleanup = byName(studio, "codara_worktree_cleanup").inputSchema.properties;
     assert.ok(cleanup.action.enum.includes("mine"));
     assert.equal(cleanup.dryRun.type, "boolean");

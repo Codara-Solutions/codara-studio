@@ -3,7 +3,9 @@
 
 import { app, powerMonitor } from "electron";
 import { scanProcessesUnderCwds } from "../agent-worktrees";
+import { codaraHome } from "../codara-home";
 import { logMain } from "../file-log";
+import { loadPreferences } from "../preferences-store";
 import * as pty from "../pty-manager";
 import { loadState } from "../storage";
 import { onTerminalAgentTurnEnded, terminalAgentLastTurnAt } from "../terminal-agent-notify";
@@ -18,6 +20,8 @@ let shared: (path: string) => void = () => undefined;
 
 export function worktreeShare(): WorktreeShareService {
   service ??= createWorktreeShare({
+    home: codaraHome(),
+    enabled: async () => (await loadPreferences()).worktreeSharePackages !== false,
     run: runShareJob,
     loadState,
     onBattery: () => powerMonitor.isOnBatteryPower(),

@@ -1206,13 +1206,15 @@ logged to `logs/worktree-audit.jsonl`.
 
 ### Free up space
 
-On macOS, **Free up space** in Clean up worktrees makes the worktrees shown use
+On macOS, and on Linux with a Btrfs or XFS disk, **Free up space** in Clean up worktrees makes the worktrees shown use
 the disk once for installed packages they have in common (see
 [Sharing disk space](./worktree-setup.md#sharing-disk-space)). It first says
 about how much each one can free, and after how much was freed. A worktree in
 use is skipped, with the reason, and the main checkout is only read. **Stop**
 ends it after the current file. Nothing in a worktree changes, and no
 worktree is removed.
+**Settings, Git, Worktrees, Share installed packages between worktrees** turns
+off the sharing Codara does by itself; the button still works.
 
 ### Worktrees in the rail
 
@@ -1274,6 +1276,25 @@ also looks by itself, window focused or not, so a pull request merged while
 you were elsewhere does not leave its worktree behind. That pass takes only
 worktrees an agent made inside `~/.codarastudio/worktrees/`, under the same
 conditions and the same setting; one you made waits for the rail.
+
+### Space of old worktrees
+
+A worktree an agent made in `~/.codarastudio/worktrees/` that nobody has used
+for a week, merged or not, gives most of its disk space back. Codara looks ten
+minutes after it starts and then every six hours, and deletes only:
+
+- `node_modules` folders npm, pnpm or Yarn made;
+- `.next` folders with a Next.js build.
+
+Each must be ignored by git and untouched for a week itself. Every other file
+stays, uncommitted and private ones included; an edit made by hand inside one
+of these folders is lost. A worktree with an open tab, a terminal, a run, a dev
+server or a program using it is left alone, and so is a locked one. On Windows
+a program started outside Codara is only noticed while it has a file open there.
+
+Nothing is installed again by itself. The first time you open the worktree,
+Codara says its packages are missing. **Settings, Git, Worktrees, Free the space
+of old worktrees** turns it off (on by default).
 
 A workspace whose folder is gone is struck through and reads **Folder gone**.
 Hovering it shows **×** (**Remove from rail** in its menu), which drops the

@@ -1325,6 +1325,16 @@ function GitSettings({ workspaceCwd, selection, onSelect }: {
           desc="Once its work is merged, it has been quiet for 30 minutes and nothing is left in it or using it, a worktree leaves the rail with its branch. Its last commit stays recoverable for 30 days. Off keeps it in its project's merged group, one click from removal."
           {...bindToggle("worktreeAutoRemoveMerged", preferences, setPreference)}
         />
+        <ToggleRow
+          title="Share installed packages between worktrees"
+          desc="Packages that worktrees of a project have in common use the disk once. Works on macOS, and on Linux with a Btrfs or XFS disk."
+          {...bindToggle("worktreeSharePackages", preferences, setPreference)}
+          />
+          <ToggleRow
+          title="Free the space of old worktrees"
+          desc="After a week without use, node_modules and .next are deleted from a worktree an agent made. Your files stay. When you open it again, Codara reminds you to install its packages."
+          {...bindToggle("worktreeFreeOldPackages", preferences, setPreference)}
+        />
         {workspaceCwd ? <WorktreeSetupFileField workspaceCwd={workspaceCwd} /> : null}
         {workspaceCwd ? (
           <Advanced name="Worktrees advanced" hint="Your setup command, files agents may delete">
