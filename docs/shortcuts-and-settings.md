@@ -1181,7 +1181,7 @@ starts with them; **Measure sizes again** measures the rows shown again. The
 search box matches branch, folder, repository, workspace and pull request;
 **Merged**, **Stale for** (7 to 90 days without activity) and **Larger than**
 narrow the list, and the column headers sort it. The size is what removing
-the worktree frees; on macOS and Linux, what it shares with other worktrees stands
+the worktree frees; on macOS, what it shares with other worktrees stands
 below it ("+ 1.0 GB shared"). Rows keep their place
 while sizes land, so nothing moves under the pointer; a dot on the sorted
 column means newer sizes would change the order, and a click sorts again.
@@ -1206,7 +1206,7 @@ logged to `logs/worktree-audit.jsonl`.
 
 ### Free up space
 
-On macOS and Linux, **Free up space** in Clean up worktrees makes the worktrees shown use
+On macOS, and on Linux with a Btrfs or XFS disk, **Free up space** in Clean up worktrees makes the worktrees shown use
 the disk once for installed packages they have in common (see
 [Sharing disk space](./worktree-setup.md#sharing-disk-space)). It first says
 about how much each one can free, and after how much was freed. A worktree in

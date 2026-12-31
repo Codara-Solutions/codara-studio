@@ -1,8 +1,7 @@
 // Gives disk space back to a worktree without changing what is in it: a file
 // of its node_modules that is byte for byte the same as in another checkout is
 // replaced by an APFS clone of that one. Both stay separate files; a write to
-// one never reaches the other. Never a hard link, which would. Linux has its
-// own file (share-files-linux.ts) and uses what is not about APFS here.
+// one never reaches the other. Never a hard link, which would.
 //
 // Runs in its own low-priority process (share-worker.ts), so nothing here may
 // import Electron and blocking calls are fine.
@@ -11,6 +10,11 @@
 // it) and `cp -c` falls back to a copy without saying so. clonefile(2) clones
 // or fails, and getattrlist(2) knows how much of a file no other file shares;
 // macOS's own osascript can call both.
+//
+// On Linux, Btrfs and XFS clone the same way and Node can ask for it
+// (FICLONE), but nothing there says what is shared already: the service
+// shares each install once. Ext4 cannot clone, and hard links are no way
+// out: npm makes files writable again, and a write would then reach the other.
 
 import { spawn } from "node:child_process";
 import * as nodeFs from "node:fs";
@@ -18,7 +22,6 @@ import { dirname, join } from "node:path";
 
 // Electron's fs shows an .asar archive as a folder; the disk has one file.
 const fs: typeof nodeFs = (process.getBuiltinModule?.("original-fs") as typeof nodeFs | undefined) ?? nodeFs;
-export { fs as diskFs };
 
 /**
  * Smaller files are most of the count and little of the space, and the time
@@ -99,6 +102,20 @@ function bridge<T>(job: object): Promise<T | null> {
   });
 }
 
+/** Clones each source to its new place, or says that it could not. */
+async function clone(pairs: Array<[source: string, place: string]>): Promise<boolean[] | null> {
+  if (process.platform !== "linux") return bridge<boolean[]>({ clone: pairs });
+  return pairs.map(([source, place]) => {
+    try {
+      fs.copyFileSync(source, place, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE_FORCE);
+      // Studio run as root would hand the user's file to root.
+      return lstat(place)?.uid === lstat(source)?.uid && lstat(place)?.gid === lstat(source)?.gid;
+    } catch {
+      return false;
+    }
+  });
+}
+
 interface Look {
   /** Bytes no other file shares. */
   privateBytes: number;
@@ -109,6 +126,9 @@ interface Look {
 }
 
 async function look(paths: readonly string[]): Promise<Array<Look | null>> {
+  if (process.platform === "linux") {
+    return paths.map((path, index) => ({ privateBytes: (lstat(path)?.blocks ?? 0) * 512, cloneId: BigInt(index), plain: true }));
+  }
   const found: Array<Look | null> = [];
   for (let i = 0; i < paths.length; i += 2_000) {
     const batch = paths.slice(i, i + 2_000);
@@ -131,7 +151,7 @@ async function look(paths: readonly string[]): Promise<Array<Look | null>> {
   return found;
 }
 
-export function lstat(path: string): nodeFs.Stats | null {
+function lstat(path: string): nodeFs.Stats | null {
   try {
     return fs.lstatSync(path);
   } catch {
@@ -139,7 +159,7 @@ export function lstat(path: string): nodeFs.Stats | null {
   }
 }
 
-export function realFolder(path: string): nodeFs.Stats | null {
+function realFolder(path: string): nodeFs.Stats | null {
   const stat = lstat(path);
   return stat?.isDirectory() ? stat : null;
 }
@@ -160,7 +180,7 @@ interface Found {
 }
 
 /** False when something in it could not be read. */
-export function walk(root: string, dev: number, visit: (found: Found) => void, skip?: (name: string) => boolean): boolean {
+function walk(root: string, dev: number, visit: (found: Found) => void, skip?: (name: string) => boolean): boolean {
   let names: string[];
   try {
     names = fs.readdirSync(root);
@@ -186,11 +206,11 @@ interface Candidate {
   privateBytes: number;
 }
 
-/** Files of `modules` with the same path, size and owner in `reference`, on one disk. */
-export function equalPairs(modules: string, reference: string): Array<{ path: string; source: string }> {
+/** Files of `modules` that may be the same as in `reference` and still use space of their own. */
+async function candidates(modules: string, reference: string): Promise<{ list: Candidate[]; supported: boolean }> {
   const root = realFolder(modules);
   const other = realFolder(reference);
-  if (!root || !other || root.dev !== other.dev || root.ino === other.ino) return [];
+  if (!root || !other || root.dev !== other.dev || root.ino === other.ino) return { list: [], supported: false };
   const pairs: Array<{ path: string; source: string }> = [];
   walk(
     modules,
@@ -204,15 +224,6 @@ export function equalPairs(modules: string, reference: string): Array<{ path: st
     // Tools keep their caches and the install record there.
     (name) => name.startsWith(".") && name !== ".pnpm",
   );
-  return pairs;
-}
-
-/** Those that may be the same as in `reference` and still use space of their own. */
-async function candidates(modules: string, reference: string): Promise<{ list: Candidate[]; supported: boolean }> {
-  const root = realFolder(modules);
-  const other = realFolder(reference);
-  if (!root || !other || root.dev !== other.dev || root.ino === other.ino) return { list: [], supported: false };
-  const pairs = equalPairs(modules, reference);
   const looks = await look(pairs.flatMap((pair) => [pair.path, pair.source]));
   const list: Candidate[] = [];
   pairs.forEach((pair, index) => {
@@ -229,7 +240,7 @@ export async function estimateShare(modules: string, reference: string): Promise
   return (await candidates(modules, reference)).list.reduce((total, file) => total + file.privateBytes, 0);
 }
 
-export function sameBytes(a: string, b: string, size: number): boolean {
+function sameBytes(a: string, b: string, size: number): boolean {
   const left = Buffer.allocUnsafe(Math.min(size, CHUNK_BYTES));
   const right = Buffer.allocUnsafe(left.length);
   const one = fs.openSync(a, "r");
@@ -251,7 +262,7 @@ export function sameBytes(a: string, b: string, size: number): boolean {
   }
 }
 
-export function unchanged(before: nodeFs.Stats, now: nodeFs.Stats | null): boolean {
+function unchanged(before: nodeFs.Stats, now: nodeFs.Stats | null): boolean {
   return (
     now !== null &&
     now.ino === before.ino &&
@@ -306,7 +317,7 @@ export async function shareFiles(
       // Fails when an install just took node_modules away: it is not made again.
       fs.mkdirSync(tmp);
       const batch = list.slice(i, i + BATCH);
-      const cloned = await bridge<boolean[]>({ clone: batch.map((file, k) => [file.source, join(tmp, String(k))]) });
+      const cloned = await clone(batch.map((file, k) => [file.source, join(tmp, String(k))]));
       if (!cloned?.includes(true)) {
         // The first batch says whether this disk clones at all.
         if (i === 0) result.supported = false;

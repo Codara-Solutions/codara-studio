@@ -1,6 +1,5 @@
 import { constants, setPriority } from "node:os";
 import { estimateShare, shareFiles, spaceUse } from "./share-files";
-import { estimateShareLinux, shareFilesLinux, spaceUseLinux } from "./share-files-linux";
 import type { ShareJob } from "./worker-client";
 
 /**
@@ -20,15 +19,12 @@ async function main(): Promise<void> {
     if (job.mode !== "share") process.exit(1);
   };
   process.stdin.on("end", ended).on("error", ended).resume();
-  const stopped = (): boolean => stop;
   const answer =
     job.mode === "measure"
-      ? await (process.platform === "linux" ? spaceUseLinux(job.root) : spaceUse(job.root))
+      ? await spaceUse(job.root)
       : job.mode === "estimate"
-        ? await (job.how ? estimateShareLinux(job.modules, job.reference, job.how) : estimateShare(job.modules, job.reference))
-        : await (job.how
-            ? shareFilesLinux(job.modules, job.reference, job.how, { stopped })
-            : shareFiles(job.modules, job.reference, { stopped }));
+        ? await estimateShare(job.modules, job.reference)
+        : await shareFiles(job.modules, job.reference, { stopped: () => stop });
   process.stdout.write(JSON.stringify(answer), () => process.exit(0));
 }
 

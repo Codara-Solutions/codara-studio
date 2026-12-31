@@ -2,8 +2,8 @@
 // other checkout. One worktree at a time, whoever asks. No Electron import:
 // index.ts wires it into the app.
 
-import { promises as fsp } from "node:fs";
-import { dirname, join } from "node:path";
+import { promises as fsp, statfsSync } from "node:fs";
+import { join } from "node:path";
 import { isRemotePath } from "@shared/remote";
 import type { AppState } from "@shared/types";
 import { writeFileAtomic } from "../fs-atomic";
@@ -11,7 +11,6 @@ import { assertCodaraOwnedWrite } from "../outside-write-guard";
 import { canonicalPath, listWorktrees } from "../worktree-cleanup/inspect";
 import { worktreeGitDir } from "../worktree-setup/links";
 import { installState, type ShareResult } from "./share-files";
-import { sharingOn, type LinuxSharing } from "./share-files-linux";
 import type { runShareJob } from "./worker-client";
 
 // In the worktree's own git folder: the install that was shared last.
@@ -30,13 +29,25 @@ export function isInstaller(command: string): boolean {
   return INSTALLER.test(command);
 }
 
+// statfs(2): Btrfs and XFS. An XFS made without reflink refuses the first clone.
+const CLONING_DISKS = new Set([0x9123683e, 0x58465342]);
+
+function diskClones(folder: string): boolean {
+  try {
+    return CLONING_DISKS.has(statfsSync(folder).type);
+  } catch {
+    return false;
+  }
+}
+
 export interface WorktreeShareDeps {
-  platform?: NodeJS.Platform;
-  run: typeof runShareJob;
+  /** Where the worktrees are: on Linux its disk decides. */
+  home: string;
+  diskClones?: typeof diskClones;
   /** Settings: may it run by itself. */
   enabled(): Promise<boolean>;
-  /** Linux: how the disk shares files. */
-  sharingOn?: typeof sharingOn;
+  platform?: NodeJS.Platform;
+  run: typeof runShareJob;
   loadState(): Promise<AppState>;
   onBattery(): boolean;
   /** An agent or a Cora run is at work there, or that is unknown. */
@@ -52,15 +63,11 @@ export interface WorktreeShareDeps {
 
 export type WorktreeShareService = ReturnType<typeof createWorktreeShare>;
 
-/** The checkout above a node_modules. */
-const checkoutOf = (modules: string): string => dirname(modules);
-
 /**
  * The checkout of the same repository to share with: one whose install
  * record is the same if there is one, else the main checkout, else any.
- * `linked` leaves the main checkout out: hard links would change its files.
  */
-export async function referenceFor(worktree: string, linked = false): Promise<string | null> {
+export async function referenceFor(worktree: string): Promise<string | null> {
   const listing = await listWorktrees(worktree).catch(() => null);
   if (!listing) return null;
   const real = await canonicalPath(worktree);
@@ -70,7 +77,7 @@ export async function referenceFor(worktree: string, linked = false): Promise<st
   let first: string | null = null;
   // git lists the main checkout first.
   for (const path of new Set([listing.mainPath, ...listing.registrations.map((entry) => entry.path)])) {
-    if ((await canonicalPath(path)) === real || (linked && path === listing.mainPath)) continue;
+    if ((await canonicalPath(path)) === real) continue;
     const modules = join(path, "node_modules");
     if ((await fsp.lstat(modules).catch(() => null))?.dev !== dev || !installState(modules)) continue;
     if (mine && (await record(path))?.equals(mine)) return modules;
@@ -81,7 +88,7 @@ export async function referenceFor(worktree: string, linked = false): Promise<st
 
 export function createWorktreeShare(deps: WorktreeShareDeps) {
   const platform = deps.platform ?? process.platform;
-  const supported = platform === "darwin" || platform === "linux";
+  const supported = platform === "darwin" || (platform === "linux" && (deps.diskClones ?? diskClones)(deps.home));
   // Waiting and running ones.
   const pending = new Set<{ real: Promise<string>; stop(): void; running: Promise<unknown> | null }>();
   const removing = new Set<string>();
@@ -114,7 +121,7 @@ export function createWorktreeShare(deps: WorktreeShareDeps) {
   };
 
   /** Runs the job, and stops it when an install begins: npm writes its record only at the end. */
-  const runWatched = async (pair: { modules: string; reference: string; how?: LinuxSharing }, real: string, abort: AbortController): Promise<ShareResult | null> => {
+  const runWatched = async (modules: string, reference: string, real: string, abort: AbortController): Promise<ShareResult | null> => {
     let ended = false;
     let timer: NodeJS.Timeout | undefined;
     const watch = (): void => {
@@ -127,24 +134,15 @@ export function createWorktreeShare(deps: WorktreeShareDeps) {
     };
     watch();
     try {
-      return await deps.run({ mode: "share", ...pair }, abort.signal);
+      return await deps.run({ mode: "share", modules, reference }, abort.signal);
     } finally {
       ended = true;
       clearTimeout(timer);
     }
   };
 
-  /** With which node_modules, and on Linux how. */
-  const pairing = async (real: string): Promise<{ reference: string; how?: LinuxSharing } | null> => {
-    const how = platform === "linux" ? (deps.sharingOn ?? sharingOn)(join(real, "node_modules")) : undefined;
-    if (how === null) return null;
-    const reference = await referenceFor(real, how === "link");
-    return reference ? { reference, ...(how ? { how } : {}) } : null;
-  };
-
-  /** Shared since its last install. Btrfs and XFS do not say what is shared already. */
-  const doneOnLinux = async (file: string | null, state: string): Promise<boolean> =>
-    platform === "linux" && file !== null && (await fsp.readFile(file, "utf8").catch(() => "")) === JSON.stringify({ install: state });
+  const sharedAlready = async (file: string, state: string): Promise<boolean> =>
+    (await fsp.readFile(file, "utf8").catch(() => "")) === JSON.stringify({ install: state });
 
   /** `quiet`: nobody asked for it, so only while nothing works there, and once per install. */
   const start = async (worktree: string, quiet: boolean, signal?: AbortSignal): Promise<ShareResult | null> => {
@@ -163,20 +161,15 @@ export function createWorktreeShare(deps: WorktreeShareDeps) {
         const file = await recordFile(real);
         // No git folder of its own: a main checkout, which is only read from.
         if (!supported || !state || !file) return null;
-        if (quiet && (await fsp.readFile(file, "utf8").catch(() => "")) === JSON.stringify({ install: state })) return null;
-        // An install writing there must not find a folder of ours in its way.
-        if (!(await free(real))) return null;
-        const pair = await pairing(real);
-        if (!pair || (pair.how === "clone" && (await doneOnLinux(file, state)))) return null;
-        const { reference, how } = pair;
+        if ((quiet || platform === "linux") && (await sharedAlready(file, state))) return null;
+        const reference = await referenceFor(real);
+        if (!reference) return null;
         // Last, because its turn may come minutes after it was asked for.
-        if (quiet && (deps.onBattery() || (await agentAt(real)))) return null;
+        if (quiet && (deps.onBattery() || !(await deps.enabled()) || (await agentAt(real)))) return null;
         if (!(await free(real)) || abort.signal.aborted) return null;
-        // Linking changes the other one's files too.
-        if (how === "link" && !(await free(await canonicalPath(checkoutOf(reference))))) return null;
         assertCodaraOwnedWrite(modules);
         const job = (async () => {
-          const result = await runWatched({ modules, reference, ...(how ? { how } : {}) }, real, abort);
+          const result = await runWatched(modules, reference, real, abort);
           if (result && !result.stopped && installState(modules) === state) {
             await writeFileAtomic(file, JSON.stringify({ install: state })).catch(() => undefined);
           }
@@ -199,11 +192,11 @@ export function createWorktreeShare(deps: WorktreeShareDeps) {
   const share = (worktree: string, signal?: AbortSignal): Promise<ShareResult | null> => start(worktree, false, signal);
 
   const shareQuietly = async (worktree: string): Promise<void> => {
-    if (supported && !deps.onBattery() && (await deps.enabled())) await start(worktree, true);
+    if (supported && !deps.onBattery()) await start(worktree, true);
   };
 
   const lookAtAll = async (): Promise<void> => {
-    if (deps.onBattery() || !(await deps.enabled())) return;
+    if (deps.onBattery()) return;
     for (const workspace of (await deps.loadState()).workspaces) {
       if (!workspace.copyBranch || workspace.remote || isRemotePath(workspace.cwd)) continue;
       if (removing.has(await canonicalPath(workspace.cwd))) continue;
@@ -229,13 +222,12 @@ export function createWorktreeShare(deps: WorktreeShareDeps) {
     },
     /** About how many bytes `share` could free there. */
     estimate: async (worktree: string, signal?: AbortSignal): Promise<number> => {
-      const real = await canonicalPath(worktree);
-      const modules = join(real, "node_modules");
+      const modules = join(await canonicalPath(worktree), "node_modules");
       const state = supported ? installState(modules) : null;
-      if (!state || (platform === "linux" && !(await free(real)))) return 0;
-      const pair = await pairing(real);
-      if (!pair || (pair.how === "clone" && (await doneOnLinux(await recordFile(real), state)))) return 0;
-      return (await deps.run({ mode: "estimate", modules, ...pair }, signal)) || 0;
+      const file = await recordFile(worktree);
+      if (!state || (platform === "linux" && file && (await sharedAlready(file, state)))) return 0;
+      const reference = await referenceFor(worktree);
+      return (reference && (await deps.run({ mode: "estimate", modules, reference }, signal))) || 0;
     },
     /** Stops sharing in a worktree about to be removed, and waits until nothing writes there. */
     release: async (worktree: string): Promise<void> => {

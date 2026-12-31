@@ -221,7 +221,7 @@ delete them from a worktree.
 
 ## Sharing disk space
 
-On macOS (APFS), once a worktree's setup succeeded, Codara compares its
+On macOS (APFS) and on Linux with a Btrfs or XFS disk, once a worktree's setup succeeded, Codara compares its
 `node_modules` with the one of another worktree of the repository (one with
 the same install when there is one, else the main checkout). A file of 16 KB
 or more that is byte for byte the same is replaced by a clone of the other:
@@ -236,25 +236,13 @@ in it, and works in a separate low-priority process. The code is in
 `src/main/worktree-share/`. For worktrees you already have, use
 [Free up space](./shortcuts-and-settings.md#free-up-space).
 
-On Linux, Btrfs and XFS (made with `reflink=1`, the default) clone files the
-same way. Ext4 cannot, so there the worktrees share one file under several
-names (hard links):
-
-- That file becomes **read-only**. A program that writes into an installed
-  package gets a permission error instead of changing the other worktree.
-  Installers replace files, so `npm ci` and `npm install` work as before.
-- Only worktrees share with each other. The main checkout is left alone, so
-  the first worktree takes the full space and the next ones less.
-- To edit a package by hand, make a copy of the file first
-  (`cp file x && mv -f x file && chmod u+w file`).
-
-Codara running as root does not make hard links: read-only does not stop root.
-**Settings, Git, Worktrees, Share installed packages between worktrees** turns
-sharing off. What is shared already stays so until the next install.
-
 Not shared: the folders of packages inside a monorepo (only the
 `node_modules` at the root is), files pnpm hard links to its store, and
-anything on Windows.
+anything on Windows or a disk that cannot clone, such as ext4. On Linux the
+sizes in Clean up worktrees count shared files in full.
+
+**Settings, Git, Worktrees, Share installed packages between worktrees** turns
+it off.
 
 ## Things to know
 - `info/exclude` is shared by every worktree of the repository, so an entry

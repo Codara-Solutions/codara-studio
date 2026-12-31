@@ -1290,7 +1290,7 @@ function GitSettings({ workspaceCwd, selection, onSelect }: {
         />
         <ToggleRow
           title="Share installed packages between worktrees"
-          desc="Packages that worktrees of a project have in common use the disk once, on macOS and Linux. On Linux disks that cannot clone files (ext4), shared package files become read-only. Off changes only what is installed from then on."
+          desc="Packages that worktrees of a project have in common use the disk once. Works on macOS, and on Linux with a Btrfs or XFS disk."
           {...bindToggle("worktreeSharePackages", preferences, setPreference)}
         />
         {workspaceCwd ? <WorktreeSetupFileField workspaceCwd={workspaceCwd} /> : null}
