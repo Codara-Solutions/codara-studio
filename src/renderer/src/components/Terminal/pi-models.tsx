@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useState } from "react";
 import type { PiAutomationModel } from "@shared/types";
+import { loadPiCatalog } from "./loadDelegateModels";
 
 export function usePiCatalog(enabled: boolean, runtime: "pi" | "omp" = "pi") {
   const [catalog, setCatalog] = useState<{ runtime: typeof runtime; models: PiAutomationModel[] }>();
@@ -15,9 +16,8 @@ export function usePiCatalog(enabled: boolean, runtime: "pi" | "omp" = "pi") {
     const preferences = runtime === "pi" && window.spark.preferences.onChanged(({ key }) => {
       if (key === "piSessionProfileId") refresh();
     });
-    const load = runtime === "omp" ? window.spark.omp.models() : window.spark.piProviders.automationModels();
-    void load.then((rows) => {
-      if (!cancelled) setCatalog({ runtime, models: rows.sort((a, b) => a.provider.localeCompare(b.provider) || a.name.localeCompare(b.name)) });
+    void loadPiCatalog(runtime).then((models) => {
+      if (!cancelled) setCatalog({ runtime, models });
     }, () => {
       if (!cancelled) setError(runtime === "omp" ? "Couldn’t load Oh My Pi models. Check the omp installation and its provider sign-in." : "Couldn’t load Pi models. Check that Pi is installed and review Settings → Accounts.");
     });
