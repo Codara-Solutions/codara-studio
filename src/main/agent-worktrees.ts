@@ -795,9 +795,10 @@ const PACKAGE_MANIFESTS = [
 
 // Folders a tool writes again beside its own configuration, at any depth
 // (the root included): Terraform's .terraform/ next to the lock file
-// terraform init writes, holding only what init writes there. Only beside
-// that file and with nothing else in it, so a hand-made folder of that name,
-// or a note left in one, is asked about.
+// terraform init writes, or to the configuration it reads, holding only what
+// init writes there. Only beside one of those files and with nothing else in
+// it, so a hand-made folder of that name, or a note left in one, is asked
+// about.
 interface ToolOutputDir {
   beside: readonly string[];
   holds: readonly string[];
@@ -808,11 +809,15 @@ interface ToolOutputDir {
 const TOOL_OUTPUT_WALK_LIMIT = 5_000;
 
 // What terraform init writes below .terraform/: provider binaries
-// (terraform-provider-*, with lock.json in the old plugins/ layout) or links
-// into its plugin cache under providers/ and plugins/, and under modules/
+// (terraform-provider-*, with lock.json in the old plugins/ layout), the
+// documents packed beside them, or links into its plugin cache under
+// providers/ and plugins/, and under modules/
 // its modules.json beside one folder per module that file names, each a
 // clone (checked on its own: isPristineModuleDownload). Anything else, or a
 // walk cut short, is someone's.
+const PROVIDER_BINARY = /^terraform-provider-/;
+const PROVIDER_DOCUMENT = /^(?:LICENSE|README|CHANGELOG|NOTICE)(?:\.(?:md|txt))?$/;
+
 function terraformOutputOnly(absolute: string): boolean {
   let budget = TOOL_OUTPUT_WALK_LIMIT;
   const entries = (dir: string) => {
@@ -828,10 +833,12 @@ function terraformOutputOnly(absolute: string): boolean {
       const dir = stack.pop()!;
       const children = entries(dir);
       if (!children) return false;
+      const unpacked = children.some((child) => child.isFile() && PROVIDER_BINARY.test(child.name));
       for (const child of children) {
         if ((budget -= 1) < 0) return false;
         if (child.isDirectory()) stack.push(join(dir, child.name));
-        else if (!child.isSymbolicLink() && !/^terraform-provider-/.test(child.name) && child.name !== "lock.json") return false;
+        else if (child.isSymbolicLink() || PROVIDER_BINARY.test(child.name) || child.name === "lock.json") continue;
+        else if (!unpacked || !PROVIDER_DOCUMENT.test(child.name)) return false;
       }
     }
   }
@@ -965,7 +972,7 @@ function moduleFolders(manifest: string): Set<string> | null {
 
 const TOOL_OUTPUT_DIRS: Readonly<Record<string, ToolOutputDir>> = {
   ".terraform": {
-    beside: [".terraform.lock.hcl"],
+    beside: [".terraform.lock.hcl", "main.tf"],
     holds: ["providers", "modules", "plugins", "plugin_path", "terraform.tfstate", "environment"],
     deep: terraformOutputOnly,
   },
