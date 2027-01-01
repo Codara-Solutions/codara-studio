@@ -45,6 +45,8 @@ export interface PhoneAccountLimits {
   account: string;
   /** New chats of this agent use it. */
   active: boolean;
+  /** Why new chats cannot use it, when they do not. */
+  blocked?: string;
   plan?: string;
   /** Why there are no limits, or only old ones. */
   problem?: string;

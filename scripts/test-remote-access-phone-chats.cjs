@@ -37,7 +37,8 @@ const EXPORTS = `
   export { PhoneChats } from "./remote-access/phone-chats";
   export { createRemoteImageUpload } from "./remote-access/image-upload";
   export { phoneSessions } from "./remote-access/phone-sessions";
-  export { phoneLimits } from "./remote-access/phone-limits";
+  export { phoneLimits, chosenAccount } from "./remote-access/phone-limits";
+  export { orientationOf, seeThrough, turn } from "./remote-access/phone-picture";
   export { phonePage, phoneMcpApp } from "./chat-visuals/phone-page";
   export { StudioChatsBackend } from "./computers/studio-chats";
   export { applyChatEvent } from "@shared/chat-engine";
@@ -113,8 +114,9 @@ async function studio(options = {}) {
     shrink: async (url, full) => (url.startsWith("data:") ? `${full ? "full" : "small"} ${url}` : null),
     limits: async () => [],
     useAccount: async (id) => {
-      if (id === "gone") throw new Error("This account is no longer in Studio.");
+      if (id === "broken") throw new Error("EACCES: open '/home/me/accounts.json'");
       state.asked.push(["account", id]);
+      return id === "gone" ? { ok: false, error: "This account is no longer in Studio." } : { ok: true, value: { id } };
     },
     app: {
       callTool: async (...call) => {
@@ -285,7 +287,36 @@ test("the phone changes which account new chats use", async (it) => {
   assert.deepEqual(await call("chats.useAccount", { accountId: "a-2" }), {});
   assert.deepEqual(it.state.asked.at(-1), ["account", "a-2"]);
   assert.match((await ask("chats.useAccount", { accountId: "gone" })).error.message, /no longer in Studio/);
+  assert.doesNotMatch((await ask("chats.useAccount", { accountId: "broken" })).error.message, /home/);
   assert.ok((await ask("chats.useAccount", {})).error);
+
+  const account = (id, more) => ({ id, provider: "anthropic", label: id, isDefault: false, connected: true, expired: false, canRefresh: true, expiresAt: null, cliProfileId: `cli-${id}`, ...more });
+  const all = [
+    account("good"), account("cora-only", { cliProfileId: undefined }), account("expired", { expired: true, canRefresh: false }),
+    account("system", { builtIn: true, coraHalf: "none", connected: false, terminal: { connected: true } }),
+    account("out", { builtIn: true, coraHalf: "none", connected: false, terminal: { connected: false } }),
+  ];
+  assert.deepEqual([...all.map(({ id }) => id), "gone"].filter((id) => mod.chosenAccount(all, id).ok), ["good", "system"]);
+  assert.match(mod.chosenAccount(all, "cora-only").error, /Share it with Claude Code/);
+  const usage = all.map(({ id }) => ({ profileId: id, provider: "anthropic", label: id, isDefault: false, windows: [], checkedAt: "", status: id === "system" || id === "out" ? "not_connected" : "ok" }));
+  const shown = mod.phoneLimits({ checkedAt: "", providers: [], profiles: usage }, all, { state: "unknown" }, 10);
+  assert.deepEqual(shown.map(({ id, blocked }) => [id, !blocked]), [["good", true], ["cora-only", false], ["expired", false], ["system", true]]);
+});
+
+test("a photo is turned upright and a see-through picture is noticed", () => {
+  // a b c      d a
+  // d e f  ->  e b   (6: turn it a quarter to the right)
+  //            f c
+  const pixels = (text) => Buffer.from([...text].flatMap((letter) => [letter.charCodeAt(0), 0, 0, 255]));
+  const turned = (orientation) => {
+    const { bitmap, width, height } = mod.turn(pixels("abcdef"), { width: 3, height: 2 }, orientation);
+    return `${width}x${height} ${[...bitmap].filter((_, index) => index % 4 === 0).map((code) => String.fromCharCode(code)).join("")}`;
+  };
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map(turned),
+    ["3x2 abcdef", "3x2 cbafed", "3x2 fedcba", "3x2 defabc", "2x3 adbecf", "2x3 daebfc", "2x3 fcebda", "2x3 cfbead"]);
+  const exif = (value) => Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, 34, ...Buffer.from("Exif\0\0MM\0*", "latin1"), 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, value, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual([exif(6), exif(1), exif(6).subarray(0, 20), Buffer.from("none")].map(mod.orientationOf), [6, 1, 1, 1]);
+  assert.deepEqual([mod.seeThrough(pixels("ab")), mod.seeThrough(Buffer.from([1, 1, 1, 255, 1, 1, 1, 0]))], [false, true]);
 });
 
 test("the policy of a page for the phone comes before anything the page brings", async () => {
@@ -348,14 +379,14 @@ test("every connected subscription says what it used", async () => {
   const list = mod.phoneLimits({ checkedAt: "", providers: [], profiles: [
     profile("work", { isDefault: true, windows: [general("a", "5-hour", 38, { resetsAt: "2027-01-01T10:00:00Z" }), general("b", "7-day", 130), { ...general("c", "Code review 7-day", 1), scope: { kind: "code_review" } }] }),
     profile("old", { status: "expired" }), profile("none", { status: "not_connected" }),
-  ] }, { state: "signed-in", email: "me", quotas: [{ group: "Gemini models", window: "five-hour", remaining: 0.25, resetAt: 50 }, { group: "Gemini models", window: "weekly", remaining: 0.5, resetAt: 5 }] }, 10);
+  ] }, [], { state: "signed-in", email: "me", quotas: [{ group: "Gemini models", window: "five-hour", remaining: 0.25, resetAt: 50 }, { group: "Gemini models", window: "weekly", remaining: 0.5, resetAt: 5 }] }, 10);
   assert.deepEqual(list.map(({ id, active, limits }) => [id, active, ...limits.map(({ label, usedPercent }) => `${label} ${usedPercent}`)]),
     [["work", true, "5-hour 38", "Week 100"], ["old", false], ["antigravity", true, "Gemini 5-hour 75"]]);
   assert.equal(list[0].limits[0].resetsAt, Date.parse("2027-01-01T10:00:00Z"));
   assert.ok(list[1].problem);
-  const old = mod.phoneLimits({ checkedAt: "", providers: [], profiles: [profile("work", { staleReason: "Claude is busy.", checkedAt: "2027-01-01T10:00:00Z" })] }, { state: "unknown" }, 10);
+  const old = mod.phoneLimits({ checkedAt: "", providers: [], profiles: [profile("work", { staleReason: "Claude is busy.", checkedAt: "2027-01-01T10:00:00Z" })] }, [], { state: "unknown" }, 10);
   assert.match(old[0].problem, /Read at .*busy/);
-  assert.throws(() => mod.phoneLimits({ checkedAt: "", profiles: [], providers: [{ status: "error" }] }, { state: "unknown" }, 10));
+  assert.throws(() => mod.phoneLimits({ checkedAt: "", profiles: [], providers: [{ status: "error" }] }, [], { state: "unknown" }, 10));
 });
 
 test("a chat that rests is opened once, and both can be closed", async (it) => {

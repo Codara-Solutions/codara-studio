@@ -1,6 +1,9 @@
 import type { AntigravityAccount } from "@shared/antigravity-account";
 import type { PhoneAccountLimits } from "@shared/phone-chats";
-import type { PiUsageOverview, PiUsageProfile } from "@shared/types";
+import type { ChatResult } from "@shared/chat-engine";
+import type { PiSubscriptionProfileConnection, PiUsageOverview, PiUsageProfile } from "@shared/types";
+import { accountBlocked } from "@shared/account-choice";
+import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import { runtimeForSubscription } from "@shared/agent-families";
 
 // What is left of every subscription, for a paired phone: what the status bar
@@ -14,7 +17,11 @@ const percent = (value: number): number => (Number.isFinite(value) ? Math.min(10
 /** "5-hour", "Week", "Fable week", as in Studio's own panel (usage-glance.ts). */
 const titleOf = (label: string): string => (label.trim() === "7-day" ? "Week" : label.trim().replace(/ ?7-day$/, " week"));
 
+const blockedOf = (profile: PiSubscriptionProfileConnection): string | null =>
+  accountBlocked(profile, AGENT_CLI_LABELS[runtimeForSubscription(profile.provider)]);
+
 function problemOf({ status, staleReason, checkedAt }: PiUsageProfile): { problem?: string } {
+  if (status === "not_connected") return { problem: "Its limits show once Studio is connected to it." };
   if (status === "expired") return { problem: "Its sign-in expired." };
   if (status !== "ok") return { problem: "Its limits could not be read." };
   if (!staleReason) return {};
@@ -22,11 +29,15 @@ function problemOf({ status, staleReason, checkedAt }: PiUsageProfile): { proble
   return { problem: Number.isNaN(read.getTime()) ? staleReason : `Read at ${read.toTimeString().slice(0, 5)}. ${staleReason}` };
 }
 
-export function phoneLimits(usage: PiUsageOverview, antigravity: AntigravityAccount, now: number): PhoneAccountLimits[] {
+export function phoneLimits(usage: PiUsageOverview, profiles: readonly PiSubscriptionProfileConnection[], antigravity: AntigravityAccount, now: number): PhoneAccountLimits[] {
   // Without its accounts Studio reports the failure by provider. An empty list would say there are none.
   if (!usage.profiles?.length && usage.providers.some(({ status }) => status === "error")) throw new Error("The limits could not be read.");
-  const accounts = (usage.profiles ?? []).filter(({ status }) => status !== "not_connected").map((profile): PhoneAccountLimits => ({
+  const blocked = new Map(profiles.map((profile) => [profile.id, blockedOf(profile)]));
+  // The computer's own login can be used without Studio reading its limits.
+  const shown = (usage.profiles ?? []).filter(({ status, profileId }) => status !== "not_connected" || blocked.get(profileId) === null);
+  const accounts = shown.map((profile): PhoneAccountLimits => ({
     id: profile.profileId, runtime: runtimeForSubscription(profile.provider), account: profile.label, active: profile.isDefault,
+    ...(!profile.isDefault && blocked.get(profile.profileId) !== null ? { blocked: blocked.get(profile.profileId) ?? "Needs a look in Accounts on the computer." } : {}),
     ...(profile.plan ? { plan: profile.plan } : {}),
     ...problemOf(profile),
     limits: profile.windows.filter(({ scope }) => !scope || scope.kind === "general" || scope.kind === "model").map((window) => {
@@ -52,19 +63,29 @@ export async function readPhoneLimits(): Promise<PhoneAccountLimits[]> {
   }
   await (await import("../orchestration/unified-account-migration")).unifiedAccountsReady();
   const { inspectPiSubscriptionUsage } = await import("../orchestration/pi-subscription-usage");
-  const [usage, account] = await Promise.all([
+  const { inspectPiSubscriptions } = await import("../orchestration/pi-subscription-auth");
+  const [usage, subscriptions, account] = await Promise.all([
     // It keeps what it read for a minute.
     inspectPiSubscriptionUsage(),
+    inspectPiSubscriptions(),
     antigravity.account.catch((): AntigravityAccount => ({ state: "unknown" })),
   ]);
-  return phoneLimits(usage, account, now);
+  return phoneLimits(usage, subscriptions.profiles ?? [], account, now);
 }
 
-export async function usePhoneAccount(accountId: string): Promise<void> {
+/** The accounts Studio's own picker offers, and no others. */
+export function chosenAccount(profiles: readonly PiSubscriptionProfileConnection[], accountId: string): ChatResult<PiSubscriptionProfileConnection> {
+  const profile = profiles.find(({ id }) => id === accountId);
+  const error = profile ? blockedOf(profile) : "This account is no longer in Studio.";
+  return profile && error === null ? { ok: true, value: profile } : { ok: false, error: error ?? "" };
+}
+
+export async function usePhoneAccount(accountId: string): Promise<ChatResult<unknown>> {
   await (await import("../orchestration/unified-account-migration")).unifiedAccountsReady();
-  const { inspectPiSubscriptionUsage } = await import("../orchestration/pi-subscription-usage");
-  const known = (await inspectPiSubscriptionUsage()).profiles?.find(({ profileId, status }) => profileId === accountId && status !== "not_connected");
-  if (!known) throw new Error("This account is no longer in Studio.");
+  const { inspectPiSubscriptions } = await import("../orchestration/pi-subscription-auth");
+  const chosen = chosenAccount((await inspectPiSubscriptions()).profiles ?? [], accountId);
+  if (!chosen.ok) return chosen;
   const { unifiedAccountsFor } = await import("../orchestration/unified-account-registry");
-  await unifiedAccountsFor(known.provider).useAccount(known.profileId);
+  await unifiedAccountsFor(chosen.value.provider).useAccount(chosen.value.id);
+  return chosen;
 }

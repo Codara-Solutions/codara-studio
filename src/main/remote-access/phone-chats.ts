@@ -77,7 +77,7 @@ export interface PhoneChatsDeps {
   shrink(url: string, full: boolean): Promise<string | null>;
   limits(): Promise<PhoneAccountLimits[]>;
   /** New chats of its agent use this account from now on, as when it is picked in Studio. */
-  useAccount(accountId: string): Promise<void>;
+  useAccount(accountId: string): Promise<ChatResult<unknown>>;
   /** What an MCP App the phone shows asks of its own server. */
   app: PhoneAppCalls;
   events(listener: (envelope: ChatEventEnvelope) => void): () => void;
@@ -320,8 +320,8 @@ class Session implements PhoneChatSession {
         return deps.limits().then((accounts) => ({ ok: true, value: { accounts } }), () => ({ ok: false, error: "The limits could not be read." }));
       case "chats.useAccount": {
         const accountId = parseId(params.accountId, "account");
-        return deps.useAccount(accountId).then(() => DONE, (error: unknown) =>
-          ({ ok: false, error: error instanceof Error && error.message ? error.message : "The account could not be changed." }));
+        // The text of an error can hold a path.
+        return deps.useAccount(accountId).then(empty, () => ({ ok: false, error: "The account could not be changed." }));
       }
       case "chats.overview": return { ok: true, value: await this.chats.overview() };
       case "chats.start": return this.chats.start(this.device, params);

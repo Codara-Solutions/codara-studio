@@ -478,10 +478,7 @@ export function getRemoteAccessService(): RemoteAccessService {
         page: async (visualId, theme) => (await import("../chat-visuals/phone-page")).readPhonePage(visualId, theme),
         shrink: async (url, full) => (await import("./phone-picture")).phonePicture(url, full),
         limits: async () => (await import("./phone-limits")).readPhoneLimits(),
-        useAccount: async (accountId) => {
-          await (await import("./phone-limits")).usePhoneAccount(accountId);
-          for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send("native-cli-accounts:changed");
-        },
+        useAccount: async (accountId) => (await import("./phone-limits")).usePhoneAccount(accountId),
         app: {
           callTool: async (...call) => (await import("../chat-visuals/mcp-app")).callMcpAppTool(...call),
           readResource: async (...call) => (await import("../chat-visuals/mcp-app")).readMcpAppResource(...call),
