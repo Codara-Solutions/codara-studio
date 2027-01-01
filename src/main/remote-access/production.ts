@@ -180,6 +180,9 @@ import {
   projectRemoteBoardRead,
   type RemoteBoardReadProjection,
 } from "./board-projection";
+import { branchOrCommitFromFiles } from "../git-checkout-remote";
+import { mergedInto, onMergedChanged } from "../worktree-cleanup/merged";
+import { createBranchReader } from "./phone-branches";
 import {
   createPhoneWorkspaceFolder,
   createRemoteWorkspaceEntry,
@@ -473,6 +476,8 @@ export function getRemoteAccessService(): RemoteAccessService {
         ready: () => studioChats().ready(),
         workspaces: () => studioChats().shown(),
         organization: listWorkspaceOrganizationForRemote,
+        branch: createBranchReader(branchOrCommitFromFiles),
+        mergedInto,
         agents: chatAgentsForRemote,
         worktree: createWorktreeForRemote,
         close: (key, force) => studioChats().closeTab(key, force),
@@ -505,6 +510,7 @@ export function getRemoteAccessService(): RemoteAccessService {
   if (!engineChatSubscriptionInstalled) {
     engineChatSubscriptionInstalled = true;
     onChatChanged(scheduleEngineChatsChangedPush);
+    onMergedChanged(() => scheduleEngineChatsChangedPush());
   }
   if (!coraSendReceiptCleanupInstalled) {
     coraSendReceiptCleanupInstalled = true;

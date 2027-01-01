@@ -673,6 +673,7 @@ it proves Crashpad starts early), Settings, About and the export.
 | `test-remote-access-chats` | The phone's `chats.*` methods over the real RPC session: unknown where there are no chats, checked fields, the per-phone message limit, and change events. |
 | `test-remote-access-phone-chats` | Every chat on a phone (`phone-chats.ts`) with the real service, chat engine and Studio's list of chats: the overview with a chat that rests, start and worktree once, trust, live events and their gaps, pictures, taking a message back, limits, and a removed phone. |
 | `test-phone-notify`, `test-terminal-phone-notify` | Notifications sent to the phone. |
+| `test-phone-rail-tree` | Which worktrees the phone is told are merged, and the branch of each folder. |
 | `test-remote-connection-lifecycle`, `test-box-key-retry`, `test-ssh-keys` | SSH workspaces (`src/main/remote/`), not the phone. |
 | `test-ssh-config-match` | Which `~/.ssh/config` and `/etc/ssh/ssh_config` blocks apply to a host (`ssh-config-match.ts`), checked against `ssh -G` when ssh is installed, and the refusals for a Match Codara cannot evaluate or a line ssh cannot read. |
 | `test-remote-proxycommand`, `test-ssh-config-include`, `test-codara-boxes-cli` | SSH over a ProxyCommand (`proxy-command.ts`), `~/.ssh/config` Include and ProxyCommand reading with the refusal of unsafe `%h`/`%r`/`%n`, Studio's edits and hiding of config hosts without writing the file (the dialog is `tests/e2e/ssh-manager.spec.ts`), and the Codara Cloud boxes picker that reads the `codaracloud` CLI (`codara-boxes.ts`). |

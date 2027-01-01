@@ -67,7 +67,8 @@ export interface PhoneMcpApp {
 export interface PhoneVisualPart { text: string; size: number; version: string }
 
 export interface PhoneChatOverview {
-  workspaces: { id: string; name: string; branch?: string; /** The workspace this worktree was made from. */ parentId?: string; color?: string; icon?: string; /** The folder it is in. */ groupId?: string }[];
+  workspaces: { id: string; name: string; branch?: string; /** The workspace this worktree was made from. */ parentId?: string; color?: string; icon?: string; /** The folder it is in. */ groupId?: string;
+    /** A worktree whose work is in this branch already; "" when that branch is not known. */ mergedInto?: string }[];
   /** The folders of the workspaces. */
   groups: { id: string; name: string; collapsed: boolean; color?: string }[];
   /** Ids of the folders, and of the workspaces in none, from top to bottom. */
