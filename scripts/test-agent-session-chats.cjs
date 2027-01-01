@@ -163,6 +163,19 @@ test("what the user types keeps the answer, and the agent waits for that turn", 
   assert.equal(world.fake.running(), 0);
 });
 
+test("the agent can write to its session while it works, and the turn still gives one answer", async () => {
+  const it = await child();
+  it.agent.turn("t1");
+  await clock.advance(10);
+  assert.equal(await settle(chats.steer(it.record, "The bar is higher now", async () => null)), null);
+  const [steered] = it.agent.named("steer");
+  assert.match(JSON.stringify(steered), /The bar is higher now/);
+  assert.equal(it.agent.named("send").length, 1);
+  assert.equal(it.record.chat.userAt, undefined);
+  await it.turn("t1", "Done to the new bar");
+  assert.deepEqual(it.answers, ["Done to the new bar"]);
+});
+
 test("an approval reads as needs_you with its question, and goes on after the answer", async () => {
   const it = await child({ limit: "asks" });
   assert.equal(it.agent.context.request.settings.permissionMode, "auto");

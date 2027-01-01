@@ -2963,7 +2963,7 @@ async function handleSessionInbox(params: Record<string, unknown>, id: JsonRpcId
     if (typeof checked === "string") return errorResponse(id, ERR_INVALID_PARAMS, checked);
     const pane = panes.find(entry => entry.paneId === paneId && entry.workspaceId === workspaceId);
     if (!pane || !agentSessions().report(params.target, pane, checked.text)) {
-      return errorResponse(id, ERR_FORBIDDEN, "Only the delegated Antigravity conversation can report its own result.");
+      return errorResponse(id, ERR_FORBIDDEN, "An as- id takes only that Antigravity session's own report here. To message a session you started, use codara_session_message.");
     }
     return successResponse(id, { recorded: true });
   }

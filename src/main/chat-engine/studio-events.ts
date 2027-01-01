@@ -99,10 +99,10 @@ export class StudioChats implements PaneChats {
       (chat.working !== null || chat.runtime === "claude" && anyRuns(background.values(), now))).map(({ chat }) => chat);
   }
 
-  async send(chat: OpenChat, text: string, author: MessageAuthor): Promise<string | null> {
+  async send(chat: OpenChat, text: string, author: MessageAuthor, steer = false): Promise<string | null> {
     const clientId = randomUUID();
     if (author !== "user") this.authors.set(clientId, author);
-    const result = await chat.send({ text }, { clientId });
+    const result = await chat.send({ text }, { clientId, steer });
     if (!result.ok) {
       this.authors.delete(clientId);
       return result.error;
