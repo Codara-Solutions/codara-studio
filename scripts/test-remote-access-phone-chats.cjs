@@ -37,7 +37,8 @@ const EXPORTS = `
   export { PhoneChats } from "./remote-access/phone-chats";
   export { createRemoteImageUpload } from "./remote-access/image-upload";
   export { phoneSessions } from "./remote-access/phone-sessions";
-  export { phonePage } from "./chat-visuals/phone-page";
+  export { phoneLimits } from "./remote-access/phone-limits";
+  export { phonePage, phoneMcpApp } from "./chat-visuals/phone-page";
   export { StudioChatsBackend } from "./computers/studio-chats";
   export { applyChatEvent } from "@shared/chat-engine";
 `;
@@ -109,6 +110,16 @@ async function studio(options = {}) {
       wake: (id) => registry.open({ runtime: "codex", cwd: "/work/app", paneId: id, workspaceId: "ws" }),
     },
     page: async (id) => state.pages[id] ?? null,
+    limits: async () => [],
+    app: {
+      callTool: async (...call) => {
+        state.asked.push(call);
+        await state.running;
+        return call[4] ? { kind: "result", result: { content: [] } } : { kind: "ask", title: "Delete" };
+      },
+      readResource: async () => ({ contents: ["x".repeat(1024 * 1024)] }),
+      setContext: async () => { throw new Error("Model context is too large."); },
+    },
     events: (listener) => {
       listeners.add(listener);
       const stop = mod.panes.onChatEvent(listener);
@@ -235,7 +246,7 @@ test("a page comes in parts that fit, and a changed one has another version", as
   assert.ok(text === page && versions.size === 1);
   it.state.pages.v1 = "<p>new</p>";
   assert.ok(!versions.has((await call("chats.visual", { visualId: "v1", theme: {} })).version));
-  assert.match((await ask("chats.visual", { visualId: "gone", theme: {} })).error.message, /on your computer/);
+  assert.match((await ask("chats.visual", { visualId: "gone", theme: {} })).error.message, /no longer saved/);
 });
 
 test("the policy of a page for the phone comes before anything the page brings", async () => {
@@ -259,6 +270,53 @@ test("an agent's session that has a tab wakes like every other tab", async (it) 
   const { chatId } = await call("chats.open", { key });
   assert.ok(!chatId.startsWith("saved:"));
   assert.equal(it.fake.running(), 2);
+});
+
+test("a tool of an MCP App runs only once the phone says the user approved it", async (it) => {
+  const { call, ask } = await it.phone();
+  const about = { chatId: it.chatId, visualId: "v1" };
+  const tool = { ...about, tool: "delete", args: { id: 1 } };
+  it.registry.peek(it.chatId).showVisual({ id: "v1", title: "Files", at: 1, kind: "mcp-app", server: "files", tool: "list", resourceUri: "ui://files", toolItemId: "t" });
+  assert.deepEqual(await call("chats.app", { ...tool, approved: "yes" }), { value: { kind: "ask", title: "Delete" } });
+  assert.equal((await call("chats.app", { ...tool, approved: true, once: "o1" })).value.kind, "result");
+  let finish;
+  it.state.running = new Promise((resolve) => { finish = resolve; });
+  const before = it.state.asked.length;
+  const slow = call("chats.app", { ...tool, approved: true, once: "slow" });
+  await waitUntil(() => it.state.asked.length === before + 1, "the slow tool to start");
+  const runs = before + 1;
+  const again = [call("chats.app", { ...tool, approved: true, once: "slow" }), call("chats.app", { ...tool, approved: true, once: "o1" })];
+  finish();
+  await Promise.all([slow, ...again]);
+  assert.equal(it.state.asked.length, runs, "a repeat after a lost answer ran the tool again");
+  assert.ok((await ask("chats.app", { ...tool, approved: true })).error, "an approved call needs an id");
+  assert.match((await ask("chats.app", { ...tool, visualId: "elsewhere" })).error.message, /not in this chat/);
+  assert.ok((await ask("chats.app", { ...about, tool: 5 })).error, "it must not clear the app's note");
+  assert.ok((await ask("chats.app", { ...about, context: [] })).error);
+  assert.equal(it.state.asked.length, runs);
+  assert.deepEqual(it.state.asked.at(-1), [it.chatId, "v1", "delete", { id: 1 }, true]);
+  assert.match((await ask("chats.app", { ...about, uri: "ui://big" })).error.message, /too large/);
+  assert.match((await ask("chats.app", { ...about, context: {} })).error.message, /Model context/);
+
+  const app = JSON.parse(mod.phoneMcpApp("files", JSON.stringify({ html: "<!doctype html><script>mine()</script>", csp: { connectDomains: ["https://a.example"] }, arguments: { a: 1 } }), {}, false, "1"));
+  assert.ok(app.html.indexOf("Content-Security-Policy") < app.html.indexOf("<script"));
+  assert.ok(app.html.includes("connect-src 'none'") && app.arguments.a === 1);
+});
+
+test("every connected subscription says what it used", async () => {
+  const general = (id, label, usedPercent, more) => ({ id, label, usedPercent, remainingPercent: 100 - usedPercent, scope: { kind: "general" }, ...more });
+  const profile = (profileId, more) => ({ profileId, provider: "anthropic", label: profileId, isDefault: false, status: "ok", windows: [], checkedAt: "", ...more });
+  const list = mod.phoneLimits({ checkedAt: "", providers: [], profiles: [
+    profile("work", { isDefault: true, windows: [general("a", "5-hour", 38, { resetsAt: "2027-01-01T10:00:00Z" }), general("b", "7-day", 130), { ...general("c", "Code review 7-day", 1), scope: { kind: "code_review" } }] }),
+    profile("old", { status: "expired" }), profile("none", { status: "not_connected" }),
+  ] }, { state: "signed-in", email: "me", quotas: [{ group: "Gemini models", window: "five-hour", remaining: 0.25, resetAt: 50 }, { group: "Gemini models", window: "weekly", remaining: 0.5, resetAt: 5 }] }, 10);
+  assert.deepEqual(list.map(({ id, active, limits }) => [id, active, ...limits.map(({ label, usedPercent }) => `${label} ${usedPercent}`)]),
+    [["work", true, "5-hour 38", "Week 100"], ["old", false], ["antigravity", true, "Gemini 5-hour 75"]]);
+  assert.equal(list[0].limits[0].resetsAt, Date.parse("2027-01-01T10:00:00Z"));
+  assert.ok(list[1].problem);
+  const old = mod.phoneLimits({ checkedAt: "", providers: [], profiles: [profile("work", { staleReason: "Claude is busy.", checkedAt: "2027-01-01T10:00:00Z" })] }, { state: "unknown" }, 10);
+  assert.match(old[0].problem, /Read at .*busy/);
+  assert.throws(() => mod.phoneLimits({ checkedAt: "", profiles: [], providers: [{ status: "error" }] }, { state: "unknown" }, 10));
 });
 
 test("a chat that rests is opened once, and both can be closed", async (it) => {

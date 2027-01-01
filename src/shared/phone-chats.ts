@@ -38,6 +38,29 @@ export interface PhoneChatChild {
   stopped?: true;
 }
 
+/** What one subscription has used of its limits. */
+export interface PhoneAccountLimits {
+  id: string;
+  runtime: ChatEngineRuntime;
+  account: string;
+  /** New chats of this agent use it. */
+  active: boolean;
+  plan?: string;
+  /** Why there are no limits, or only old ones. */
+  problem?: string;
+  limits: { label: string; usedPercent: number; resetsAt?: number }[];
+}
+
+/** An MCP App for the phone, which is its host. Sent as the text of `chats.visual`. */
+export interface PhoneMcpApp {
+  html: string;
+  server: string;
+  arguments?: unknown;
+  result?: unknown;
+  csp?: unknown;
+  hostVersion: string;
+}
+
 /** A piece of a visual's page. `version` is another one once the page changed. */
 export interface PhoneVisualPart { text: string; size: number; version: string }
 

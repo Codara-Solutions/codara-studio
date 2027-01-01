@@ -157,7 +157,9 @@ encrypted stream, and `production.ts` binds it to the app's live services.
   | `chats.configure { chatId, settings }` | `{}` |
   | `chats.unqueue { chatId, queuedId, once }` | `{ text, skill?, imageCount? }`; its pictures do not come back |
   | `chats.children { chatId }` | `{ children }`: the agents this chat started, each in a chat of its own. Its `id` is the key for `chats.open` |
-  | `chats.visual { visualId, theme, at? }` | `{ text, size, version }`: a page, chart, diagram or gallery as one HTML page, in parts. `at` is where to go on. An agent wrote it: show it only in a sandboxed frame without an origin, and refuse every navigation |
+  | `chats.visual { visualId, theme, at? }` | `{ text, size, version }`: a page, chart, diagram or gallery as one HTML page, in parts. An MCP App comes as JSON (`PhoneMcpApp`), and the phone is its host. `at` is where to go on. An agent wrote it: show it only in a sandboxed frame without an origin, and refuse every navigation |
+  | `chats.app { chatId, visualId, tool, args, approved?, once? }`, or with `uri`, or with `context` | `{ value }`: what an MCP App asks of its own server. A tool that may change something answers `{ kind: "ask" }` until the user approved that call, and then needs `once` |
+  | `chats.limits {}` | `{ accounts }`: what every subscription has used of its limits |
   | `chats.compact { chatId }` | `{}` |
   | `chats.close { key, force? }` | `{}`; closes its tab. Refused while the agent works, unless forced |
 

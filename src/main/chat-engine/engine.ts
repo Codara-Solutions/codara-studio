@@ -1231,6 +1231,13 @@ export class OpenChat {
 
   // ---- Visuals -----------------------------------------------------------
 
+  /** Also one from before the conversation went on in another session. */
+  hasVisual(id: string): boolean {
+    const position = this.positions[id];
+    if (position) return !position.removed;
+    return this.unplaced.some((visual) => visual.id === id) || this.all().some((item) => item.type === "visual" && item.visual.id === id);
+  }
+
   showVisual(visual: ChatVisual): boolean {
     if (this.phase !== "live") return false;
     this.deltas.flush();
