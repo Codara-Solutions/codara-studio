@@ -352,7 +352,7 @@ function StatusTag({ item }: { item: ToolItem }) {
 
 function toolBody(item: ToolItem): boolean {
   return !!(item.output?.trim() || item.changes?.length || meaningful(item.mcp?.arguments) || meaningful(item.mcp?.result) ||
-    item.kind === "command" && (item.detail || item.title).length > 60);
+    item.kind === "command" && item.title.length > 60);
 }
 
 const ToolRow = React.memo(function ToolRow({ item }: { item: ToolItem }) {
@@ -377,7 +377,7 @@ const ToolRow = React.memo(function ToolRow({ item }: { item: ToolItem }) {
     {!running && <span className="ce-row-time"><Time at={item.at} /></span>}
   </>;
   if (!expandable) return <div className="ce-row" data-status={item.status}>{line}</div>;
-  const command = item.kind === "command" ? item.detail || item.title : null;
+  const command = item.kind === "command" ? item.title : null;
   return <div className="ce-step">
     <button type="button" className="ce-row" data-status={item.status} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
       {line}
@@ -578,17 +578,32 @@ function Agents({ agents }: { agents: AgentsBlock["agents"] }) {
 export function WaitingLine({ agents, stopping, stop }: { agents: ToolItem[]; stopping: boolean; stop?(): unknown }) {
   const { asking } = useChatRows();
   const [asked, setAsked] = useState(false);
+  const [open, setOpen] = useState(false);
+  const id = useId();
   const busy = stopping || asked;
   const needing = agents.filter(agent => needsYou(agent, asking));
-  return <div className="ce-row ce-waiting" role="status" data-needs-you={needing.length > 0 || undefined}>
-    <span className="ce-row-icon"><Icon name={needing.length ? "alert" : "waiting"} /></span>
+  // Subagents have rows of their own to open.
+  const work = agents.filter(agent => agent.kind !== "subagent");
+  const label = <>
     <span className="ce-waiting-label">{waitingLabel(agents, needing.length)}</span>
     <span className="ce-waiting-names">{(needing.length ? needing : agents).map(agent => agent.kind === "command" && agent.detail || agent.title).join(", ")}</span>
+  </>;
+  return <><div className="ce-row ce-waiting" role="status" data-needs-you={needing.length > 0 || undefined}>
+    <span className="ce-row-icon"><Icon name={needing.length ? "alert" : "waiting"} /></span>
+    {work.length ? <button type="button" className="ce-waiting-open" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+      {label}<Disclosure open={open} />
+    </button> : label}
     {stop && !needing.length && <button type="button" className="ce-inline" disabled={busy} onClick={() => {
       setAsked(true);
       void Promise.resolve(stop()).finally(() => setAsked(false));
     }}>{busy ? "Stopping…" : "Stop"}</button>}
-  </div>;
+  </div>
+  {work.length > 0 && <div id={id} hidden={!open}>{open && work.map(item => <div key={item.id} className="ce-panel">
+    <p className="ce-quiet">{item.detail && item.detail + " · "}<Elapsed since={item.at} /></p>
+    <pre className="ce-command">{item.kind === "command" && <span aria-hidden="true">$ </span>}{item.title}</pre>
+    {item.output?.trim() && <Output text={item.output} live />}
+  </div>)}</div>}
+  </>;
 }
 
 // ── Tasks, plans, notices ────────────────────────────────────────────────

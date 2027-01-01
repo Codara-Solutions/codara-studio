@@ -431,12 +431,16 @@ async function main() {
   });
 
   test("a dev server left running can be stopped after the turn, when the agent can", async page => {
-    const server = { id: "dev", type: "tool", kind: "command", turnId: "t", at: 1, title: "Run", detail: "npm run dev", status: "running", background: true };
+    const server = { id: "dev", type: "tool", kind: "command", turnId: "t", at: 1, title: "npm run dev -- --port 4100", detail: "Start the site", status: "running", background: true };
     await start(page, { items: [user("u"), server, say("s", "It runs.")] });
     const line = page.locator(".ce-waiting");
     await expectSoon(line).toContainText("Running a command");
-    await expectSoon(line).toContainText("npm run dev");
-    await expectSoon(line.getByRole("button")).toHaveCount(0);
+    await expectSoon(line).toContainText("Start the site");
+    await expectSoon(line.getByRole("button", { name: "Stop" })).toHaveCount(0);
+    const command = page.getByText("npm run dev -- --port 4100").and(page.locator(".ce-command"));
+    await expectSoon(command).toHaveCount(0);
+    await line.getByRole("button", { name: /Running a command/ }).click();
+    await expectSoon(command).toBeVisible();
     await page.evaluate(() => window.engine.emit({ type: "patch", patch: { capabilities: { ...window.engine.chat.capabilities, stopBackground: true } } }));
     await line.getByRole("button", { name: "Stop" }).click();
     assert.deepEqual((await calls(page, "stopBackground"))[0].slice(1), ["chat-1", ["dev"]]);
@@ -887,11 +891,12 @@ async function main() {
   });
 
   test("command output keeps its colours and its height can be set", async page => {
-    await start(page, { items: [user("u"), { id: "c", type: "tool", kind: "command", turnId: "t", at: 1, title: "Run", detail: "npm test", status: "error", exitCode: 1, output: "\u001b[31mfailed\u001b[0m\n" + "line\n".repeat(60) }] });
+    await start(page, { items: [user("u"), { id: "c", type: "tool", kind: "command", turnId: "t", at: 1, title: "npm test", detail: "Run the tests", status: "error", exitCode: 1, output: "\u001b[31mfailed\u001b[0m\n" + "line\n".repeat(60) }] });
     // A turn that failed stays open, so the row is in view.
     await emit(page, { type: "turn-started", turnId: "t", at: 1 });
     await emit(page, { type: "turn-ended", turnId: "t", status: "error" });
     await page.getByRole("button", { name: /npm test/ }).click();
+    await expectSoon(page.locator(".ce-command")).toHaveText("$ npm test");
     await expectSoon(page.locator("[data-ansi=red]")).toHaveText("failed");
     const output = page.getByLabel("Output", { exact: true });
     const before = await output.evaluate(node => node.clientHeight);
