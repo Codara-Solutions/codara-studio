@@ -154,6 +154,21 @@ async function main() {
       assert.equal(agent.isRegenerableIgnored(".terraform/", []), false, "never without looking in it");
     });
 
+    await check("a provider's own licence and readme, and a module folder without a lock file, are init's too", async () => {
+      const provider = path.join(infra, "infra", ".terraform", "providers", "registry.terraform.io", "hashicorp", "http", "3.6.1", "linux_amd64");
+      fs.mkdirSync(provider, { recursive: true });
+      for (const name of ["terraform-provider-http_v3.6.1_x5", "LICENSE.txt", "README.md", "CHANGELOG.md", "LICENSE"]) fs.writeFileSync(path.join(provider, name), "theirs\n");
+      const lock = path.join(infra, "infra", ".terraform.lock.hcl");
+      git(infra, ["rm", "-q", "infra/.terraform.lock.hcl"]);
+      git(infra, ["commit", "-q", "-m", "no lock"]);
+      let entry = await checkOf(infra);
+      assert.deepEqual([codes(entry), entry.localWork], [[], null], JSON.stringify(entry));
+      git(infra, ["reset", "-q", "--hard", "HEAD~1"]);
+      assert.ok(fs.existsSync(lock));
+      entry = await checkOf(infra);
+      assert.deepEqual([codes(entry), entry.localWork], [[], null], JSON.stringify(entry));
+    });
+
     await check("a file init never writes in .terraform/ is asked about", async () => {
       const note = path.join(infra, "infra", ".terraform", "notes.txt");
       fs.writeFileSync(note, "mine\n");
