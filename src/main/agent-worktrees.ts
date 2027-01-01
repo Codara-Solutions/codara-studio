@@ -815,7 +815,8 @@ const TOOL_OUTPUT_WALK_LIMIT = 5_000;
 // its modules.json beside one folder per module that file names, each a
 // clone (checked on its own: isPristineModuleDownload). Anything else, or a
 // walk cut short, is someone's.
-const PROVIDER_FILE = /^(?:terraform-provider-.*|lock\.json|(?:LICENSE|README|CHANGELOG|NOTICE)(?:\.(?:md|txt))?)$/;
+const PROVIDER_BINARY = /^terraform-provider-/;
+const PROVIDER_DOCUMENT = /^(?:LICENSE|README|CHANGELOG|NOTICE)(?:\.(?:md|txt))?$/;
 
 function terraformOutputOnly(absolute: string): boolean {
   let budget = TOOL_OUTPUT_WALK_LIMIT;
@@ -832,10 +833,12 @@ function terraformOutputOnly(absolute: string): boolean {
       const dir = stack.pop()!;
       const children = entries(dir);
       if (!children) return false;
+      const unpacked = children.some((child) => child.isFile() && PROVIDER_BINARY.test(child.name));
       for (const child of children) {
         if ((budget -= 1) < 0) return false;
         if (child.isDirectory()) stack.push(join(dir, child.name));
-        else if (!child.isSymbolicLink() && !PROVIDER_FILE.test(child.name)) return false;
+        else if (child.isSymbolicLink() || PROVIDER_BINARY.test(child.name) || child.name === "lock.json") continue;
+        else if (!unpacked || !PROVIDER_DOCUMENT.test(child.name)) return false;
       }
     }
   }

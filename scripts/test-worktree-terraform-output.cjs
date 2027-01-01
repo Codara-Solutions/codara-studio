@@ -182,6 +182,7 @@ async function main() {
       for (const note of [
         path.join(infra, "infra", ".terraform", "providers", "notes.txt"),
         path.join(infra, "infra", ".terraform", "modules", "notes.txt"),
+        path.join(infra, "infra", ".terraform", "providers", "registry.terraform.io", "README.md"),
       ]) {
         fs.writeFileSync(note, "mine\n");
         const entry = await checkOf(infra);
