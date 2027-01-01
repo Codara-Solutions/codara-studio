@@ -1,6 +1,5 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { isSessionPane } from "@shared/agent-sessions";
 import type { ChatEngineRuntime, ChatOpenRequest, ChatResult, ChatSnapshot } from "@shared/chat-engine";
 import type { ChatVisual } from "@shared/chat-visuals";
 import type { TerminalAgentMidTurn } from "../terminal-agent-notify";
@@ -110,7 +109,7 @@ export function registerChatEngineIpc(handle: IpcHandle): void {
   });
   call("continueAtReset", async (registry, [id, itemId]) => {
     const [chat, item] = [registry.peek(parseId(id)), parseId(itemId, "message")];
-    if (!chat || (chat.paneId && isSessionPane(chat.paneId))) return { ok: false, error: "This chat cannot continue by itself." };
+    if (!chat) return { ok: false, error: "This chat cannot continue by itself." };
     return (await engine()).waits.ask(chat, item);
   });
   handle("chatEngine:cancelContinue", async (_event, paneId: unknown) => {

@@ -46,7 +46,7 @@ export function normalizeRepository(value: unknown): string | null {
 // status, and it is typed into an agent as if the user said it. Only the
 // characters a job or suite name needs survive, so a name cannot carry a
 // line break, an escape sequence, a quote or a paste marker into the agent's
-// prompt. The line quotes each name so it reads as data; fix-ci reads the
+// prompt. The line quotes each name so it reads as data; the agent reads the
 // failing logs from GitHub anyway, which the same people write.
 export function cleanCheckName(name: string): string {
   return name
@@ -97,5 +97,5 @@ export function agentCiFailureLine(number: number, failed: readonly string[], pl
   const branch = place.branch ? cleanBranchName(place.branch) : "";
   const folder = place.folder ? cleanLocalText(place.folder, 200) : "";
   const where = [branch && `branch ${branch}`, folder && `in ${folder}`].filter(Boolean).join(" ");
-  return `${AGENT_CI_FAILURE_MARKER}CI failed on PR #${number}${where ? ` (${where})` : ""}: ${what}. Fix it with the fix-ci skill, push, and watch the checks.`;
+  return `${AGENT_CI_FAILURE_MARKER}CI failed on PR #${number}${where ? ` (${where})` : ""}: ${what}. Read its log, fix it, push, and watch the checks.`;
 }

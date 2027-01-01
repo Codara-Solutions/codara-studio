@@ -155,6 +155,16 @@ export class SessionChats {
     return sendToChat(chat, text, "agent");
   }
 
+  /** Opens a resting session so it can go on after its usage limit. */
+  async wake(id: string): Promise<{ refused?: string; gone?: boolean }> {
+    const record = this.deps.sessions.get(id);
+    if (!record || record.closedAt !== null) return { gone: true };
+    const request = this.opening(record);
+    if (typeof request === "string") return { refused: request };
+    const opened = await this.deps.open(request);
+    return opened.ok ? {} : { refused: opened.error };
+  }
+
   async stop(record: AgentSessionRecord): Promise<string | null> {
     const chat = chatInPane(record.id);
     if (!chat?.working) return "It is not working now.";

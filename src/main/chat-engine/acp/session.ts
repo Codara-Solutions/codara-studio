@@ -11,6 +11,7 @@ import {
 import { DeliveryUncertainError, type ChatDriverContext, type ChatDriverSession } from "../driver";
 import type { AgentCommand } from "./agent-process";
 import { argumentText, completeApproval, lines, mcpCallText, otherArguments, REPLACES_FILE } from "../approval";
+import { limitFromText } from "../limit-text";
 import { AcpClient, AcpRequestError, AcpUnansweredError, type AcpRequestId } from "./client";
 import { answered, questionForm } from "./forms";
 import { contentText, EDIT_ARGUMENTS, editFromInput, toolView, type AcpTool, type ToolView } from "./tools";
@@ -129,6 +130,7 @@ export abstract class AcpSession implements ChatDriverSession {
   protected abstract readonly name: string;
   /** What to do when the agent has no usable sign-in. */
   protected abstract readonly signIn: string;
+  protected get refusal(): string { return `${this.name} declined to answer this message.`; }
   protected abstract command(): Promise<AgentCommand>;
   abstract steer(input: ChatInput, clientId: string): Promise<void>;
   /** The turn goes on after a refusal, so what the user wrote with it can join. */
@@ -463,7 +465,7 @@ export abstract class AcpSession implements ChatDriverSession {
       return this.endTurn("error");
     }
     if (reason === "refusal") {
-      this.notice("error", `${this.name} declined to answer this message.`);
+      this.notice("error", this.refusal);
       return this.endTurn("error");
     }
     if (reason === "max_tokens") this.notice("warning", "The answer was cut off at the model's length limit.");
@@ -566,8 +568,17 @@ export abstract class AcpSession implements ChatDriverSession {
   protected emitItem(item: ChatItem): void { this.context.emit({ type: "item", item }); }
 
   protected notice(level: "info" | "warning" | "error", message: string, canRetry = false): void {
-    this.emitItem({ id: `notice:${randomUUID()}`, type: "notice", turnId: this.turnId, at: Date.now(), level, text: message, ...(canRetry ? { canRetry } : {}) });
+    const limit = level === "error" ? limitFromText(message) : null;
+    const item: ChatItem = {
+      id: `notice:${randomUUID()}`, type: "notice", turnId: this.turnId, at: Date.now(), level, text: message, ...(canRetry ? { canRetry } : {}), ...(limit ? { limit } : {}),
+    };
+    this.emitItem(item);
+    if (limit && !limit.resetsAt) {
+      void this.limitReset().then((resetsAt) => { if (resetsAt && !this.ending) this.emitItem({ ...item, limit: { ...limit, resetsAt } }); }, () => undefined);
+    }
   }
+  /** When the account's limit resets, for an agent whose error does not say. */
+  protected async limitReset(): Promise<number | null> { return null; }
 
   private notification(method: string, params: Json): void {
     // A subagent may report under a session of its own. One nobody announced stays out.

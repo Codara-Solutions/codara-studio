@@ -54,6 +54,7 @@ export const PREFERENCE_TOGGLES = {
   notifySound: channel("sound"),
   notifyOsCues: channel("osCues"),
   relayPhoneAnswers: defaultOff("relayPhoneAnswers"),
+  continueAfterLimit: defaultOff("continueAfterLimit"),
   remotePairFromAnyNetwork: defaultOff("remotePairFromAnyNetwork"),
   gitAutoFetchEnabled: defaultOn("gitAutoFetchEnabled"),
   githubLiveEvents: defaultOff("githubLiveEvents"),

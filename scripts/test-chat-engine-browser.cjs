@@ -72,6 +72,12 @@ async function main() {
     await expectSoon(button).toBeVisible();
   });
 
+  test("a message Studio sent the agent is shown as Studio's, not as the user's", async page => {
+    await start(page, { items: [user("u1", "[From Codara Studio, not typed by you] CI failed on PR #7: a check.")] });
+    await expectSoon(page.getByText("From Codara Studio: CI failed on PR #7: a check.")).toBeVisible();
+    await expectSoon(page.getByRole("article", { name: "You" })).toHaveCount(0);
+  });
+
   test("no button to continue without a reset time, or once the chat went on", async page => {
     await start(page, { items: limitStop(null) });
     await expectSoon(page.getByText("5 hour limit reached")).toBeVisible();
