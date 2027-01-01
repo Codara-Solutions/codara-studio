@@ -158,6 +158,18 @@ export class SessionChats {
     return sendToChat(chat, text, "agent");
   }
 
+  /** A message from the agent that started it, into the turn it works on. Null when it went in. */
+  async steer(record: AgentSessionRecord, text: string, limit: () => Promise<PermissionLimit | null>): Promise<string | null> {
+    const allowed = await limit();
+    const chat = chatInPane(record.id);
+    if (!chat?.current.capabilities.steer) return "It takes no message while it works. Wait for its turn to end, or stop it.";
+    if (exceedsLimit(chatLimit(chat.current), allowed)) return MORE_ACCESS;
+    const refused = await sendToChat(chat, text, "agent", true);
+    // Its turn ended first, so the message began another, which answers it.
+    if (!refused && record.turnEndedAt !== null && chat.working) this.deps.sessions.notePrompt(record.id, text);
+    return refused;
+  }
+
   /** Opens a resting session so it can go on after its usage limit. */
   async wake(id: string): Promise<{ refused?: string; gone?: boolean }> {
     const record = this.deps.sessions.get(id);

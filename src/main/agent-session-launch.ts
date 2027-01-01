@@ -70,6 +70,11 @@ export async function sessionModelRefusal(
       return null;
     }
   }
+  // Its list has every model once per level, and the level can be given apart.
+  if (runtime === "antigravity" && known.has(`${model}-${request.effort ?? "high"}`)) {
+    request.model = `${model}-${request.effort ?? "high"}`;
+    return null;
+  }
   const examples = [...known].slice(0, 20).join(", ");
   return `Unknown ${runtime} model "${model}". ` +
     (examples ? `Valid IDs include ${examples}. ` : "No model list is available. ") +

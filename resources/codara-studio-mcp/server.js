@@ -639,7 +639,7 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_message",
     description:
-      "Follow up on a verified finished or failed session you started, then codara_session_wait or end your turn.",
+      "Follow up on a session you started, also while it works in Chat, then codara_session_wait or end your turn.",
     inputSchema: {
       type: "object",
       required: ["id", "text"],

@@ -943,7 +943,7 @@ macOS. These tasks have no separate tab or Studio inbox reply.
 | `codara_session_run` | Runs one `brief` and waits for the answer. Studio can infer the runtime from `model`. The same harness permission applies. With `autoClose` on by default, Studio closes the session only after a verified answer with no further input. Check `closed` and any `closeError`. |
 | `codara_session_wait` | Waits for any session in `ids` to finish, fail, close or need you. Set `mode: "all"` to wait for all of them. |
 | `codara_session_status` | Returns a session's current result by `id`, or lists sessions newest first with messages cut to 500 characters. A [tab link](#naming-a-session-by-its-tab), tab id or pane id also works. Sessions started elsewhere show the same details as `codara_session_list_all`. |
-| `codara_session_message` | Sends a follow-up to a session you started, as a new turn, and clears its previous answer. |
+| `codara_session_message` | Sends a follow-up to a session you started, as a new turn, and clears its previous answer. A session that works in Chat gets it within its current turn. |
 | `codara_session_interrupt` | Requests a stop for your session's active turn by `as-` id. Wait to confirm the turn ended. The session stays open. |
 | `codara_session_close` | Closes your idle session by `as-` id and lists it under Finished in Subagents. Refuses active work and pending prompts, and in a terminal also drafts or a changed conversation. |
 
