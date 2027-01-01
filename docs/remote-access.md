@@ -147,7 +147,7 @@ encrypted stream, and `production.ts` binds it to the app's live services.
   | Method | Answer |
   | --- | --- |
   | `chats.overview {}` | `{ workspaces, chats, agents }`: every workspace with its colour and icon, every chat, the ones that rest too, and what a new chat of each agent can start with |
-  | `chats.open { key }` | `{ chatId }`; wakes a chat that rests |
+  | `chats.open { key, wake? }` | `{ chatId }`; wakes a chat that rests. An agent's own session (`as-` key) is only read, unless `wake` |
   | `chats.start { once, workspaceId, runtime, settings?, newWorktree? }` | `{ key, chatId }`; the same `once` is the same chat |
   | `chats.trust { workspaceId }` | `{}`; after the error `needs-trust`, then start again with the same `once` |
   | `chats.follow { chatId }` | `{ snapshot, pendingOnComputer }`, and `chats.event` from now on |
@@ -156,6 +156,8 @@ encrypted stream, and `production.ts` binds it to the app's live services.
   | `chats.post { chatId, clientId, text, imageIds?, skill?, steer? }` | `{ delivery }`; the same `clientId` is sent once |
   | `chats.configure { chatId, settings }` | `{}` |
   | `chats.unqueue { chatId, queuedId, once }` | `{ text, skill?, imageCount? }`; its pictures do not come back |
+  | `chats.children { chatId }` | `{ children }`: the agents this chat started, each in a chat of its own. Its `id` is the key for `chats.open` |
+  | `chats.visual { visualId, theme, at? }` | `{ text, size, version }`: a page, chart, diagram or gallery as one HTML page, in parts. `at` is where to go on |
   | `chats.compact { chatId }` | `{}` |
   | `chats.close { key, force? }` | `{}`; closes its tab. Refused while the agent works, unless forced |
 

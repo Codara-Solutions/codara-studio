@@ -1,11 +1,12 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { AGENT_SESSION_RUNTIMES } from "@shared/agent-sessions";
+import { AGENT_SESSION_RUNTIMES, isSessionPane } from "@shared/agent-sessions";
 import {
   indexOfItem, type ChatEngineRuntime, type ChatEvent, type ChatEventEnvelope, type ChatInput, type ChatItem, type ChatModel, type ChatQueued,
   type ChatResult, type ChatSnapshot,
 } from "@shared/chat-engine";
 import type { ComputerChat } from "@shared/computers";
-import type { PhoneChatAgent, PhoneChatOverview, PhoneChatSummary } from "@shared/phone-chats";
+import type { PhoneChatAgent, PhoneChatChild, PhoneChatOverview, PhoneChatSummary, PhoneVisualPart } from "@shared/phone-chats";
 import type { Workspace } from "@shared/types";
 import type { OpenChat } from "../chat-engine/engine";
 import { ChatInputError, INPUT_LIMITS, parseId, parseInput, parseSendOptions, parseSettings } from "../chat-engine/ipc-input";
@@ -15,13 +16,14 @@ import { Once } from "../computers/once";
 import { catchUpEvent, eventFor, snapshotFor } from "../computers/protocol";
 import { bytes, forPhone, newestThatFit, REQUEST_BYTES, requestsThatFit, TEXT_CHARS } from "./engine-chats";
 import type { RemoteImageAttachment } from "./image-upload";
+import type { PhoneSessions } from "./phone-sessions";
 
 // Chats as Studio's own Chat has them, for a paired phone: every chat also at
 // rest, followed live, started and closed. The phone is the user's own device,
 // so it has the level "full" of src/main/computers, whose backend does the work.
 // The older chats.* methods in engine-chats.ts stay as they are.
 
-export type PhoneChatMethod = `chats.${"overview" | "open" | "start" | "trust" | "follow" | "unfollow" | "earlier" | "post" | "configure" | "unqueue" | "compact" | "close"}`;
+export type PhoneChatMethod = `chats.${"overview" | "open" | "start" | "trust" | "follow" | "unfollow" | "earlier" | "post" | "configure" | "unqueue" | "compact" | "close" | "children" | "visual"}`;
 
 // What a reply holds besides items and requests, so that it always fits a 1 MiB frame.
 const LIST_BYTES = 96 * 1024;
@@ -30,10 +32,16 @@ const EVENT_BYTES = 512 * 1024;
 const OVERVIEW_WORKSPACES_BYTES = 128 * 1024;
 const OVERVIEW_CHATS_BYTES = 384 * 1024;
 const OVERVIEW_MODELS_BYTES = 48 * 1024;
+const CHILDREN_BYTES = 256 * 1024;
+const PART_CHARS = 400_000;
+const PART_BYTES = 768 * 1024;
 const NAME_CHARS = 200;
 const DETAIL_CHARS = 140;
 const PICTURES_KEPT = 40;
 const FOLLOWED = 32;
+
+/** The id of a session at rest, which has no chat: reading it starts no agent. */
+const SAVED = "saved:";
 
 const GONE = { ok: false, error: "This chat is no longer open." } as const;
 const REMOVED = { ok: false, error: "This device is no longer paired." } as const;
@@ -51,6 +59,9 @@ export interface PhoneChatsDeps {
   /** Makes a worktree of this workspace's repository, and answers with its workspace. */
   worktree(workspaceId: string): Promise<ChatResult<string>>;
   close(key: string, force: boolean): Promise<ChatResult>;
+  sessions: PhoneSessions;
+  /** A visual as one page, in the phone's colours. Null: it is not kept, or only the computer can show it. */
+  page(visualId: string, theme: unknown): Promise<string | null>;
   events(listener: (envelope: ChatEventEnvelope) => void): () => void;
 }
 
@@ -72,6 +83,8 @@ export class PhoneChats {
   readonly once: Once;
   private readonly sessions = new Set<Session>();
   private stop: (() => void) | null = null;
+  /** The page a phone is fetching, until it has the last part. */
+  private lastPage: { about: string; page: string; version: string } | null = null;
   private readonly pictures = new Map<string, Map<string, RemoteImageAttachment>>();
   /** Worktrees made for a start that has no chat yet, by its device and `once`. */
   private readonly worktrees = new Map<string, { from: string; workspaceId: string }>();
@@ -168,6 +181,49 @@ export class PhoneChats {
     return { ok: true, value: undefined };
   }
 
+  /** Any running chat a phone may follow. */
+  find(id: string): OpenChat | null {
+    return this.deps.backend.chat(id) ?? this.deps.sessions.chat(id);
+  }
+
+  async open(key: string, wake: boolean): Promise<ChatResult<{ chatId: string }>> {
+    const running = this.find(key);
+    if (running) return { ok: true, value: { chatId: running.id } };
+    if (!isSessionPane(key)) {
+      const opened = await this.deps.backend.open(key);
+      return opened.ok ? { ok: true, value: { chatId: opened.value.id } } : opened;
+    }
+    const opened = await this.deps.sessions.open(key, wake);
+    return opened.ok ? { ok: true, value: { chatId: opened.value.snapshot.id } } : opened;
+  }
+
+  async children(chat: OpenChat): Promise<PhoneChatChild[]> {
+    const children = await this.deps.sessions.children(chat);
+    return thatFit([...children].sort((a, b) => b.startedAt - a.startedAt).map((child): PhoneChatChild => {
+      const detail = (child.status === "working" ? child.activity : child.detail)?.replace(/\s+/g, " ").trim().slice(0, DETAIL_CHARS);
+      return {
+        id: child.id, runtime: child.runtime, title: child.title.slice(0, NAME_CHARS), status: child.status, startedAt: child.startedAt,
+        ...(child.model ? { model: child.model } : {}), ...(child.effort ? { effort: child.effort } : {}), ...(detail ? { detail } : {}),
+        ...(child.endedAt ? { endedAt: child.endedAt } : {}), ...(child.stopped ? { stopped: true } : {}),
+      };
+    }), CHILDREN_BYTES);
+  }
+
+  async visual(visualId: string, theme: unknown, at: number): Promise<PhoneVisualPart | null> {
+    const about = JSON.stringify([visualId, theme ?? null]);
+    // The first part reads it anew; the others belong to what that one read.
+    if (at === 0 || this.lastPage?.about !== about) {
+      const page = await this.deps.page(visualId, theme);
+      if (page === null) return null;
+      this.lastPage = { about, page, version: createHash("sha256").update(page).digest("base64url").slice(0, 16) };
+    }
+    const { page, version } = this.lastPage;
+    let text = page.slice(at, at + PART_CHARS);
+    while (bytes(text) > PART_BYTES) text = text.slice(0, text.length >> 1);
+    if (at + text.length >= page.length) this.lastPage = null;
+    return { text, size: page.length, version };
+  }
+
   async overview(): Promise<PhoneChatOverview> {
     const { workspaces, chats, agents } = await this.deps.backend.overview();
     const all = this.deps.workspaces();
@@ -226,8 +282,12 @@ class Session implements PhoneChatSession {
       case "chats.trust": return empty(await this.chats.trust(parseId(params.workspaceId, "workspace")));
       case "chats.close": return empty(await deps.close(parseId(params.key), params.force === true));
       case "chats.open": {
-        const opened = await backend.open(parseId(params.key));
-        return opened.ok ? { ok: true, value: { chatId: opened.value.id } } : opened;
+        return this.chats.open(parseId(params.key), params.wake === true);
+      }
+      case "chats.visual": {
+        const at = typeof params.at === "number" && Number.isSafeInteger(params.at) && params.at > 0 ? params.at : 0;
+        const part = await this.chats.visual(parseId(params.visualId, "visual"), params.theme, at);
+        return part ? { ok: true, value: part } : { ok: false, error: "This can only be seen on your computer." };
       }
       case "chats.unfollow":
         this.followed.delete(parseId(params.chatId));
@@ -235,10 +295,16 @@ class Session implements PhoneChatSession {
         return DONE;
     }
 
-    const chat = backend.chat(parseId(params.chatId));
-    if (!chat) return GONE;
+    const chatId = parseId(params.chatId);
+    const chat = this.chats.find(chatId);
+    if (!chat) {
+      if (method !== "chats.follow" || !chatId.startsWith(SAVED)) return GONE;
+      const saved = await deps.sessions.open(chatId.slice(SAVED.length), false);
+      return saved.ok ? { ok: true, value: snapshotForPhone(saved.value.snapshot) } : saved;
+    }
     const { id } = chat;
     switch (method) {
+      case "chats.children": return { ok: true, value: { children: await this.chats.children(chat) } };
       case "chats.follow":
         // Nothing may come between the two, or an event could be missed.
         this.followed.delete(id);
@@ -285,12 +351,12 @@ class Session implements PhoneChatSession {
       return;
     }
     // Too large: the gap makes the phone follow it again, which cuts it.
-    this.connection.event(eventForPhone(envelope, this.chats.deps.backend.chat(id)) ?? catchUpEvent(id, seq + 1));
+    this.connection.event(eventForPhone(envelope, this.chats.find(id)) ?? catchUpEvent(id, seq + 1));
   }
 
   drained(): void {
     for (const id of this.behind) {
-      const chat = this.chats.deps.backend.chat(id);
+      const chat = this.chats.find(id);
       if (chat) this.connection.event(catchUpEvent(id, chat.current.seq));
     }
     this.behind.clear();

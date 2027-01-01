@@ -36,6 +36,8 @@ const EXPORTS = `
   export { RemoteAccessService, CHAT_CALL_BURST } from "./remote-access/index";
   export { PhoneChats } from "./remote-access/phone-chats";
   export { createRemoteImageUpload } from "./remote-access/image-upload";
+  export { phoneSessions } from "./remote-access/phone-sessions";
+  export { phonePage } from "./chat-visuals/phone-page";
   export { StudioChatsBackend } from "./computers/studio-chats";
   export { applyChatEvent } from "@shared/chat-engine";
 `;
@@ -59,7 +61,7 @@ async function studio(options = {}) {
   const { registry, fake } = createWorld(mod, options);
   const listeners = new Set();
   const state = globalThis.__PHONE = {
-    registry, trusted: [], asked: [], open: (request) => registry.open(request),
+    registry, trusted: [], asked: [], children: [], pages: {}, open: (request) => registry.open(request),
     workspaces: [
       { id: "ws", name: "App", cwd: "/work/app", color: "#ff8800", icon: "cart" },
       { id: "tree", name: "App fix", cwd: "/work/tree", copyBranch: { branch: "fix", repoCwd: "/work/app" } },
@@ -100,6 +102,16 @@ async function studio(options = {}) {
       return { ok: true, value: "made" };
     },
     close: (key, force) => backend.closeTab(key, force),
+    sessions: {
+      chat: mod.phoneSessions.chat,
+      children: async () => state.children,
+      open: async (id, wake) => {
+        if (!wake) return { ok: true, value: { snapshot: { ...registry.peek(chatId).snapshot(), id: `saved:${id}`, state: "closed" } } };
+        const opened = await registry.open({ runtime: "codex", cwd: "/work/app", paneId: id, workspaceId: "ws" });
+        return opened.ok ? { ok: true, value: { snapshot: opened.value } } : opened;
+      },
+    },
+    page: async (id) => state.pages[id] ?? null,
     events: (listener) => {
       listeners.add(listener);
       const stop = mod.panes.onChatEvent(listener);
@@ -112,7 +124,7 @@ async function studio(options = {}) {
     phoneChats: phones,
     engineChats: mod.createRemoteEngineChats({
       chats: mod.panes.openChats, placement: (paneId) => (paneId === `${prefix}-run` ? { workspaceId: "ws", tabId: "t1" } : null),
-      started: (id) => backend.backend.chat(id),
+      started: (id) => backend.backend.chat(id) ?? mod.phoneSessions.chat(id),
     }),
     beginImageUpload: (request) => mod.createRemoteImageUpload(join(dir, "pictures"), request),
     createTerminal: async () => { throw new Error("not used"); },
@@ -180,6 +192,61 @@ test("the overview has every chat, also one that rests, and what a new one can s
   it.agent.emit(approval("r1", "npm publish"));
   const [asking] = (await call("chats.overview")).chats;
   assert.deepEqual([asking.requests, asking.detail], [1, "npm publish"]);
+});
+
+test("an agent that an agent started is read at rest without starting it, and woken for a message", async (it) => {
+  const { call, events } = await it.phone();
+  const key = "as-00000000-0000-4000-8000-000000000001";
+  it.state.children = [{ id: key, runtime: "codex", title: "Look it up", status: "working", activity: "npm\n test", startedAt: 5, promptAt: 5, canStop: true, answer: "long" }];
+  assert.deepEqual((await call("chats.children", { chatId: it.chatId })).children,
+    [{ id: key, runtime: "codex", title: "Look it up", status: "working", detail: "npm test", startedAt: 5 }]);
+  const resting = await call("chats.open", { key });
+  assert.equal(resting.chatId, `saved:${key}`);
+  assert.equal((await call("chats.follow", resting)).snapshot.state, "closed");
+  assert.equal(it.fake.running(), 1, "reading it started nothing");
+
+  const { chatId } = await call("chats.open", { key, wake: true });
+  assert.equal(it.fake.running(), 2);
+  assert.equal((await call("chats.open", { key })).chatId, chatId);
+  await call("chats.follow", { chatId });
+  await call("chats.post", { chatId, clientId: "c-1", text: "Go on" });
+  it.fake.last.turn("t1");
+  await waitUntil(() => events().some(({ id, event }) => id === chatId && event.type === "turn-started"), "its events");
+  await call("chats.stop", { chatId });
+  assert.equal(it.fake.last.named("stop").length, 1);
+  assert.ok(!(await call("chats.overview")).chats.some((chat) => chat.key === key), "it stays with the chat that started it");
+});
+
+test("a page comes in parts that fit, and a changed one has another version", async (it) => {
+  const { call, ask } = await it.phone();
+  const page = `<p>${"\u0001é😀".repeat(300_000)}</p>`;
+  it.state.pages.v1 = page;
+  let text = "";
+  const versions = new Set();
+  for (let size = 1; text.length < size;) {
+    const part = await call("chats.visual", { visualId: "v1", theme: {}, at: text.length });
+    ({ size } = part);
+    versions.add(part.version);
+    text += part.text;
+  }
+  assert.ok(text === page && versions.size === 1);
+  it.state.pages.v1 = "<p>new</p>";
+  assert.ok(!versions.has((await call("chats.visual", { visualId: "v1", theme: {} })).version));
+  assert.match((await ask("chats.visual", { visualId: "gone", theme: {} })).error.message, /on your computer/);
+});
+
+test("the policy of a page for the phone comes before anything the page brings", async () => {
+  const about = { id: "v1", title: "T", at: 1 };
+  const made = (visual, more) => mod.phonePage({ ...about, ...visual }, { theme: { appearance: "light" }, content: null, state: null, network: true, ...more });
+  const page = made({ kind: "html" }, { content: "<script>mine()</script>", network: false });
+  const policy = page.indexOf('<meta http-equiv="Content-Security-Policy"');
+  assert.ok(policy > 0 && policy < page.indexOf("<script"));
+  assert.ok(!/https:/.test(page.slice(policy, page.indexOf(">", policy))), "no network when the user turned it off");
+  const chart = made({ kind: "card", card: { type: "chart", chart: "pie", x: ['a"><script>bad()'], series: [{ name: "N", values: [1] }] } });
+  assert.ok(chart.includes('chart="bar"') && !chart.includes("<script>bad()"));
+  const gallery = made({ kind: "card", card: { type: "gallery", images: [{ path: "/a.png", caption: "<b>{{x}}" }] } }, { images: ["data:image/png;base64,AA"] });
+  assert.ok(gallery.includes("data:image/png;base64,AA") && gallery.includes("&lt;b>{{x}}"));
+  assert.equal(made({ kind: "mcp-app", server: "s", tool: "t", resourceUri: "u" }), null);
 });
 
 test("a chat that rests is opened once, and both can be closed", async (it) => {

@@ -1,3 +1,4 @@
+import type { AgentSessionStatus } from "./agent-sessions";
 import type { ChatEngineRuntime, ChatModel, ChatPermissionMode, ChatSettings } from "./chat-engine";
 import type { ComputerChat } from "./computers";
 
@@ -21,6 +22,24 @@ export interface PhoneChatSummary extends ComputerChat {
   /** What it waits for, else the start of the agent's newest words. */
   detail?: string;
 }
+
+/** An agent this chat started, which works in a chat of its own. Its id is the key of that chat. */
+export interface PhoneChatChild {
+  id: string;
+  runtime: ChatEngineRuntime;
+  title: string;
+  status: AgentSessionStatus;
+  model?: string;
+  effort?: string;
+  /** What it asks, does now, or why it failed. */
+  detail?: string;
+  startedAt: number;
+  endedAt?: number;
+  stopped?: true;
+}
+
+/** A piece of a visual's page. `version` is another one once the page changed. */
+export interface PhoneVisualPart { text: string; size: number; version: string }
 
 export interface PhoneChatOverview {
   workspaces: { id: string; name: string; branch?: string; /** The workspace this worktree was made from. */ parentId?: string; color?: string; icon?: string }[];
