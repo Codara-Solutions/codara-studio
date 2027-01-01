@@ -208,6 +208,9 @@ export interface RemoteAccessDeps {
   createTerminal(
     request: RemoteTerminalCreateRequest,
   ): Promise<RemoteTerminalHandle>;
+  // The "Pair from any network" setting, read each time it matters so turning
+  // it off also closes a window that is already open. Default: off.
+  pairFromAnyNetwork?(): boolean;
   log(line: string): void;
   // Test/harness overrides. Production leaves all of these unset.
   host?: string;
@@ -483,6 +486,7 @@ export class RemoteAccessService {
         onAuthorizedStream: (stream) => this.onAuthorizedStream(stream),
         onPairingCandidateStream: (stream, promote) =>
           this.onPairingCandidateStream(stream, promote),
+        allowsRelayPairing: () => this.deps.pairFromAnyNetwork?.() === true,
         log: this.deps.log,
         host: this.deps.host,
         // Tests and the interop harness may request an exact port (including
@@ -576,6 +580,7 @@ export class RemoteAccessService {
       port: this.status.port ?? 0,
       window,
       name: this.deps.deviceName,
+      relay: this.deps.relayUrl !== false && this.deps.pairFromAnyNetwork?.() === true,
       now,
     });
     return { qrPayload, expiresAt: window.expiresAt };

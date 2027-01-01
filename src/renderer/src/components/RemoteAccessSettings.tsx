@@ -5,6 +5,7 @@ import type {
   RemotePairedDevice,
   RemotePairingState,
 } from "@shared/remote-access";
+import { usePreferences } from "../preferences/usePreferences";
 import {
   EmptyState,
   InlineMessage,
@@ -12,7 +13,9 @@ import {
   SettingsCard,
   SettingsSection,
   SwitchTrack,
+  ToggleRow,
 } from "./settings/SettingsPrimitives";
+import { bindToggle } from "./settings/setting-toggles";
 
 // Settings, "Remote access": the phone companion's listener toggle, a live
 // status line, QR pairing, and the paired-device list with revoke
@@ -59,6 +62,7 @@ export default function RemoteAccessSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pairingOpen, setPairingOpen] = useState(false);
+  const { preferences, setPreference } = usePreferences();
 
   const refreshDevices = useCallback(async () => {
     try {
@@ -163,6 +167,11 @@ export default function RemoteAccessSettings() {
             }
           />
         ) : null}
+        <ToggleRow
+          title="Pair from any network"
+          desc="A new phone can pair over the internet while its code is on screen. You still approve it here."
+          {...bindToggle("remotePairFromAnyNetwork", preferences, setPreference)}
+        />
         {error ? (
           <InlineMessage tone="danger" role="alert">{error}</InlineMessage>
         ) : null}
@@ -223,6 +232,7 @@ export default function RemoteAccessSettings() {
 
       {pairingOpen ? (
         <PairingModal
+          anyNetwork={preferences.remotePairFromAnyNetwork === true}
           onClose={() => {
             // Cancelling the pairing window is the modal's own unmount
             // cleanup, not this callback: the whole Settings dialog can be
@@ -243,7 +253,7 @@ export default function RemoteAccessSettings() {
 // every way of dismissing it (including ones that never call onClose, like
 // the Settings dialog closing underneath it) closes the listener's
 // stranger window too.
-function PairingModal({ onClose }: { onClose: () => void }) {
+function PairingModal({ anyNetwork, onClose }: { anyNetwork: boolean; onClose: () => void }) {
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [phase, setPhase] = useState<RemotePairingState>({ phase: "idle" });
   const [error, setError] = useState<string | null>(null);
@@ -476,8 +486,10 @@ function PairingModal({ onClose }: { onClose: () => void }) {
               )}
             </div>
             <div style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.5 }}>
-              Both devices must be on the same wifi for pairing. This code works once and
-              expires in {secondsLeft}s.
+              {anyNetwork
+                ? "Your phone can be on any network."
+                : "Both devices must be on the same wifi for pairing."}{" "}
+              This code works once and expires in {secondsLeft}s.
             </div>
             <button type="button" className="spark-btn" onClick={onClose}>
               Cancel

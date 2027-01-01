@@ -18,8 +18,8 @@ const path = require("node:path");
   }
   class Noise extends EventEmitter {
     remotePublicKey = peer;
-    constructor() { super(); streams.push(this); }
-    destroy() { this.emit("close"); }
+    constructor(_initiator, tunnel) { super(); this.tunnel = tunnel; streams.push(this); }
+    destroy() { this.destroyed = true; this.tunnel.destroy(); this.emit("close"); }
   }
   const output = buildSync({ entryPoints: [path.join(__dirname, "../src/main/remote-access/relay-client.ts")],
     bundle: true, write: false, platform: "node", format: "cjs",
@@ -36,10 +36,12 @@ const path = require("node:path");
     clearTimeout(timer) { timers.delete(timer); },
   });
   const { RemoteRelayClient } = module.exports;
-  const ready = [];
+  const ready = [], candidates = [], sessions = [];
+  let pairingOpen = false;
   const client = new RemoteRelayClient({ url: "wss://relay.test/v1/relay",
     keyPair: { publicKey: Buffer.alloc(32, 1), secretKey: Buffer.alloc(64, 2) },
-    isAuthorized: (key) => key.equals(peer), onAuthorizedStream() {},
+    isAuthorized: (key) => key.equals(peer), onAuthorizedStream: (stream) => sessions.push(stream),
+    acceptsPairing: () => pairingOpen, onPairingCandidateStream: (stream) => candidates.push(stream),
     onReadyChanged: (value) => ready.push(value), log() {},
   });
   const control = (socket, value) => socket.emit("message", Buffer.from(JSON.stringify(value)), false);
@@ -58,6 +60,33 @@ const path = require("node:path");
   }
   assert.equal(first.sent.filter((data) => JSON.parse(data).type === "accept").length, 5,
     "completed handshakes do not consume the four pending-handshake slots");
+
+  // A phone that is not paired yet: refused unless pairing is open to the
+  // relay, and then only two at a time.
+  const stranger = (n) => {
+    const key = Buffer.alloc(32, 100 + n);
+    const before = streams.length;
+    control(first, { type: "incoming", streamId: (100 + n).toString(16).padStart(32, "0"), peer: key.toString("base64") });
+    const stream = streams.length > before ? streams.at(-1) : null;
+    if (stream) stream.remotePublicKey = key;
+    return stream;
+  };
+  assert.equal(stranger(1), null, "an unpaired phone is refused while pairing is closed");
+  pairingOpen = true;
+  const one = stranger(2), two = stranger(3);
+  assert.equal(stranger(4), null, "a third unpaired phone is refused");
+  one.emit("open");
+  assert.deepEqual(candidates, [one], "an unpaired phone reaches the pairing exchange, never a session");
+  pairingOpen = false;
+  two.emit("open");
+  assert(two.destroyed, "a window that closed during the handshake refuses the phone");
+  assert.equal(candidates.length, 1);
+  assert.equal(sessions.length, 5, "only the paired phone got sessions");
+  one.destroy();
+  pairingOpen = true;
+  assert(stranger(5) && stranger(6), "closed tunnels free their places");
+  pairingOpen = false;
+
   [...timers].find((timer) => timer.ms === 60_000).fn();
   assert.equal(first.readyState, Socket.CLOSED);
   const reconnect = [...timers].find((timer) => timer.ms >= 1000 && timer.ms < 1250);
@@ -70,5 +99,5 @@ const path = require("node:path");
   assert.equal(ready.at(-1), true, "a stale socket cannot disconnect its replacement");
   await client.stop();
   assert.equal(ready.at(-1), false);
-  console.log("PASS relay heartbeat deadline, handshake capacity and stale socket isolation");
+  console.log("PASS relay heartbeat deadline, handshake capacity, relay pairing and stale socket isolation");
 })().catch((err) => { console.error(err); process.exitCode = 1; });

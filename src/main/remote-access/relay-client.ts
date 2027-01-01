@@ -1,6 +1,7 @@
 // Outbound Codara relay transport. Studio keeps one authenticated WSS control
 // connection open and receives virtual byte streams only for phone identities
-// that are already present in its local paired-device store. Each virtual
+// that are already present in its local paired-device store, or, while a
+// pairing window is open and the user allows it, for a new phone. Each virtual
 // stream is wrapped in the same end-to-end Noise IK responder used by the LAN
 // listener, so the relay routes ciphertext and never becomes a trust anchor.
 
@@ -21,6 +22,9 @@ const RELAY_HANDSHAKE_TIMEOUT_MS = 5_000;
 const RELAY_INITIAL_RESULT_TIMEOUT_MS = 6_000;
 const MAX_RELAY_HANDSHAKES = 4;
 const MAX_RELAY_TUNNELS = 8;
+// Unpaired phones, during a pairing window only. Small, so strangers can never
+// use up the slots paired phones need to reconnect.
+const MAX_RELAY_CANDIDATES = 2;
 const MAX_TUNNEL_READ_BUFFER = 4 * 1024 * 1024;
 const MAX_WS_BUFFERED_BYTES = 4 * 1024 * 1024;
 const RECONNECT_MAX_MS = 30_000;
@@ -41,6 +45,10 @@ export interface RemoteRelayClientOptions {
   keyPair: { publicKey: Buffer; secretKey: Buffer };
   isAuthorized(publicKey: Buffer): boolean;
   onAuthorizedStream(stream: EncryptedPeerStream): void;
+  // Whether an unpaired phone may try to pair through the relay right now.
+  acceptsPairing(): boolean;
+  // Still untrusted: the pairing exchange owns the stream and its deadlines.
+  onPairingCandidateStream(stream: EncryptedPeerStream): void;
   onReadyChanged(ready: boolean): void;
   log(line: string): void;
 }
@@ -61,6 +69,8 @@ export class RemoteRelayClient {
   private initialTimer: NodeJS.Timeout | null = null;
   private readonly tunnels = new Map<string, RelayTunnel>();
   private readonly handshakeTimers = new Map<string, NodeJS.Timeout>();
+  // Tunnels whose peer was not paired when it arrived, until they close.
+  private readonly candidates = new Set<string>();
 
   constructor(private readonly options: RemoteRelayClientOptions) {}
 
@@ -237,9 +247,11 @@ export class RemoteRelayClient {
       return;
     }
     const peer = canonicalPublicKey(control.peer);
+    const paired = peer !== null && this.options.isAuthorized(peer);
     if (
       !peer ||
-      !this.options.isAuthorized(peer) ||
+      (!paired &&
+        (!this.options.acceptsPairing() || this.candidates.size >= MAX_RELAY_CANDIDATES)) ||
       this.handshakeTimers.size >= MAX_RELAY_HANDSHAKES ||
       this.tunnels.size >= MAX_RELAY_TUNNELS ||
       this.tunnels.has(control.streamId)
@@ -250,6 +262,7 @@ export class RemoteRelayClient {
 
     const tunnel = new RelayTunnel(control.streamId, this);
     this.tunnels.set(control.streamId, tunnel);
+    if (!paired) this.candidates.add(control.streamId);
     const deadline = setTimeout(() => {
       this.handshakeTimers.delete(control.streamId!);
       tunnel.destroy(new Error("relay Noise handshake timed out"));
@@ -270,14 +283,20 @@ export class RemoteRelayClient {
       const timer = this.handshakeTimers.get(control.streamId!);
       if (timer) clearTimeout(timer);
       this.handshakeTimers.delete(control.streamId!);
-      if (
-        !stream.remotePublicKey.equals(peer) ||
-        !this.options.isAuthorized(stream.remotePublicKey)
-      ) {
+      if (!stream.remotePublicKey.equals(peer)) {
         stream.destroy();
         return;
       }
-      this.options.onAuthorizedStream(stream);
+      if (this.options.isAuthorized(stream.remotePublicKey)) {
+        this.options.onAuthorizedStream(stream);
+        return;
+      }
+      // Asked again: the window may have closed during the handshake.
+      if (!paired && this.options.acceptsPairing()) {
+        this.options.onPairingCandidateStream(stream);
+        return;
+      }
+      stream.destroy();
     });
     this.sendControl({ type: "accept", v: 1, streamId: control.streamId });
   }
@@ -317,6 +336,7 @@ export class RemoteRelayClient {
     const timer = this.handshakeTimers.get(id);
     if (timer) clearTimeout(timer);
     this.handshakeTimers.delete(id);
+    this.candidates.delete(id);
     if (!this.tunnels.delete(id)) return;
     if (this.ready && notifyRelay) this.sendControl({ type: "close", v: 1, streamId: id });
   }
@@ -339,6 +359,7 @@ export class RemoteRelayClient {
     this.handshakeTimers.clear();
     const tunnels = [...this.tunnels.values()];
     this.tunnels.clear();
+    this.candidates.clear();
     for (const tunnel of tunnels) tunnel.remoteClose();
   }
 

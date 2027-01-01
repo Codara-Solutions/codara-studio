@@ -1531,6 +1531,9 @@ export interface AppPreferences {
   // computer over LAN or the blind relay; pairing and revocation live in Settings,
   // "Remote access".
   remoteAccessEnabled?: boolean;
+  // Opt-in (default off): a new phone may also pair through the relay, while a
+  // pairing code is on screen. Off, pairing needs the same network.
+  remotePairFromAnyNetwork?: boolean;
   // Machines (docs/machines-plan.md), on by default: an agent started in an
   // SSH workspace runs in a tmux session on that machine, so it keeps
   // working when Studio quits or disconnects, and its pane attaches to it
@@ -1720,6 +1723,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   // DEFAULT_RELAY_ANSWER_ASSISTANT in shared/session-relay.ts.
   relayAnswerAssistant: "Grok Bot",
   remoteAccessEnabled: false,
+  remotePairFromAnyNetwork: false,
   machinesEnabled: true,
   gitAutoFetchEnabled: true,
   githubLiveEvents: false,

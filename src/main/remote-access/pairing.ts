@@ -440,6 +440,8 @@ export interface QrPayloadInput {
   window: PairingWindow;
   // Computer display name shown on the phone during pairing.
   name?: string;
+  // The phone may also pair through the relay. Older apps ignore it.
+  relay?: boolean;
   now?: number;
 }
 
@@ -456,6 +458,7 @@ export function buildQrPayloadString(input: QrPayloadInput): string {
     secret: input.window.secretB64(),
     iat: input.now ?? Date.now(),
     ...(name ? { name } : {}),
+    ...(input.relay ? { relay: true } : {}),
   });
 }
 
