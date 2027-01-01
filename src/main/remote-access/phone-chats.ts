@@ -36,6 +36,7 @@ const CHILDREN_BYTES = 256 * 1024;
 const PART_CHARS = 400_000;
 const PART_BYTES = 768 * 1024;
 const APP_ANSWER_BYTES = 768 * 1024;
+const APP_RUNS_KEPT = 8;
 const NAME_CHARS = 200;
 const DETAIL_CHARS = 140;
 const PICTURES_KEPT = 40;
@@ -54,8 +55,6 @@ const record = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
 export interface PhoneAppCalls {
-  /** Whether this chat shows it. */
-  owns(chat: { chatId: string; paneId: string | null; sessionId: string | null }, visualId: string): Promise<boolean>;
   callTool(chatId: string, visualId: string, name: string, args: Record<string, unknown>, approved: boolean): Promise<unknown>;
   readResource(chatId: string, visualId: string, uri: string): Promise<unknown>;
   setContext(chatId: string, visualId: string, update: Record<string, unknown>): Promise<unknown>;
@@ -105,6 +104,9 @@ export class PhoneChats {
   /** One object per pairing: a start outlives its connection, but not this. */
   private readonly pairings = new Map<string, object>();
 
+  /** The answers of approved app tools, by the device and the id it gave. */
+  private readonly runs = new Map<string, Map<string, { answer: Promise<ChatResult<unknown>>; done: boolean }>>();
+
   constructor(readonly deps: PhoneChatsDeps) {
     this.once = new Once(deps.backend);
   }
@@ -117,9 +119,27 @@ export class PhoneChats {
   /** The device is no longer paired. */
   forget(device: string): void {
     this.once.forget(device);
+    this.runs.delete(device);
     this.pictures.delete(device);
     this.pairings.delete(device);
     for (const id of this.worktrees.keys()) if (id.startsWith(`${device} `)) this.worktrees.delete(id);
+  }
+
+  /** One that still runs is never forgotten, or its repeat would be a second run. */
+  runOnce(device: string, once: string, run: () => Promise<ChatResult<unknown>>): Promise<ChatResult<unknown>> {
+    const runs = this.runs.get(device) ?? new Map<string, { answer: Promise<ChatResult<unknown>>; done: boolean }>();
+    this.runs.set(device, runs);
+    const known = runs.get(once);
+    if (known) return known.answer;
+    if (runs.size >= APP_RUNS_KEPT) {
+      const oldest = [...runs].find(([, { done }]) => done);
+      if (!oldest) return Promise.resolve({ ok: false, error: "Too many tools are running. Wait for one to finish." });
+      runs.delete(oldest[0]);
+    }
+    const entry = { answer: run(), done: false };
+    runs.set(once, entry);
+    void entry.answer.finally(() => { entry.done = true; }).catch(() => undefined);
+    return entry.answer;
   }
 
   /** Studio's events are only listened to while a phone follows a chat. */
@@ -374,13 +394,12 @@ class Session implements PhoneChatSession {
     const runs = typeof tool === "string" && approved === true;
     const ask = typeof tool === "string" ? () => app.callTool(chat.id, visual, tool, record(args), runs)
       : typeof uri === "string" ? () => app.readResource(chat.id, visual, uri)
-      : typeof context === "object" && context !== null ? () => app.setContext(chat.id, visual, record(context))
+      : typeof context === "object" && context !== null && !Array.isArray(context) ? () => app.setContext(chat.id, visual, record(context))
       : null;
     if (!ask) throw new ChatInputError("An app asks for a tool, a uri or a context.");
     const answer = async (): Promise<ChatResult<unknown>> => {
       try {
-        const { paneId, nativeSessionId } = chat.snapshot();
-        if (!await app.owns({ chatId: chat.id, paneId, sessionId: nativeSessionId }, visual)) return { ok: false, error: "This app is not in this chat." };
+        if (!chat.hasVisual(visual)) return { ok: false, error: "This app is not in this chat." };
         const value = await ask() ?? null;
         if (bytes(value) <= APP_ANSWER_BYTES) return { ok: true, value: { value } };
         return { ok: false, error: runs ? "It ran, but its answer is too large to send." : "The answer is too large to send." };
@@ -390,7 +409,7 @@ class Session implements PhoneChatSession {
       }
     };
     // The user approved one run: a repeat after a lost answer must not be another.
-    return runs ? this.chats.once.take(this.device, parseId(once, "request"), answer) : answer();
+    return runs ? this.chats.runOnce(this.device, parseId(once, "request"), answer) : answer();
   }
 
   /** What can be read of an agent that an agent started, without starting it. */

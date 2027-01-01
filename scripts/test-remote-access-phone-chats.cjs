@@ -112,9 +112,9 @@ async function studio(options = {}) {
     page: async (id) => state.pages[id] ?? null,
     limits: async () => [],
     app: {
-      owns: async ({ chatId }, visualId) => chatId !== undefined && visualId !== "elsewhere",
       callTool: async (...call) => {
         state.asked.push(call);
+        await state.running;
         return call[4] ? { kind: "result", result: { content: [] } } : { kind: "ask", title: "Delete" };
       },
       readResource: async () => ({ contents: ["x".repeat(1024 * 1024)] }),
@@ -276,14 +276,23 @@ test("a tool of an MCP App runs only once the phone says the user approved it", 
   const { call, ask } = await it.phone();
   const about = { chatId: it.chatId, visualId: "v1" };
   const tool = { ...about, tool: "delete", args: { id: 1 } };
+  it.registry.peek(it.chatId).showVisual({ id: "v1", title: "Files", at: 1, kind: "mcp-app", server: "files", tool: "list", resourceUri: "ui://files", toolItemId: "t" });
   assert.deepEqual(await call("chats.app", { ...tool, approved: "yes" }), { value: { kind: "ask", title: "Delete" } });
   assert.equal((await call("chats.app", { ...tool, approved: true, once: "o1" })).value.kind, "result");
-  const runs = it.state.asked.length;
-  await call("chats.app", { ...tool, approved: true, once: "o1" });
+  let finish;
+  it.state.running = new Promise((resolve) => { finish = resolve; });
+  const before = it.state.asked.length;
+  const slow = call("chats.app", { ...tool, approved: true, once: "slow" });
+  await waitUntil(() => it.state.asked.length === before + 1, "the slow tool to start");
+  const runs = before + 1;
+  const again = [call("chats.app", { ...tool, approved: true, once: "slow" }), call("chats.app", { ...tool, approved: true, once: "o1" })];
+  finish();
+  await Promise.all([slow, ...again]);
   assert.equal(it.state.asked.length, runs, "a repeat after a lost answer ran the tool again");
   assert.ok((await ask("chats.app", { ...tool, approved: true })).error, "an approved call needs an id");
   assert.match((await ask("chats.app", { ...tool, visualId: "elsewhere" })).error.message, /not in this chat/);
   assert.ok((await ask("chats.app", { ...about, tool: 5 })).error, "it must not clear the app's note");
+  assert.ok((await ask("chats.app", { ...about, context: [] })).error);
   assert.equal(it.state.asked.length, runs);
   assert.deepEqual(it.state.asked.at(-1), [it.chatId, "v1", "delete", { id: 1 }, true]);
   assert.match((await ask("chats.app", { ...about, uri: "ui://big" })).error.message, /too large/);

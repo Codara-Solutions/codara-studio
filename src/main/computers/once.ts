@@ -4,7 +4,6 @@ import type { ComputerBackend } from "./host";
 /** Long enough to come back after a break. The message can hold pictures. */
 const TAKEN_MS = 5 * 60_000;
 const MAX_STARTS = 500;
-const MAX_TAKEN = 32;
 
 /**
  * What another device asks for with an id of its own (`once`), because it asks
@@ -13,8 +12,8 @@ const MAX_TAKEN = 32;
 export class Once {
   /** The key of each chat a device started, by the id it gave the start. */
   private readonly starts = new Map<string, Promise<string | null>>();
-  /** What was done only once, by its device and the id it gave. */
-  private readonly taken = new Map<string, Promise<ChatResult<unknown>>>();
+  /** The last message each device took back. */
+  private readonly taken = new Map<string, { once: string; answer: Promise<ChatResult<unknown>> }>();
 
   constructor(private readonly backend: Pick<ComputerBackend, "open" | "chat" | "key">) {}
 
@@ -38,22 +37,17 @@ export class Once {
     return starting;
   }
 
-  /** Asked again with the same id, it gets the answer of the first time. */
+  /** Asked again with the same id, it gets the message that is no longer in the chat. */
   take(device: string, once: string | null, take: () => Promise<ChatResult<unknown>>): Promise<ChatResult<unknown>> {
-    if (!once) return take();
-    const id = `${device} ${once}`;
-    const known = this.taken.get(id);
-    if (known) return known;
+    const known = this.taken.get(device);
+    if (once && known?.once === once) return known.answer;
     const answer = take();
-    this.taken.set(id, answer);
-    if (this.taken.size > MAX_TAKEN) this.taken.delete(this.taken.keys().next().value!);
-    // From its answer on: what takes long must not be done twice either.
-    const drop = () => void setTimeout(() => { if (this.taken.get(id) === answer) this.taken.delete(id); }, TAKEN_MS).unref();
-    answer.then(drop, drop);
+    if (!once) return answer;
+    const entry = { once, answer };
+    this.taken.set(device, entry);
+    setTimeout(() => { if (this.taken.get(device) === entry) this.taken.delete(device); }, TAKEN_MS).unref();
     return answer;
   }
 
-  forget(device: string): void {
-    for (const id of this.taken.keys()) if (id.startsWith(`${device} `)) this.taken.delete(id);
-  }
+  forget(device: string): void { this.taken.delete(device); }
 }
