@@ -213,6 +213,28 @@ function testDoneWorkspaceGroups(I) {
   check("empty sections have no workspace headings", I.groupInboxByWorkspace([]).length === 0);
 }
 
+function testOnlyOpenAgents(I) {
+  console.log("only open agents");
+  const asleep = { sleeping: true, status: "Sleeping", tone: "muted" };
+  const prefs = I.settleAgent(I.emptyAgentInboxPrefs(), "pane:settled", NOW);
+  const view = I.buildAgentInbox(
+    model([
+      card("pane:open"),
+      card("pane:asleep", asleep),
+      card("pane:settled", asleep),
+      card("pane:parent", asleep),
+      card("kid:open", { parentKey: "pane:parent", bucket: "working", tone: "info" }),
+      card("kid:asleep", { parentKey: "pane:parent", ...asleep }),
+    ]),
+    prefs,
+    { now: NOW, pullRequests: {} },
+  );
+  check("a sleeping agent is in no section, settled or not",
+    JSON.stringify(SECTIONS.flatMap((section) => keys(view[section])).sort()) === JSON.stringify(["pane:open", "pane:parent"]), view);
+  check("a sleeping parent shows its open subagents only", JSON.stringify(keys(view.done.find((row) => row.card.key === "pane:parent").subagents)) === JSON.stringify(["kid:open"]));
+  check("only sleeping agents leave the list empty", I.buildAgentInbox(model([card("pane:asleep", asleep)]), I.emptyAgentInboxPrefs(), { now: NOW, pullRequests: {} }).total === 0);
+}
+
 function testShelvesOverTime(I) {
   console.log("sections over time");
   const empty = { now: NOW, pullRequests: {} };
@@ -719,6 +741,8 @@ function testFoldedRows(I) {
   const SLEEP = "Stopped to save memory. Opening it resumes the conversation.";
   const cards = [
     card("pane:sleeper", { sleeping: true, status: "Sleeping", tone: "muted", message: SLEEP, says: { kind: "said", text: "Parser fixed, 14 tests pass." }, since: NOW - 2 * HOUR }),
+    // Its open subagent keeps the sleeper in the list.
+    card("kid:open", { parentKey: "pane:sleeper" }),
     card("pane:noted", { message: null, says: { kind: "said", text: "Wrote the rail note." } }),
     card("run:quiet", { source: "cora", runtime: "cora", message: null, detail: "Paused", says: null, workspaceId: "ws-c" }),
     card("pane:seen", { since: NOW - 3 * HOUR, message: "Done.", says: { kind: "said", text: "Done." } }),
@@ -801,6 +825,7 @@ async function main() {
   const I = await load();
   testGrouping(I);
   testDoneWorkspaceGroups(I);
+  testOnlyOpenAgents(I);
   testShelvesOverTime(I);
   testNoSnooze(I);
   testAutoSettle(I);

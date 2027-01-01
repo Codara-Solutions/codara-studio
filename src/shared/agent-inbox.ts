@@ -538,7 +538,7 @@ export function agentInboxSubagentChip(subagents: readonly AgentInboxRow[]): Age
 }
 
 /**
- * Sorts every agent into its section. Expects prefs already reconciled
+ * Sorts every open agent into its section. Expects prefs already reconciled
  * (reconcileAgentInbox).
  */
 export function buildAgentInbox(
@@ -551,9 +551,14 @@ export function buildAgentInbox(
   const done: AgentInboxRow[] = [];
   const settled: AgentInboxRow[] = [];
   const { main, children } = groupAgentInboxCards(model, prefs);
+  let total = 0;
   for (const card of main) {
+    // Only agents that are open. One asleep stays in its workspace's tabs; a
+    // sleeping parent stays here while a subagent of it is open.
+    const kids = (children.get(card.key) ?? []).filter((kid) => !kid.sleeping);
+    if (card.sleeping && kids.length === 0) continue;
+    total += 1;
     const entry = row(card, prefs, context);
-    const kids = children.get(card.key) ?? [];
     // A subagent follows its parent to whichever section it is in; what the
     // user decided about the subagent itself does not move it. One that
     // waits on the user lifts its parent into Needs you.
@@ -581,7 +586,7 @@ export function buildAgentInbox(
     done,
     settled,
     needsYou: needs.length,
-    total: main.length,
+    total,
   };
 }
 
