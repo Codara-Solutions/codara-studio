@@ -447,6 +447,21 @@ async function main() {
     assert.equal((await calls(page, "stop")).length, 0);
   });
 
+  test("a turn that ends to wait for a command stays open until it is done", async page => {
+    const at = Date.now() - 5000;
+    const checks = { id: "ci", type: "tool", kind: "command", turnId: "t", at, title: "gh pr checks --watch 12", taskId: "b1", status: "running", background: true };
+    const wait = { id: "w", type: "tool", kind: "mcp", turnId: "t", at: at + 1, title: "codara_wait", status: "done", mcp: { server: "codara-studio", tool: "codara_wait", arguments: { for: "GitHub's checks on #12", taskIds: ["b1"] } } };
+    await start(page, { items: [user("u"), checks, wait, say("s", "I merge it when they pass.")] });
+    const line = page.locator(".ce-waiting");
+    await expectSoon(line).toContainText("Waiting for GitHub's checks on #12");
+    await expectSoon(line).toContainText("continues by itself");
+    await expectSoon(page.getByText(/^Waiting, worked for/)).toBeVisible();
+    await expectSoon(page.getByRole("button", { name: /^Worked for/ })).toHaveCount(0);
+    await page.evaluate(item => window.engine.emit({ type: "item", item: { ...item, status: "done", endedAt: at + 2 } }), checks);
+    await expectSoon(page.getByRole("button", { name: /^Worked for/ })).toBeVisible();
+    await expectSoon(line).toHaveCount(0);
+  });
+
   test("a chat that cannot open offers Terminal beside the reason", async page => {
     await page.evaluate(() => { window.engine.replies.open = { ok: false, error: "This folder is not trusted yet. Open it in Terminal first." }; window.show(); });
     const alert = page.getByRole("alert");

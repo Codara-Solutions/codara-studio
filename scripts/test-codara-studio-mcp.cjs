@@ -340,6 +340,11 @@ function sortedEqual(actual, expected, label) {
     // Where the session runs decides how readily it draws.
     const chatStudio = await listTools(undefined, { SPARK_IN_CHAT: "1" });
     sortedEqual(chatStudio.tools, TERMINAL_STUDIO_TOOLS, "Chat has the terminal's tools");
+    // Only Claude wakes by itself, so only there can a turn end to wait.
+    const claudeChat = await listTools(undefined, { SPARK_IN_CHAT: "1" }, { clientInfo: { name: "claude-code", version: "1" } });
+    sortedEqual(claudeChat.tools, [...TERMINAL_STUDIO_TOOLS, "codara_wait"], "Claude in Chat can say it waits");
+    assert.match(claudeChat.init.instructions, /codara_wait/);
+    assert.ok(!(await listTools(undefined, {}, { clientInfo: { name: "claude-code", version: "1" } })).tools.includes("codara_wait"));
     const drawing = (roster) => roster.definitions.find((tool) => tool.name === "codara_html_render").description;
     assert.match(drawing(chatStudio), /in this conversation.*Draw unasked/, "for agents that read no instructions");
     assert.match(drawing(studio), /over the terminal's output.*Draw only when the user asks/);
