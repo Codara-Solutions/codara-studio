@@ -4,6 +4,8 @@ import { basename, dirname, extname, join, relative, sep } from "node:path";
 import {
   isPathInside,
   isStudioExplorerIgnoredDirectory,
+  phoneWorkspaceRefusal,
+  type ResolvedLocalPath,
   resolveExistingInside,
   toWireRelative,
 } from "./local-policy";
@@ -87,6 +89,27 @@ export async function createRemoteWorkspaceEntry(
     throw friendlyMutationError(cause, name, "create");
   }
   return readEntry(parent.root, target);
+}
+
+/**
+ * Makes an empty folder in `parent` for a new workspace. The place is checked
+ * first: nothing may be made where a phone may not open a workspace.
+ */
+export async function createPhoneWorkspaceFolder(
+  parent: ResolvedLocalPath,
+  rawName: string,
+  codaraHome: string,
+): Promise<ResolvedLocalPath> {
+  const name = validateRemoteEntryName(rawName);
+  const path = join(parent.path, name);
+  const refusal = phoneWorkspaceRefusal(path, { home: parent.root, codaraHome });
+  if (refusal) throw new Error(refusal);
+  await createRemoteWorkspaceEntry(parent.root, {
+    parentPath: toWireRelative(parent.root, parent.path),
+    name,
+    kind: "directory",
+  });
+  return { root: parent.root, path };
 }
 
 export async function renameRemoteWorkspaceEntry(

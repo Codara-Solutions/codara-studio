@@ -14,7 +14,7 @@ import { readGitHubReviewPage, submitGitHubReview } from "../github-review";
 import { BrowserWindow, app, nativeImage, shell } from "electron";
 import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
-import { open, readdir, realpath } from "node:fs/promises";
+import { open, readdir, realpath, rmdir } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, extname, join, posix, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -181,6 +181,7 @@ import {
   type RemoteBoardReadProjection,
 } from "./board-projection";
 import {
+  createPhoneWorkspaceFolder,
   createRemoteWorkspaceEntry,
   deleteRemoteWorkspaceEntry,
   moveRemoteWorkspaceEntry,
@@ -471,6 +472,7 @@ export function getRemoteAccessService(): RemoteAccessService {
         backend: studioChats().backend,
         ready: () => studioChats().ready(),
         workspaces: () => studioChats().shown(),
+        organization: listWorkspaceOrganizationForRemote,
         agents: chatAgentsForRemote,
         worktree: createWorktreeForRemote,
         close: (key, force) => studioChats().closeTab(key, force),
@@ -1187,15 +1189,20 @@ async function listDirectoriesForRemote(
 async function addWorkspaceForRemote(input: {
   path: string;
   name?: string;
+  newFolder?: string;
 }): Promise<RemoteWorkspaceInfo> {
   return serializeWorkspaceMutation(async () => {
-    const selected = await resolveExistingInside(homedir(), input.path, {
+    const chosen = await resolveExistingInside(homedir(), input.path, {
       allowAbsolute: true,
       directory: true,
     });
+    const ownHome = await realpath(codaraHome()).catch(() => resolve(codaraHome()));
+    const selected = input.newFolder === undefined
+      ? chosen
+      : await createPhoneWorkspaceFolder(chosen, input.newFolder, ownHome);
     const refusal = phoneWorkspaceRefusal(selected.path, {
       home: selected.root,
-      codaraHome: await realpath(codaraHome()).catch(() => resolve(codaraHome())),
+      codaraHome: ownHome,
     });
     if (refusal) throw new Error(refusal);
     const state = await loadState();
@@ -1228,7 +1235,13 @@ async function addWorkspaceForRemote(input: {
       workspaceRailOrder: [...(state.workspaceRailOrder ?? []), workspace.id],
       activeWorkspaceId: state.activeWorkspaceId ?? workspace.id,
     };
-    await saveState(next);
+    try {
+      await saveState(next);
+    } catch (cause) {
+      // Left behind, it would refuse the next try: its name is taken.
+      if (input.newFolder !== undefined) await rmdir(selected.path).catch(() => undefined);
+      throw cause;
+    }
     setAllowedRoots(next.workspaces.map((candidate) => candidate.cwd));
     broadcastStateChanged(next);
     return workspaceInfo(workspace);

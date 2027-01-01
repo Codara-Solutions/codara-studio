@@ -65,6 +65,8 @@ export interface PhoneChatsDeps {
   /** Until then the backend knows no workspace. */
   ready(): Promise<void>;
   workspaces(): readonly Workspace[];
+  /** The folders they are in, and the order of the rail. */
+  organization(): Promise<Pick<PhoneChatOverview, "groups" | "railOrder">>;
   /** What a new chat of these agents can start with. */
   agents(runtimes: ChatEngineRuntime[]): Promise<PhoneChatAgent[]>;
   /** Makes a worktree of this workspace's repository, and answers with its workspace. */
@@ -248,7 +250,7 @@ export class PhoneChats {
   async overview(): Promise<PhoneChatOverview> {
     const { workspaces, chats, agents } = await this.deps.backend.overview();
     const all = this.deps.workspaces();
-    const startable = await this.deps.agents(agents.map(({ runtime }) => runtime));
+    const [startable, { groups, railOrder }] = await Promise.all([this.deps.agents(agents.map(({ runtime }) => runtime)), this.deps.organization()]);
     return {
       workspaces: thatFit(workspaces.map(({ id, name }) => {
         const own = all.find((workspace) => workspace.id === id);
@@ -257,8 +259,10 @@ export class PhoneChats {
         return {
           id, name: name.slice(0, NAME_CHARS), ...(copy ? { branch: copy.branch } : {}), ...(parent ? { parentId: parent.id } : {}),
           ...(own?.color ? { color: own.color } : {}), ...(own?.icon ? { icon: own.icon } : {}),
+          ...(own?.groupId ? { groupId: own.groupId } : {}),
         };
       }), OVERVIEW_WORKSPACES_BYTES),
+      groups: groups.map((group) => ({ ...group, name: group.name.slice(0, NAME_CHARS) })), railOrder,
       // The ones that run come first.
       chats: thatFit(chats.map((about) => summaryOf(about, this.deps.backend.chat(about.key))), OVERVIEW_CHATS_BYTES),
       agents: agents.map(({ runtime, problem }) => {
