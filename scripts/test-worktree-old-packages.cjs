@@ -116,6 +116,8 @@ async function main() {
     writeAsar(path.join(dir, "node_modules", "electron", "default_app.asar"));
     write(path.join(dir, "node_modules", "read-only", "index.js"));
     fs.chmodSync(path.join(dir, "node_modules", "read-only"), 0o555);
+    // Node goes on deleting these after it gave up on the read-only one.
+    for (let n = 0; n < 300; n += 1) write(path.join(dir, "node_modules", `package-${n}`, "lib", "index.js"));
     // All of this stays: work, private files, and folders no tool marked as its own.
     write(path.join(dir, "a.txt"), "staged\n");
     git(dir, ["add", "a.txt"]);

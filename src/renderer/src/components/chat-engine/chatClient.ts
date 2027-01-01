@@ -132,6 +132,7 @@ export class ChatClient {
   private answered = false;
   private following = true;
   private inputs = new Map<string, ChatInput>();
+  private first: Promise<void> | null = null;
   private answers = new Map<string, (error: string | null) => void>();
   private unsubscribe: (() => void) | null = null;
 
@@ -360,12 +361,24 @@ export class ChatClient {
     return !!snapshot && TAKES_MESSAGES.has(snapshot.state);
   }
 
-  send(input: ChatInput, steer = false): string {
+  /** Messages sent while `work` runs go out after it, and so after what it sends. */
+  async before<T>(work: () => Promise<T>): Promise<T> {
+    const running = work();
+    const settled = running.then(() => undefined, () => undefined);
+    this.first = settled;
+    try {
+      return await running;
+    } finally {
+      if (this.first === settled) this.first = null;
+    }
+  }
+
+  send(input: ChatInput, steer = false, atOnce = false): string {
     const clientId = crypto.randomUUID();
     const pending: PendingSend = { clientId, input, at: Date.now(), status: "held" };
     this.remember(clientId, input);
     this.set({ pending: [...this.view.pending, pending] });
-    if (this.takesMessages()) void this.deliver(pending, steer);
+    if (this.takesMessages()) void this.deliver(pending, steer, atOnce);
     return clientId;
   }
 
@@ -395,11 +408,12 @@ export class ChatClient {
     }
   }
 
-  private async deliver(pending: PendingSend, steer: boolean) {
+  private async deliver(pending: PendingSend, steer: boolean, atOnce = false) {
     const id = this.view.snapshot!.id;
     const { clientId, input } = pending;
     this.mark(clientId, "sending");
     try {
+      if (this.first && !atOnce) await this.first;
       const result = await this.api.send(id, input, { clientId, ...(steer ? { steer } : {}) });
       if (!result.ok) return this.giveBack(clientId, input, result.error);
       // The engine lists the message before it answers. Its events may still wait for a frame.
@@ -433,6 +447,27 @@ export class ChatClient {
 
   dismiss(clientId: string) {
     this.drop(clientId);
+  }
+
+  /**
+   * After a stop: the message it cut off, when the agent had not answered it
+   * yet. The message leaves the conversation, as if it was never sent.
+   */
+  async takeBackStopped(): Promise<ChatInput | null> {
+    this.flush();
+    const { snapshot } = this.view;
+    if (!snapshot) return null;
+    const { id, items, turns, capabilities } = snapshot;
+    let index = items.length - 1;
+    while (index >= 0 && (items[index].type === "reasoning" || items[index].type === "notice")) index--;
+    const item = items[index];
+    const input = item?.type === "user" && !item.parentId ? this.inputOf(item.clientId) : undefined;
+    if (item?.type !== "user" || !input) return null;
+    const unread = item.delivery === "failed";
+    if (!unread && (item.steered || !capabilities.rewind || turns?.[item.turnId ?? ""]?.status !== "stopped")) return null;
+    // Refused, it stays where it is: a stopped message, which can still be edited.
+    const result = await (unread ? this.api.dismiss(id, item.id) : this.api.rewind(id, item.id)).catch(() => null);
+    return result?.ok ? input : null;
   }
 
   inputOf(clientId: string | undefined): ChatInput | undefined {

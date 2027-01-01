@@ -124,10 +124,16 @@ async function emptyTrash(trash: string): Promise<void> {
   await fsp.rmdir(trash).catch(() => undefined);
 }
 
-/** Some packages hold read-only folders, which nothing can be deleted from. */
+/**
+ * Some packages hold read-only folders, which nothing can be deleted from. The
+ * rm that failed on one still deletes the others, so any folder may go meanwhile.
+ */
 async function makeWritable(dir: string): Promise<void> {
-  await fsp.chmod(dir, 0o700);
-  for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
+  const gone = (err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return [];
+    throw err;
+  };
+  for (const entry of await fsp.chmod(dir, 0o700).then(() => fsp.readdir(dir, { withFileTypes: true })).catch(gone)) {
     if (entry.isDirectory()) await makeWritable(join(dir, entry.name));
   }
 }

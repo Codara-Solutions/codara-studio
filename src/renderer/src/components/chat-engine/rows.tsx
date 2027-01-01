@@ -147,14 +147,11 @@ export function Bubble({ text, pictures, mark, files, faded }: { text: string; p
 
 export const UserMessage = React.memo(function UserMessage({ item }: { item: UserItem }) {
   const { canRewind, settled, label, actions } = useChatRows();
-  const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [resent, setResent] = useState(false);
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   if (isAgentInboxNotice(item.text)) return <p className="ce-quiet">Studio told the agent that its inbox has an answer or a message.</p>;
   return <div className="ce-user" role="article" aria-label="You" data-message={item.id}>
-    <Bubble text={item.text} files={item.files} faded={item.delivery === "sending"} mark={item.images?.length ? number => {
+    <Bubble text={editing ? "" : item.text} files={item.files} faded={item.delivery === "sending"} mark={item.images?.length ? number => {
       const image = item.images![number - 1];
       return image && <SentImage image={image} number={number} />;
     } : undefined}
@@ -167,32 +164,71 @@ export const UserMessage = React.memo(function UserMessage({ item }: { item: Use
       }} dismiss={() => actions.dismiss(item)} />)}
     {item.delivery === "failed" && <div className="ce-delivery is-failed" role="status">
       <Icon name="alert" size={14} /><span>Not sent.</span>
-      <button type="button" className="ce-link" onClick={() => actions.takeBack(item)}>Edit and resend</button>
+      <button type="button" className="ce-link" onClick={() => setEditing(true)}>Edit and resend</button>
     </div>}
-    {confirm ? <div className="ce-delivery" role="group" aria-label="Edit from here" onKeyDown={event => {
-      if (event.key === "Escape") setConfirm(false);
-    }}>
-      <span>Remove this message and everything after it from the conversation?</span>
-      <button type="button" className="ce-btn is-primary" autoFocus disabled={busy} onClick={() => {
-        setBusy(true);
-        void actions.rewind(item).finally(() => {
-          if (!mounted.current) return;
-          setBusy(false);
-          setConfirm(false);
-        });
-      }}>{busy ? "Rewinding…" : "Edit from here"}</button>
-      <button type="button" className="ce-btn" disabled={busy} onClick={() => setConfirm(false)}>Cancel</button>
-    </div> : <div className="ce-meta">
+    {editing ? <MessageEditor item={item} ready={settled || item.delivery === "failed"} close={() => setEditing(false)} /> : <div className="ce-meta">
       {item.steered && <span className="ce-steer" title={`Sent while ${label} was working`}><Icon name="steer" size={12} />Steer</span>}
       <div className="ce-actions">
       <Time at={item.at} />
       {item.text && <CopyMessageControl text={item.text} />}
-      {canRewind && !item.past && <button type="button" className="ce-ghost" disabled={!settled} aria-label="Edit from here" title={settled ? "Edit from here" : "Available when the turn ends"}
-        onClick={() => setConfirm(true)}><Icon name="edit" size={14} /></button>}
+      {canRewind && !item.past && <button type="button" className="ce-ghost" disabled={!settled} aria-label="Edit message" title={settled ? "Edit message" : "Available when the turn ends"}
+        onClick={() => setEditing(true)}><Icon name="edit" size={14} /></button>}
       </div>
     </div>}
   </div>;
 });
+
+/** The message as a field, where it stands. Nothing changes until it is sent. */
+function MessageEditor({ item, ready, close }: { item: UserItem; ready: boolean; close(): void }) {
+  const { actions } = useChatRows();
+  const [text, setText] = useState(item.text);
+  const [busy, setBusy] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useLayoutEffect(() => {
+    const node = field.current!;
+    node.style.height = "0";
+    node.style.height = node.scrollHeight + "px";
+  }, [text]);
+  useEffect(() => {
+    const node = field.current!;
+    node.focus();
+    node.setSelectionRange(node.value.length, node.value.length);
+  }, []);
+  const can = ready && !busy && !!(text.trim() || !item.text.trim());
+  const save = () => {
+    if (!can) return;
+    setBusy(true);
+    void actions.edit(item, text).then(sent => {
+      if (!mounted.current) {
+        // The chat closed meanwhile: these words are nowhere else.
+        if (!sent) actions.keep(text);
+        return;
+      }
+      setBusy(false);
+      if (sent) close();
+    });
+  };
+  return <div className="ce-edit" role="group" aria-label="Edit message">
+    <textarea ref={field} rows={1} value={text} readOnly={busy} spellCheck aria-label="Your message" onChange={event => setText(event.target.value)} onKeyDown={event => {
+      if (event.nativeEvent.isComposing) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!busy) close();
+      } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        save();
+      }
+    }} />
+    <div>
+      <small>Replaces this message and everything after it. Changed files stay.</small>
+      <button type="button" className="ce-btn" disabled={busy} onClick={close}>Cancel</button>
+      <button type="button" className="ce-btn is-primary" disabled={!can} onClick={save}>{busy ? "Sending…" : "Send"}</button>
+    </div>
+  </div>;
+}
 
 function Uncertain({ label, again, dismiss }: { label: string; again(): void; dismiss(): void }) {
   return <div className="ce-delivery is-uncertain" role="status">

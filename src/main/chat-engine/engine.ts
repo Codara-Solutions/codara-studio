@@ -793,8 +793,8 @@ export class OpenChat {
   private async enqueue(message: StoredMessage, first: boolean): Promise<SendResult> {
     const queue = first ? [message, ...this.queue] : [...this.queue, message];
     if (tooMuch(queue)) return refuse(QUEUE_FULL);
-    // Written after the stop, into a turn that will not release the hold.
-    if (!this.queue.length && this.view.turnId && !this.askedTurn && !this.stopping) this.held = false;
+    // Written after the stop, into a turn that will not release the hold, or while the chat goes back.
+    if (!this.queue.length && !this.stopping && (this.exclusive || (this.view.turnId && !this.askedTurn))) this.held = false;
     this.setQueue(queue);
     this.persist();
     this.advance();
@@ -896,7 +896,7 @@ export class OpenChat {
 
   dismiss(itemId: string): ChatResult {
     const item = this.find(itemId);
-    if (item?.type !== "user" || item.delivery !== "uncertain") return refuse("That message is not waiting for an answer.");
+    if (item?.type !== "user" || (item.delivery !== "uncertain" && item.delivery !== "failed")) return refuse("That message is not waiting for an answer.");
     this.unmatched.delete(itemId);
     this.forgetUncertain(item.clientId);
     this.removeItems([itemId]);

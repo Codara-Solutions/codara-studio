@@ -105,7 +105,12 @@ const PAGE = `
         engine.emit({ type: "patch", patch: { continuesAt: null } });
         return { ok: true, value: undefined };
       }),
-      rewind: call("rewind", async (id, item) => ({ ok: true, value: { text: engine.chat.items.find(entry => entry.id === item).text } })),
+      rewind: call("rewind", async (id, item) => {
+        const { items } = engine.chat;
+        const index = items.findIndex(entry => entry.id === item);
+        engine.emit({ type: "remove-items", ids: items.slice(index).map(entry => entry.id) });
+        return { ok: true, value: { text: items[index].text } };
+      }),
       fork: call("fork", async () => ({ ok: true, value: { nativeSessionId: "forked" } })), close: call("close"),
       trustFolder: call("trustFolder"), continueTargets: call("continueTargets", async () => engine.targets ?? ["claude", "codex", "grok"]),
       onEvent: listener => { listeners.add(listener); return () => listeners.delete(listener); },

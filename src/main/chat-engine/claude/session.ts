@@ -456,10 +456,13 @@ export class ClaudeSession implements ChatDriverSession {
     if (!sent || sent.started) return;
     this.sent.delete(uuid);
     sent.refused(new Error("Claude Code did not take the message."));
-    if (!this.shown.has(uuid) || sent.hidden) return;
-    const shown = this.timeline.item(uuid);
-    if (shown?.type === "user") this.timeline.put({ ...shown, delivery: "failed" });
-    else this.timeline.user(uuid, sent.content, Date.now(), { clientId: sent.clientId, delivery: "failed", ...(sent.steered ? { steered: true } : {}) });
+    if (this.shown.has(uuid) && !sent.hidden) {
+      const shown = this.timeline.item(uuid);
+      if (shown?.type === "user") this.timeline.put({ ...shown, delivery: "failed" });
+      else this.timeline.user(uuid, sent.content, Date.now(), { clientId: sent.clientId, delivery: "failed", ...(sent.steered ? { steered: true } : {}) });
+    }
+    // Claude never began this turn, so it will not report its end either.
+    if (this.turnMessage === uuid) this.endTurn("stopped");
   }
 
   async stop(): Promise<void> {
@@ -894,34 +897,52 @@ export class ClaudeSession implements ChatDriverSession {
   }
 
   private async goBack(itemId: string): Promise<ChatInput> {
-    const { entries } = (await this.saved()).transcript;
+    const { path, transcript } = await this.saved();
+    const { entries } = transcript;
     const index = entries.findIndex((entry) => entry.uuid === itemId || entry.attachment?.source_uuid === itemId);
     const entry = entries[index];
     if (!entry) throw new Error("Claude Code no longer has that message.");
     if (this.tasks.size) throw new Error(`Still running: ${[...this.tasks.values()].join(", ")}. Going back would stop it.`);
     const before = entries.slice(0, index);
     const at = before.some((row) => row.type === "assistant") ? entry.parentUuid ?? entry.logicalParentUuid ?? null : null;
+    // Claude reads a long conversation from its last summary on, and refuses to
+    // continue from a row before it. A copy that ends at that row has no such summary.
+    const copied = at && entries.slice(index).some((row) => row.subtype === "compact_boundary") ? await this.branch(path, transcript, at, true) : null;
     await this.endProcess();
     this.stillOpen();
     const previous = this.sessionId;
-    if (!at) this.sessionId = randomUUID();
+    this.sessionId = copied ?? (at ? previous : randomUUID());
     this.ending = false;
     try {
-      await this.start(at ? { resume: this.sessionId, at } : {});
+      await this.start(copied ? { resume: copied } : at ? { resume: previous, at } : {});
     } catch (error) {
       this.sessionId = previous;
-      if (!this.closing) this.fail(error instanceof Error ? error.message : "Claude Code could not start again.");
+      await this.startAgain();
       throw error;
     }
     const history = readHistory(before, this.context.request.cwd);
     this.timeline.continueFrom(history.timeline);
     this.notes.clear();
-    this.rewound = { at };
-    if (!at) this.told = false;
+    this.rewound = copied ? null : { at };
+    if (copied) this.tellSession();
+    else if (!at) this.told = false;
     this.usage = { ...(this.usage.contextWindow ? { contextWindow: this.usage.contextWindow } : {}), ...(this.usage.limits ? { limits: this.usage.limits } : {}) };
     if (history.timeline.contextTokens !== undefined) this.usage.contextTokens = history.timeline.contextTokens;
     this.publishCatalog();
     return toChatInput(entry.message?.content ?? entry.attachment?.prompt);
+  }
+
+  /** The conversation as it was, after going back in it failed. */
+  private async startAgain(): Promise<void> {
+    if (this.closing) return;
+    try {
+      await this.endProcess();
+      this.stillOpen();
+      this.ending = false;
+      await this.start({ resume: this.sessionId, ...(this.rewound?.at ? { at: this.rewound.at } : {}) });
+    } catch (error) {
+      if (!this.closing) this.fail(error instanceof Error ? error.message : "Claude Code could not start again.");
+    }
   }
 
   async fork(itemId?: string): Promise<{ nativeSessionId: string }> {
@@ -936,10 +957,10 @@ export class ClaudeSession implements ChatDriverSession {
     return { nativeSessionId: await this.branch(path, transcript, last) };
   }
 
-  private branch(path: string, { entries }: Transcript, last?: string): Promise<string> {
+  private branch(path: string, { entries }: Transcript, last?: string, sameIds = false): Promise<string> {
     // The copy has to end on a message; a rewind may point at a note after it.
     const upTo = last ? entries.slice(0, entries.findIndex((entry) => entry.uuid === last) + 1).reverse().find((entry) => entry.message)?.uuid : undefined;
-    return branchTranscript(path, this.sessionId, upTo);
+    return branchTranscript(path, this.sessionId, upTo, sameIds);
   }
 
   // ---- Ending ------------------------------------------------------------

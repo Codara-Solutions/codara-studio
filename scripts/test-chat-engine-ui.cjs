@@ -523,6 +523,30 @@ async function main() {
     assert.deepEqual(JSON.parse(stored.get("codara:chat-draft:other")), { text: "kept", files: ["/a"] });
   });
 
+  test("an edited message takes the files it names now, and only the pictures its words still mark", async () => {
+    const image = name => ({ name, mime: "image/png", bytes: new Uint8Array([1]) });
+    const sent = { text: "[Image 1] and [Image 2] explain @src/a.ts", images: [image("one"), image("two")], files: ["/w/notes.pdf", "/w/src/a.ts"] };
+    const item = { id: "u", type: "user", turnId: null, at: 1, delivery: "accepted", ...sent };
+    const input = await lib.editedInput(item, "only [Image 2], and @src/b.ts", sent, "/w", true);
+    assert.deepEqual([input.text, input.images.map(({ name }) => name), input.files], ["only [Image 1], and @src/b.ts", ["two"], ["/w/notes.pdf", "/w/src/b.ts"]]);
+  });
+
+  test("a message sent while an edit goes out comes after it", async () => {
+    const { client, state } = rig();
+    await client.open(null, request);
+    let done;
+    const editing = client.before(async () => {
+      await new Promise(resolve => { done = resolve; });
+      client.send({ text: "edited" }, false, true);
+    });
+    client.send({ text: "newer" });
+    await settle();
+    done();
+    await editing;
+    await settle();
+    assert.deepEqual(state.calls.filter(([name]) => name === "send").map(call => call[2].text), ["edited", "newer"]);
+  });
+
   test("a returned message goes in front of what was typed since", async () => {
     const draft = { text: "first", pictures: [{ id: "1", name: "a.png", mime: "image/png", blob: new Blob([new Uint8Array([1, 2])]) }], files: ["/w/n.pdf"], skill: { name: "s" } };
     const back = lib.inputDraft(await lib.draftInput(draft, "/w", true));
