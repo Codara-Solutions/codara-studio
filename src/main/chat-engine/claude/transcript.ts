@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { createReadStream, promises as fsp } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { createInterface } from "node:readline";
 import type { SessionStoreEntry } from "@anthropic-ai/claude-agent-sdk";
 import { encodeCwdForClaudeProjects } from "../../orchestration/claude-paths";
 import { assertCodaraOwnedWrite, outsideWriteCapability } from "../../outside-write-guard";
@@ -61,18 +60,38 @@ export async function transcriptPath(env: NodeJS.ProcessEnv, cwd: string, sessio
   return null;
 }
 
-async function* rows(path: string): AsyncGenerator<Record<string, unknown>> {
-  const input = createReadStream(path, "utf8");
+// What Claude sent to its API: a third of a long transcript, and no part of the conversation.
+const REQUEST_LOG = Buffer.from('{"type":"api-request');
+
+function row(line: Buffer): Record<string, unknown> | null {
+  if (!line.length || line.subarray(0, REQUEST_LOG.length).equals(REQUEST_LOG)) return null;
   try {
-    for await (const line of createInterface({ input, crlfDelay: Infinity })) {
-      if (!line) continue;
-      try {
-        const row: unknown = JSON.parse(line);
-        if (row && typeof row === "object") yield row as Record<string, unknown>;
-      } catch {
-        // A line cut off by a crash. Claude skips it too.
+    const value: unknown = JSON.parse(line.toString("utf8"));
+    return value && typeof value === "object" ? value as Record<string, unknown> : null;
+  } catch {
+    // A line cut off by a crash. Claude skips it too.
+    return null;
+  }
+}
+
+async function* rows(path: string): AsyncGenerator<Record<string, unknown>> {
+  // Split as bytes: decoding first takes longer than the parsing.
+  const input = createReadStream(path, { highWaterMark: 1 << 20 });
+  let open: Buffer[] = [];
+  try {
+    for await (const chunk of input as AsyncIterable<Buffer>) {
+      let from = 0;
+      for (let end = chunk.indexOf(10); end >= 0; end = chunk.indexOf(10, from)) {
+        const rest = chunk.subarray(from, end);
+        const found = row(open.length ? Buffer.concat([...open, rest]) : rest);
+        open = [];
+        from = end + 1;
+        if (found) yield found;
       }
+      if (from < chunk.length) open.push(chunk.subarray(from));
     }
+    const last = open.length ? row(Buffer.concat(open)) : null;
+    if (last) yield last;
   } finally {
     // A reader that stops early would leave the file open.
     input.destroy();
@@ -183,8 +202,11 @@ export async function subagentEffort(path: string, agentId: string): Promise<str
   return undefined;
 }
 
-/** Copies the conversation up to and including `lastEntry` into a session of its own. */
-export async function branchTranscript(path: string, sessionId: string, lastEntry?: string): Promise<string> {
+/**
+ * Copies the conversation up to and including `lastEntry` into a session of its
+ * own. `sameIds` is for a chat that goes on in the copy: what it shows is known by them.
+ */
+export async function branchTranscript(path: string, sessionId: string, lastEntry?: string, sameIds = false): Promise<string> {
   const { forkSession } = await import("@anthropic-ai/claude-agent-sdk");
   const all: SessionStoreEntry[] = [];
   for await (const row of rows(path)) all.push(row as SessionStoreEntry);
@@ -194,11 +216,16 @@ export async function branchTranscript(path: string, sessionId: string, lastEntr
     sessionStore: { load: async (key) => (key.subpath ? null : all), append: async (_key, entries) => { copy = copy.concat(entries); } },
     ...(lastEntry ? { upToMessageId: lastEntry } : {}),
   });
+  const original = new Map(sameIds ? copy.map((entry) => [entry.uuid, (entry.forkedFrom as { messageUuid?: string } | undefined)?.messageUuid]) : []);
+  const line = (entry: SessionStoreEntry) => {
+    const text = JSON.stringify(entry);
+    return `${sameIds ? text.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, (uuid) => original.get(uuid) ?? uuid) : text}\n`;
+  };
   const target = join(dirname(path), `${id}.jsonl`);
   assertCodaraOwnedWrite(target, BRANCH_WRITE);
   const draft = join(dirname(path), `.${id}.${randomUUID()}.tmp`);
   try {
-    await fsp.writeFile(draft, copy.map((entry) => `${JSON.stringify(entry)}\n`).join(""), { mode: 0o600, flag: "wx" });
+    await fsp.writeFile(draft, copy.map(line).join(""), { mode: 0o600, flag: "wx" });
     await fsp.rename(draft, target);
   } finally {
     await fsp.rm(draft, { force: true });

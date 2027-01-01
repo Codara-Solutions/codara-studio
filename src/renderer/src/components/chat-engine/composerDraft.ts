@@ -4,6 +4,7 @@ import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSA
 import { isTabLink, type TabMention } from "@shared/tab-links";
 import { collapseEdits, expandEdits } from "./draftMentions";
 import { insertPictures, joinMarked, markAll, rewrite, withoutPictures, type MarkedText } from "./imageMarks";
+import type { UserItem } from "./turns";
 
 export interface DraftPicture {
   id: string;
@@ -189,6 +190,26 @@ export function dataUrlBytes(url: string | undefined): Uint8Array | null {
   } catch {
     return null;
   }
+}
+
+/** The text and pictures of a sent message, to use it again. Throws when a picture is gone. */
+export function sentInput(item: UserItem): ChatInput {
+  const images = (item.images ?? []).map(image => {
+    const bytes = dataUrlBytes(image.url);
+    if (!bytes) throw new Error(`“${image.name}” is no longer available. Attach it again.`);
+    return { name: image.name, mime: image.mime, bytes };
+  });
+  return { text: item.text, ...(images.length ? { images } : {}), ...(item.files?.length ? { files: item.files } : {}) };
+}
+
+/** A sent message with other words. `kept` is what was sent, from this view or from the agent. */
+export function editedInput(item: UserItem, text: string, kept?: ChatInput): ChatInput {
+  const sent = kept ?? sentInput(item);
+  // Some agents keep the pictures of their newest messages only.
+  const images = sent.images?.length || !item.images?.length ? sent.images : sentInput(item).images;
+  // The agent's copy can open with the skill, which the message on screen leaves out.
+  const before = item.text && sent.text.endsWith(item.text) ? sent.text.slice(0, -item.text.length) : "";
+  return { ...sent, text: before + text, ...(images?.length ? { images } : {}) };
 }
 
 export function inputDraft(input: ChatInput): ComposerDraft {

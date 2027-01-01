@@ -10,12 +10,11 @@ export interface ChatActions {
   resend(item: UserItem): void;
   /** Takes a message off the timeline that the agent may not have received. */
   dismiss(item: UserItem): void;
-  /** Moves an undelivered message back to the composer. */
-  takeBack(item: UserItem): void;
   retry(item: ChatItem): void;
   /** Goes on by itself once the limit in this notice is over. */
   continueAtReset(item: ChatItem): Promise<void>;
-  rewind(item: UserItem): Promise<void>;
+  /** Sends this message again with other words, in place of it and of everything after it. False: it stays as it is. */
+  edit(item: UserItem, text: string): Promise<boolean>;
   fork(itemId: string): void;
   /** Ends these agents, or says why one goes on. */
   stopAgents(items: ToolItem[]): Promise<unknown>;

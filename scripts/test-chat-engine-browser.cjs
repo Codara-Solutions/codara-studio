@@ -194,9 +194,12 @@ async function main() {
     await page.keyboard.press("Backspace");
     await shows(page, "", []);
     await page.getByRole("article", { name: "You" }).hover();
-    await page.getByRole("button", { name: "Edit from here" }).click();
-    await page.getByRole("group", { name: "Edit from here" }).getByRole("button", { name: "Edit from here" }).click();
-    await shows(page, "Like [Image 1]", ["old"]);
+    await page.getByRole("button", { name: "Edit message" }).click();
+    await page.getByLabel("Your message").fill("Unlike [Image 1]");
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await calls(page, "send")).length).toBe(1);
+    const sent = (await calls(page, "send"))[0][2];
+    assert.deepEqual([sent.text, sent.images.map(image => image.name)], ["Unlike [Image 1]", ["old.png"]]);
   });
 
   test("the caret steps over a mark, and a cut mark takes its picture along", async page => {
@@ -963,12 +966,53 @@ async function main() {
     await page.locator(".ce-reply").hover();
     await page.getByRole("button", { name: "Fork from this response" }).click();
     await expect.poll(async () => (await calls(page, "forked")).length).toBe(1);
-    await page.getByRole("button", { name: "Edit from here" }).click();
-    await page.getByRole("group", { name: "Edit from here" }).getByRole("button", { name: "Edit from here" }).click();
-    await expectSoon(box(page)).toHaveValue("Original");
     await page.evaluate(() => window.engine.emit({ type: "patch", patch: { capabilities: { ...window.engine.chat.capabilities, fork: false, rewind: false } } }));
-    await expectSoon(page.getByRole("button", { name: /from (here|this response)/ })).toHaveCount(0);
+    await expectSoon(page.getByRole("button", { name: /^(Edit message|Fork from this response)$/ })).toHaveCount(0);
   });
+
+  test("an edited message takes the place of the old one and of all after it, and only once it is sent", async page => {
+    await start(page, { items: [user("u0", "Before"), say("a0", "Kept"), user("u", "Original"), say("a", "Reply"), user("u2", "Later")] });
+    await box(page).fill("A draft");
+    const edited = page.getByRole("article", { name: "You" }).nth(1);
+    await edited.hover();
+    await edited.getByRole("button", { name: "Edit message" }).click();
+    await page.keyboard.type(" words");
+    await page.keyboard.press("Escape");
+    await expectSoon(edited).toContainText("Original");
+    assert.equal((await calls(page, "rewind")).length, 0);
+    await edited.getByRole("button", { name: "Edit message" }).click();
+    await page.keyboard.type(", better");
+    await page.keyboard.press("Enter");
+    await expectSoon(page.getByRole("article", { name: "You" })).toHaveText([/Before/, /Original, better/]);
+    await expectSoon(page.getByText("Reply")).toHaveCount(0);
+    await expectSoon(page.getByText("Kept")).toBeVisible();
+    await expectSoon(box(page)).toHaveValue("A draft");
+  });
+
+  for (const [what, delivery, call] of [["did not read", "failed", "dismiss"], ["had not answered", "accepted", "rewind"]]) {
+    test(`stopping at once takes a message the agent ${what} back to the composer`, async page => {
+      await start(page);
+      await box(page).fill("Too soon");
+      await page.keyboard.press("Enter");
+      await expectSoon(page.getByRole("article", { name: "You" })).toHaveCount(1);
+      await page.evaluate(delivery => {
+        const { engine } = window;
+        const item = engine.chat.items.at(-1);
+        engine.emit({ type: "turn-started", turnId: "t", at: 1 });
+        engine.emit({ type: "patch", patch: { state: "working" } });
+        engine.replies.stop = async () => {
+          engine.emit({ type: "item", item: { ...item, turnId: "t", delivery } });
+          engine.emit({ type: "turn-ended", turnId: "t", status: "stopped", at: 2 });
+          engine.emit({ type: "patch", patch: { state: "idle" } });
+          return { ok: true, value: undefined };
+        };
+      }, delivery);
+      await page.getByRole("button", { name: "Stop" }).click();
+      await expectSoon(box(page)).toHaveValue("Too soon");
+      await expectSoon(page.getByRole("article", { name: "You" })).toHaveCount(0);
+      assert.equal((await calls(page, call)).length, 1);
+    });
+  }
 
   test("a gap in the events reloads the chat", async page => {
     await start(page, { items: [user("u")] });
@@ -1320,7 +1364,7 @@ async function main() {
     await start(page, { items: [{ ...user("old"), past: "claude" }, { ...say("before", "Old answer."), past: "claude" },
       { id: "sw", type: "agent-switch", turnId: null, at: Date.now(), from: "claude", to: "codex" }, user("new"), say("after", "New answer.")] });
     await expectSoon(page.getByText("Continued with Codex")).toBeVisible();
-    await expectSoon(page.getByRole("button", { name: "Edit from here" })).toHaveCount(1);
+    await expectSoon(page.getByRole("button", { name: "Edit message" })).toHaveCount(1);
     await expectSoon(page.getByRole("button", { name: "Fork from this response" })).toHaveCount(1);
   });
 

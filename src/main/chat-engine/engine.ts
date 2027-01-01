@@ -896,7 +896,7 @@ export class OpenChat {
 
   dismiss(itemId: string): ChatResult {
     const item = this.find(itemId);
-    if (item?.type !== "user" || item.delivery !== "uncertain") return refuse("That message is not waiting for an answer.");
+    if (item?.type !== "user" || (item.delivery !== "uncertain" && item.delivery !== "failed")) return refuse("That message is not waiting for an answer.");
     this.unmatched.delete(itemId);
     this.forgetUncertain(item.clientId);
     this.removeItems([itemId]);

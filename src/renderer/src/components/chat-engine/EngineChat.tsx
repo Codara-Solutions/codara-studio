@@ -20,7 +20,7 @@ import { ChatFind } from "./ChatFind";
 import { askedToContinue, continueText } from "./continueAgents";
 import { Composer, type ComposerHandle } from "./Composer";
 import {
-  dataUrlBytes, draftInput, EMPTY_DRAFT, inputDraft, isEmptyDraft, mergeDraft, readDraft, recalledDraft, seedDraft, writeDraft, type ComposerDraft,
+  draftInput, editedInput, EMPTY_DRAFT, inputDraft, isEmptyDraft, mergeDraft, readDraft, recalledDraft, seedDraft, sentInput, writeDraft, type ComposerDraft,
 } from "./composerDraft";
 import { collapseMentions } from "./draftMentions";
 import { chosenAgent, rememberAgent, rememberChosenSettings } from "./agentMemory";
@@ -67,16 +67,6 @@ export interface EngineChatProps {
   declineOnly?: string;
   /** A message that may have arrived is back in the draft, because this view went. */
   onUnsure?(): void;
-}
-
-/** The text and pictures of a sent message, to use it again. Throws when a picture is gone. */
-function sentInput(item: UserItem): ChatInput {
-  const images = (item.images ?? []).map(image => {
-    const bytes = dataUrlBytes(image.url);
-    if (!bytes) throw new Error(`“${image.name}” is no longer available. Attach it again.`);
-    return { name: image.name, mime: image.mime, bytes };
-  });
-  return { text: item.text, ...(images.length ? { images } : {}), ...(item.files?.length ? { files: item.files } : {}) };
 }
 
 // The queue at the end of the timeline and the banners above the composer
@@ -325,10 +315,19 @@ export default function EngineChat(props: EngineChatProps) {
     });
   }, [draftKey, send]);
 
+  const intoComposer = useCallback((draft: ComposerDraft) => {
+    writeDraft(draftKey, mergeDraft(draft, readDraft(draftKey)));
+    composer.current?.focus();
+  }, [draftKey]);
+
   const stop = useCallback(() => {
     setStopping(true);
-    void client.run((api, id) => api.stop(id)).then(result => { if (!result) setStopping(false); });
-  }, [client]);
+    void client.run((api, id) => api.stop(id)).then(async result => {
+      if (!result) return setStopping(false);
+      const input = await client.takeBackStopped();
+      if (input) intoComposer(inputDraft(input));
+    });
+  }, [client, intoComposer]);
   const compact = useCallback(() => { void client.run((api, id) => api.compact(id)); }, [client]);
   const configure = useCallback((next: Parameters<ChatClient["configure"]>[0]) => {
     setError(null);
@@ -359,11 +358,6 @@ export default function EngineChat(props: EngineChatProps) {
     composer.current?.focusEnd();
   }, [draftKey]);
 
-  const intoComposer = useCallback((draft: ComposerDraft) => {
-    writeDraft(draftKey, mergeDraft(draft, readDraft(draftKey)));
-    composer.current?.focus();
-  }, [draftKey]);
-
   const openChild = useCallback(({ id, place }: ChatChild) => {
     if (place) getAgentBoardSources().navigate?.({ type: "terminal", ...place });
     else if (parent) openSubagent(parent, id);
@@ -387,13 +381,6 @@ export default function EngineChat(props: EngineChatProps) {
       }, reason => setError((reason as Error).message));
     },
     dismiss: item => { void client.run((api, id) => api.dismiss(id, item.id)); },
-    takeBack: item => {
-      const known = client.inputOf(item.clientId);
-      Promise.resolve().then(() => known ?? sentInput(item)).then(input => intoComposer(inputDraft(input)), reason => {
-        intoComposer({ ...inputDraft({ text: withoutImageMarks(item.text, item.images?.length ?? 0) }), files: item.files ?? [] });
-        setError((reason as Error).message);
-      });
-    },
     retry: item => {
       const items = client.getView().snapshot?.items ?? [];
       for (let index = items.findIndex(entry => entry.id === item.id); index >= 0; index--) {
@@ -403,18 +390,19 @@ export default function EngineChat(props: EngineChatProps) {
       setError("There is no message to send again.");
     },
     continueAtReset: async item => { await client.run((api, id) => api.continueAtReset(id, item.id)); },
-    rewind: async item => {
-      const result = await client.run((api, id) => api.rewind(id, item.id));
-      if (!result) return;
-      const { value } = result;
-      // Some agents keep the pictures of their newest messages only.
-      if (value.images?.length || !item.images?.length) return intoComposer(inputDraft(value));
+    edit: async (item, text) => {
+      const known = client.inputOf(item.clientId);
+      const unread = item.delivery === "failed";
+      const result = unread ? await client.run((api, id) => api.dismiss(id, item.id)) : await client.run((api, id) => api.rewind(id, item.id));
+      if (!result) return false;
       try {
-        intoComposer(inputDraft({ ...value, images: sentInput(item).images }));
+        send(editedInput(item, text, known ?? result.value));
       } catch (reason) {
-        intoComposer(inputDraft({ ...value, text: withoutImageMarks(value.text, item.images.length) }));
+        // Its pictures are gone, and the message with them: the words must not be lost too.
+        intoComposer(inputDraft({ text: withoutImageMarks(text, item.images?.length ?? 0) }));
         setError((reason as Error).message);
       }
+      return true;
     },
     fork: itemId => {
       void client.run((api, id) => api.fork(id, itemId)).then(result => { if (result) latest.current.onForked?.(result.value.nativeSessionId); });

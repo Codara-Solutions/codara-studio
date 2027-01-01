@@ -47,9 +47,11 @@ Paste an image, drop it on Chat or use the attach button. A message takes up
 to 12 PNG, JPEG or WebP images (8 MB total), with or without a caption, if
 the agent accepts pictures.
 
-**Edit from here** on one of your messages removes it and everything after it
-from the conversation, and puts its text back in the composer. Files the agent
-changed stay as they are. It is there for agents that can rewind.
+**Edit message** on one of your messages lets you rewrite it where it stands.
+Sending it replaces the message and everything after it in the conversation.
+Files the agent changed stay as they are. It is there for agents that can
+rewind. Stopping before the agent has answered takes the message back: it goes
+to the composer, as if it was never sent.
 
 The **Subagents** button, over a terminal and under the Chat composer, lists
 the agents this one started: those running on top, and under **Finished** the

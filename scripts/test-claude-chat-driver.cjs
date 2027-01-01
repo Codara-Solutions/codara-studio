@@ -380,6 +380,41 @@ async function closedWhileGoingBack(built) {
   pass("a chat closed while it goes back leaves no process and keeps its conversation");
 }
 
+async function backPastACompaction(built) {
+  const rows = [
+    user(1, null, "one"), answer(2, 1, "m1", words("1")), user(3, 2, "two"), answer(4, 3, "m2", words("2")), user(5, 4, "three"), answer(6, 5, "m3", words("3")),
+    row(7, null, { type: "system", subtype: "compact_boundary", logicalParentUuid: uuid(6), compactMetadata: { trigger: "manual" } }),
+    user(8, 7, "The story so far", { isCompactSummary: true }), user(9, 8, "four"), answer(10, 9, "m4", words("4")),
+  ];
+  const env = { HOME: TMP, CLAUDE_CONFIG_DIR: path.join(TMP, "config") };
+  const file = save(rows);
+  const before = fs.readFileSync(file, "utf8");
+  const children = [];
+  const chat = await openChat(built, built.createClaudeDriver(scripted(children)), { env, cwd: CWD, nativeSessionId: SESSION });
+  assert.equal((await chat.session.rewind(uuid(5))).text, "three");
+  const copy = chat.view.nativeSessionId;
+  assert.notEqual(copy, SESSION);
+  const { args } = children[1];
+  assert.ok(args.includes(`--resume=${copy}`) && !args.some((arg) => arg.startsWith("--resume-session-at")), "Claude refuses to start at a row before its last summary");
+  assert.equal(fs.readFileSync(file, "utf8"), before);
+  // What the chat still shows keeps its ids, so it can go back again.
+  assert.equal((await chat.session.rewind(uuid(3))).text, "two");
+  await chat.session.close();
+
+  // Claude refuses: the chat goes on as it was.
+  const starts = [];
+  const on = {};
+  const spawn = scripted(starts, on);
+  const refused = await openChat(built, built.createClaudeDriver((...given) => {
+    on.refuses = starts.length === 1 ? "initialize" : undefined;
+    return spawn(...given);
+  }), { env, cwd: CWD, nativeSessionId: SESSION });
+  await assert.rejects(refused.session.rewind(uuid(9)), /could not start/);
+  assert.deepEqual([starts.length, refused.exits], [3, []]);
+  await refused.session.close();
+  pass("going back past a compaction continues in a copy, and a refused one leaves the chat as it was");
+}
+
 async function startsInAuto(built) {
   const env = { HOME: TMP, CLAUDE_CONFIG_DIR: path.join(TMP, "config") };
   const auto = { value: "new", displayName: "New", description: "", supportsAutoMode: true };
@@ -461,6 +496,28 @@ async function unreadMessage(built) {
   assert.equal(chat.view.items.filter((item) => item.type === "user").length, 2);
   await chat.session.close();
   pass("a message Claude had not read when it was stopped stays whole, as not delivered");
+}
+
+async function unreadFirstMessage(built) {
+  let sent;
+  const driver = built.createClaudeDriver(scripted([], {
+    user(child, frame) {
+      sent = frame.uuid;
+      child.say({ type: "command_lifecycle", command_uuid: sent, state: "queued" });
+    },
+    // Claude drops a message it had not begun, and then says nothing of a turn.
+    interrupt(child) { child.say({ type: "command_lifecycle", command_uuid: sent, state: "cancelled" }); },
+  }));
+  const chat = await openChat(built, driver, { env: { HOME: TMP, CLAUDE_CONFIG_DIR: path.join(TMP, "config") }, cwd: CWD });
+  void chat.session.send({ text: "go" }, randomUUID()).catch(() => undefined);
+  await chat.until("the message to leave", () => sent);
+  const started = Date.now();
+  await chat.session.stop();
+  assert.ok(Date.now() - started < 5000, "the stop does not wait for a turn that never began");
+  const message = await chat.until("the message to fail", (view) => view.items.find((item) => item.type === "user" && item.delivery === "failed"));
+  await chat.until("the turn to end", (view) => view.turns?.[message.turnId]?.status === "stopped" || !view.turnId);
+  await chat.session.close();
+  pass("stopping before Claude read the first message ends the turn at once");
 }
 
 async function marksAndPictures(built) {
@@ -678,7 +735,9 @@ async function main() {
   mcpNames(built);
   await savedConversations(built);
   await closedWhileGoingBack(built);
+  await backPastACompaction(built);
   await unreadMessage(built);
+  await unreadFirstMessage(built);
   await marksAndPictures(built);
   await startsInAuto(built);
   await endsAndTimes(built);

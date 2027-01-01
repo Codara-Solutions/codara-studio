@@ -342,7 +342,7 @@ export interface ChatEngineApi {
   earlier(id: ChatEngineId, beforeItemId: string): Promise<ChatResult<{ items: ChatItem[]; earlier: boolean }>>;
   /** While working: steers when `steer` is set and supported, else queues. */
   send(id: ChatEngineId, input: ChatInput, options?: { clientId?: string; steer?: boolean }): Promise<ChatResult<{ delivery: "accepted" | "queued" | "uncertain" }>>;
-  /** Takes an `uncertain` message off the timeline for good. It is not sent again. */
+  /** Takes an `uncertain` or `failed` message off the timeline for good. It is not sent again. */
   dismiss(id: ChatEngineId, itemId: string): Promise<ChatResult>;
   /** Removes a queued message and returns it to the composer. */
   unqueue(id: ChatEngineId, queuedId: string): Promise<ChatResult<ChatInput>>;

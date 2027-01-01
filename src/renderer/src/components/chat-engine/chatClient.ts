@@ -435,6 +435,27 @@ export class ChatClient {
     this.drop(clientId);
   }
 
+  /**
+   * After a stop: the message it cut off, when the agent had not answered it
+   * yet. The message leaves the conversation, as if it was never sent.
+   */
+  async takeBackStopped(): Promise<ChatInput | null> {
+    this.flush();
+    const { snapshot } = this.view;
+    if (!snapshot) return null;
+    const { id, items, turns, capabilities } = snapshot;
+    let index = items.length - 1;
+    while (index >= 0 && (items[index].type === "reasoning" || items[index].type === "notice")) index--;
+    const item = items[index];
+    const input = item?.type === "user" && !item.parentId ? this.inputOf(item.clientId) : undefined;
+    if (item?.type !== "user" || !input) return null;
+    const unread = item.delivery === "failed";
+    if (!unread && (item.steered || !capabilities.rewind || turns?.[item.turnId ?? ""]?.status !== "stopped")) return null;
+    // Refused, it stays where it is: a stopped message, which can still be edited.
+    const result = await (unread ? this.api.dismiss(id, item.id) : this.api.rewind(id, item.id)).catch(() => null);
+    return result?.ok ? input : null;
+  }
+
   inputOf(clientId: string | undefined): ChatInput | undefined {
     return clientId ? this.inputs.get(clientId) : undefined;
   }
