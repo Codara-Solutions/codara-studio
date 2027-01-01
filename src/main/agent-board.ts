@@ -17,7 +17,7 @@ import { getTrustedMainWindow } from "./main-window-trust";
 import { activeWindow } from "./notify/deliver";
 import * as pty from "./pty-manager";
 import { holdUntilRendererReady } from "./renderer-readiness";
-import { followSettled, rememberSettled, type SettledChange } from "./settled-agents";
+import { followSettled, rememberSettled } from "./settled-agents";
 import { terminalAgentActivitySnapshot } from "./terminal-agent-notify";
 
 function accountProfileId(entry: TerminalAgentActivity): string | null {
@@ -57,12 +57,12 @@ export function agentBoardActivity(): TerminalAgentActivity[] {
   });
 }
 
-async function tellWindow(change: SettledChange): Promise<boolean> {
+async function tellWindow(paneId: string, settled: boolean): Promise<boolean> {
   // One that loads has no listener yet, and then sends the list it had.
   if (!getTrustedMainWindow() || !(await holdUntilRendererReady().then(() => true, () => false))) return false;
   const contents = getTrustedMainWindow()?.webContents;
   if (!contents || contents.isDestroyed()) return false;
-  contents.send("agent-board:settle", change);
+  contents.send("agent-board:settle", { paneId, settled });
   return true;
 }
 

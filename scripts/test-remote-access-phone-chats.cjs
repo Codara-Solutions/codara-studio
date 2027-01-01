@@ -111,7 +111,7 @@ async function studio(options = {}) {
     settled: mod.settledPanes,
     settle: mod.followSettled({
       events: (listener) => { state.stopSettled = mod.panes.onChatEvent(listener); }, paneOf: (id) => mod.panes.openChats().find((chat) => chat.id === id)?.paneId ?? null,
-      tell: async (change) => { state.told.push(change); return state.hasWindow; },
+      tell: async (...change) => { state.told.push(change); return state.hasWindow; },
     }),
     sessions: {
       chat: mod.phoneSessions.chat,
@@ -316,14 +316,19 @@ test("new work brings a settled chat back while no window looks", async (it) => 
   const { call } = await it.phone();
   const key = `${it.prefix}-run`;
   const settled = async () => (await call("chats.overview")).settled;
-  for (const news of [{ type: "turn-started", turnId: "t1", at: 9_000 }, approval("r1", "npm publish"), { type: "turn-ended", turnId: "t1", status: "done" }]) {
+  for (const news of [{ type: "turn-started", turnId: "t1", at: 9_000 }, approval("r1", "npm publish"), { type: "turn-ended", turnId: "t1", status: "done" }, { type: "patch", patch: { state: "failed" } }]) {
     await call("chats.settle", { key, settled: true });
     it.agent.emit(said("a1", "Still on the same turn"));
     assert.deepEqual(await settled(), [key], "more words are not news");
     it.agent.emit(news);
     assert.deepEqual(await settled(), [], news.type);
-    assert.deepEqual(it.state.told.at(-1), { paneId: key, settled: false, news: true }, "the window hears it too");
+    assert.deepEqual(it.state.told.at(-1), [key, true], "the window decides for itself");
+    mod.rememberSettled([key]);
+    assert.deepEqual(await settled(), [], "the same list from the window changes nothing");
   }
+  mod.rememberSettled([]);
+  mod.rememberSettled([key]);
+  assert.deepEqual(await settled(), [key], "settled anew on the computer");
 });
 
 test("the phone changes which account new chats use", async (it) => {
