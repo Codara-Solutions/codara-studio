@@ -110,7 +110,12 @@ async function studio(options = {}) {
       wake: (id) => registry.open({ runtime: "codex", cwd: "/work/app", paneId: id, workspaceId: "ws" }),
     },
     page: async (id) => state.pages[id] ?? null,
+    shrink: async (url, full) => (url.startsWith("data:") ? `${full ? "full" : "small"} ${url}` : null),
     limits: async () => [],
+    useAccount: async (id) => {
+      if (id === "gone") throw new Error("This account is no longer in Studio.");
+      state.asked.push(["account", id]);
+    },
     app: {
       callTool: async (...call) => {
         state.asked.push(call);
@@ -247,6 +252,40 @@ test("a page comes in parts that fit, and a changed one has another version", as
   it.state.pages.v1 = "<p>new</p>";
   assert.ok(!versions.has((await call("chats.visual", { visualId: "v1", theme: {} })).version));
   assert.match((await ask("chats.visual", { visualId: "gone", theme: {} })).error.message, /no longer saved/);
+});
+
+test("a picture of a message comes small or whole, also of an agent at rest, and only from its own chat", async (it) => {
+  const { call, ask } = await it.phone();
+  const url = `data:image/png;base64,${"A".repeat(900_000)}`;
+  const message = (id, images) => ({ id, turnId: null, at: 1, type: "user", text: "Look", delivery: "sent", images });
+  it.agent.emit({ type: "item", item: message("u1", [{ id: "p1", name: "a.png", mime: "image/png", url }, { id: "p2", name: "b.png", mime: "image/png" }]) });
+  const about = { chatId: it.chatId, itemId: "u1", imageId: "p1" };
+  const { snapshot } = await call("chats.follow", { chatId: it.chatId });
+  assert.deepEqual(snapshot.items.find(({ id }) => id === "u1").images[0], { id: "p1", name: "a.png", mime: "image/png" });
+  let text = "";
+  for (let size = 1; text.length < size;) {
+    const part = await call("chats.picture", { ...about, full: true, at: text.length });
+    ({ size } = part);
+    text += part.text;
+  }
+  assert.ok(text === `full ${url}`);
+  assert.match((await call("chats.picture", about)).text, /^small data:/);
+  assert.match((await ask("chats.picture", { ...about, imageId: "p2" })).error.message, /not kept/);
+  assert.match((await ask("chats.picture", { ...about, itemId: "elsewhere" })).error.message, /not kept/);
+
+  const key = "as-00000000-0000-4000-8000-000000000003";
+  it.state.rested = [message("s1", [{ id: "p1", name: "c.png", mime: "image/png", url: "data:image/png;base64,BB" }])];
+  const resting = await call("chats.open", { key });
+  assert.equal((await call("chats.picture", { ...resting, itemId: "s1", imageId: "p1" })).text, "small data:image/png;base64,BB");
+  assert.equal(it.fake.running(), 1, "looking at it started nothing");
+});
+
+test("the phone changes which account new chats use", async (it) => {
+  const { call, ask } = await it.phone();
+  assert.deepEqual(await call("chats.useAccount", { accountId: "a-2" }), {});
+  assert.deepEqual(it.state.asked.at(-1), ["account", "a-2"]);
+  assert.match((await ask("chats.useAccount", { accountId: "gone" })).error.message, /no longer in Studio/);
+  assert.ok((await ask("chats.useAccount", {})).error);
 });
 
 test("the policy of a page for the phone comes before anything the page brings", async () => {

@@ -59,3 +59,12 @@ export async function readPhoneLimits(): Promise<PhoneAccountLimits[]> {
   ]);
   return phoneLimits(usage, account, now);
 }
+
+export async function usePhoneAccount(accountId: string): Promise<void> {
+  await (await import("../orchestration/unified-account-migration")).unifiedAccountsReady();
+  const { inspectPiSubscriptionUsage } = await import("../orchestration/pi-subscription-usage");
+  const known = (await inspectPiSubscriptionUsage()).profiles?.find(({ profileId, status }) => profileId === accountId && status !== "not_connected");
+  if (!known) throw new Error("This account is no longer in Studio.");
+  const { unifiedAccountsFor } = await import("../orchestration/unified-account-registry");
+  await unifiedAccountsFor(known.provider).useAccount(known.profileId);
+}

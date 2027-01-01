@@ -8,7 +8,7 @@ import {
 import type { ComputerChat } from "@shared/computers";
 import type { PhoneAccountLimits, PhoneChatAgent, PhoneChatChild, PhoneChatOverview, PhoneChatSummary, PhoneVisualPart } from "@shared/phone-chats";
 import type { Workspace } from "@shared/types";
-import type { OpenChat } from "../chat-engine/engine";
+import { pictureUrlIn, type OpenChat } from "../chat-engine/engine";
 import { ChatInputError, INPUT_LIMITS, parseId, parseInput, parseSendOptions, parseSettings } from "../chat-engine/ipc-input";
 import type { ComputerBackend } from "../computers/host";
 import { skillOf } from "../computers/host-session";
@@ -23,7 +23,7 @@ import type { PhoneSessions } from "./phone-sessions";
 // so it has the level "full" of src/main/computers, whose backend does the work.
 // The older chats.* methods in engine-chats.ts stay as they are.
 
-export type PhoneChatMethod = `chats.${"overview" | "open" | "start" | "trust" | "follow" | "unfollow" | "earlier" | "post" | "configure" | "unqueue" | "compact" | "close" | "children" | "visual" | "app" | "limits"}`;
+export type PhoneChatMethod = `chats.${"overview" | "open" | "start" | "trust" | "follow" | "unfollow" | "earlier" | "post" | "configure" | "unqueue" | "compact" | "close" | "children" | "visual" | "picture" | "app" | "limits" | "useAccount"}`;
 
 // What a reply holds besides items and requests, so that it always fits a 1 MiB frame.
 const LIST_BYTES = 96 * 1024;
@@ -73,7 +73,11 @@ export interface PhoneChatsDeps {
   sessions: PhoneSessions;
   /** A visual as one page, in the phone's colours. Null: it is not kept, or only the computer can show it. */
   page(visualId: string, theme: unknown): Promise<string | null>;
+  /** A picture of a message as a data URL, small or to look at closely. Null: a phone cannot show it. */
+  shrink(url: string, full: boolean): Promise<string | null>;
   limits(): Promise<PhoneAccountLimits[]>;
+  /** New chats of its agent use this account from now on, as when it is picked in Studio. */
+  useAccount(accountId: string): Promise<void>;
   /** What an MCP App the phone shows asks of its own server. */
   app: PhoneAppCalls;
   events(listener: (envelope: ChatEventEnvelope) => void): () => void;
@@ -274,7 +278,7 @@ class Session implements PhoneChatSession {
   private readonly followed = new Set<string>();
   /** Chats with events that were left out while the network was behind. */
   private readonly behind = new Set<string>();
-  /** The page it is fetching, until it has the last part. */
+  /** The page or picture it is fetching, until it has the last part. */
   private page: { about: string; text: string; version: string } | null = null;
   private closed = false;
 
@@ -290,12 +294,12 @@ class Session implements PhoneChatSession {
     this.chats.follows(this, false);
   }
 
-  private async visual(visualId: string, theme: unknown, at: number): Promise<PhoneVisualPart | null> {
-    const about = JSON.stringify([visualId, theme ?? null]);
+  private async part(of: unknown[], at: number, make: () => Promise<string | null>): Promise<PhoneVisualPart | null> {
+    const about = JSON.stringify(of);
     // The first part reads it anew; the others belong to what that one read.
     let read = at > 0 && this.page?.about === about ? this.page : null;
     if (!read) {
-      const text = await this.chats.deps.page(visualId, theme);
+      const text = await make();
       if (text === null) return null;
       read = { about, text, version: createHash("sha256").update(text).digest("base64url").slice(0, 16) };
     }
@@ -314,14 +318,19 @@ class Session implements PhoneChatSession {
     switch (method) {
       case "chats.limits":
         return deps.limits().then((accounts) => ({ ok: true, value: { accounts } }), () => ({ ok: false, error: "The limits could not be read." }));
+      case "chats.useAccount": {
+        const accountId = parseId(params.accountId, "account");
+        return deps.useAccount(accountId).then(() => DONE, (error: unknown) =>
+          ({ ok: false, error: error instanceof Error && error.message ? error.message : "The account could not be changed." }));
+      }
       case "chats.overview": return { ok: true, value: await this.chats.overview() };
       case "chats.start": return this.chats.start(this.device, params);
       case "chats.trust": return empty(await this.chats.trust(parseId(params.workspaceId, "workspace")));
       case "chats.close": return empty(await deps.close(parseId(params.key), params.force === true));
       case "chats.open": return this.chats.open(parseId(params.key), params.wake === true);
       case "chats.visual": {
-        const at = typeof params.at === "number" && Number.isSafeInteger(params.at) && params.at > 0 ? params.at : 0;
-        const part = await this.visual(parseId(params.visualId, "visual"), params.theme, at);
+        const visualId = parseId(params.visualId, "visual");
+        const part = await this.part([visualId, params.theme ?? null], startOf(params), () => deps.page(visualId, params.theme));
         return part ? { ok: true, value: part } : { ok: false, error: "This is no longer saved, or it is too large to send." };
       }
       case "chats.unfollow":
@@ -338,6 +347,7 @@ class Session implements PhoneChatSession {
     const { id } = chat;
     switch (method) {
       case "chats.children": return { ok: true, value: { children: await this.chats.children(chat) } };
+      case "chats.picture": return this.pictureIn(chat.id, chat.pictureUrl(...pictureOf(params)), params);
       case "chats.app": return this.app(chat, params);
       case "chats.follow":
         // Nothing may come between the two, or an event could be missed.
@@ -388,6 +398,13 @@ class Session implements PhoneChatSession {
     this.connection.event(eventForPhone(envelope, this.chats.find(id)) ?? catchUpEvent(id, seq + 1));
   }
 
+  private async pictureIn(chatId: string, url: string | undefined, params: Params): Promise<ChatResult<unknown>> {
+    const full = params.full === true;
+    const part = url === undefined ? null
+      : await this.part([chatId, ...pictureOf(params), full], startOf(params), () => this.chats.deps.shrink(url, full));
+    return part ? { ok: true, value: part } : { ok: false, error: "This picture is not kept on the computer." };
+  }
+
   private async app(chat: OpenChat, { visualId, tool, args, approved, once, uri, context }: Params): Promise<ChatResult<unknown>> {
     const { app } = this.chats.deps;
     const visual = parseId(visualId, "visual");
@@ -414,7 +431,7 @@ class Session implements PhoneChatSession {
 
   /** What can be read of an agent that an agent started, without starting it. */
   private async atRest(method: PhoneChatMethod, session: string, params: Params): Promise<ChatResult<unknown>> {
-    if (method !== "chats.follow" && method !== "chats.earlier" && method !== "chats.children") return GONE;
+    if (method !== "chats.follow" && method !== "chats.earlier" && method !== "chats.children" && method !== "chats.picture") return GONE;
     const saved = await this.chats.deps.sessions.saved(session);
     // It was given more work while this waited.
     if (this.chats.find(session)) return this.run(method, params);
@@ -422,6 +439,7 @@ class Session implements PhoneChatSession {
     if (method === "chats.follow") return { ok: true, value: snapshotForPhone(saved.value) };
     if (method === "chats.children") return { ok: true, value: { children: await this.chats.children(saved.value) } };
     const { items } = saved.value;
+    if (method === "chats.picture") return this.pictureIn(`${SAVED}${session}`, pictureUrlIn(items, ...pictureOf(params)), params);
     const older = newestThatFit(items.slice(0, Math.max(0, indexOfItem(items, parseId(params.itemId, "message")))));
     return { ok: true, value: { items: older.items, earlier: older.cut } };
   }
@@ -434,6 +452,10 @@ class Session implements PhoneChatSession {
     this.behind.clear();
   }
 }
+
+const startOf = ({ at }: Params): number => (typeof at === "number" && Number.isSafeInteger(at) && at > 0 ? at : 0);
+
+const pictureOf = ({ itemId, imageId }: Params): [string, string] => [parseId(itemId, "message"), parseId(imageId, "picture")];
 
 const empty = (result: ChatResult<unknown>): ChatResult<unknown> => (result.ok ? DONE : result);
 
