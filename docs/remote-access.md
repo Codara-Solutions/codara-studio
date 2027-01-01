@@ -149,7 +149,7 @@ encrypted stream, and `production.ts` binds it to the app's live services.
 
   | Method | Answer |
   | --- | --- |
-  | `chats.overview {}` | `{ workspaces, groups, railOrder, chats, agents }`: every workspace with its colour, icon, folder, branch, the project a worktree hangs under and whether it is merged, the folders and the order of the rail, every chat, the ones that rest too, and what a new chat of each agent can start with |
+  | `chats.overview {}` | `{ workspaces, groups, railOrder, chats, settled, agents }`: every workspace with its colour, icon, folder, branch, the project a worktree hangs under and whether it is merged, the folders and the order of the rail, every chat, the ones that rest too, the keys of those the user settled in the Agents view, and what a new chat of each agent can start with |
   | `chats.open { key, wake? }` | `{ chatId }`; wakes a chat that rests. An agent's own session (`as-` key) is only read, unless `wake` |
   | `chats.start { once, workspaceId, runtime, settings?, newWorktree? }` | `{ key, chatId }`; the same `once` is the same chat |
   | `chats.trust { workspaceId }` | `{}`; after the error `needs-trust`, then start again with the same `once` |
@@ -167,6 +167,7 @@ encrypted stream, and `production.ts` binds it to the app's live services.
   | `chats.useAccount { accountId }` | `{}`; new chats of its agent use that account, as when it is picked in Studio. Antigravity has only one |
   | `chats.compact { chatId }` | `{}` |
   | `chats.close { key, force? }` | `{}`; closes its tab. Refused while the agent works, unless forced |
+  | `chats.settle { key, settled }` | `{}`; puts it under Settled in the Agents view, or takes it out. New work takes it out too |
 
   Pictures go through `files.imageUpload.*`, whose `finish` also answers with an
   `imageId` for `imageIds`. Each `chats.event { envelope }` has the next `seq`.

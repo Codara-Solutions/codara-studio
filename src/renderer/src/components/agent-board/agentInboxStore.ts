@@ -4,7 +4,9 @@ import {
   hasOldAgentPins,
   parseAgentInboxPrefs,
   restoreAgentInbox,
+  settleAgent,
   snapshotAgentInbox,
+  unsettleAgent,
   type AgentInboxPrefs,
   type AgentInboxSnapshot,
 } from "@shared/agent-inbox";
@@ -47,7 +49,18 @@ let noticeSeq = 0;
 const undo: UndoEntry[] = [];
 const listeners = new Set<() => void>();
 
+// The phone shows the same sections, so main hears which panes are settled.
+let told: string | null = null;
+function tellMain(): void {
+  const panes = Object.keys(prefs.settled).filter((key) => key.startsWith("pane:")).map((key) => key.slice(5));
+  const now = panes.join("\n");
+  if (now === told) return;
+  told = now;
+  void window.spark?.agentBoard?.settled(panes).catch(() => undefined);
+}
+
 function emit(): void {
+  tellMain();
   for (const listener of listeners) listener();
 }
 
@@ -64,6 +77,17 @@ function write(next: AgentInboxPrefs): void {
 // them again, and one that passed its age limit in between would shift the
 // others' numbers.
 if (loaded.converted) write(prefs);
+if (typeof window !== "undefined") {
+  tellMain();
+  window.spark?.agentBoard?.onSettle(({ paneId, settled }) => {
+    const key = `pane:${paneId}`;
+    if (Boolean(prefs.settled[key]) === settled) return;
+    updateAgentInbox(
+      (current) => (settled ? settleAgent(current, key, Date.now()) : unsettleAgent(current, key)),
+      { keys: [key], text: settled ? "Settled on your phone" : "Un-settled on your phone" },
+    );
+  });
+}
 
 // Another window of Codara changed the same prefs.
 if (typeof window !== "undefined") {

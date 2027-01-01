@@ -181,6 +181,7 @@ import {
   type RemoteBoardReadProjection,
 } from "./board-projection";
 import { branchOrCommitFromFiles } from "../git-checkout-remote";
+import { onSettledChanged, settledPanes } from "../settled-agents";
 import { mergedInto, onMergedChanged } from "../worktree-cleanup/merged";
 import { createBranchReader } from "./phone-branches";
 import {
@@ -481,6 +482,8 @@ export function getRemoteAccessService(): RemoteAccessService {
         agents: chatAgentsForRemote,
         worktree: createWorktreeForRemote,
         close: (key, force) => studioChats().closeTab(key, force),
+        settled: settledPanes,
+        settle: async (key, settled) => (await import("../agent-board")).settleAgentFromPhone(key, settled),
         sessions: phoneSessions,
         page: async (visualId, theme) => (await import("../chat-visuals/phone-page")).readPhonePage(visualId, theme),
         shrink: async (url, full) => (await import("./phone-picture")).phonePicture(url, full),
@@ -511,6 +514,7 @@ export function getRemoteAccessService(): RemoteAccessService {
     engineChatSubscriptionInstalled = true;
     onChatChanged(scheduleEngineChatsChangedPush);
     onMergedChanged(() => scheduleEngineChatsChangedPush());
+    onSettledChanged(() => scheduleEngineChatsChangedPush());
   }
   if (!coraSendReceiptCleanupInstalled) {
     coraSendReceiptCleanupInstalled = true;

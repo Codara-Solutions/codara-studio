@@ -74,5 +74,7 @@ export interface PhoneChatOverview {
   /** Ids of the folders, and of the workspaces in none, from top to bottom. */
   railOrder: string[];
   chats: PhoneChatSummary[];
+  /** Keys of the chats the user settled in the Agents view. */
+  settled: string[];
   agents: PhoneChatAgent[];
 }

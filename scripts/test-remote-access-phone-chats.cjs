@@ -63,7 +63,7 @@ async function studio(options = {}) {
   const { registry, fake } = createWorld(mod, options);
   const listeners = new Set();
   const state = globalThis.__PHONE = {
-    registry, trusted: [], asked: [], children: [], rested: [], pages: {}, open: (request) => registry.open(request),
+    registry, settled: ["closed-long-ago"], hasWindow: true, trusted: [], asked: [], children: [], rested: [], pages: {}, open: (request) => registry.open(request),
     workspaces: [
       { id: "ws", name: "App", cwd: "/work/app", color: "#ff8800", icon: "cart", groupId: "web" },
       { id: "tree", name: "App fix", cwd: "/work/tree", copyBranch: { branch: "fix", repoCwd: "/work/app" } },
@@ -107,6 +107,11 @@ async function studio(options = {}) {
       return { ok: true, value: "made" };
     },
     close: (key, force) => backend.closeTab(key, force),
+    settled: () => state.settled, settle: async (key, settled) => {
+      if (!state.hasWindow) return false;
+      state.settled = [...state.settled.filter((each) => each !== key), ...(settled ? [key] : [])];
+      return true;
+    },
     sessions: {
       chat: mod.phoneSessions.chat,
       children: async () => state.children,
@@ -286,6 +291,21 @@ test("a picture of a message comes small or whole, also of an agent at rest, and
   const resting = await call("chats.open", { key });
   assert.equal((await call("chats.picture", { ...resting, itemId: "s1", imageId: "p1" })).text, "small data:image/png;base64,BB");
   assert.equal(it.fake.running(), 1, "looking at it started nothing");
+});
+
+test("the phone settles a chat and takes it back", async (it) => {
+  const { call, ask } = await it.phone();
+  const key = `${it.prefix}-run`;
+  const settled = async () => (await call("chats.overview")).settled;
+  assert.deepEqual(await settled(), [], "one that is no longer a chat is left out");
+  assert.deepEqual(await call("chats.settle", { key, settled: true }), {});
+  assert.deepEqual(await settled(), [key]);
+  await call("chats.settle", { key, settled: false });
+  assert.deepEqual(await settled(), []);
+  assert.ok((await ask("chats.settle", { key: "someone-else", settled: true })).error);
+  assert.ok((await ask("chats.settle", { key })).error);
+  it.state.hasWindow = false;
+  assert.match((await ask("chats.settle", { key, settled: true })).error.message, /window/);
 });
 
 test("the phone changes which account new chats use", async (it) => {

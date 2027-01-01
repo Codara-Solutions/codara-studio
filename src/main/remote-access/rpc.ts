@@ -3792,6 +3792,7 @@ export class RpcSession {
         case "chats.unqueue":
         case "chats.compact":
         case "chats.close":
+        case "chats.settle":
         case "chats.children":
         case "chats.visual":
         case "chats.picture":

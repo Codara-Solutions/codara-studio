@@ -15,6 +15,7 @@ import { readTranscriptTitles } from "./agent-sleep-summary";
 import { chatInPane } from "./chat-engine/studio-panes";
 import { activeWindow } from "./notify/deliver";
 import * as pty from "./pty-manager";
+import { rememberSettled, settledPanes } from "./settled-agents";
 import { terminalAgentActivitySnapshot } from "./terminal-agent-notify";
 
 function accountProfileId(entry: TerminalAgentActivity): string | null {
@@ -54,9 +55,21 @@ export function agentBoardActivity(): TerminalAgentActivity[] {
   });
 }
 
+/** False: no window is open to keep it. */
+export function settleAgentFromPhone(paneId: string, settled: boolean): boolean {
+  const win = activeWindow();
+  if (!win || win.webContents.isDestroyed()) return false;
+  win.webContents.send("agent-board:settle", { paneId, settled });
+  // The phone asks for the list at once, before the window has answered.
+  const others = settledPanes().filter((id) => id !== paneId);
+  rememberSettled(settled ? [...others, paneId] : others);
+  return true;
+}
+
 export function registerAgentBoardIpc(handle: IpcHandle): void {
   handle("agentBoard:activity", async () => agentBoardActivity());
   handle("agentBoard:finishedPanes", async () => closableFinishedPanes());
+  handle("agentBoard:settled", async (_e, paneIds: unknown) => rememberSettled(paneIds));
   onAgentBoardChanged(() => {
     const win = activeWindow();
     if (!win || win.webContents.isDestroyed()) return;

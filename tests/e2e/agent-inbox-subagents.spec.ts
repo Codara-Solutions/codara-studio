@@ -277,6 +277,16 @@ test("subagents sit behind a count chip on their coordinator's row; an orphan st
       await expect(needs.locator(".agent-inbox__shelf-count")).toHaveText("1");
     });
 
+    await test.step("the phone takes the coordinator out of Settled and puts it back", async () => {
+      const settle = (settled: boolean) => app.evaluate(({ BrowserWindow }, on) => {
+        for (const window of BrowserWindow.getAllWindows()) window.webContents.send("agent-board:settle", { paneId: "p-coord", settled: on });
+      }, settled);
+      await settle(false);
+      await expect(settledShelf.locator(".agent-inbox__shelf-count")).toHaveText("0", { timeout: 15_000 });
+      await settle(true);
+      await expect(settledShelf.locator(".agent-inbox__shelf-count")).toHaveText("1", { timeout: 15_000 });
+    });
+
     await test.step("a fresh note from a working subagent brings the settled coordinator back", async () => {
       await sendNote(app, "wt-zoom", "in_progress", "Back on the PDF viewer", Date.now() + 1_000);
       await expect(settledShelf.locator(".agent-inbox__shelf-count")).toHaveText("0", { timeout: 15_000 });

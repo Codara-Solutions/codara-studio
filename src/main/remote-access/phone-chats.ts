@@ -24,7 +24,7 @@ import type { PhoneSessions } from "./phone-sessions";
 // so it has the level "full" of src/main/computers, whose backend does the work.
 // The older chats.* methods in engine-chats.ts stay as they are.
 
-export type PhoneChatMethod = `chats.${"overview" | "open" | "start" | "trust" | "follow" | "unfollow" | "earlier" | "post" | "configure" | "unqueue" | "compact" | "close" | "children" | "visual" | "picture" | "app" | "limits" | "useAccount"}`;
+export type PhoneChatMethod = `chats.${"overview" | "open" | "start" | "trust" | "follow" | "unfollow" | "earlier" | "post" | "configure" | "unqueue" | "compact" | "close" | "settle" | "children" | "visual" | "picture" | "app" | "limits" | "useAccount"}`;
 
 // What a reply holds besides items and requests, so that it always fits a 1 MiB frame.
 const LIST_BYTES = 96 * 1024;
@@ -77,6 +77,10 @@ export interface PhoneChatsDeps {
   /** Makes a worktree of this workspace's repository, and answers with its workspace. */
   worktree(workspaceId: string): Promise<ChatResult<string>>;
   close(key: string, force: boolean): Promise<ChatResult>;
+  /** What the user settled in the Agents view, by the key of the chat. */
+  settled(): readonly string[];
+  /** False: Studio has no window that keeps it. */
+  settle(key: string, settled: boolean): Promise<boolean>;
   sessions: PhoneSessions;
   /** A visual as one page, in the phone's colours. Null: it is not kept, or only the computer can show it. */
   page(visualId: string, theme: unknown): Promise<string | null>;
@@ -273,6 +277,7 @@ export class PhoneChats {
       groups: groups.map((group) => ({ ...group, name: group.name.slice(0, NAME_CHARS) })), railOrder,
       // The ones that run come first.
       chats: thatFit(chats.map((about) => summaryOf(about, this.deps.backend.chat(about.key))), OVERVIEW_CHATS_BYTES),
+      settled: this.deps.settled().filter((key) => chats.some((chat) => chat.key === key)),
       agents: agents.map(({ runtime, problem }) => {
         const about: Omit<PhoneChatAgent, "runtime"> = startable.find((agent) => agent.runtime === runtime)
           ?? { models: [], favourites: [], permissionModes: [], defaults: {} };
@@ -339,6 +344,12 @@ class Session implements PhoneChatSession {
       case "chats.start": return this.chats.start(this.device, params);
       case "chats.trust": return empty(await this.chats.trust(parseId(params.workspaceId, "workspace")));
       case "chats.close": return empty(await deps.close(parseId(params.key), params.force === true));
+      case "chats.settle": {
+        const key = parseId(params.key);
+        if (typeof params.settled !== "boolean") throw new ChatInputError("Invalid settled.");
+        if (!(await backend.overview()).chats.some((each) => each.key === key)) return GONE;
+        return (await deps.settle(key, params.settled)) ? DONE : { ok: false, error: "Open Codara Studio's window on the computer first." };
+      }
       case "chats.open": return this.chats.open(parseId(params.key), params.wake === true);
       case "chats.visual": {
         const visualId = parseId(params.visualId, "visual");
