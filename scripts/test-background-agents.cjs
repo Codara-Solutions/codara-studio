@@ -273,14 +273,13 @@ test("the card puts a background line on the worktree's row and keeps the creato
   assert.deepEqual(family.active[0].agents.map((entry) => entry.key), ["worktree:wt-cloud"]);
 });
 
-test("the Agents tab lists the background agent, and its settle survives a reload", ({ mod }) => {
+test("the Agents tab leaves out a background agent with no open session, and its settle survives a reload", ({ mod }) => {
   const model = mod.withBackgroundAgents(
     { needsYou: [], working: [], done: [], total: 0 },
     { now: NOW, worktrees: [worktree()], notes: note("PR #12 up", { status: "in_review" }), workspaces: WORKSPACES },
   );
   const inbox = mod.buildAgentInbox(model, mod.emptyAgentInboxPrefs(), { now: NOW, pullRequests: {}, branches: {} });
-  const rows = JSON.stringify(inbox);
-  assert.ok(rows.includes("worktree:wt-cloud"), "the row is in the inbox view");
+  assert.equal(inbox.total, 0);
   const prefs = mod.parseAgentInboxPrefs({ settled: { "worktree:wt-cloud": { at: NOW } } }, NOW);
   assert.ok(prefs.settled["worktree:wt-cloud"], "a worktree key is a valid inbox key");
 });

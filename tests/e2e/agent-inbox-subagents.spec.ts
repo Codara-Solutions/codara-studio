@@ -108,7 +108,7 @@ async function shoot(page: Page, name: string): Promise<void> {
   }
 }
 
-test("subagents sit behind a count chip on their coordinator's row; an orphan stays a row", async () => {
+test("subagents sit behind a count chip on their coordinator's row; an orphan is not listed", async () => {
   test.setTimeout(150_000);
   const root = await realpath(await mkdtemp(join(tmpdir(), "codara-agent-subagents-")));
   const home = join(root, "home");
@@ -222,11 +222,11 @@ test("subagents sit behind a count chip on their coordinator's row; an orphan st
       await expect(coordinator.locator("[data-agent-subagent]")).toHaveCount(0);
     });
 
-    await test.step("an orphan (its coordinator gone) stays a row; Working counts main agents only", async () => {
+    await test.step("an orphan (its coordinator gone) is not listed; Working counts main agents only", async () => {
       const working = page.locator('[data-agent-section="working"]');
-      await expect(working.locator('[data-agent-card="worktree:wt-orphan"]')).toBeVisible();
-      await expect(working.locator(".agent-inbox__shelf-count")).toHaveText("2");
-      await expect(working.locator("[data-agent-card]")).toHaveCount(2);
+      await expect(working.locator(".agent-inbox__shelf-count")).toHaveText("1");
+      await expect(working.locator("[data-agent-card]")).toHaveCount(1);
+      await expect(page.locator('[data-agent-card="worktree:wt-orphan"]')).toHaveCount(0);
       await expect(page.locator('[data-agent-section="done"] .agent-inbox__shelf-count')).toHaveText("1");
       await shoot(page, "agents-subagent-chip");
     });
