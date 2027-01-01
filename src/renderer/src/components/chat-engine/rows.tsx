@@ -196,12 +196,16 @@ function MessageEditor({ item, ready, close }: { item: UserItem; ready: boolean;
     node.focus();
     node.setSelectionRange(node.value.length, node.value.length);
   }, []);
-  const can = ready && !busy && !!(text.trim() || item.images?.length || item.files?.length);
+  const can = ready && !busy && !!(text.trim() || !item.text.trim());
   const save = () => {
     if (!can) return;
     setBusy(true);
     void actions.edit(item, text).then(sent => {
-      if (!mounted.current) return;
+      if (!mounted.current) {
+        // The chat closed meanwhile: these words are nowhere else.
+        if (!sent) actions.keep(text);
+        return;
+      }
       setBusy(false);
       if (sent) close();
     });

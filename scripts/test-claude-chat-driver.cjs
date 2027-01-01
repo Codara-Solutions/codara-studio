@@ -385,6 +385,7 @@ async function backPastACompaction(built) {
     user(1, null, "one"), answer(2, 1, "m1", words("1")), user(3, 2, "two"), answer(4, 3, "m2", words("2")), user(5, 4, "three"), answer(6, 5, "m3", words("3")),
     row(7, null, { type: "system", subtype: "compact_boundary", logicalParentUuid: uuid(6), compactMetadata: { trigger: "manual" } }),
     user(8, 7, "The story so far", { isCompactSummary: true }), user(9, 8, "four"), answer(10, 9, "m4", words("4")),
+    { type: "ai-title", aiTitle: "Made up", sessionId: SESSION },
   ];
   const env = { HOME: TMP, CLAUDE_CONFIG_DIR: path.join(TMP, "config") };
   const file = save(rows);
@@ -397,6 +398,7 @@ async function backPastACompaction(built) {
   const { args } = children[1];
   assert.ok(args.includes(`--resume=${copy}`) && !args.some((arg) => arg.startsWith("--resume-session-at")), "Claude refuses to start at a row before its last summary");
   assert.equal(fs.readFileSync(file, "utf8"), before);
+  assert.equal((await built.readTranscript(path.join(PROJECT, `${copy}.jsonl`))).title, "Made up");
   // What the chat still shows keeps its ids, so it can go back again.
   assert.equal((await chat.session.rewind(uuid(3))).text, "two");
   await chat.session.close();

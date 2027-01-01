@@ -277,9 +277,9 @@ export default function EngineChat(props: EngineChatProps) {
     if (!focused || focused === document.body || !focused.matches("input, textarea, [contenteditable=true]")) composer.current?.focus();
   }, [visible, active]);
 
-  const send = useCallback((input: ChatInput, steer = false, answer?: (error: string | null) => void) => {
+  const send = useCallback((input: ChatInput, steer = false, answer?: (error: string | null) => void, atOnce = false) => {
     if (answer) void client.answer(input).then(answer);
-    else client.send(input, steer);
+    else client.send(input, steer, atOnce);
     jump();
     client.follow(!findingNow.current);
     const now = client.getView();
@@ -390,20 +390,22 @@ export default function EngineChat(props: EngineChatProps) {
       setError("There is no message to send again.");
     },
     continueAtReset: async item => { await client.run((api, id) => api.continueAtReset(id, item.id)); },
-    edit: async (item, text) => {
+    edit: (item, text) => client.before(async () => {
       const known = client.inputOf(item.clientId);
       const unread = item.delivery === "failed";
+      const takesFiles = client.getView().snapshot?.capabilities.files ?? false;
       const result = unread ? await client.run((api, id) => api.dismiss(id, item.id)) : await client.run((api, id) => api.rewind(id, item.id));
       if (!result) return false;
       try {
-        send(editedInput(item, text, known ?? result.value));
+        send(await editedInput(item, text, known ?? result.value, latest.current.opening.cwd, takesFiles), false, undefined, true);
       } catch (reason) {
         // Its pictures are gone, and the message with them: the words must not be lost too.
         intoComposer(inputDraft({ text: withoutImageMarks(text, item.images?.length ?? 0) }));
         setError((reason as Error).message);
       }
       return true;
-    },
+    }),
+    keep: text => intoComposer(inputDraft({ text })),
     fork: itemId => {
       void client.run((api, id) => api.fork(id, itemId)).then(result => { if (result) latest.current.onForked?.(result.value.nativeSessionId); });
     },

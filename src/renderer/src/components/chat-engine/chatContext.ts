@@ -15,6 +15,8 @@ export interface ChatActions {
   continueAtReset(item: ChatItem): Promise<void>;
   /** Sends this message again with other words, in place of it and of everything after it. False: it stays as it is. */
   edit(item: UserItem, text: string): Promise<boolean>;
+  /** Puts words in the composer that have no other place left. */
+  keep(text: string): void;
   fork(itemId: string): void;
   /** Ends these agents, or says why one goes on. */
   stopAgents(items: ToolItem[]): Promise<unknown>;

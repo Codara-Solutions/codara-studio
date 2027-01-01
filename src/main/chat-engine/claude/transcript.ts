@@ -204,7 +204,8 @@ export async function subagentEffort(path: string, agentId: string): Promise<str
 
 /**
  * Copies the conversation up to and including `lastEntry` into a session of its
- * own. `sameIds` is for a chat that goes on in the copy: what it shows is known by them.
+ * own. `sameIds` is for a chat that goes on in the copy: what it shows is known
+ * by them, and it keeps its name, where a copy for the user says "(fork)".
  */
 export async function branchTranscript(path: string, sessionId: string, lastEntry?: string, sameIds = false): Promise<string> {
   const { forkSession } = await import("@anthropic-ai/claude-agent-sdk");
@@ -216,6 +217,8 @@ export async function branchTranscript(path: string, sessionId: string, lastEntr
     sessionStore: { load: async (key) => (key.subpath ? null : all), append: async (_key, entries) => { copy = copy.concat(entries); } },
     ...(lastEntry ? { upToMessageId: lastEntry } : {}),
   });
+  if (sameIds) copy = [...copy.filter((entry) => entry.type !== "custom-title"), ...all.filter((entry) => entry.type === "ai-title" || entry.type === "custom-title")
+    .map((entry) => ({ ...entry, sessionId: id }))];
   const original = new Map(sameIds ? copy.map((entry) => [entry.uuid, (entry.forkedFrom as { messageUuid?: string } | undefined)?.messageUuid]) : []);
   const line = (entry: SessionStoreEntry) => {
     const text = JSON.stringify(entry);

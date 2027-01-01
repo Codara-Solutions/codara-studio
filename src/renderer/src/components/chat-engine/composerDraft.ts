@@ -2,7 +2,8 @@ import type { ChatInput } from "@shared/chat-engine";
 import { withoutImageMarks } from "@shared/image-marks";
 import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSAGE } from "@shared/chat-images";
 import { isTabLink, type TabMention } from "@shared/tab-links";
-import { collapseEdits, expandEdits } from "./draftMentions";
+import { imageMark, imageMarks } from "@shared/image-marks";
+import { collapseEdits, expandEdits, replaced } from "./draftMentions";
 import { insertPictures, joinMarked, markAll, rewrite, withoutPictures, type MarkedText } from "./imageMarks";
 import type { UserItem } from "./turns";
 
@@ -202,14 +203,26 @@ export function sentInput(item: UserItem): ChatInput {
   return { text: item.text, ...(images.length ? { images } : {}), ...(item.files?.length ? { files: item.files } : {}) };
 }
 
-/** A sent message with other words. `kept` is what was sent, from this view or from the agent. */
-export function editedInput(item: UserItem, text: string, kept?: ChatInput): ChatInput {
+/**
+ * A sent message with other words, as the composer would send them: a picture
+ * goes with its mark, a file with its mention. `kept` is what was sent, from
+ * this view or from the agent.
+ */
+export async function editedInput(item: UserItem, text: string, kept: ChatInput | undefined, cwd: string, takesFiles: boolean): Promise<ChatInput> {
   const sent = kept ?? sentInput(item);
   // Some agents keep the pictures of their newest messages only.
-  const images = sent.images?.length || !item.images?.length ? sent.images : sentInput(item).images;
+  const images = (sent.images?.length || !item.images?.length ? sent.images : sentInput(item).images) ?? [];
   // The agent's copy can open with the skill, which the message on screen leaves out.
   const before = item.text && sent.text.endsWith(item.text) ? sent.text.slice(0, -item.text.length) : "";
-  return { ...sent, text: before + text, ...(images?.length ? { images } : {}) };
+  const numbers = (words: string) => new Set(imageMarks(words, images.length).map(({ number }) => number));
+  const had = numbers(item.text);
+  const has = numbers(text);
+  const left = images.map((_, index) => index + 1).filter(number => has.has(number) || !had.has(number));
+  const marks = imageMarks(text, images.length).map(({ start, end, number }) => ({ start, end, words: imageMark(left.indexOf(number) + 1) }));
+  return draftInput({
+    ...inputDraft({ text: before + replaced(text, marks), images: left.map(number => images[number - 1]) }),
+    files: inputDraft(sent).files, ...(sent.skill ? { skill: sent.skill } : {}),
+  }, cwd, takesFiles);
 }
 
 export function inputDraft(input: ChatInput): ComposerDraft {

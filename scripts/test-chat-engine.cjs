@@ -1051,6 +1051,20 @@ test("a setting shows what the agent runs with, not what was asked", async () =>
   assert.equal((await world.snap(chat.id)).settings.effort, "medium");
 });
 
+test("a message written while the chat goes back after a stop is sent once it is back", async () => {
+  const world = await working();
+  const { registry, chat, process } = world;
+  ok(await registry.stop(chat.id));
+  process.end("t1", "stopped");
+  const rewinding = registry.rewind(chat.id, "user:c1");
+  await tick();
+  assert.equal(ok(await registry.send(chat.id, text("do Y"), { clientId: "c2" })).delivery, "queued");
+  process.pending("rewind").resolve(text("first"));
+  ok(await rewinding);
+  await tick();
+  assert.deepEqual((await world.snap(chat.id)).items.map((item) => item.text), ["do Y"]);
+});
+
 test("rewind, fork and compact need an idle agent that supports them", async () => {
   const world = await working();
   const { registry, chat, process } = world;
