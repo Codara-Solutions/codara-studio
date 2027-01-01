@@ -174,9 +174,13 @@ export class PhoneChats {
     const startable = await this.deps.agents(agents.map(({ runtime }) => runtime));
     return {
       workspaces: thatFit(workspaces.map(({ id, name }) => {
-        const copy = all.find((workspace) => workspace.id === id)?.copyBranch;
+        const own = all.find((workspace) => workspace.id === id);
+        const copy = own?.copyBranch;
         const parent = copy && all.find((workspace) => !workspace.copyBranch && workspace.cwd === copy.repoCwd);
-        return { id, name: name.slice(0, NAME_CHARS), ...(copy ? { branch: copy.branch } : {}), ...(parent ? { parentId: parent.id } : {}) };
+        return {
+          id, name: name.slice(0, NAME_CHARS), ...(copy ? { branch: copy.branch } : {}), ...(parent ? { parentId: parent.id } : {}),
+          ...(own?.color ? { color: own.color } : {}), ...(own?.icon ? { icon: own.icon } : {}),
+        };
       }), OVERVIEW_WORKSPACES_BYTES),
       // The ones that run come first.
       chats: thatFit(chats.map((about) => summaryOf(about, this.deps.backend.chat(about.key))), OVERVIEW_CHATS_BYTES),
