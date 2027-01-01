@@ -40,6 +40,7 @@ const EXPORTS = `
   export { phoneLimits, chosenAccount } from "./remote-access/phone-limits";
   export { orientationOf, seeThrough, turn } from "./remote-access/phone-picture";
   export { phonePage, phoneMcpApp } from "./chat-visuals/phone-page";
+  export { followSettled, rememberSettled, settledPanes } from "./settled-agents";
   export { StudioChatsBackend } from "./computers/studio-chats";
   export { applyChatEvent } from "@shared/chat-engine";
 `;
@@ -63,7 +64,7 @@ async function studio(options = {}) {
   const { registry, fake } = createWorld(mod, options);
   const listeners = new Set();
   const state = globalThis.__PHONE = {
-    registry, trusted: [], asked: [], children: [], rested: [], pages: {}, open: (request) => registry.open(request),
+    registry, told: [], hasWindow: true, trusted: [], asked: [], children: [], rested: [], pages: {}, open: (request) => registry.open(request),
     workspaces: [
       { id: "ws", name: "App", cwd: "/work/app", color: "#ff8800", icon: "cart", groupId: "web" },
       { id: "tree", name: "App fix", cwd: "/work/tree", copyBranch: { branch: "fix", repoCwd: "/work/app" } },
@@ -107,6 +108,11 @@ async function studio(options = {}) {
       return { ok: true, value: "made" };
     },
     close: (key, force) => backend.closeTab(key, force),
+    settled: mod.settledPanes,
+    settle: mod.followSettled({
+      events: (listener) => { state.stopSettled = mod.panes.onChatEvent(listener); }, paneOf: (id) => mod.panes.openChats().find((chat) => chat.id === id)?.paneId ?? null,
+      tell: async (...change) => { state.told.push(change); return state.hasWindow; },
+    }),
     sessions: {
       chat: mod.phoneSessions.chat,
       children: async () => state.children,
@@ -185,6 +191,8 @@ async function studio(options = {}) {
     state, registry, fake, agent, chatId, phone, service, phones, listeners, logged, prefix,
     current: () => registry.peek(chatId).current,
     async end() {
+      state.stopSettled();
+      mod.rememberSettled([]);
       for (const chat of mod.panes.openChats()) await registry.close(chat.id, { force: true });
       await service.setEnabled(false).catch(() => undefined);
       rmSync(dir, { recursive: true, force: true });
@@ -286,6 +294,42 @@ test("a picture of a message comes small or whole, also of an agent at rest, and
   const resting = await call("chats.open", { key });
   assert.equal((await call("chats.picture", { ...resting, itemId: "s1", imageId: "p1" })).text, "small data:image/png;base64,BB");
   assert.equal(it.fake.running(), 1, "looking at it started nothing");
+});
+
+test("the phone settles a chat and takes it back", async (it) => {
+  const { call, ask } = await it.phone();
+  const key = `${it.prefix}-run`;
+  const settled = async () => (await call("chats.overview")).settled;
+  mod.rememberSettled(["closed-long-ago"]);
+  assert.deepEqual(await settled(), [], "one that is no longer a chat is left out");
+  assert.deepEqual(await call("chats.settle", { key, settled: true }), {});
+  assert.deepEqual(await settled(), [key]);
+  await call("chats.settle", { key, settled: false });
+  assert.deepEqual(await settled(), []);
+  assert.ok((await ask("chats.settle", { key: "someone-else", settled: true })).error);
+  assert.ok((await ask("chats.settle", { key })).error);
+  it.state.hasWindow = false;
+  assert.match((await ask("chats.settle", { key, settled: true })).error.message, /window/);
+  assert.deepEqual(await settled(), []);
+});
+
+test("new work brings a settled chat back while no window looks", async (it) => {
+  const { call } = await it.phone();
+  const key = `${it.prefix}-run`;
+  const settled = mod.settledPanes;
+  for (const news of [{ type: "turn-started", turnId: "t1", at: 9_000 }, approval("r1", "npm publish"), { type: "turn-ended", turnId: "t1", status: "done" }, { type: "patch", patch: { state: "failed" } }]) {
+    await call("chats.settle", { key, settled: true });
+    it.agent.emit(said("a1", "Still on the same turn"));
+    assert.deepEqual(settled(), [key], "more words are not news");
+    it.agent.emit(news);
+    assert.deepEqual(settled(), [], news.type);
+    assert.deepEqual(it.state.told.at(-1), [key, true], "the window decides for itself");
+    mod.rememberSettled([key]);
+    assert.deepEqual(settled(), [], "the same list from the window changes nothing");
+  }
+  mod.rememberSettled([]);
+  mod.rememberSettled([key]);
+  assert.deepEqual(settled(), [key], "settled anew on the computer");
 });
 
 test("the phone changes which account new chats use", async (it) => {
