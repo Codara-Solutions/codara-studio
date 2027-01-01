@@ -25,6 +25,7 @@ import { assertManualAgentLaunchAllowed, workspaceProjectPolicyModeForTerminalCw
 import { applyPaneIdentity, applyPaneSocketAccess, inheritedPaneEnvironment } from "../pane-environment";
 import { claudeSkipAccountPrompt, loadPreferences } from "../preferences-store";
 import { loadState } from "../storage";
+import { COMPACT_NOW } from "./auto-compact";
 import { AGENT_COMMANDS, AGENT_NAMES, ChatEngineError, type ChatMcpServer } from "./driver";
 import type { ChatLaunch } from "./engine";
 import { isOwnFolder, requireAntigravityTrust, requireClaudeTrust, requireOwnFolder } from "./launch-trust";
@@ -92,7 +93,7 @@ export async function prepareChatLaunch(request: ChatOpenRequest, chatId: string
 }
 
 async function accountFor(
-  { runtime, cwd, accountProfileId }: ChatOpenRequest, env: Record<string, string>, workspaces: readonly Workspace[],
+  { runtime, cwd, accountProfileId, settings }: ChatOpenRequest, env: Record<string, string>, workspaces: readonly Workspace[],
   leaseOwner: string, releases: (() => void)[],
 ): Promise<Account> {
   switch (runtime) {
@@ -165,6 +166,9 @@ async function accountFor(
     case "antigravity": {
       await requireAntigravityTrust(cwd, env);
       const server = antigravityChatServer();
+      // By itself it waits for about 510k. Its other models have smaller windows and keep their own limit.
+      const own = env.AGY_CLI_AUTO_COMPACT_OVERRIDE ?? (/^(?!gemini)./i.test(settings?.model ?? "") ? null : String(COMPACT_NOW));
+      if (own && (await loadPreferences()).compactLongChats !== false) env.AGY_CLI_AUTO_COMPACT_OVERRIDE = own;
       return { env, args: plainAgentLaunchArgs("antigravity", { userArgs: [] }), ...(server ? { mcpServer: server } : {}) };
     }
   }

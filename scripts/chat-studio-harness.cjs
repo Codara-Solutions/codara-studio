@@ -93,6 +93,7 @@ async function loadStudio(more = { exports: "", stubs: {} }) {
       export { ChatRegistry } from "./chat-engine/registry";
       export { emptyStoredChat } from "./chat-engine/store";
       export { LimitWaits } from "./chat-engine/limit-waits";
+      export { AutoCompact } from "./chat-engine/auto-compact";
       export * from "@shared/chat-limit";
       export { limitFromText } from "./chat-engine/limit-text";
       export { StudioChats } from "./chat-engine/studio-events";
@@ -123,6 +124,9 @@ function createWorld(mod, options = {}) {
     chat: (pane) => registry.peekPane(pane), send: (chat, text) => studio.send(chat, text, "studio"),
     login: async () => "account", wake: async () => {}, changed() {}, log() {}, automatic: () => false, ...options.waits,
   });
+  const compacts = options.compacts && new mod.AutoCompact({
+    enabled: () => true, resume: (chat) => studio.send(chat, mod.COMPACTED_TEXT, "studio"), log() {}, ...options.compacts,
+  });
   const studio = new mod.StudioChats(options.findTranscript ?? (async () => null), waits ? {
     userWrote: ({ paneId }) => waits.cancel(paneId), continuing: (now) => waits.soon(now),
   } : undefined);
@@ -140,11 +144,12 @@ function createWorld(mod, options = {}) {
     publish: (envelope) => mod.panes.tellEach([(told) => studio.event(told), mod.panes.announceChatEvent, ({ id, event }) => {
       const chat = registry.peek(id);
       if (chat) waits?.event(chat, event);
+      if (chat) compacts?.event(chat, event);
     }], envelope, () => {}),
     log() {},
     listVisuals: async () => [],
   });
-  return { fake, studio, registry, waits };
+  return { fake, studio, registry, waits, compacts };
 }
 
 module.exports = { createWorld, loadStudio };
