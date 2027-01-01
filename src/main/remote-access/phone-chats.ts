@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { buildRailTree, RAIL_TREE_OPTIONS } from "@shared/rail-tree";
 import { readFile } from "node:fs/promises";
 import { AGENT_SESSION_RUNTIMES, isSessionPane } from "@shared/agent-sessions";
 import {
@@ -65,6 +66,10 @@ export interface PhoneChatsDeps {
   /** Until then the backend knows no workspace. */
   ready(): Promise<void>;
   workspaces(): readonly Workspace[];
+  /** The branch this folder is on, when its files say it. */
+  branch(cwd: string): Promise<string | null>;
+  /** As the rail last read it: the branch a merged worktree is in, "" when unknown. */
+  mergedInto(workspaceId: string): string | undefined;
   /** The folders they are in, and the order of the rail. */
   organization(): Promise<Pick<PhoneChatOverview, "groups" | "railOrder">>;
   /** What a new chat of these agents can start with. */
@@ -251,15 +256,18 @@ export class PhoneChats {
     const { workspaces, chats, agents } = await this.deps.backend.overview();
     const all = this.deps.workspaces();
     const [startable, { groups, railOrder }] = await Promise.all([this.deps.agents(agents.map(({ runtime }) => runtime)), this.deps.organization()]);
+    const { parentOf } = buildRailTree(all, railOrder, RAIL_TREE_OPTIONS);
+    const branches = new Map(await Promise.all(all.map(async ({ id, cwd, copyBranch }) =>
+      [id, copyBranch?.branch ?? (await this.deps.branch(cwd).catch(() => null))] as const)));
     return {
       workspaces: thatFit(workspaces.map(({ id, name }) => {
         const own = all.find((workspace) => workspace.id === id);
-        const copy = own?.copyBranch;
-        const parent = copy && all.find((workspace) => !workspace.copyBranch && workspace.cwd === copy.repoCwd);
+        const [branch, parentId] = [branches.get(id), parentOf.get(id)];
+        const merged = own?.copyBranch && this.deps.mergedInto(id);
         return {
-          id, name: name.slice(0, NAME_CHARS), ...(copy ? { branch: copy.branch } : {}), ...(parent ? { parentId: parent.id } : {}),
+          id, name: name.slice(0, NAME_CHARS), ...(branch ? { branch: branch.slice(0, NAME_CHARS) } : {}), ...(parentId ? { parentId } : {}),
           ...(own?.color ? { color: own.color } : {}), ...(own?.icon ? { icon: own.icon } : {}),
-          ...(own?.groupId ? { groupId: own.groupId } : {}),
+          ...(own?.groupId ? { groupId: own.groupId } : {}), ...(merged === undefined ? {} : { mergedInto: merged }),
         };
       }), OVERVIEW_WORKSPACES_BYTES),
       groups: groups.map((group) => ({ ...group, name: group.name.slice(0, NAME_CHARS) })), railOrder,

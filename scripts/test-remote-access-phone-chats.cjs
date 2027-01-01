@@ -67,6 +67,7 @@ async function studio(options = {}) {
     workspaces: [
       { id: "ws", name: "App", cwd: "/work/app", color: "#ff8800", icon: "cart", groupId: "web" },
       { id: "tree", name: "App fix", cwd: "/work/tree", copyBranch: { branch: "fix", repoCwd: "/work/app" } },
+      { id: "lab", name: "Lab", cwd: "/work/lab", copyBranch: { branch: "lab", repoCwd: "/work/app/tools/lab" } },
       { id: "far", name: "Server", cwd: "ssh://host/srv" },
     ],
     tabs: [
@@ -93,6 +94,7 @@ async function studio(options = {}) {
   const backend = new mod.StudioChatsBackend();
   const phones = new mod.PhoneChats({
     backend: backend.backend, ready: () => backend.ready(), workspaces: () => backend.shown(),
+    branch: async (cwd) => (cwd === "/work/app" ? "main" : null), mergedInto: (id) => (id === "lab" ? "main" : undefined),
     organization: async () => ({ groups: [{ id: "web", name: "Websites", collapsed: true }], railOrder: ["web", "tree"] }),
     agents: async (runtimes) => runtimes.map((runtime) => ({
       runtime, favourites: ["m-2"], permissionModes: [{ id: "ask", label: "Ask" }], defaults: { model: "m-2" },
@@ -195,7 +197,8 @@ test("the overview has every chat, also one that rests, and what a new one can s
   it.agent.emit(said("a1", "Sub steps", { parentId: "x" }));
   it.agent.emit(said("a2", `Fixed\n  the ${"long ".repeat(100)}tail`, { at: 5_000 }));
   const seen = await call("chats.overview");
-  assert.deepEqual(seen.workspaces, [{ id: "ws", name: "App", color: "#ff8800", icon: "cart", groupId: "web" }, { id: "tree", name: "App fix", branch: "fix", parentId: "ws" }]);
+  assert.deepEqual(seen.workspaces, [{ id: "ws", name: "App", branch: "main", color: "#ff8800", icon: "cart", groupId: "web" }, { id: "tree", name: "App fix", branch: "fix", parentId: "ws" },
+    { id: "lab", name: "Lab", branch: "lab", parentId: "ws", mergedInto: "main" }]);
   assert.deepEqual(seen.groups, [{ id: "web", name: "Websites", collapsed: true }]);
   assert.deepEqual(seen.railOrder, ["web", "tree"]);
   const [running, resting] = seen.chats;

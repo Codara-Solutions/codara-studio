@@ -4,6 +4,7 @@
 // only place the app is wired in. The renderer side is
 // window.spark.worktreeCleanup (src/preload/areas/worktree-cleanup.ts).
 
+import { rememberMerged } from "./merged";
 import { app, BrowserWindow, net } from "electron";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
@@ -381,10 +382,12 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
   handle("worktreeCleanup:railStates", async (_event, projects?: unknown) => {
     const { railWorktreeOverview } = await import("./rail");
     const only = Array.isArray(projects) ? projects.filter((cwd): cwd is string => typeof cwd === "string").slice(0, 1_000) : undefined;
-    return railWorktreeOverview(deps(await gitCacheInvalidator()), {
+    const overview = await railWorktreeOverview(deps(await gitCacheInvalidator()), {
       autoRemoveMerged: await autoRemoveMergedOptions(),
       ...(only ? { projects: only } : {}),
     });
+    rememberMerged(overview.states);
+    return overview;
   });
 
   handle("worktreeCleanup:railCleanUp", (_event, request: WorktreeRailCleanupRequest) => railCleanUp(request));

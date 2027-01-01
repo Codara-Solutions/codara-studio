@@ -50,7 +50,7 @@ export function parseBranchRemotes(text: string): Map<string, string> {
 }
 
 /** What `git branch --show-current` prints, from HEAD's file; null when only git can tell. */
-async function currentBranchFromFiles(cwd: string): Promise<string | null> {
+export async function currentBranchFromFiles(cwd: string): Promise<string | null> {
   const dirs = await gitDirsAsGitFinds(cwd).catch(() => null);
   if (!dirs) return null;
   const head = (await fs.readFile(join(dirs.gitDir, "HEAD"), "utf8").catch(() => "")).trim();

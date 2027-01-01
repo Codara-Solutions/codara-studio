@@ -180,6 +180,8 @@ import {
   projectRemoteBoardRead,
   type RemoteBoardReadProjection,
 } from "./board-projection";
+import { currentBranchFromFiles } from "../git-checkout-remote";
+import { mergedInto } from "../worktree-cleanup/merged";
 import {
   createPhoneWorkspaceFolder,
   createRemoteWorkspaceEntry,
@@ -473,6 +475,8 @@ export function getRemoteAccessService(): RemoteAccessService {
         ready: () => studioChats().ready(),
         workspaces: () => studioChats().shown(),
         organization: listWorkspaceOrganizationForRemote,
+        branch: currentBranchFromFiles,
+        mergedInto,
         agents: chatAgentsForRemote,
         worktree: createWorktreeForRemote,
         close: (key, force) => studioChats().closeTab(key, force),
