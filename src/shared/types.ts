@@ -1405,6 +1405,9 @@ export interface AppPreferences {
   // Codara does not make each open session ask which account to use. Never
   // set on the person's own Claude login or home.
   claudeSkipAccountPrompt?: boolean;
+  // When true (default), a chat stopped by a usage limit goes on by itself a
+  // little after the limit resets (src/main/chat-engine/limit-waits.ts).
+  continueAfterLimit?: boolean;
   // Keep the computer out of idle sleep (src/main/keep-awake/): "agents"
   // (default) only while a terminal agent, Cora run or worker is working, "always" while Codara is open, "off" never. The display may
   // still sleep in every mode unless keepAwakeScreenOn is on.
@@ -1684,6 +1687,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   browserCpuHintDismissed: false,
   claudeFollowsActiveAccount: true,
   claudeSkipAccountPrompt: true,
+  continueAfterLimit: true,
   keepAwakeMode: "agents",
   keepAwakeScreenOn: false,
   keepAwakeLidClosed: false,

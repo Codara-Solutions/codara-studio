@@ -94,6 +94,7 @@ async function loadStudio(more = { exports: "", stubs: {} }) {
       export { emptyStoredChat } from "./chat-engine/store";
       export { LimitWaits } from "./chat-engine/limit-waits";
       export * from "@shared/chat-limit";
+      export { limitFromText } from "./chat-engine/limit-text";
       export { StudioChats } from "./chat-engine/studio-events";
       export * as panes from "./chat-engine/studio-panes";
       export * as notifier from "./terminal-agent-notify";
@@ -120,7 +121,7 @@ function createWorld(mod, options = {}) {
   const fake = createFakeDriver({ auto: ["open", "close", "configure", "send", "steer", "stop", "respond"], ...options });
   const waits = options.waits && new mod.LimitWaits({
     chat: (pane) => registry.peekPane(pane), send: (chat) => studio.send(chat, mod.CONTINUE_TEXT, "studio"),
-    login: async () => "account", wake: async () => {}, changed() {}, log() {}, ...options.waits,
+    login: async () => "account", wake: async () => {}, changed() {}, log() {}, automatic: () => false, ...options.waits,
   });
   const studio = new mod.StudioChats(options.findTranscript ?? (async () => null), waits ? {
     userWrote: ({ paneId }) => waits.cancel(paneId), continuing: (now) => waits.soon(now),

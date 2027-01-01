@@ -3287,6 +3287,16 @@ function SessionsSettings({
         ) : null}
       </SettingsSection>
 
+      <SettingsSection title="Usage limits">
+        {hydrated ? (
+          <ToggleRow
+            title="Continue when a usage limit resets"
+            desc="A chat stopped by a usage limit goes on by itself a minute after the reset, and so do the agents it started. You can cancel it in each chat. It needs an agent that says when its limit resets; Grok often does not."
+            {...bindToggle("continueAfterLimit", preferences, setPreference)}
+          />
+        ) : null}
+      </SettingsSection>
+
       <SettingsSection title="Idle agents">
         {hydrated ? (
           <SettingRow

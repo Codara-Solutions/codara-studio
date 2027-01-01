@@ -1,4 +1,5 @@
 import { isAgentInboxNotice } from "@shared/agent-sessions";
+import { studioTypedMessage } from "@shared/studio-message";
 import React, { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import type { ChatImage, ChatItem, ChatQueued } from "@shared/chat-engine";
@@ -150,6 +151,8 @@ export const UserMessage = React.memo(function UserMessage({ item }: { item: Use
   const [editing, setEditing] = useState(false);
   const [resent, setResent] = useState(false);
   if (isAgentInboxNotice(item.text)) return <p className="ce-quiet">Studio told the agent that its inbox has an answer or a message.</p>;
+  const fromStudio = studioTypedMessage(item.text);
+  if (fromStudio) return <p className="ce-quiet">From Codara Studio: {fromStudio}</p>;
   return <div className="ce-user" role="article" aria-label="You" data-message={item.id}>
     <Bubble text={editing ? "" : item.text} files={item.files} faded={item.delivery === "sending"} mark={item.images?.length ? number => {
       const image = item.images![number - 1];

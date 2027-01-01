@@ -8,6 +8,15 @@ const { FAKE_LOG, FAKE_STYLE: style, FAKE_MODE: mode } = process.env;
 const args = process.argv.slice(2);
 if (args.includes("--version")) { console.log(process.env.FAKE_VERSION ?? "fake 99.0.0"); process.exit(0); }
 if (args.includes("--help")) { console.log(process.env.FAKE_VERSION ? "Usage" : "  stdio  Run over stdio\n  --no-leader"); process.exit(0); }
+if (args[0] === "login") { console.log("Signed in as someone@example.com (Google)"); process.exit(0); }
+if (args[0] === "usage") {
+  const bucket = (window, remaining_fraction, reset_time) => ({ window, remaining_fraction, reset_time });
+  console.log(JSON.stringify({ command: { data: { groups: [
+    { name: "Gemini Models", buckets: [bucket("weekly", 0.4, "2099-01-04T00:00:00Z"), bucket("5h", 1, "2099-01-01T01:00:00Z")] },
+    { name: "Claude and GPT models", buckets: [bucket("5h", 0, "2099-01-01T05:00:00Z")] },
+  ] } } }));
+  process.exit(0);
+}
 
 const SESSION = "s-1";
 const write = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
@@ -148,6 +157,7 @@ const TURNS = {
     await new Promise((resolve) => child.stdout.once("data", resolve));
     say(String(child.pid));
   },
+  async quota() { return { stopReason: "refusal" }; },
   async slow() { say("slow"); await new Promise((resolve) => { cancel = resolve; }); return { stopReason: "end_turn" }; },
   async "/compact"() { update({ sessionUpdate: "usage_update", used: 5, size: 1000 }); },
 };

@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { powerMonitor } from "electron";
 import type { ChatEngineRuntime } from "@shared/chat-engine";
 import { CONTINUE_TEXT } from "@shared/chat-limit";
+import { isSessionPane } from "@shared/agent-sessions";
 import { signalAgentBoardChanged } from "../agent-board-signal";
 import { codaraHome } from "../codara-home";
 import { logMain } from "../file-log";
@@ -12,14 +13,19 @@ import { prepareChatLaunch } from "./launch";
 import { nativeClaudeProfileStore } from "../orchestration/native-claude-profile-runtime";
 import { nativeCodexProfileStore } from "../orchestration/native-codex-profile-runtime";
 import { onActiveAccountsChanged } from "../orchestration/unified-account-registry";
+import { getPreferenceCached, onPreferenceChange } from "../preferences-store";
+import { terminalPanePlacement } from "../terminal-agent-notify";
 import { requestTerminalOp } from "../terminal-bridge";
 import { LimitWaits } from "./limit-waits";
 import { PastFileStore } from "./past";
 import { ChatRegistry } from "./registry";
 import { ChatFileStore } from "./store";
 import { StudioChats } from "./studio-events";
-import { announceChatEvent, onChatStopped, providePaneChats, tellEach } from "./studio-panes";
+import { announceChatEvent, onChatStopped, openChats, providePaneChats, tellEach } from "./studio-panes";
 import { findChatTranscript } from "./studio-transcripts";
+
+/** The agents that agents started. Loaded late: it reaches most of Studio. */
+const startedAgents = () => import("../agent-session-store");
 
 /** After the computer wakes, its network needs a moment. */
 const AFTER_SLEEP_MS = 10_000;
@@ -40,10 +46,16 @@ export function createChatRegistry(waitsFile: string): { registry: ChatRegistry;
   });
   const waits: LimitWaits = new LimitWaits({
     file: waitsFile,
+    automatic: () => getPreferenceCached("continueAfterLimit") !== false,
     chat: (paneId) => registry.peekPane(paneId),
-    wake: (paneId) => requestTerminalOp<{ refused?: string | null }>("wakeAgent", { paneId }, { timeoutMs: 60_000 }),
+    wake: async (paneId) => isSessionPane(paneId) && !terminalPanePlacement(paneId) ? (await startedAgents()).sessionChats().wake(paneId)
+      : requestTerminalOp<{ refused?: string | null }>("wakeAgent", { paneId }, { timeoutMs: 60_000 }),
     login: activeLogin,
-    send: (chat) => studio.send(chat, CONTINUE_TEXT, "studio"),
+    send: async (chat) => {
+      // The turn it starts is the answer to the agent that started this one.
+      if (chat.paneId && isSessionPane(chat.paneId)) (await startedAgents()).agentSessions().notePrompt(chat.paneId, CONTINUE_TEXT);
+      return studio.send(chat, CONTINUE_TEXT, "studio");
+    },
     changed: signalAgentBoardChanged,
     log: (message) => logMain("chat-engine", message),
   });
@@ -76,7 +88,15 @@ export function createChatRegistry(waitsFile: string): { registry: ChatRegistry;
   });
   void visuals.then(({ apps }) => apps.setMcpHostResolver((chatId) => registry.mcpHost(chatId)))
     .catch(() => logMain("chat-engine", "MCP Apps are not available"));
-  onChatStopped(({ paneId }) => waits.cancel(paneId));
+  onChatStopped(({ paneId, runtime, nativeSessionId: sessionId }) => {
+    waits.cancel(paneId);
+    if (paneId) void startedAgents().then(({ agentSessions }) => {
+      for (const child of agentSessions().startedBy({ paneId, runtime, sessionId })) waits.cancel(child.paneId);
+    });
+  });
+  onPreferenceChange((key) => {
+    if (key === "continueAfterLimit") for (const chat of openChats()) waits.arm(chat);
+  });
   onActiveAccountsChanged(() => {
     registry.accountsChanged();
     return waits.accountsChanged();

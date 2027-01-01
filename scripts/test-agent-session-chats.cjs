@@ -311,6 +311,18 @@ test("after a restart mid-turn it says so, and a message continues it", async ()
   chats.deps.sessions = sessions = old;
 });
 
+test("one stopped by a usage limit is opened again to go on, unless it was closed", async () => {
+  const it = await child();
+  it.agent.turn("t1");
+  it.agent.end("t1", "error");
+  await clock.advance(IDLE_MS + 1);
+  assert.equal(it.chat, null);
+  assert.deepEqual(await settle(chats.wake(it.id)), {});
+  assert.equal(it.chat.phase, "live");
+  assert.equal(await settle(chats.close(it.record)), null);
+  assert.deepEqual(await settle(chats.wake(it.id)), { gone: true });
+});
+
 test("a closed session leaves the list, stays readable and can be continued", async () => {
   const it = await child();
   await it.turn("t1", "One");

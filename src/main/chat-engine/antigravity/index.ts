@@ -5,6 +5,7 @@ import type { ChatDriver, ChatDriverContext, ChatDriverSession } from "../driver
 import {
   aliveProcesses, descendantProcessesWithCommands, type OwnedProcessIdentity,
 } from "../../owned-process-tree";
+import { inspectAntigravityAccount } from "../../antigravity-account";
 import { agentCommand, agentOutput, versionAtLeast, type AgentCommand } from "../acp/agent-process";
 import { AcpSession, type Scope } from "../acp/session";
 import { contentText, toolView, type AcpTool, type ToolView } from "../acp/tools";
@@ -22,6 +23,8 @@ const SAID_ERROR = /^\s*\u26a0\s*agent executor error: (?:generating and executi
 class AntigravitySession extends AcpSession {
   protected readonly name = "Antigravity";
   protected readonly signIn = "Antigravity is not signed in. Run `agy` in a terminal and sign in, then try again.";
+  // Antigravity ends a turn this way only when its quota is used up.
+  protected get refusal(): string { return "You have reached your Antigravity quota for this period."; }
   private readonly daemons = new Map<string, OwnedProcessIdentity[]>();
 
   protected command(): Promise<AgentCommand> {
@@ -49,6 +52,14 @@ class AntigravitySession extends AcpSession {
       modelChange: !!this.option("model"), effortChange: !!this.option("thought_level"),
       permissionModes: this.modes.available, mcpApps: false, stopBackground: true,
     };
+  }
+
+  protected async limitReset(): Promise<number | null> {
+    const account = await inspectAntigravityAccount(this.context.binary);
+    const quotas = account.state === "signed-in" ? account.quotas : [];
+    const gemini = /^gemini/i.test(this.settings.model ?? "gemini");
+    const resets = quotas.flatMap(({ group, remaining, resetAt }) => remaining < 0.005 && resetAt && /gemini/i.test(group) === gemini ? [resetAt] : []);
+    return resets.length ? Math.max(...resets) : null;
   }
 
   protected saidError(said: string): string | null {
