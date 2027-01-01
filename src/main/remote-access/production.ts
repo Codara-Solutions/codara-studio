@@ -476,6 +476,12 @@ export function getRemoteAccessService(): RemoteAccessService {
         close: (key, force) => studioChats().closeTab(key, force),
         sessions: phoneSessions,
         page: async (visualId, theme) => (await import("../chat-visuals/phone-page")).readPhonePage(visualId, theme),
+        limits: async () => (await import("./phone-limits")).readPhoneLimits(),
+        app: {
+          callTool: async (...call) => (await import("../chat-visuals/mcp-app")).callMcpAppTool(...call),
+          readResource: async (...call) => (await import("../chat-visuals/mcp-app")).readMcpAppResource(...call),
+          setContext: async (...call) => (await import("../chat-visuals/mcp-app")).updateMcpAppContext(...call),
+        },
         events: onChatEvent,
       }),
       createTerminal: createRemoteTerminal,

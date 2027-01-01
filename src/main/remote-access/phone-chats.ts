@@ -6,7 +6,7 @@ import {
   type ChatResult, type ChatSnapshot,
 } from "@shared/chat-engine";
 import type { ComputerChat } from "@shared/computers";
-import type { PhoneChatAgent, PhoneChatChild, PhoneChatOverview, PhoneChatSummary, PhoneVisualPart } from "@shared/phone-chats";
+import type { PhoneAccountLimits, PhoneChatAgent, PhoneChatChild, PhoneChatOverview, PhoneChatSummary, PhoneVisualPart } from "@shared/phone-chats";
 import type { Workspace } from "@shared/types";
 import type { OpenChat } from "../chat-engine/engine";
 import { ChatInputError, INPUT_LIMITS, parseId, parseInput, parseSendOptions, parseSettings } from "../chat-engine/ipc-input";
@@ -23,7 +23,7 @@ import type { PhoneSessions } from "./phone-sessions";
 // so it has the level "full" of src/main/computers, whose backend does the work.
 // The older chats.* methods in engine-chats.ts stay as they are.
 
-export type PhoneChatMethod = `chats.${"overview" | "open" | "start" | "trust" | "follow" | "unfollow" | "earlier" | "post" | "configure" | "unqueue" | "compact" | "close" | "children" | "visual"}`;
+export type PhoneChatMethod = `chats.${"overview" | "open" | "start" | "trust" | "follow" | "unfollow" | "earlier" | "post" | "configure" | "unqueue" | "compact" | "close" | "children" | "visual" | "app" | "limits"}`;
 
 // What a reply holds besides items and requests, so that it always fits a 1 MiB frame.
 const LIST_BYTES = 96 * 1024;
@@ -35,6 +35,7 @@ const OVERVIEW_MODELS_BYTES = 48 * 1024;
 const CHILDREN_BYTES = 256 * 1024;
 const PART_CHARS = 400_000;
 const PART_BYTES = 768 * 1024;
+const APP_ANSWER_BYTES = 768 * 1024;
 const NAME_CHARS = 200;
 const DETAIL_CHARS = 140;
 const PICTURES_KEPT = 40;
@@ -49,6 +50,15 @@ const DONE = { ok: true, value: {} } as const;
 
 type Params = Record<string, unknown>;
 
+const record = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+
+export interface PhoneAppCalls {
+  callTool(chatId: string, visualId: string, name: string, args: Record<string, unknown>, approved: boolean): Promise<unknown>;
+  readResource(chatId: string, visualId: string, uri: string): Promise<unknown>;
+  setContext(chatId: string, visualId: string, update: Record<string, unknown>): Promise<unknown>;
+}
+
 export interface PhoneChatsDeps {
   backend: ComputerBackend;
   /** Until then the backend knows no workspace. */
@@ -62,6 +72,9 @@ export interface PhoneChatsDeps {
   sessions: PhoneSessions;
   /** A visual as one page, in the phone's colours. Null: it is not kept, or only the computer can show it. */
   page(visualId: string, theme: unknown): Promise<string | null>;
+  limits(): Promise<PhoneAccountLimits[]>;
+  /** What an MCP App the phone shows asks of its own server. */
+  app: PhoneAppCalls;
   events(listener: (envelope: ChatEventEnvelope) => void): () => void;
 }
 
@@ -277,6 +290,7 @@ class Session implements PhoneChatSession {
     // It may have been taken off the list meanwhile.
     if (this.closed) return GONE;
     switch (method) {
+      case "chats.limits": return { ok: true, value: { accounts: await deps.limits() } };
       case "chats.overview": return { ok: true, value: await this.chats.overview() };
       case "chats.start": return this.chats.start(this.device, params);
       case "chats.trust": return empty(await this.chats.trust(parseId(params.workspaceId, "workspace")));
@@ -285,7 +299,7 @@ class Session implements PhoneChatSession {
       case "chats.visual": {
         const at = typeof params.at === "number" && Number.isSafeInteger(params.at) && params.at > 0 ? params.at : 0;
         const part = await this.visual(parseId(params.visualId, "visual"), params.theme, at);
-        return part ? { ok: true, value: part } : { ok: false, error: "This can only be seen on your computer." };
+        return part ? { ok: true, value: part } : { ok: false, error: "This is no longer saved, or it is too large to send." };
       }
       case "chats.unfollow":
         this.followed.delete(parseId(params.chatId));
@@ -301,6 +315,7 @@ class Session implements PhoneChatSession {
     const { id } = chat;
     switch (method) {
       case "chats.children": return { ok: true, value: { children: await this.chats.children(chat) } };
+      case "chats.app": return this.app(id, params);
       case "chats.follow":
         // Nothing may come between the two, or an event could be missed.
         this.followed.delete(id);
@@ -348,6 +363,20 @@ class Session implements PhoneChatSession {
     }
     // Too large: the gap makes the phone follow it again, which cuts it.
     this.connection.event(eventForPhone(envelope, this.chats.find(id)) ?? catchUpEvent(id, seq + 1));
+  }
+
+  private async app(chatId: string, { visualId, tool, args, approved, uri, context }: Params): Promise<ChatResult<unknown>> {
+    const { app } = this.chats.deps;
+    const visual = parseId(visualId, "visual");
+    try {
+      const value = typeof tool === "string" ? await app.callTool(chatId, visual, tool, record(args), approved === true)
+        : typeof uri === "string" ? await app.readResource(chatId, visual, uri)
+        : await app.setContext(chatId, visual, record(context));
+      return bytes(value ?? null) > APP_ANSWER_BYTES ? { ok: false, error: "The answer is too large to send." } : { ok: true, value: { value } };
+    } catch (error) {
+      // The app shows it, as on the computer.
+      return { ok: false, error: error instanceof Error && error.message ? error.message : "Request failed." };
+    }
   }
 
   /** What can be read of an agent that an agent started, without starting it. */

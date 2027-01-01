@@ -5,7 +5,9 @@
 import type { ChatCard, ChatVisual } from "@shared/chat-visuals";
 import { cardImages } from "@shared/chat-cards";
 import { readVisualTheme, type VisualTheme } from "@shared/chat-html";
-import { htmlVisualPolicy } from "./html-frame";
+import type { PhoneMcpApp } from "@shared/phone-chats";
+import { injectMcpAppCookieBootstrap, injectMcpAppTheme, readMcpAppCsp, type McpAppContent } from "@shared/mcp-app";
+import { htmlVisualPolicy, mcpAppPolicy } from "./html-frame";
 import { kitDocument } from "./kit";
 
 /** More than this is a long wait on a phone's connection. */
@@ -77,10 +79,28 @@ export function phonePage(visual: ChatVisual, { theme: given, content, state, im
   return `${start}<meta http-equiv="Content-Security-Policy" content="${escaped(policy)}">${kitDocument(page, theme, state).slice(start.length)}`;
 }
 
+/** Needs its parts apart: the phone answers what the app asks for, and keeps it in the same locked frame. */
+export function phoneMcpApp(server: string, content: string, theme: unknown, network: boolean, hostVersion: string): string {
+  const saved = JSON.parse(content) as McpAppContent;
+  const csp = network ? readMcpAppCsp(saved.csp) : undefined;
+  const policy = mcpAppPolicy(csp, network).replace(/; sandbox [^;]*/, "");
+  const html = injectMcpAppCookieBootstrap(injectMcpAppTheme(saved.html, readVisualTheme(theme))).replace(/^\uFEFF?\s*<!doctype[^>]*>/i, "");
+  const app: PhoneMcpApp = {
+    html: `<!doctype html><head><meta http-equiv="Content-Security-Policy" content="${escaped(policy)}">${html}`,
+    server, arguments: saved.arguments, result: saved.result, csp, hostVersion,
+  };
+  return JSON.stringify(app);
+}
+
 export async function readPhonePage(id: string, theme: unknown): Promise<string | null> {
   const [{ readVisual, readVisualContent, readVisualState }, { visualNetworkAllowed }] = await Promise.all([import("./store"), import("./html")]);
   const [visual, content, state] = await Promise.all([readVisual(id), readVisualContent(id), readVisualState(id)]);
   if (!visual) return null;
+  if (visual.kind === "mcp-app") {
+    if (content === null) return null;
+    const app = phoneMcpApp(visual.server, content, theme, visualNetworkAllowed(), (await import("electron")).app.getVersion());
+    return app.length <= MAX_CHARS ? app : null;
+  }
   let images: (string | null)[] = [];
   if (visual.kind === "card" && (visual.card.type === "gallery" || visual.card.type === "compare")) {
     const { card } = visual;
