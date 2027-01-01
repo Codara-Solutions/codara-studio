@@ -62,7 +62,7 @@ const path = require("node:path");
     "completed handshakes do not consume the four pending-handshake slots");
 
   // A phone that is not paired yet: refused unless pairing is open to the
-  // relay, and then only two at a time.
+  // relay, and then only two at a time, the newest first.
   const stranger = (n) => {
     const key = Buffer.alloc(32, 100 + n);
     const before = streams.length;
@@ -73,8 +73,11 @@ const path = require("node:path");
   };
   assert.equal(stranger(1), null, "an unpaired phone is refused while pairing is closed");
   pairingOpen = true;
-  const one = stranger(2), two = stranger(3);
-  assert.equal(stranger(4), null, "a third unpaired phone is refused");
+  const silent = stranger(1), one = stranger(2), two = stranger(3);
+  assert(silent.tunnel.destroyed && !one.tunnel.destroyed, "a third unpaired phone replaces the oldest");
+  const accepts = first.sent.map((data) => JSON.parse(data)).filter((value) => value.type === "accept");
+  assert.deepEqual(accepts.map((value) => value.maxBytes), [...Array(5).fill(undefined), ...Array(3).fill(16384)],
+    "only unpaired phones get the small byte limit");
   one.emit("open");
   assert.deepEqual(candidates, [one], "an unpaired phone reaches the pairing exchange, never a session");
   pairingOpen = false;
@@ -84,7 +87,12 @@ const path = require("node:path");
   assert.equal(sessions.length, 5, "only the paired phone got sessions");
   one.destroy();
   pairingOpen = true;
-  assert(stranger(5) && stranger(6), "closed tunnels free their places");
+  const five = stranger(5), six = stranger(6);
+  assert(!five.tunnel.destroyed && !six.tunnel.destroyed, "closed tunnels free their places");
+  for (let i = 6; i <= 9; i++)
+    control(first, { type: "incoming", streamId: i.toString(16).padStart(32, "0"), peer: peer.toString("base64") });
+  assert.equal(first.sent.filter((data) => JSON.parse(data).type === "accept" && !JSON.parse(data).maxBytes).length, 8,
+    "unpaired phones take no place from the eight paired tunnels");
   pairingOpen = false;
 
   [...timers].find((timer) => timer.ms === 60_000).fn();

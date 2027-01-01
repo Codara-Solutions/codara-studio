@@ -209,7 +209,7 @@ export interface RemoteAccessDeps {
     request: RemoteTerminalCreateRequest,
   ): Promise<RemoteTerminalHandle>;
   // The "Pair from any network" setting, read each time it matters so turning
-  // it off also closes a window that is already open. Default: off.
+  // it off also refuses a phone that is already pairing through the relay. Default: off.
   pairFromAnyNetwork?(): boolean;
   log(line: string): void;
   // Test/harness overrides. Production leaves all of these unset.
@@ -231,6 +231,7 @@ export interface RemoteAccessDeps {
 // device hangs up.
 interface PendingApproval {
   stream: EncryptedPeerStream;
+  viaRelay: boolean;
   publicKey: Buffer;
   // The name the device asked to be known by, already control-stripped.
   displayName: string;
@@ -484,8 +485,8 @@ export class RemoteAccessService {
         },
         isAuthorized: (publicKey) => this.devices.isAuthorized(publicKey),
         onAuthorizedStream: (stream) => this.onAuthorizedStream(stream),
-        onPairingCandidateStream: (stream, promote) =>
-          this.onPairingCandidateStream(stream, promote),
+        onPairingCandidateStream: (stream, promote, viaRelay) =>
+          this.onPairingCandidateStream(stream, promote, viaRelay === true),
         allowsRelayPairing: () => this.deps.pairFromAnyNetwork?.() === true,
         log: this.deps.log,
         host: this.deps.host,
@@ -617,6 +618,7 @@ export class RemoteAccessService {
   private onPairingCandidateStream(
     stream: EncryptedPeerStream,
     promote: () => void,
+    viaRelay: boolean,
   ): void {
     const decoder = new FrameDecoder(PAIRING_MAX_FRAME_BYTES);
     let settled = false;
@@ -642,7 +644,7 @@ export class RemoteAccessService {
       if (frame === undefined) return;
       settled = true;
       clearTimeout(timer);
-      this.completePairing(stream, frame, promote);
+      this.completePairing(stream, frame, promote, viaRelay);
     });
     stream.on("close", () => {
       settled = true;
@@ -654,11 +656,12 @@ export class RemoteAccessService {
     stream: EncryptedPeerStream,
     frame: unknown,
     promote: () => void,
+    viaRelay: boolean,
   ): void {
     const window = this.pairing;
     const request = parsePairRequestFrame(frame);
     const now = this.deps.now?.() ?? Date.now();
-    if (!window || !request) {
+    if (!window || !request || !this.stillAllowed(viaRelay)) {
       stream.destroy();
       return;
     }
@@ -688,6 +691,7 @@ export class RemoteAccessService {
     timer.unref?.();
     const pending: PendingApproval = {
       stream,
+      viaRelay,
       publicKey,
       displayName,
       fingerprint,
@@ -710,12 +714,21 @@ export class RemoteAccessService {
     });
   }
 
+  // False for a phone that came through the relay once the user turned that off.
+  private stillAllowed(viaRelay: boolean): boolean {
+    return !viaRelay || this.deps.pairFromAnyNetwork?.() === true;
+  }
+
   // The desktop user approved the device waiting in pending-approval: write
   // it to the trust store and answer the phone. No-op if nothing is pending
   // (a double click, or the phone already hung up).
   approvePairing(): void {
     const pending = this.pendingApproval;
     if (!pending) return;
+    if (!this.stillAllowed(pending.viaRelay)) {
+      this.denyPairing();
+      return;
+    }
     clearTimeout(pending.timer);
     this.pendingApproval = null;
     const now = this.deps.now?.() ?? Date.now();

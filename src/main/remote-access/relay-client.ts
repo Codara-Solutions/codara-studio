@@ -22,9 +22,13 @@ const RELAY_HANDSHAKE_TIMEOUT_MS = 5_000;
 const RELAY_INITIAL_RESULT_TIMEOUT_MS = 6_000;
 const MAX_RELAY_HANDSHAKES = 4;
 const MAX_RELAY_TUNNELS = 8;
-// Unpaired phones, during a pairing window only. Small, so strangers can never
-// use up the slots paired phones need to reconnect.
+// Unpaired phones, during a pairing window only. Counted apart from the limits
+// above, so strangers never take a place a paired phone needs to reconnect.
 const MAX_RELAY_CANDIDATES = 2;
+// Both directions, for the whole stream: a handshake, one pairing frame and its
+// reply. The relay enforces it, because every phone shares Studio's one socket
+// and a stranger's flood would fill the relay's buffer before reaching here.
+const RELAY_CANDIDATE_MAX_BYTES = 16 * 1024;
 const MAX_TUNNEL_READ_BUFFER = 4 * 1024 * 1024;
 const MAX_WS_BUFFERED_BYTES = 4 * 1024 * 1024;
 const RECONNECT_MAX_MS = 30_000;
@@ -250,14 +254,21 @@ export class RemoteRelayClient {
     const paired = peer !== null && this.options.isAuthorized(peer);
     if (
       !peer ||
-      (!paired &&
-        (!this.options.acceptsPairing() || this.candidates.size >= MAX_RELAY_CANDIDATES)) ||
-      this.handshakeTimers.size >= MAX_RELAY_HANDSHAKES ||
-      this.tunnels.size >= MAX_RELAY_TUNNELS ||
+      (paired
+        ? this.pairedHandshakes() >= MAX_RELAY_HANDSHAKES ||
+          this.tunnels.size - this.candidates.size >= MAX_RELAY_TUNNELS
+        : !this.options.acceptsPairing()) ||
       this.tunnels.has(control.streamId)
     ) {
       this.sendControl({ type: "reject", v: 1, streamId: control.streamId });
       return;
+    }
+
+    // A proven secret closes the window, so every candidate here is unproven:
+    // the newest wins, and silent strangers cannot hold the places.
+    if (!paired && this.candidates.size >= MAX_RELAY_CANDIDATES) {
+      const [oldest] = this.candidates;
+      this.tunnels.get(oldest)?.destroy();
     }
 
     const tunnel = new RelayTunnel(control.streamId, this);
@@ -298,7 +309,18 @@ export class RemoteRelayClient {
       }
       stream.destroy();
     });
-    this.sendControl({ type: "accept", v: 1, streamId: control.streamId });
+    this.sendControl({
+      type: "accept",
+      v: 1,
+      streamId: control.streamId,
+      ...(paired ? {} : { maxBytes: RELAY_CANDIDATE_MAX_BYTES }),
+    });
+  }
+
+  private pairedHandshakes(): number {
+    let count = 0;
+    for (const id of this.handshakeTimers.keys()) if (!this.candidates.has(id)) count += 1;
+    return count;
   }
 
   private onTunnelData(data: Buffer): void {

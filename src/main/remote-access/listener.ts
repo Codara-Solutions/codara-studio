@@ -52,7 +52,12 @@ export interface RemoteListenerOptions {
   // for this stream: the pairing exchange calls it once the device has proven
   // the pairing secret, handing the stream's remaining lifetime to the
   // desktop approval timer instead of the pre-auth reaper.
-  onPairingCandidateStream(stream: EncryptedPeerStream, promote: () => void): void;
+  // `viaRelay` marks one that did not come from the local network.
+  onPairingCandidateStream(
+    stream: EncryptedPeerStream,
+    promote: () => void,
+    viaRelay?: boolean,
+  ): void;
   // Where a pairing candidate may come from. Default: isPrivateOrLocalAddress.
   acceptsPairingFrom?(address: string | undefined): boolean;
   // Whether an open pairing window also covers the relay. Default: never.
@@ -344,7 +349,7 @@ export class RemoteListener {
       // No promote: the relay client sets no deadline after the handshake, so
       // the exchange's own frame and approval timers are the only ones.
       onPairingCandidateStream: (stream) =>
-        this.options.onPairingCandidateStream(stream, () => undefined),
+        this.options.onPairingCandidateStream(stream, () => undefined, true),
       onReadyChanged: (ready) => this.options.onRelayReadyChanged?.(ready),
       log: this.options.log,
     });
