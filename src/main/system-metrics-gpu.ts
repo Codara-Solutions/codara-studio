@@ -626,6 +626,22 @@ export function parseMacGpus(output: string): SystemGpuSnapshot[] {
   return gpus;
 }
 
+/**
+ * The one GPU figure the title bar shows: the load of the card with the most
+ * memory of its own. A busy integrated chip next to an idle graphics card
+ * would otherwise read as a busy card. Sleeping cards and cards without a
+ * figure step aside; without a card that has its own memory, the busiest wins.
+ */
+export function mainGpuPercent(gpus: readonly SystemGpuSnapshot[]): number | null {
+  const measured = gpus.filter((entry) => entry.utilizationPercent !== null);
+  const awake = measured.filter((entry) => !entry.asleep);
+  const candidates = awake.length > 0 ? awake : measured;
+  if (candidates.length === 0) return null;
+  const memory = (entry: SystemGpuSnapshot): number => entry.memoryTotalBytes ?? 0;
+  const most = Math.max(...candidates.map(memory));
+  return Math.max(...candidates.filter((entry) => memory(entry) === most).map((entry) => entry.utilizationPercent ?? 0));
+}
+
 /** The busiest adapter in an ioreg dump; kept for callers that want one figure. */
 export function parseMacGpuUsage(output: string): number | null {
   const values: number[] = [];
