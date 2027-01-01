@@ -56,6 +56,11 @@ async function main() {
   answer("main");
   await new Promise(setImmediate);
   assert.equal(await branch("/gone"), "main", "its late answer is kept");
+  let current = "main";
+  const healthy = createBranchReader(async () => { await new Promise(setImmediate); return current; }, 5_000);
+  assert.deepEqual(await Promise.all([healthy("/w"), healthy("/w")]), ["main", "main"], "two that ask at once both wait for the answer");
+  current = "next";
+  assert.deepEqual(await Promise.all([healthy("/w"), healthy("/w")]), ["next", "next"]);
   assert.equal(await createBranchReader(async () => { throw new Error("no"); })("/x"), null);
 
   const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: temp, encoding: "utf8" }).trim();
