@@ -180,6 +180,36 @@ test("a limit told only in words gives its reset", () => {
   assert.equal(after("Grok is temporarily overloaded. Please try again in a moment."), null);
 });
 
+test("a chat at work when Studio closes goes on once after the restart, one at rest or long gone does not", async () => {
+  const world = studio();
+  const chat = await open(world, "cut-pane");
+  await chat.send({ text: "Build it" });
+  world.agent.turn("cut");
+  const rest = await open(world, "rest-pane");
+  await settle();
+  assert.deepEqual(world.studio.cutOff(Date.now()).map(({ paneId }) => paneId), ["cut-pane"]);
+  assert.equal(rest.working, null);
+  await Promise.all([world.waits.close(world.studio.cutOff(Date.now())), settle()]);
+  await Promise.all([world.registry.closeAll(1_000), settle()]);
+  assert.deepEqual(world.saved().map(({ paneId }) => paneId), ["cut-pane"]);
+  assert.deepEqual(sent(world), ["Build it"], "nothing goes out while Studio closes");
+  fs.copyFileSync(world.file, `${world.file}.later`);
+
+  const next = studio({ file: world.file });
+  await next.waits.load();
+  await open(next, "cut-pane", "cut-pane-session");
+  await settle();
+  assert.deepEqual(sent(next), [mod.RESTARTED_TEXT]);
+  assert.deepEqual(next.saved(), []);
+
+  await later(2 * HOUR);
+  const morning = studio({ file: `${world.file}.later` });
+  await morning.waits.load();
+  await open(morning, "cut-pane", "cut-pane-session");
+  await settle();
+  assert.deepEqual(sent(morning), []);
+});
+
 test("Cancel, a message, Rewind and another account each end the wait", async () => {
   let login = "account";
   const ways = {

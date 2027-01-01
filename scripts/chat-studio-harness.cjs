@@ -120,7 +120,7 @@ async function loadStudio(more = { exports: "", stubs: {} }) {
 function createWorld(mod, options = {}) {
   const fake = createFakeDriver({ auto: ["open", "close", "configure", "send", "steer", "stop", "respond"], ...options });
   const waits = options.waits && new mod.LimitWaits({
-    chat: (pane) => registry.peekPane(pane), send: (chat) => studio.send(chat, mod.CONTINUE_TEXT, "studio"),
+    chat: (pane) => registry.peekPane(pane), send: (chat, text) => studio.send(chat, text, "studio"),
     login: async () => "account", wake: async () => {}, changed() {}, log() {}, automatic: () => false, ...options.waits,
   });
   const studio = new mod.StudioChats(options.findTranscript ?? (async () => null), waits ? {

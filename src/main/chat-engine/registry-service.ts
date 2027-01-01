@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import { powerMonitor } from "electron";
 import type { ChatEngineRuntime } from "@shared/chat-engine";
-import { CONTINUE_TEXT } from "@shared/chat-limit";
 import { isSessionPane } from "@shared/agent-sessions";
 import { signalAgentBoardChanged } from "../agent-board-signal";
 import { codaraHome } from "../codara-home";
@@ -18,6 +17,7 @@ import { terminalPanePlacement } from "../terminal-agent-notify";
 import { requestTerminalOp } from "../terminal-bridge";
 import { LimitWaits } from "./limit-waits";
 import { PastFileStore } from "./past";
+import type { OpenChat } from "./engine";
 import { ChatRegistry } from "./registry";
 import { ChatFileStore } from "./store";
 import { StudioChats } from "./studio-events";
@@ -37,7 +37,7 @@ async function activeLogin(runtime: ChatEngineRuntime): Promise<string | null> {
 }
 
 /** The app's one registry, wired to its real parts. */
-export function createChatRegistry(waitsFile: string): { registry: ChatRegistry; store: ChatFileStore; waits: LimitWaits } {
+export function createChatRegistry(waitsFile: string): { registry: ChatRegistry; store: ChatFileStore; waits: LimitWaits; cutOff(): OpenChat[] } {
   const store = new ChatFileStore(join(codaraHome(), "chat-engine", "sessions"));
   const visuals = loadVisualModules();
   const studio = new StudioChats(findChatTranscript, {
@@ -51,10 +51,10 @@ export function createChatRegistry(waitsFile: string): { registry: ChatRegistry;
     wake: async (paneId) => isSessionPane(paneId) && !terminalPanePlacement(paneId) ? (await startedAgents()).sessionChats().wake(paneId)
       : requestTerminalOp<{ refused?: string | null }>("wakeAgent", { paneId }, { timeoutMs: 60_000 }),
     login: activeLogin,
-    send: async (chat) => {
+    send: async (chat, text) => {
       // The turn it starts is the answer to the agent that started this one.
-      if (chat.paneId && isSessionPane(chat.paneId)) (await startedAgents()).agentSessions().notePrompt(chat.paneId, CONTINUE_TEXT);
-      return studio.send(chat, CONTINUE_TEXT, "studio");
+      if (chat.paneId && isSessionPane(chat.paneId)) (await startedAgents()).agentSessions().notePrompt(chat.paneId, text);
+      return studio.send(chat, text, "studio");
     },
     changed: signalAgentBoardChanged,
     log: (message) => logMain("chat-engine", message),
@@ -103,5 +103,5 @@ export function createChatRegistry(waitsFile: string): { registry: ChatRegistry;
   });
   powerMonitor.on("resume", () => { setTimeout(() => waits.check(), AFTER_SLEEP_MS); });
   void waits.load();
-  return { registry, store, waits };
+  return { registry, store, waits, cutOff: () => studio.cutOff(Date.now()) };
 }
