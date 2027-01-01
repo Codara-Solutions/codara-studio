@@ -457,7 +457,7 @@ async function main() {
     await expectSoon(line).toContainText("continues by itself");
     await expectSoon(page.getByText(/^Waiting, worked for/)).toBeVisible();
     await expectSoon(page.getByRole("button", { name: /^Worked for/ })).toHaveCount(0);
-    await page.evaluate(item => window.engine.emit({ type: "item", item: { ...item, status: "done", endedAt: at + 2 } }), checks);
+    await page.evaluate(item => window.engine.emit({ type: "item", item: { ...item, status: "done", endedAt: item.at + 2 } }), checks);
     await expectSoon(page.getByRole("button", { name: /^Worked for/ })).toBeVisible();
     await expectSoon(line).toHaveCount(0);
   });
