@@ -380,13 +380,18 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
   // folder, the worktrees made outside Codara, and the one-click cleanup of a
   // row (rail.ts).
   handle("worktreeCleanup:railStates", async (_event, projects?: unknown) => {
-    const { railWorktreeOverview } = await import("./rail");
+    const { railProjectOf, railWorktreeOverview } = await import("./rail");
     const only = Array.isArray(projects) ? projects.filter((cwd): cwd is string => typeof cwd === "string").slice(0, 1_000) : undefined;
     const overview = await railWorktreeOverview(deps(await gitCacheInvalidator()), {
       autoRemoveMerged: await autoRemoveMergedOptions(),
       ...(only ? { projects: only } : {}),
     });
-    rememberMerged(overview.states);
+    const worktrees = (await loadState()).workspaces.filter((workspace) => workspace.copyBranch);
+    rememberMerged(
+      overview.states,
+      new Set(worktrees.map(({ id }) => id)),
+      new Set(worktrees.filter((workspace) => !only || only.includes(railProjectOf(workspace))).map(({ id }) => id)),
+    );
     return overview;
   });
 

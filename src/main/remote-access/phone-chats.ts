@@ -66,7 +66,7 @@ export interface PhoneChatsDeps {
   /** Until then the backend knows no workspace. */
   ready(): Promise<void>;
   workspaces(): readonly Workspace[];
-  /** The branch this folder is on, when its files say it. */
+  /** The branch this folder is on now, when its files say it. */
   branch(cwd: string): Promise<string | null>;
   /** As the rail last read it: the branch a merged worktree is in, "" when unknown. */
   mergedInto(workspaceId: string): string | undefined;
@@ -258,7 +258,7 @@ export class PhoneChats {
     const [startable, { groups, railOrder }] = await Promise.all([this.deps.agents(agents.map(({ runtime }) => runtime)), this.deps.organization()]);
     const { parentOf } = buildRailTree(all, railOrder, RAIL_TREE_OPTIONS);
     const branches = new Map(await Promise.all(all.map(async ({ id, cwd, copyBranch }) =>
-      [id, copyBranch?.branch ?? (await this.deps.branch(cwd).catch(() => null))] as const)));
+      [id, (await this.deps.branch(cwd)) ?? copyBranch?.branch] as const)));
     return {
       workspaces: thatFit(workspaces.map(({ id, name }) => {
         const own = all.find((workspace) => workspace.id === id);
