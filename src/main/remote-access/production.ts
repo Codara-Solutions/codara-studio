@@ -352,6 +352,9 @@ export function getRemoteAccessService(): RemoteAccessService {
       remoteDir: join(codaraHome(), "remote"),
       deviceName: hostname(),
       appVersion: app.getVersion(),
+      // The live cache: getPreferenceSync keeps its first read, so it would
+      // miss the user turning this off.
+      pairFromAnyNetwork: () => getPreferenceCached("remotePairFromAnyNetwork") === true,
       listWorkspaces: listWorkspacesForRemote,
       getFleetOverview: getFleetOverviewForRemote,
       listSubscriptionProfiles: listSubscriptionProfilesForRemote,

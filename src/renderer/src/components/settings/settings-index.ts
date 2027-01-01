@@ -176,6 +176,7 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   { tab: "machines", title: "Machines", desc: "This computer and your SSH hosts: CPU, memory, disk, load, installed CLIs and running agents.", keywords: "ssh remote server host computer compute cpu ram memory disk load tailscale codara cloud box agents running" },
   { tab: "remote-access", title: "Allow remote access", desc: "Pair the Codara phone app with this computer.", section: "Connection", keywords: "phone mobile app pair qr" },
   { tab: "remote-access", title: "Pair a new device", desc: "Show a code to pair another phone.", section: "Connection", keywords: "phone mobile qr code pairing" },
+  { tab: "remote-access", title: "Pair from any network", desc: "Let a new phone pair over the internet while its code is on screen.", section: "Connection", keywords: "phone mobile pairing wifi internet relay away cellular", toggle: "remotePairFromAnyNetwork" },
   { tab: "remote-access", title: "Paired devices", desc: "Phones that can reach this computer.", keywords: "revoke phone device mobile" },
   { tab: "keybindings", title: "Keybindings", desc: "Record new shortcuts for any command.", keywords: "shortcuts keyboard hotkeys keys" },
   { tab: "keybindings", title: "Reset all shortcuts", desc: "Put every changed shortcut back to its default keys.", section: "Reset", keywords: "restore default keys keyboard shortcuts hotkeys clear" },

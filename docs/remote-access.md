@@ -75,8 +75,13 @@ little later. See also the security section of
 - The QR code carries a 32-byte, single-use pairing secret that expires after
   2 minutes.
 - Pairing requests are accepted only from loopback or private (RFC 1918)
-  addresses, never through the relay, and only after you approve the device
-  and its fingerprint in the app.
+  addresses, and only after you approve the device and its fingerprint in the
+  app.
+- **Pair from any network** (Settings, Remote access; off by default) also
+  accepts them through the relay, only while a pairing code is on screen. The
+  secret and the approval stay the same, but anyone who sees the code, for
+  example in a screen share, can then ask from anywhere: compare the
+  fingerprint before you approve.
 - Once paired, the device's public key is stored. Revocation is immediate and
   survives restarts.
 
@@ -88,12 +93,13 @@ little later. See also the security section of
 - **Relay:** when the phone is away from the local network, both sides
   connect to the Codara relay over TLS (`relay-client.ts`). The relay only
   forwards ciphertext: a tunnel is accepted only when the claimed peer is
-  paired and the Noise-derived key matches, and payloads stay end-to-end
+  paired (or pairing, see above) and the Noise-derived key matches, and payloads stay end-to-end
   encrypted. Once authenticated, Studio expects a relay heartbeat at least
   every 60 seconds.
 - **Reconnecting:** the phone app gives the local network a 350 ms head start,
   then races the relay; the first pinned Noise handshake to succeed wins and
-  the other attempts are cancelled. First-time pairing stays local-only.
+  the other attempts are cancelled. First-time pairing
+  races the relay only when the code says it may.
 - **Relay ownership:** before replacing a silent Studio connection, the relay
   probes it for two seconds, and a responsive Studio keeps its connection.
   Late frames from recently closed phone streams are ignored, so a cancelled

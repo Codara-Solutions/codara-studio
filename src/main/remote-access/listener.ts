@@ -46,15 +46,22 @@ export interface RemoteListenerOptions {
   onAuthorizedStream(stream: EncryptedPeerStream): void;
   // Streams from unknown keys land here ONLY while a pairing window is
   // open (listener.setPairingOpen(true)) and only from a local (loopback /
-  // private / link-local) peer; the pairing exchange decides their fate.
-  // Closed-window strangers, and strangers from off the local network, never
-  // reach any callback. `promote` clears the short IK-unauthorized deadline
+  // private / link-local) peer, or through the relay when allowsRelayPairing
+  // says so; the pairing exchange decides their fate. All other strangers
+  // never reach any callback. `promote` clears the short IK-unauthorized deadline
   // for this stream: the pairing exchange calls it once the device has proven
   // the pairing secret, handing the stream's remaining lifetime to the
   // desktop approval timer instead of the pre-auth reaper.
-  onPairingCandidateStream(stream: EncryptedPeerStream, promote: () => void): void;
+  // `viaRelay` marks one that did not come from the local network.
+  onPairingCandidateStream(
+    stream: EncryptedPeerStream,
+    promote: () => void,
+    viaRelay?: boolean,
+  ): void;
   // Where a pairing candidate may come from. Default: isPrivateOrLocalAddress.
   acceptsPairingFrom?(address: string | undefined): boolean;
+  // Whether an open pairing window also covers the relay. Default: never.
+  allowsRelayPairing?(): boolean;
   // How many of the MAX_PENDING_HANDSHAKES one address may hold. Default: all.
   maxPendingPerAddress?: number;
   log(line: string): void;
@@ -137,8 +144,8 @@ export class RemoteListener {
   constructor(private readonly options: RemoteListenerOptions) {}
 
   // While true, post-handshake strangers on the TCP rung are routed to the
-  // pairing exchange instead of being dropped. The relay rung never accepts
-  // strangers regardless: pairing is a same-LAN ceremony by design.
+  // pairing exchange instead of being dropped. The relay rung does the same
+  // only when the user also turned on pairing from any network.
   setPairingOpen(open: boolean): void {
     this.pairingOpen = open;
   }
@@ -338,6 +345,11 @@ export class RemoteListener {
       keyPair: this.options.keyPair,
       isAuthorized: this.options.isAuthorized,
       onAuthorizedStream: this.options.onAuthorizedStream,
+      acceptsPairing: () => this.pairingOpen && this.options.allowsRelayPairing?.() === true,
+      // No promote: the relay client sets no deadline after the handshake, so
+      // the exchange's own frame and approval timers are the only ones.
+      onPairingCandidateStream: (stream) =>
+        this.options.onPairingCandidateStream(stream, () => undefined, true),
       onReadyChanged: (ready) => this.options.onRelayReadyChanged?.(ready),
       log: this.options.log,
     });
@@ -373,7 +385,7 @@ export class RemoteListener {
       stream.destroy();
       return;
     }
-    // Pairing is a same-network ceremony. Accept a candidate only from a
+    // A direct connection pairs on the same network only. Accept one from a
     // loopback, private, or link-local peer; a routable (off-LAN, VPN-public)
     // remote address is refused silently, so the documented "same network"
     // property is actually enforced rather than merely advertised.
