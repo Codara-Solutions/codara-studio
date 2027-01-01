@@ -153,6 +153,7 @@ import {
 import { StudioTerminalShareStore } from "./studio-terminal-share";
 import { createRemoteEngineChats } from "./engine-chats";
 import { PhoneChats } from "./phone-chats";
+import { phoneSessions } from "./phone-sessions";
 import { onChatChanged, onChatEvent, openChats } from "../chat-engine/studio-panes";
 import { studioChats } from "../computers/studio-chats";
 import type { ChatEngineRuntime, ChatResult } from "@shared/chat-engine";
@@ -464,7 +465,7 @@ export function getRemoteAccessService(): RemoteAccessService {
       engineChats: createRemoteEngineChats({
         chats: openChats,
         placement: terminalPanePlacement,
-        started: (chatId) => studioChats().backend.chat(chatId),
+        started: (chatId) => studioChats().backend.chat(chatId) ?? phoneSessions.chat(chatId),
       }),
       phoneChats: new PhoneChats({
         backend: studioChats().backend,
@@ -473,6 +474,8 @@ export function getRemoteAccessService(): RemoteAccessService {
         agents: chatAgentsForRemote,
         worktree: createWorktreeForRemote,
         close: (key, force) => studioChats().closeTab(key, force),
+        sessions: phoneSessions,
+        page: async (visualId, theme) => (await import("../chat-visuals/phone-page")).readPhonePage(visualId, theme),
         events: onChatEvent,
       }),
       createTerminal: createRemoteTerminal,

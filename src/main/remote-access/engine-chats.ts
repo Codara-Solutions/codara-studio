@@ -185,7 +185,9 @@ export function forPhone(item: ChatItem): ChatItem & { clipped?: true } {
         };
       }
       case "visual": {
-        const { visual, draft: _draft, ...rest } = item;
+        const { visual, draft, ...others } = item;
+        // The phone only learns that the page is still being written.
+        const rest = { ...others, ...(draft === undefined ? {} : { draft: "" }) };
         // A card is data the phone can draw; a page lives on the computer.
         return visual.kind === "card" && bytes(visual) > TEXT_CHARS
           ? { ...rest, visual: { id: visual.id, title: visual.title, at: visual.at, kind: "html" } }
