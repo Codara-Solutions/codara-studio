@@ -16,7 +16,7 @@ export interface HistoryPoint {
   pressure: number | null;
   disk: number | null;
   network: number | null;
-  gpus: Record<string, number | null>;
+  gpu: number | null;
 }
 
 export function historyPoint(snapshot: SystemResourceSnapshot): HistoryPoint {
@@ -31,7 +31,7 @@ export function historyPoint(snapshot: SystemResourceSnapshot): HistoryPoint {
     pressure: snapshot.memoryPressurePercent,
     disk: sum(snapshot.diskReadBytesPerSecond, snapshot.diskWriteBytesPerSecond),
     network: sum(snapshot.networkReceiveBytesPerSecond, snapshot.networkSendBytesPerSecond),
-    gpus: Object.fromEntries(snapshot.gpus.map((gpu) => [gpu.id, gpu.utilizationPercent])),
+    gpu: snapshot.gpuPercent,
   };
 }
 

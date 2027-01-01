@@ -392,7 +392,7 @@ const snapshot = (at, fields = {}) => ({
   diskWriteBytesPerSecond: null,
   networkReceiveBytesPerSecond: null,
   networkSendBytesPerSecond: null,
-  gpus: [{ id: "0000:01:00.0", utilizationPercent: 39 }],
+  gpuPercent: 39,
   ...fields,
 });
 const point = model.historyPoint(snapshot(1_000, { swapInBytesPerSecond: 5, swapOutBytesPerSecond: 7 }));
@@ -405,7 +405,7 @@ assert.deepEqual(point, {
   pressure: null,
   disk: 100,
   network: null,
-  gpus: { "0000:01:00.0": 39 },
+  gpu: 39,
 });
 
 let history = [];

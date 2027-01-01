@@ -1985,7 +1985,7 @@ export interface SystemResourceSnapshot {
   /** 1, 5 and 15 minute load averages; null where the OS has none (Windows). */
   loadAverage: [number, number, number] | null;
   cpuTemperatureC: number | null;
-  /** The busiest GPU. */
+  /** The load of the main graphics card; see mainGpuPercent. */
   gpuPercent: number | null;
   gpus: SystemGpuSnapshot[];
   /** Why no GPU figures are shown, when none are. */
