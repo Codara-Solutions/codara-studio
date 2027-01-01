@@ -79,12 +79,12 @@ function write(next: AgentInboxPrefs): void {
 if (loaded.converted) write(prefs);
 if (typeof window !== "undefined") {
   tellMain();
-  window.spark?.agentBoard?.onSettle(({ paneId, settled }) => {
+  window.spark?.agentBoard?.onSettle(({ paneId, settled, news }) => {
     const key = `pane:${paneId}`;
     if (Boolean(prefs.settled[key]) === settled) return;
     updateAgentInbox(
       (current) => (settled ? settleAgent(current, key, Date.now()) : unsettleAgent(current, key)),
-      { keys: [key], text: settled ? "Settled on your phone" : "Un-settled on your phone" },
+      news ? undefined : { keys: [key], text: settled ? "Settled on your phone" : "Un-settled on your phone" },
     );
   });
 }
