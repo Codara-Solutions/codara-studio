@@ -478,6 +478,7 @@ export function getRemoteAccessService(): RemoteAccessService {
         page: async (visualId, theme) => (await import("../chat-visuals/phone-page")).readPhonePage(visualId, theme),
         limits: async () => (await import("./phone-limits")).readPhoneLimits(),
         app: {
+          owns: async (owner, visualId) => (await (await import("../chat-visuals/store")).listVisuals(owner)).some(({ id }) => id === visualId),
           callTool: async (...call) => (await import("../chat-visuals/mcp-app")).callMcpAppTool(...call),
           readResource: async (...call) => (await import("../chat-visuals/mcp-app")).readMcpAppResource(...call),
           setContext: async (...call) => (await import("../chat-visuals/mcp-app")).updateMcpAppContext(...call),

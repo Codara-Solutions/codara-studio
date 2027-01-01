@@ -112,6 +112,7 @@ async function studio(options = {}) {
     page: async (id) => state.pages[id] ?? null,
     limits: async () => [],
     app: {
+      owns: async ({ chatId }, visualId) => chatId !== undefined && visualId !== "elsewhere",
       callTool: async (...call) => {
         state.asked.push(call);
         return call[4] ? { kind: "result", result: { content: [] } } : { kind: "ask", title: "Delete" };
@@ -276,7 +277,14 @@ test("a tool of an MCP App runs only once the phone says the user approved it", 
   const about = { chatId: it.chatId, visualId: "v1" };
   const tool = { ...about, tool: "delete", args: { id: 1 } };
   assert.deepEqual(await call("chats.app", { ...tool, approved: "yes" }), { value: { kind: "ask", title: "Delete" } });
-  assert.equal((await call("chats.app", { ...tool, approved: true })).value.kind, "result");
+  assert.equal((await call("chats.app", { ...tool, approved: true, once: "o1" })).value.kind, "result");
+  const runs = it.state.asked.length;
+  await call("chats.app", { ...tool, approved: true, once: "o1" });
+  assert.equal(it.state.asked.length, runs, "a repeat after a lost answer ran the tool again");
+  assert.ok((await ask("chats.app", { ...tool, approved: true })).error, "an approved call needs an id");
+  assert.match((await ask("chats.app", { ...tool, visualId: "elsewhere" })).error.message, /not in this chat/);
+  assert.ok((await ask("chats.app", { ...about, tool: 5 })).error, "it must not clear the app's note");
+  assert.equal(it.state.asked.length, runs);
   assert.deepEqual(it.state.asked.at(-1), [it.chatId, "v1", "delete", { id: 1 }, true]);
   assert.match((await ask("chats.app", { ...about, uri: "ui://big" })).error.message, /too large/);
   assert.match((await ask("chats.app", { ...about, context: {} })).error.message, /Model context/);
@@ -297,6 +305,9 @@ test("every connected subscription says what it used", async () => {
     [["work", true, "5-hour 38", "Week 100"], ["old", false], ["antigravity", true, "Gemini 5-hour 75"]]);
   assert.equal(list[0].limits[0].resetsAt, Date.parse("2027-01-01T10:00:00Z"));
   assert.ok(list[1].problem);
+  const old = mod.phoneLimits({ checkedAt: "", providers: [], profiles: [profile("work", { staleReason: "Claude is busy.", checkedAt: "2027-01-01T10:00:00Z" })] }, { state: "unknown" }, 10);
+  assert.match(old[0].problem, /Read at .*busy/);
+  assert.throws(() => mod.phoneLimits({ checkedAt: "", profiles: [], providers: [{ status: "error" }] }, { state: "unknown" }, 10));
 });
 
 test("a chat that rests is opened once, and both can be closed", async (it) => {

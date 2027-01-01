@@ -54,6 +54,8 @@ const record = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
 export interface PhoneAppCalls {
+  /** Whether this chat shows it. */
+  owns(chat: { chatId: string; paneId: string | null; sessionId: string | null }, visualId: string): Promise<boolean>;
   callTool(chatId: string, visualId: string, name: string, args: Record<string, unknown>, approved: boolean): Promise<unknown>;
   readResource(chatId: string, visualId: string, uri: string): Promise<unknown>;
   setContext(chatId: string, visualId: string, update: Record<string, unknown>): Promise<unknown>;
@@ -290,7 +292,8 @@ class Session implements PhoneChatSession {
     // It may have been taken off the list meanwhile.
     if (this.closed) return GONE;
     switch (method) {
-      case "chats.limits": return { ok: true, value: { accounts: await deps.limits() } };
+      case "chats.limits":
+        return deps.limits().then((accounts) => ({ ok: true, value: { accounts } }), () => ({ ok: false, error: "The limits could not be read." }));
       case "chats.overview": return { ok: true, value: await this.chats.overview() };
       case "chats.start": return this.chats.start(this.device, params);
       case "chats.trust": return empty(await this.chats.trust(parseId(params.workspaceId, "workspace")));
@@ -315,7 +318,7 @@ class Session implements PhoneChatSession {
     const { id } = chat;
     switch (method) {
       case "chats.children": return { ok: true, value: { children: await this.chats.children(chat) } };
-      case "chats.app": return this.app(id, params);
+      case "chats.app": return this.app(chat, params);
       case "chats.follow":
         // Nothing may come between the two, or an event could be missed.
         this.followed.delete(id);
@@ -365,18 +368,29 @@ class Session implements PhoneChatSession {
     this.connection.event(eventForPhone(envelope, this.chats.find(id)) ?? catchUpEvent(id, seq + 1));
   }
 
-  private async app(chatId: string, { visualId, tool, args, approved, uri, context }: Params): Promise<ChatResult<unknown>> {
+  private async app(chat: OpenChat, { visualId, tool, args, approved, once, uri, context }: Params): Promise<ChatResult<unknown>> {
     const { app } = this.chats.deps;
     const visual = parseId(visualId, "visual");
-    try {
-      const value = typeof tool === "string" ? await app.callTool(chatId, visual, tool, record(args), approved === true)
-        : typeof uri === "string" ? await app.readResource(chatId, visual, uri)
-        : await app.setContext(chatId, visual, record(context));
-      return bytes(value ?? null) > APP_ANSWER_BYTES ? { ok: false, error: "The answer is too large to send." } : { ok: true, value: { value } };
-    } catch (error) {
-      // The app shows it, as on the computer.
-      return { ok: false, error: error instanceof Error && error.message ? error.message : "Request failed." };
-    }
+    const runs = typeof tool === "string" && approved === true;
+    const ask = typeof tool === "string" ? () => app.callTool(chat.id, visual, tool, record(args), runs)
+      : typeof uri === "string" ? () => app.readResource(chat.id, visual, uri)
+      : typeof context === "object" && context !== null ? () => app.setContext(chat.id, visual, record(context))
+      : null;
+    if (!ask) throw new ChatInputError("An app asks for a tool, a uri or a context.");
+    const answer = async (): Promise<ChatResult<unknown>> => {
+      try {
+        const { paneId, nativeSessionId } = chat.snapshot();
+        if (!await app.owns({ chatId: chat.id, paneId, sessionId: nativeSessionId }, visual)) return { ok: false, error: "This app is not in this chat." };
+        const value = await ask() ?? null;
+        if (bytes(value) <= APP_ANSWER_BYTES) return { ok: true, value: { value } };
+        return { ok: false, error: runs ? "It ran, but its answer is too large to send." : "The answer is too large to send." };
+      } catch (error) {
+        // The app shows it, as on the computer.
+        return { ok: false, error: error instanceof Error && error.message ? error.message : "Request failed." };
+      }
+    };
+    // The user approved one run: a repeat after a lost answer must not be another.
+    return runs ? this.chats.once.take(this.device, parseId(once, "request"), answer) : answer();
   }
 
   /** What can be read of an agent that an agent started, without starting it. */
