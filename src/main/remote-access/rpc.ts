@@ -1196,6 +1196,8 @@ export interface RemoteRpcServices {
   addWorkspace?(input: {
     path: string;
     name?: string;
+    /** Makes this folder in `path` first, and adds that one. */
+    newFolder?: string;
   }): Promise<RemoteWorkspaceInfo>;
   createWorkspaceGroup?(name: string): Promise<RemoteWorkspaceGroupInfo>;
   updateWorkspaceGroup?(input: {
@@ -2343,16 +2345,17 @@ export class RpcSession {
             );
             return;
           }
-          const p = (params ?? {}) as { path?: unknown; name?: unknown };
+          const p = (params ?? {}) as { path?: unknown; name?: unknown; newFolder?: unknown };
           if (
             typeof p.path !== "string" ||
             p.path.trim().length === 0 ||
-            (p.name !== undefined && typeof p.name !== "string")
+            (p.name !== undefined && typeof p.name !== "string") ||
+            (p.newFolder !== undefined && typeof p.newFolder !== "string")
           ) {
             this.replyError(
               id,
               "invalid-params",
-              "workspaces.add needs a path and optional name.",
+              "workspaces.add needs a path, and optionally a name and a new folder.",
             );
             return;
           }
@@ -2361,6 +2364,7 @@ export class RpcSession {
             ...(typeof p.name === "string" && p.name.trim()
               ? { name: p.name.trim().slice(0, 120) }
               : {}),
+            ...(typeof p.newFolder === "string" ? { newFolder: p.newFolder } : {}),
           });
           this.reply(id, { workspace });
           return;

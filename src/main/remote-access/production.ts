@@ -181,6 +181,7 @@ import {
   type RemoteBoardReadProjection,
 } from "./board-projection";
 import {
+  createPhoneWorkspaceFolder,
   createRemoteWorkspaceEntry,
   deleteRemoteWorkspaceEntry,
   moveRemoteWorkspaceEntry,
@@ -471,6 +472,7 @@ export function getRemoteAccessService(): RemoteAccessService {
         backend: studioChats().backend,
         ready: () => studioChats().ready(),
         workspaces: () => studioChats().shown(),
+        organization: listWorkspaceOrganizationForRemote,
         agents: chatAgentsForRemote,
         worktree: createWorktreeForRemote,
         close: (key, force) => studioChats().closeTab(key, force),
@@ -1187,15 +1189,20 @@ async function listDirectoriesForRemote(
 async function addWorkspaceForRemote(input: {
   path: string;
   name?: string;
+  newFolder?: string;
 }): Promise<RemoteWorkspaceInfo> {
   return serializeWorkspaceMutation(async () => {
-    const selected = await resolveExistingInside(homedir(), input.path, {
+    const chosen = await resolveExistingInside(homedir(), input.path, {
       allowAbsolute: true,
       directory: true,
     });
+    const ownHome = await realpath(codaraHome()).catch(() => resolve(codaraHome()));
+    const selected = input.newFolder === undefined
+      ? chosen
+      : await createPhoneWorkspaceFolder(chosen, input.newFolder, ownHome);
     const refusal = phoneWorkspaceRefusal(selected.path, {
       home: selected.root,
-      codaraHome: await realpath(codaraHome()).catch(() => resolve(codaraHome())),
+      codaraHome: ownHome,
     });
     if (refusal) throw new Error(refusal);
     const state = await loadState();
