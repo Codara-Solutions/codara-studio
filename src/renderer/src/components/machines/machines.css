@@ -54,6 +54,24 @@
   color: var(--ink-dim, var(--muted));
 }
 
+.machine-card__remove {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.machine-card__remove > span {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.machine-card__remove > span b {
+  color: var(--ink);
+}
+
 .machine-dot {
   width: 8px;
   height: 8px;

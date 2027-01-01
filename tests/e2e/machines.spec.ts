@@ -1,6 +1,6 @@
 import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { takeScreenshot } from "./screenshot";
@@ -223,6 +223,41 @@ test("a machine only a certificate authority vouches for is asked about, with a 
   } finally {
     await app?.close().catch(() => undefined);
     await cleanup(fixture);
+  }
+});
+
+test("a machine that cannot be reached is removed, and the SSH config stays as it was", async () => {
+  test.setTimeout(90_000);
+  const root = await mkdtemp(join(tmpdir(), "codara-machines-remove-e2e-"));
+  const local = { root, userDataDir: join(root, "user-data"), home: join(root, "home"), project: join(root, "project") };
+  const ssh = join(local.home, ".ssh");
+  for (const dir of [local.userDataDir, local.project, ssh]) await mkdir(dir, { recursive: true });
+  const config = "Host gone-box\n  HostName 127.0.0.1\n  Port 1\n  User dev\n";
+  await writeFile(join(ssh, "config"), config, { mode: 0o600 });
+  let app: ElectronApplication | null = null;
+  try {
+    app = await launch({ ...local, host: null as unknown as SshTestHost });
+    const page = await app.firstWindow();
+    await page.waitForLoadState("domcontentloaded");
+    // A fresh install opens its guide over everything.
+    await expect(page.locator(".onboarding-backdrop")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".onboarding-backdrop")).toHaveCount(0);
+    await openMachines(page);
+    const card = page.locator('[data-machine-id="gone-box"]');
+    await card.getByRole("button", { name: "Connect" }).click();
+    await page.getByPlaceholder("Password").fill("not-used");
+    await page.keyboard.press("Enter");
+    // A failed attempt used to keep a hidden machine in the list.
+    await expect(card).toContainText("Could not connect", { timeout: 20_000 });
+    await card.getByRole("button", { name: "Remove gone-box" }).click();
+    await takeScreenshot(page, { path: join(root, "..", "codara-machines-remove.png") });
+    await card.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(card).toHaveCount(0);
+    expect(await readFile(join(ssh, "config"), "utf8")).toBe(config);
+  } finally {
+    await app?.close().catch(() => undefined);
+    await rm(root, { recursive: true, force: true }).catch(() => undefined);
   }
 });
 

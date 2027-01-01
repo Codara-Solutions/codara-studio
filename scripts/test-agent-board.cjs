@@ -649,20 +649,10 @@ async function testRendererHelpers(board) {
       askedBoard.needsYou.length === 0,
     askedBoard,
   );
-  // The rail's Agents view: the sleeper is a quiet row with its moon (no
-  // status word, so no "Input"), and the switch's badge does not count it.
+  // The rail's Agents view lists open agents only.
   const inbox = await bundle(path.join(SHARED_DIR, "agent-inbox.ts"), "agent-inbox-asleep");
   const askedView = inbox.buildAgentInbox(askedBoard, inbox.emptyAgentInboxPrefs(), { now: NOW, pullRequests: {} });
-  const askedRow = askedView.done.find((entry) => entry.key === "pane:s1");
-  check(
-    "the Agents view files a sleeper that asks with the quiet rows, not under Needs you, and its badge stays 0",
-    Boolean(askedRow) &&
-      askedRow.statusWord === null &&
-      askedRow.status === "age" &&
-      askedView.needs.length === 0 &&
-      askedView.needsYou === 0,
-    askedView,
-  );
+  check("the Agents view leaves out a sleeper, also one that asks", askedView.total === 0 && askedView.needsYou === 0, askedView);
   const wokenBoard = board.buildAgentBoard({
     now: NOW,
     workspaces: WORKSPACES,

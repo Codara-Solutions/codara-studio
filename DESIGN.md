@@ -1303,6 +1303,9 @@ section headers and the undo notice in the footer).
 - Use 14px status titles with a small count beside each title and a
   chevron on the right. Leave an 8px gap between rounded groups.
   Working has a blue dot and Needs you uses amber when occupied.
+- Show only agents that are open (2027-01-01, the owner: "only the ones
+  opened!"). One that is asleep or not opened yet stays under Workspaces. A
+  sleeping parent stays while one of its subagents is open.
 - Put titles first. The accessible name and title tooltip include the
   agent and workspace. Needs you and
   Working have a second line for the current question or activity when
