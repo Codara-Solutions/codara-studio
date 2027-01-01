@@ -18,7 +18,7 @@ import type { ChatFileStore } from "./store";
 // window.spark.chatEngine in main. The engine loads with the first chat, so a
 // Studio without one pays only for this file.
 
-interface Engine { registry: ChatRegistry; store: ChatFileStore; waits: LimitWaits; cutOff(): OpenChat[] }
+interface Engine { registry: ChatRegistry; store: ChatFileStore; waits: LimitWaits; cutOff(): OpenChat[]; makeRoom(chat: OpenChat): Promise<void> }
 
 let service: Promise<Engine> | null = null;
 let open: ChatRegistry | null = null;
@@ -41,6 +41,11 @@ export async function chatRegistry(): Promise<ChatRegistry> {
 /** For a session an agent starts: opens its chat, or joins the one it has. */
 export async function openSessionChat(request: ChatOpenRequest): Promise<ChatResult<ChatSnapshot>> {
   return (await engine()).registry.open(request);
+}
+
+/** Compacts a long chat before an agent sends it more. */
+export async function makeRoomInChat(chat: OpenChat): Promise<void> {
+  await (await engine()).makeRoom(chat);
 }
 
 /** Adds a visual to the pane's open chat. False: the pane has none. */

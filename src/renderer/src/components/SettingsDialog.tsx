@@ -3287,6 +3287,16 @@ function SessionsSettings({
         ) : null}
       </SettingsSection>
 
+      <SettingsSection title="Long chats">
+        {hydrated ? (
+          <ToggleRow
+            title="Compact long chats"
+            desc="From 300,000 tokens a chat is compacted at a quiet moment, above 350,000 when its turn ends, and at 400,000 at once. It applies to the agents your chats start too. Agents with a smaller context compact sooner by themselves."
+            {...bindToggle("compactLongChats", preferences, setPreference)}
+          />
+        ) : null}
+      </SettingsSection>
+
       <SettingsSection title="Usage limits">
         {hydrated ? (
           <ToggleRow

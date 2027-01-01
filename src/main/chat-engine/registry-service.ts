@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { powerMonitor } from "electron";
 import type { ChatEngineRuntime } from "@shared/chat-engine";
+import { COMPACTED_TEXT } from "@shared/chat-limit";
 import { isSessionPane } from "@shared/agent-sessions";
 import { signalAgentBoardChanged } from "../agent-board-signal";
 import { codaraHome } from "../codara-home";
@@ -15,6 +16,7 @@ import { onActiveAccountsChanged } from "../orchestration/unified-account-regist
 import { getPreferenceCached, onPreferenceChange } from "../preferences-store";
 import { terminalPanePlacement } from "../terminal-agent-notify";
 import { requestTerminalOp } from "../terminal-bridge";
+import { AutoCompact } from "./auto-compact";
 import { LimitWaits } from "./limit-waits";
 import { PastFileStore } from "./past";
 import type { OpenChat } from "./engine";
@@ -37,12 +39,22 @@ async function activeLogin(runtime: ChatEngineRuntime): Promise<string | null> {
 }
 
 /** The app's one registry, wired to its real parts. */
-export function createChatRegistry(waitsFile: string): { registry: ChatRegistry; store: ChatFileStore; waits: LimitWaits; cutOff(): OpenChat[] } {
+export function createChatRegistry(waitsFile: string): { registry: ChatRegistry; store: ChatFileStore; waits: LimitWaits; cutOff(): OpenChat[]; makeRoom(chat: OpenChat): Promise<void> } {
   const store = new ChatFileStore(join(codaraHome(), "chat-engine", "sessions"));
   const visuals = loadVisualModules();
   const studio = new StudioChats(findChatTranscript, {
     userWrote: ({ paneId }) => waits.cancel(paneId),
     continuing: (now) => waits.soon(now),
+  });
+  const tell = async (chat: OpenChat, text: string) => {
+    // The turn it starts is the answer to the agent that started this one.
+    if (chat.paneId && isSessionPane(chat.paneId)) (await startedAgents()).agentSessions().notePrompt(chat.paneId, text);
+    return studio.send(chat, text, "studio");
+  };
+  const autoCompact = new AutoCompact({
+    enabled: () => getPreferenceCached("compactLongChats") !== false,
+    resume: (chat) => tell(chat, COMPACTED_TEXT),
+    log: (message) => logMain("chat-engine", message),
   });
   const waits: LimitWaits = new LimitWaits({
     file: waitsFile,
@@ -51,11 +63,7 @@ export function createChatRegistry(waitsFile: string): { registry: ChatRegistry;
     wake: async (paneId) => isSessionPane(paneId) && !terminalPanePlacement(paneId) ? (await startedAgents()).sessionChats().wake(paneId)
       : requestTerminalOp<{ refused?: string | null }>("wakeAgent", { paneId }, { timeoutMs: 60_000 }),
     login: activeLogin,
-    send: async (chat, text) => {
-      // The turn it starts is the answer to the agent that started this one.
-      if (chat.paneId && isSessionPane(chat.paneId)) (await startedAgents()).agentSessions().notePrompt(chat.paneId, text);
-      return studio.send(chat, text, "studio");
-    },
+    send: tell,
     changed: signalAgentBoardChanged,
     log: (message) => logMain("chat-engine", message),
   });
@@ -71,7 +79,9 @@ export function createChatRegistry(waitsFile: string): { registry: ChatRegistry;
     publish(envelope) {
       tellEach([(told) => studio.event(told), announceChatEvent, ({ id, event }) => {
         const chat = registry.peek(id);
-        if (chat) waits.event(chat, event);
+        if (!chat) return;
+        waits.event(chat, event);
+        autoCompact.event(chat, event);
       }], envelope, (message) => logMain("chat-engine", message));
       const contents = getTrustedMainWindow()?.webContents;
       if (!contents || contents.isDestroyed()) return;
@@ -103,5 +113,5 @@ export function createChatRegistry(waitsFile: string): { registry: ChatRegistry;
   });
   powerMonitor.on("resume", () => { setTimeout(() => waits.check(), AFTER_SLEEP_MS); });
   void waits.load();
-  return { registry, store, waits, cutOff: () => studio.cutOff(Date.now()) };
+  return { registry, store, waits, cutOff: () => studio.cutOff(Date.now()), makeRoom: (chat) => autoCompact.makeRoom(chat) };
 }

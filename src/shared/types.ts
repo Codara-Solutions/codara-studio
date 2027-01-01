@@ -1405,6 +1405,9 @@ export interface AppPreferences {
   // Codara does not make each open session ask which account to use. Never
   // set on the person's own Claude login or home.
   claudeSkipAccountPrompt?: boolean;
+  // When true (default), long chats are compacted by themselves, from 300k
+  // tokens at a quiet moment (src/main/chat-engine/auto-compact.ts).
+  compactLongChats?: boolean;
   // When true (default), a chat stopped by a usage limit goes on by itself a
   // little after the limit resets (src/main/chat-engine/limit-waits.ts).
   continueAfterLimit?: boolean;
@@ -1687,6 +1690,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   browserCpuHintDismissed: false,
   claudeFollowsActiveAccount: true,
   claudeSkipAccountPrompt: true,
+  compactLongChats: true,
   continueAfterLimit: true,
   keepAwakeMode: "agents",
   keepAwakeScreenOn: false,

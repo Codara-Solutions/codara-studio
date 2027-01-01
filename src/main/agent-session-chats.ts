@@ -46,6 +46,8 @@ export class SessionChatError extends Error {
 export interface SessionChatsDeps {
   sessions: AgentSessions;
   open(request: ChatOpenRequest): Promise<ChatResult<ChatSnapshot>>;
+  /** Compacts the chat first when it has grown too long. */
+  makeRoom?(chat: OpenChat): Promise<void>;
   /** The session's chat was moved to a tab, which now decides when it closes. */
   inTab(paneId: string): boolean;
   /** The messages of a conversation whose process ended before this Studio started. */
@@ -150,6 +152,7 @@ export class SessionChats {
     if (!chat) return "Its agent stopped while it was starting. Try again.";
     if (exceedsLimit(chatLimit(chat.current), allowed)) return MORE_ACCESS;
     if (!chatIsFree(chat)) return chat.current.queue.length ? "The user has messages waiting in it." : "The user is talking with it now. Try again when that turn ends.";
+    await this.deps.makeRoom?.(chat);
     // Before it goes out: the turn it starts answers this message.
     this.deps.sessions.notePrompt(record.id, text);
     return sendToChat(chat, text, "agent");
