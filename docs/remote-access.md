@@ -146,7 +146,7 @@ encrypted stream, and `production.ts` binds it to the app's live services.
 
   | Method | Answer |
   | --- | --- |
-  | `chats.overview {}` | `{ workspaces, chats, agents }`: every chat, the ones that rest too, and what a new chat of each agent can start with |
+  | `chats.overview {}` | `{ workspaces, chats, agents }`: every workspace with its colour and icon, every chat, the ones that rest too, and what a new chat of each agent can start with |
   | `chats.open { key }` | `{ chatId }`; wakes a chat that rests |
   | `chats.start { once, workspaceId, runtime, settings?, newWorktree? }` | `{ key, chatId }`; the same `once` is the same chat |
   | `chats.trust { workspaceId }` | `{}`; after the error `needs-trust`, then start again with the same `once` |

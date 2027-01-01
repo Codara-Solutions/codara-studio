@@ -23,7 +23,7 @@ export interface PhoneChatSummary extends ComputerChat {
 }
 
 export interface PhoneChatOverview {
-  workspaces: { id: string; name: string; branch?: string; /** The workspace this worktree was made from. */ parentId?: string }[];
+  workspaces: { id: string; name: string; branch?: string; /** The workspace this worktree was made from. */ parentId?: string; color?: string; icon?: string }[];
   chats: PhoneChatSummary[];
   agents: PhoneChatAgent[];
 }

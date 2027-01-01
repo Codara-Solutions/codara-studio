@@ -61,7 +61,7 @@ async function studio(options = {}) {
   const state = globalThis.__PHONE = {
     registry, trusted: [], asked: [], open: (request) => registry.open(request),
     workspaces: [
-      { id: "ws", name: "App", cwd: "/work/app" },
+      { id: "ws", name: "App", cwd: "/work/app", color: "#ff8800", icon: "cart" },
       { id: "tree", name: "App fix", cwd: "/work/tree", copyBranch: { branch: "fix", repoCwd: "/work/app" } },
       { id: "far", name: "Server", cwd: "ssh://host/srv" },
     ],
@@ -167,7 +167,7 @@ test("the overview has every chat, also one that rests, and what a new one can s
   it.agent.emit(said("a1", "Sub steps", { parentId: "x" }));
   it.agent.emit(said("a2", `Fixed\n  the ${"long ".repeat(100)}tail`, { at: 5_000 }));
   const seen = await call("chats.overview");
-  assert.deepEqual(seen.workspaces, [{ id: "ws", name: "App" }, { id: "tree", name: "App fix", branch: "fix", parentId: "ws" }]);
+  assert.deepEqual(seen.workspaces, [{ id: "ws", name: "App", color: "#ff8800", icon: "cart" }, { id: "tree", name: "App fix", branch: "fix", parentId: "ws" }]);
   const [running, resting] = seen.chats;
   assert.deepEqual([running.key, running.workspaceId, running.state, running.at], [`${it.prefix}-run`, "ws", "idle", 5_000]);
   assert.match(running.detail, /^Fixed the long/);
