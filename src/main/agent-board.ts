@@ -66,13 +66,17 @@ async function tellWindow(change: SettledChange): Promise<boolean> {
   return true;
 }
 
-export const settleAgentFromPhone = followSettled({
-  events: onChatEvent,
-  paneOf: (chatId) => openChats().find((chat) => chat.id === chatId)?.paneId ?? null,
-  tell: tellWindow,
-});
+let settle: ReturnType<typeof followSettled> | null = null;
+
+/** False: no window is there to keep it. */
+export const settleAgentFromPhone = async (paneId: string, settled: boolean): Promise<boolean> => (await settle?.(paneId, settled)) ?? false;
 
 export function registerAgentBoardIpc(handle: IpcHandle): void {
+  settle = followSettled({
+    events: onChatEvent,
+    paneOf: (chatId) => openChats().find((chat) => chat.id === chatId)?.paneId ?? null,
+    tell: tellWindow,
+  });
   handle("agentBoard:activity", async () => agentBoardActivity());
   handle("agentBoard:finishedPanes", async () => closableFinishedPanes());
   handle("agentBoard:settled", async (_e, paneIds: unknown) => rememberSettled(paneIds));
