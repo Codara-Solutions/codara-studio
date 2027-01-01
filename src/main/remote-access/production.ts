@@ -14,7 +14,7 @@ import { readGitHubReviewPage, submitGitHubReview } from "../github-review";
 import { BrowserWindow, app, nativeImage, shell } from "electron";
 import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
-import { open, readdir, realpath } from "node:fs/promises";
+import { open, readdir, realpath, rmdir } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, extname, join, posix, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -1235,7 +1235,13 @@ async function addWorkspaceForRemote(input: {
       workspaceRailOrder: [...(state.workspaceRailOrder ?? []), workspace.id],
       activeWorkspaceId: state.activeWorkspaceId ?? workspace.id,
     };
-    await saveState(next);
+    try {
+      await saveState(next);
+    } catch (cause) {
+      // Left behind, it would refuse the next try: its name is taken.
+      if (input.newFolder !== undefined) await rmdir(selected.path).catch(() => undefined);
+      throw cause;
+    }
     setAllowedRoots(next.workspaces.map((candidate) => candidate.cwd));
     broadcastStateChanged(next);
     return workspaceInfo(workspace);

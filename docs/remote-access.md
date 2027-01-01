@@ -32,7 +32,10 @@ A paired phone can:
   files in them. A phone cannot add the home folder itself, a disk root,
   Codara's own folder, or a folder where apps keep settings and sign-ins
   (the dot folders in your home folder, such as `~/.ssh`, and `~/Library` or
-  `AppData`). Add those on the computer if you really need them;
+  `AppData`). Add those on the computer if you really need them. With
+  `newFolder`, `workspaces.add` first makes an empty folder of that name in
+  `path`, under the same rules. An older Studio ignores `newFolder` and adds
+  `path` itself, so a phone offers it only when `chats.overview` has `groups`;
 - read git status and history, and work with GitHub pull requests and issues
   (review, publish, merge, auto-merge);
 - follow Cora runs, send messages, stop, resume and undo, and edit a run's
