@@ -105,7 +105,8 @@ export class SessionChats {
     id: string; runtime: AgentSessionRuntime; cwd: string; workspaceId: string; model: string | null; effort: string | null; brief: string;
     limit(): Promise<PermissionLimit | null>;
   }): Promise<{ chat: AgentSessionChat; nativeSessionId?: string }> {
-    const { id, runtime, model, effort } = input;
+    const { id, runtime } = input;
+    const { model, effort } = chatModel(input);
     const permissionMode = sessionChatMode(runtime, await input.limit());
     if (permissionMode === null) throw new SessionChatError("This agent has no mode as strict as your chat's.", true);
     const opened = await this.deps.open({
@@ -275,6 +276,12 @@ export class SessionChats {
       paneId, at, resumed, failed: status === "error", message: status === "stopped" ? null : message, stopped: status === "stopped",
     });
   }
+}
+
+/** `agy models` and its --model put the level in the name; over ACP Antigravity has it as a setting of its own. */
+function chatModel({ runtime, model, effort }: { runtime: AgentSessionRuntime; model: string | null; effort: string | null }) {
+  const named = runtime === "antigravity" ? /^(.+)-(low|medium|high|xhigh)$/.exec(model ?? "") : null;
+  return named ? { model: named[1], effort: effort ?? named[2] } : { model, effort };
 }
 
 // An agent keeps its own model when it does not know the one asked for, and
