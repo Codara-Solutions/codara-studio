@@ -31,6 +31,10 @@ interface Followed {
   session: ChatSession | null;
 }
 
+const anyRuns = (items: Iterable<ToolItem>, now: number): boolean => [...items].some((item) => reportedTaskRuns({
+  shell: item.kind !== "subagent", service: isServiceCommand(item.title, item.detail), since: item.at,
+}, now));
+
 /** Where each CLI keeps a session, for the readers that open its file. */
 export type FindTranscript = (runtime: OpenChat["runtime"], sessionId: string, cwd: string) => Promise<string | null>;
 
@@ -81,14 +85,18 @@ export class StudioChats implements PaneChats {
     for (const { chat, background } of this.chats.values()) {
       if (chat.phase !== "live") continue;
       const continues = chat.paneId !== null && continuing.delete(chat.paneId);
-      const running = chat.working === "working" || [...background.values()].some((item) => reportedTaskRuns({
-        shell: item.kind !== "subagent", service: isServiceCommand(item.title, item.detail), since: item.at,
-      }, now));
+      const running = chat.working === "working" || anyRuns(background.values(), now);
       if (running) count.working += 1;
       else if (chat.working === null && (continues || chat.wakesSoon(now))) count.waking += 1;
     }
     count.waking += continuing.size;
     return count;
+  }
+
+  /** Chats a quit stops in the middle of something. Work left running counts only where the agent wakes for it. */
+  cutOff(now: number): OpenChat[] {
+    return [...this.chats.values()].filter(({ chat, background }) => chat.phase === "live" &&
+      (chat.working !== null || chat.runtime === "claude" && anyRuns(background.values(), now))).map(({ chat }) => chat);
   }
 
   async send(chat: OpenChat, text: string, author: MessageAuthor): Promise<string | null> {

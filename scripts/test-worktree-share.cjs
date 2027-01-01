@@ -8,6 +8,7 @@ const { execFileSync, spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { waitUntil } = require("./wait-until.cjs");
 
 const ROOT = path.join(__dirname, "..");
 const MAC = process.platform === "darwin";
@@ -352,6 +353,16 @@ async function deciding(service) {
     await settled();
     return jobs.splice(0).length;
   };
+  // Where one must start: a busy machine needs longer than the time above.
+  const started = async () => {
+    await waitUntil(() => jobs.length, "a share to start");
+    await settled();
+  };
+  const shared = async () => {
+    share.turnEnded();
+    await started();
+    return jobs.splice(0).length;
+  };
 
   await test("an agent's own install is shared after its turn, once per install", async () => {
     battery = true;
@@ -365,11 +376,11 @@ async function deciding(service) {
     programs = null;
     assert.equal(await turn(), 0, "unknown what runs");
     programs = ["npm run dev"];
-    assert.equal(await turn(), 1);
+    assert.equal(await shared(), 1);
     assert.equal(await turn(), 0, "the same install");
     fs.rmSync(modulesOf(trees[0]), { recursive: true });
     install(trees[0], "newer");
-    assert.equal(await turn(), 1, "a new install");
+    assert.equal(await shared(), 1, "a new install");
     assert.equal(git(trees[0], "status"), undefined);
     assert.equal(execFileSync("git", ["-C", trees[0], "status", "--porcelain", "--", ":!node_modules"], { encoding: "utf8" }), "");
   });
@@ -377,13 +388,13 @@ async function deciding(service) {
   await test("setup's end shares, a removal stops it, and the main checkout is only read", async () => {
     hold = true;
     share.setupSucceeded(trees[1]);
-    await settled();
+    await started();
     assert.equal(jobs.length, 1);
     await share.release(trees[1]);
     hold = null;
     assert.equal(jobs.splice(0).length, 1);
     share.setupSucceeded(trees[1]);
-    await settled();
+    await started();
     assert.equal(jobs.splice(0).length, 1, "a stopped one is not counted as done");
     assert.equal(await share.share(repo), null);
     assert.equal(await share.share(trees[2]), null, "nothing installed");
@@ -395,9 +406,9 @@ async function deciding(service) {
     install(trees[1], "again");
     hold = true;
     share.setupSucceeded(trees[1]);
-    await settled();
+    await started();
     share.setupSucceeded(trees[2]);
-    await settled();
+    await started();
     assert.equal(jobs.splice(0).length, 1, "one at a time");
     // Removing the one that waits must not wait for the one that runs.
     const waited = Date.now();
@@ -415,7 +426,7 @@ async function deciding(service) {
   await test("an install that begins during a share stops it, also one the user asked for", async () => {
     hold = true;
     const result = share.share(trees[2]);
-    await settled();
+    await started();
     assert.equal(jobs.splice(0).length, 1);
     programs = ["npm install left-pad"];
     assert.equal((await result).stopped, true);
@@ -461,7 +472,7 @@ async function deciding(service) {
     enabled = false;
     assert.equal(await turn(), 0);
     enabled = true;
-    assert.equal(await turn(), 1);
+    assert.equal(await shared(), 1);
   });
 
   await test("installers are told from other programs", async () => {

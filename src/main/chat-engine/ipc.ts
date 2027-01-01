@@ -9,6 +9,7 @@ import { logMain } from "../file-log";
 import { notePointedAgents } from "../pointed-agents";
 import { absolutePath, ChatInputError, parseId, parseIds, parseInput, parseOpenRequest, parseResponse, parseRuntime, parseSendOptions, parseSettings } from "./ipc-input";
 import { trustFolder } from "./launch-trust";
+import type { OpenChat } from "./engine";
 import type { LimitWaits } from "./limit-waits";
 import type { ChatRegistry } from "./registry";
 import { announceChatStopped } from "./studio-panes";
@@ -17,7 +18,7 @@ import type { ChatFileStore } from "./store";
 // window.spark.chatEngine in main. The engine loads with the first chat, so a
 // Studio without one pays only for this file.
 
-interface Engine { registry: ChatRegistry; store: ChatFileStore; waits: LimitWaits }
+interface Engine { registry: ChatRegistry; store: ChatFileStore; waits: LimitWaits; cutOff(): OpenChat[] }
 
 let service: Promise<Engine> | null = null;
 let open: ChatRegistry | null = null;
@@ -64,6 +65,10 @@ export function chatsMidTurn(): TerminalAgentMidTurn[] {
 }
 
 export async function closeAllChats(withinMs: number): Promise<void> {
+  if (service) {
+    const { waits, cutOff } = await service;
+    await waits.close(cutOff()).catch(() => logMain("chat-engine", "the chats that were working could not be saved"));
+  }
   const left = await open?.closeAll(withinMs);
   if (left) logMain("chat-engine", `${left} chat(s) had not confirmed their exit when Studio quit`);
 }
