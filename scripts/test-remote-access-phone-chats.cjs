@@ -61,7 +61,7 @@ async function studio(options = {}) {
   const { registry, fake } = createWorld(mod, options);
   const listeners = new Set();
   const state = globalThis.__PHONE = {
-    registry, trusted: [], asked: [], children: [], pages: {}, open: (request) => registry.open(request),
+    registry, trusted: [], asked: [], children: [], rested: [], pages: {}, open: (request) => registry.open(request),
     workspaces: [
       { id: "ws", name: "App", cwd: "/work/app", color: "#ff8800", icon: "cart" },
       { id: "tree", name: "App fix", cwd: "/work/tree", copyBranch: { branch: "fix", repoCwd: "/work/app" } },
@@ -105,11 +105,8 @@ async function studio(options = {}) {
     sessions: {
       chat: mod.phoneSessions.chat,
       children: async () => state.children,
-      open: async (id, wake) => {
-        if (!wake) return { ok: true, value: { snapshot: { ...registry.peek(chatId).snapshot(), id: `saved:${id}`, state: "closed" } } };
-        const opened = await registry.open({ runtime: "codex", cwd: "/work/app", paneId: id, workspaceId: "ws" });
-        return opened.ok ? { ok: true, value: { snapshot: opened.value } } : opened;
-      },
+      saved: async (id) => ({ ok: true, value: { ...registry.peek(chatId).snapshot(), id: `saved:${id}`, state: "closed", items: state.rested } }),
+      wake: (id) => registry.open({ runtime: "codex", cwd: "/work/app", paneId: id, workspaceId: "ws" }),
     },
     page: async (id) => state.pages[id] ?? null,
     events: (listener) => {
@@ -203,12 +200,18 @@ test("an agent that an agent started is read at rest without starting it, and wo
   const resting = await call("chats.open", { key });
   assert.equal(resting.chatId, `saved:${key}`);
   assert.equal((await call("chats.follow", resting)).snapshot.state, "closed");
+  it.state.rested = Array.from({ length: 70 }, (_, index) => ({ id: `s${index}`, turnId: null, at: index, type: "assistant", text: `${index}`, streaming: false }));
+  const { snapshot } = await call("chats.follow", resting);
+  assert.equal(snapshot.earlier, true);
+  const older = await call("chats.earlier", { ...resting, itemId: snapshot.items[0].id });
+  assert.deepEqual([older.items.length + snapshot.items.length, older.items[0].id, older.earlier], [70, "s0", false]);
+  assert.equal((await call("chats.children", resting)).children.length, 1);
   assert.equal(it.fake.running(), 1, "reading it started nothing");
 
   const { chatId } = await call("chats.open", { key, wake: true });
   assert.equal(it.fake.running(), 2);
   assert.equal((await call("chats.open", { key })).chatId, chatId);
-  await call("chats.follow", { chatId });
+  assert.equal((await call("chats.follow", resting)).snapshot.id, chatId, "it runs by now, so it is followed live");
   await call("chats.post", { chatId, clientId: "c-1", text: "Go on" });
   it.fake.last.turn("t1");
   await waitUntil(() => events().some(({ id, event }) => id === chatId && event.type === "turn-started"), "its events");
@@ -247,6 +250,15 @@ test("the policy of a page for the phone comes before anything the page brings",
   const gallery = made({ kind: "card", card: { type: "gallery", images: [{ path: "/a.png", caption: "<b>{{x}}" }] } }, { images: ["data:image/png;base64,AA"] });
   assert.ok(gallery.includes("data:image/png;base64,AA") && gallery.includes("&lt;b>{{x}}"));
   assert.equal(made({ kind: "mcp-app", server: "s", tool: "t", resourceUri: "u" }), null);
+});
+
+test("an agent's session that has a tab wakes like every other tab", async (it) => {
+  const { call } = await it.phone();
+  const key = "as-00000000-0000-4000-8000-000000000002";
+  it.state.tabs = it.state.tabs.map((tab) => (tab.paneId === `${it.prefix}-rest` ? { ...tab, paneId: key } : tab));
+  const { chatId } = await call("chats.open", { key });
+  assert.ok(!chatId.startsWith("saved:"));
+  assert.equal(it.fake.running(), 2);
 });
 
 test("a chat that rests is opened once, and both can be closed", async (it) => {

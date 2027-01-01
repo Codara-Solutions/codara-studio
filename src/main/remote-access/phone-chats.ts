@@ -83,8 +83,6 @@ export class PhoneChats {
   readonly once: Once;
   private readonly sessions = new Set<Session>();
   private stop: (() => void) | null = null;
-  /** The page a phone is fetching, until it has the last part. */
-  private lastPage: { about: string; page: string; version: string } | null = null;
   private readonly pictures = new Map<string, Map<string, RemoteImageAttachment>>();
   /** Worktrees made for a start that has no chat yet, by its device and `once`. */
   private readonly worktrees = new Map<string, { from: string; workspaceId: string }>();
@@ -187,17 +185,16 @@ export class PhoneChats {
   }
 
   async open(key: string, wake: boolean): Promise<ChatResult<{ chatId: string }>> {
+    const { backend, sessions } = this.deps;
     const running = this.find(key);
     if (running) return { ok: true, value: { chatId: running.id } };
-    if (!isSessionPane(key)) {
-      const opened = await this.deps.backend.open(key);
-      return opened.ok ? { ok: true, value: { chatId: opened.value.id } } : opened;
-    }
-    const opened = await this.deps.sessions.open(key, wake);
-    return opened.ok ? { ok: true, value: { chatId: opened.value.snapshot.id } } : opened;
+    // One the user gave a tab keeps its id, and wakes like every other tab.
+    const inTab = !isSessionPane(key) || (await backend.overview()).chats.some((chat) => chat.key === key);
+    const opened = await (inTab ? backend.open(key) : wake ? sessions.wake(key) : sessions.saved(key));
+    return opened.ok ? { ok: true, value: { chatId: opened.value.id } } : opened;
   }
 
-  async children(chat: OpenChat): Promise<PhoneChatChild[]> {
+  async children(chat: Pick<ChatSnapshot, "paneId" | "runtime" | "nativeSessionId">): Promise<PhoneChatChild[]> {
     const children = await this.deps.sessions.children(chat);
     return thatFit([...children].sort((a, b) => b.startedAt - a.startedAt).map((child): PhoneChatChild => {
       const detail = (child.status === "working" ? child.activity : child.detail)?.replace(/\s+/g, " ").trim().slice(0, DETAIL_CHARS);
@@ -207,21 +204,6 @@ export class PhoneChats {
         ...(child.endedAt ? { endedAt: child.endedAt } : {}), ...(child.stopped ? { stopped: true } : {}),
       };
     }), CHILDREN_BYTES);
-  }
-
-  async visual(visualId: string, theme: unknown, at: number): Promise<PhoneVisualPart | null> {
-    const about = JSON.stringify([visualId, theme ?? null]);
-    // The first part reads it anew; the others belong to what that one read.
-    if (at === 0 || this.lastPage?.about !== about) {
-      const page = await this.deps.page(visualId, theme);
-      if (page === null) return null;
-      this.lastPage = { about, page, version: createHash("sha256").update(page).digest("base64url").slice(0, 16) };
-    }
-    const { page, version } = this.lastPage;
-    let text = page.slice(at, at + PART_CHARS);
-    while (bytes(text) > PART_BYTES) text = text.slice(0, text.length >> 1);
-    if (at + text.length >= page.length) this.lastPage = null;
-    return { text, size: page.length, version };
   }
 
   async overview(): Promise<PhoneChatOverview> {
@@ -257,6 +239,8 @@ class Session implements PhoneChatSession {
   private readonly followed = new Set<string>();
   /** Chats with events that were left out while the network was behind. */
   private readonly behind = new Set<string>();
+  /** The page it is fetching, until it has the last part. */
+  private page: { about: string; text: string; version: string } | null = null;
   private closed = false;
 
   constructor(private readonly chats: PhoneChats, private readonly device: string, private readonly connection: PhoneConnection) {}
@@ -267,7 +251,23 @@ class Session implements PhoneChatSession {
     this.closed = true;
     this.followed.clear();
     this.behind.clear();
+    this.page = null;
     this.chats.follows(this, false);
+  }
+
+  private async visual(visualId: string, theme: unknown, at: number): Promise<PhoneVisualPart | null> {
+    const about = JSON.stringify([visualId, theme ?? null]);
+    // The first part reads it anew; the others belong to what that one read.
+    let read = at > 0 && this.page?.about === about ? this.page : null;
+    if (!read) {
+      const text = await this.chats.deps.page(visualId, theme);
+      if (text === null) return null;
+      read = { about, text, version: createHash("sha256").update(text).digest("base64url").slice(0, 16) };
+    }
+    let text = read.text.slice(at, at + PART_CHARS);
+    while (bytes(text) > PART_BYTES) text = text.slice(0, text.length >> 1);
+    this.page = this.closed || at + text.length >= read.text.length ? null : read;
+    return { text, size: read.text.length, version: read.version };
   }
 
   async run(method: PhoneChatMethod, params: Params): Promise<ChatResult<unknown>> {
@@ -281,12 +281,10 @@ class Session implements PhoneChatSession {
       case "chats.start": return this.chats.start(this.device, params);
       case "chats.trust": return empty(await this.chats.trust(parseId(params.workspaceId, "workspace")));
       case "chats.close": return empty(await deps.close(parseId(params.key), params.force === true));
-      case "chats.open": {
-        return this.chats.open(parseId(params.key), params.wake === true);
-      }
+      case "chats.open": return this.chats.open(parseId(params.key), params.wake === true);
       case "chats.visual": {
         const at = typeof params.at === "number" && Number.isSafeInteger(params.at) && params.at > 0 ? params.at : 0;
-        const part = await this.chats.visual(parseId(params.visualId, "visual"), params.theme, at);
+        const part = await this.visual(parseId(params.visualId, "visual"), params.theme, at);
         return part ? { ok: true, value: part } : { ok: false, error: "This can only be seen on your computer." };
       }
       case "chats.unfollow":
@@ -296,12 +294,10 @@ class Session implements PhoneChatSession {
     }
 
     const chatId = parseId(params.chatId);
-    const chat = this.chats.find(chatId);
-    if (!chat) {
-      if (method !== "chats.follow" || !chatId.startsWith(SAVED)) return GONE;
-      const saved = await deps.sessions.open(chatId.slice(SAVED.length), false);
-      return saved.ok ? { ok: true, value: snapshotForPhone(saved.value.snapshot) } : saved;
-    }
+    const session = chatId.startsWith(SAVED) ? chatId.slice(SAVED.length) : null;
+    // One at rest may have been given more work meanwhile.
+    const chat = this.chats.find(session ?? chatId);
+    if (!chat) return session === null ? GONE : this.atRest(method, session, params);
     const { id } = chat;
     switch (method) {
       case "chats.children": return { ok: true, value: { children: await this.chats.children(chat) } };
@@ -352,6 +348,18 @@ class Session implements PhoneChatSession {
     }
     // Too large: the gap makes the phone follow it again, which cuts it.
     this.connection.event(eventForPhone(envelope, this.chats.find(id)) ?? catchUpEvent(id, seq + 1));
+  }
+
+  /** What can be read of an agent that an agent started, without starting it. */
+  private async atRest(method: PhoneChatMethod, session: string, params: Params): Promise<ChatResult<unknown>> {
+    if (method !== "chats.follow" && method !== "chats.earlier" && method !== "chats.children") return GONE;
+    const saved = await this.chats.deps.sessions.saved(session);
+    if (!saved.ok) return saved;
+    if (method === "chats.follow") return { ok: true, value: snapshotForPhone(saved.value) };
+    if (method === "chats.children") return { ok: true, value: { children: await this.chats.children(saved.value) } };
+    const { items } = saved.value;
+    const older = newestThatFit(items.slice(0, Math.max(0, indexOfItem(items, parseId(params.itemId, "message")))));
+    return { ok: true, value: { items: older.items, earlier: older.cut } };
   }
 
   drained(): void {

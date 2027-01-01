@@ -157,7 +157,7 @@ encrypted stream, and `production.ts` binds it to the app's live services.
   | `chats.configure { chatId, settings }` | `{}` |
   | `chats.unqueue { chatId, queuedId, once }` | `{ text, skill?, imageCount? }`; its pictures do not come back |
   | `chats.children { chatId }` | `{ children }`: the agents this chat started, each in a chat of its own. Its `id` is the key for `chats.open` |
-  | `chats.visual { visualId, theme, at? }` | `{ text, size, version }`: a page, chart, diagram or gallery as one HTML page, in parts. `at` is where to go on |
+  | `chats.visual { visualId, theme, at? }` | `{ text, size, version }`: a page, chart, diagram or gallery as one HTML page, in parts. `at` is where to go on. An agent wrote it: show it only in a sandboxed frame without an origin, and refuse every navigation |
   | `chats.compact { chatId }` | `{}` |
   | `chats.close { key, force? }` | `{}`; closes its tab. Refused while the agent works, unless forced |
 

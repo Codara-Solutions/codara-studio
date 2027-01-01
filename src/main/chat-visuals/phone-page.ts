@@ -22,6 +22,11 @@ for(const svg of document.querySelectorAll(".mermaid svg")){const wide=parseFloa
 const escaped = (text: string): string => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 const values = (scope: Record<string, unknown>): string => `v-scope="${escaped(JSON.stringify(scope))}"`;
 
+/** Names are keys in the kit: one that reads as a number, or as "x", would move or go missing. What is put before them has no width. */
+function series(named: readonly { name: string; values: readonly unknown[] }[]): Record<string, unknown> {
+  return Object.fromEntries(named.map(({ name, values: all }, index) => ["\u200b".repeat(index + 1) + name, all]));
+}
+
 function chartPage(unit: string | undefined, chart: string, scope: Record<string, unknown>, data: string, before = ""): string {
   return `<div ${values(scope)}>${before}<div chart="${chart}" unit="${escaped(unit ?? "")}" data="${data}"></div></div>`;
 }
@@ -39,13 +44,13 @@ function cardPage(card: ChatCard, theme: VisualTheme, images: readonly (string |
     case "numbers": {
       const { unit, columns, rows, quantities } = card.answer;
       const x = rows.map(({ label }) => label);
-      if (!quantities) return chartPage(unit, "bar", { d: { x, ...Object.fromEntries(columns.map((name, index) => [name, rows.map((row) => row.values[index])])) } }, "d");
+      if (!quantities) return chartPage(unit, "bar", { d: { x, ...series(columns.map((name, index) => ({ name, values: rows.map((row) => row.values[index]) }))) } }, "d");
       return chartPage(unit, "bar", { x, names: columns, rates: rows.map((row) => row.values), q: quantities },
         "{x: x, Total: rates.map(r => r.reduce((sum, rate, i) => sum + rate * (+q[i] || 0), 0))}",
         '<div class="controls"><label v-for="(name, i) in names">{{ name }} <input type="number" min="0" max="1000000" v-model="q[i]"></label></div>');
     }
     case "chart": return chartPage(card.unit, card.chart === "pie" ? "bar" : card.chart,
-      { d: { x: card.x, ...Object.fromEntries(card.series.map(({ name, values: all }) => [name, all])) } }, "d");
+      { d: { x: card.x, ...series(card.series) } }, "d");
     case "diagram": {
       const source = escaped(card.mermaid);
       if (!network) return `<pre v-pre>${source}</pre>`;
