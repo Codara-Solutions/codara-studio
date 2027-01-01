@@ -354,6 +354,8 @@ class Session implements PhoneChatSession {
   private async atRest(method: PhoneChatMethod, session: string, params: Params): Promise<ChatResult<unknown>> {
     if (method !== "chats.follow" && method !== "chats.earlier" && method !== "chats.children") return GONE;
     const saved = await this.chats.deps.sessions.saved(session);
+    // It was given more work while this waited.
+    if (this.chats.find(session)) return this.run(method, params);
     if (!saved.ok) return saved;
     if (method === "chats.follow") return { ok: true, value: snapshotForPhone(saved.value) };
     if (method === "chats.children") return { ok: true, value: { children: await this.chats.children(saved.value) } };
