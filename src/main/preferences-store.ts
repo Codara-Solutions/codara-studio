@@ -409,7 +409,7 @@ function normalize(
     // Opt-in: the phone Remote Access listener. Off for absent/invalid
     // values, so an existing preference file never turns a network listener
     // on by surprise.
-    continueAfterLimit: src.continueAfterLimit === true,
+    continueAfterLimit: src.continueAfterLimit !== false,
     remotePairFromAnyNetwork: src.remotePairFromAnyNetwork === true,
     remoteAccessEnabled:
       typeof src.remoteAccessEnabled === "boolean"

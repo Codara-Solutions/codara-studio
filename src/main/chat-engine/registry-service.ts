@@ -46,7 +46,7 @@ export function createChatRegistry(waitsFile: string): { registry: ChatRegistry;
   });
   const waits: LimitWaits = new LimitWaits({
     file: waitsFile,
-    automatic: () => getPreferenceCached("continueAfterLimit") === true,
+    automatic: () => getPreferenceCached("continueAfterLimit") !== false,
     chat: (paneId) => registry.peekPane(paneId),
     wake: async (paneId) => isSessionPane(paneId) && !terminalPanePlacement(paneId) ? (await startedAgents()).sessionChats().wake(paneId)
       : requestTerminalOp<{ refused?: string | null }>("wakeAgent", { paneId }, { timeoutMs: 60_000 }),
