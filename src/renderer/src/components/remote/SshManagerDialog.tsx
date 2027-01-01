@@ -340,7 +340,7 @@ const SCOPE_NOTE = {
   manual: "Saved only in Studio.",
   "codara-cloud": "Saved from Codara Cloud boxes. Removing it here keeps the box.",
 };
-const REMOVE_NOTE = {
+export const REMOVE_NOTE = {
   "ssh-config": "It is only hidden here, and you can restore it below. Your SSH config, the machine and workspaces already on it stay as they are.",
   manual: "Studio forgets its address, so its open terminals drop and workspaces on it cannot connect until you add it again. The machine is not touched.",
   "codara-cloud": "The box is not touched, but its open terminals drop. Connect to it again from Codara Cloud boxes.",
