@@ -3790,8 +3790,10 @@ export class RpcSession {
         case "chats.close":
         case "chats.children":
         case "chats.visual":
+        case "chats.picture":
         case "chats.app":
         case "chats.limits":
+        case "chats.useAccount":
           await this.handlePhoneChat(id, method, params);
           return;
         case "terminal.list": {

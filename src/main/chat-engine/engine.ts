@@ -1238,6 +1238,10 @@ export class OpenChat {
     return this.unplaced.some((visual) => visual.id === id) || this.all().some((item) => item.type === "visual" && item.visual.id === id);
   }
 
+  pictureUrl(itemId: string, imageId: string): string | undefined {
+    return pictureUrlIn(this.all(), itemId, imageId);
+  }
+
   showVisual(visual: ChatVisual): boolean {
     if (this.phase !== "live") return false;
     this.deltas.flush();
@@ -1503,6 +1507,11 @@ const QUEUE_FULL = "Too much is waiting to be sent. Wait for the agent, or take 
 function tooMuch(queue: StoredMessage[]): boolean {
   const bytes = queue.reduce((sum, { input }) => sum + (input.images ?? []).reduce((size, image) => size + image.bytes.byteLength, 0), 0);
   return queue.length > ENGINE_LIMITS.queued || bytes > ENGINE_LIMITS.queuedBytes;
+}
+
+export function pictureUrlIn(items: readonly ChatItem[], itemId: string, imageId: string): string | undefined {
+  const item = items.find(({ id }) => id === itemId);
+  return item?.type === "user" ? item.images?.find(({ id }) => id === imageId)?.url : undefined;
 }
 
 function shownImage({ name, mime, bytes }: NonNullable<ChatInput["images"]>[number], id: string, shown: boolean): ChatImage {
