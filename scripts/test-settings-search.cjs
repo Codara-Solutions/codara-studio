@@ -359,10 +359,11 @@ async function main() {
   });
 
   check("a switch in the results flips what its page row flips", () => {
-    // The Machines page binds its switch in its own file.
+    // The Machines and Remote access pages bind their switches in their own files.
     const dialog =
       read(path.join(COMPONENTS, "SettingsDialog.tsx")) +
       read(path.join(COMPONENTS, "machines", "MachinesSettings.tsx")) +
+      read(path.join(COMPONENTS, "RemoteAccessSettings.tsx")) +
       read(AGENT_TOOLS_SECTION);
     for (const entry of entries.filter((item) => item.toggle)) {
       if (entry.toggle === "fastMode") {

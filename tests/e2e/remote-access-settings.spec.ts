@@ -92,6 +92,21 @@ test("remote access starts off, enables into a pairing QR, and turns back off", 
     expect(refused.stderr).toContain("closed the connection without pairing");
     expect(refused.code).not.toBe(0);
 
+    // "Pair from any network" is off until the user turns it on, and the next
+    // code then tells the phone it may use the relay.
+    expect(JSON.parse(pairing.qrPayload).relay).toBeUndefined();
+    const anyNetwork = dialog.getByRole("switch", { name: "Pair from any network" });
+    await expect(anyNetwork).toHaveAttribute("aria-checked", "false");
+    await anyNetwork.click({ force: true });
+    await expect(anyNetwork).toHaveAttribute("aria-checked", "true");
+    await expect
+      .poll(async () => JSON.parse((await mintPairingPayload(page)).qrPayload).relay)
+      .toBe(true);
+    await anyNetwork.click({ force: true });
+    await expect
+      .poll(async () => JSON.parse((await mintPairingPayload(page)).qrPayload).relay)
+      .toBeUndefined();
+
     // 5. Turning it back off tears the listener down and returns the panel to
     // the off state.
     await toggle.click({ force: true });
