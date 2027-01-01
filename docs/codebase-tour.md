@@ -481,7 +481,8 @@ pane on this computer shows (with Stop). A session another computer's Codara,
 or someone's own ssh, has open (a tmux client is attached) reads "Open
 elsewhere" and cannot be stopped; the kill command checks again on the
 machine. **Add a machine** reuses the SSH manager's host form, which also
-takes `user@host:port` (port 1 to 65535).
+takes `user@host:port` (port 1 to 65535). **Remove** does what the
+SSH manager's does, for a machine that is not connected.
 
 - **SSH manager.** `components/remote/SshManagerDialog.tsx` lists the same
   hosts. Hosts from `~/.ssh/config` can be edited and removed in Studio only:
