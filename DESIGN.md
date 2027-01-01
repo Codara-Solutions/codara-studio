@@ -1305,7 +1305,9 @@ section headers and the undo notice in the footer).
   Working has a blue dot and Needs you uses amber when occupied.
 - Show only agents that are open (2027-01-01, the owner: "only the ones
   opened!"). One that is asleep or not opened yet stays under Workspaces. A
-  sleeping parent stays while one of its subagents is open.
+  worktree's agent with no session here is not a row either ("I dont want to
+  see sub agents here"): an open parent counts its subagents. A sleeping
+  parent stays only while one of them waits for the user.
 - Put titles first. The accessible name and title tooltip include the
   agent and workspace. Needs you and
   Working have a second line for the current question or activity when

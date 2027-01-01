@@ -151,17 +151,13 @@ test("a background agent working in another workspace's repository shows on that
       expect(refused.hint).toMatch(/codara_worktree_create/);
     });
 
-    await test.step("in review, it reads done; the Agents tab lists it under Repo", async () => {
+    await test.step("in review, it reads done; the Agents tab, for open agents only, does not list it", async () => {
       await request("workspace.status", { ...caller, worktree: made.path, status: "in_review", note: "PR #1 is up" });
       const row = page.locator(`[data-workspace-id="${made.workspaceId}"]`);
       await expect(row.getByTestId("worktree-agent-line")).toHaveAttribute("data-state", "done", { timeout: 15_000 });
       await page.getByRole("tablist", { name: "Rail view" }).getByRole("tab", { name: /^Agents/ }).click();
-      const card = page.locator(`[data-agent-card="worktree:${made.workspaceId}"]`);
-      await expect(card).toBeVisible({ timeout: 15_000 });
-      // A row in Done is one line: its workspace and state are spoken.
-      await expect(card).toContainText("Fix the parser");
-      await expect(card.locator("[data-agent-card-open]")).toHaveAttribute("aria-label", /, done, .* in Repo/);
-      await shot(page, "agents-tab-background-agent.png", ".agent-inbox", ".agent-inbox");
+      await expect(page.locator(".agent-inbox")).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator(`[data-agent-card="worktree:${made.workspaceId}"]`)).toHaveCount(0);
       await page.getByRole("tablist", { name: "Rail view" }).getByRole("tab", { name: /^Workspaces/ }).click();
     });
 
