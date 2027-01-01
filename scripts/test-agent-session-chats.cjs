@@ -186,6 +186,12 @@ test("a child never starts or goes on with more than its parent may do", async (
   assert.equal(it.view().finalMessage, "One");
 });
 
+test("an Antigravity model named with its level starts as that model at that level", async () => {
+  const it = await child({ runtime: "antigravity", model: "gemini-4-neon-high" });
+  const { model, effort } = it.agent.context.request.settings;
+  assert.deepEqual([model, effort], ["gemini-4-neon", "high"]);
+});
+
 test("a model the agent does not take is refused, and nothing keeps running", async () => {
   await assert.rejects(child({ model: "nope", runs: { model: "gpt-real" } }), /did not take the model "nope"; it would use gpt-real/);
   assert.equal(world.fake.running(), 0);
