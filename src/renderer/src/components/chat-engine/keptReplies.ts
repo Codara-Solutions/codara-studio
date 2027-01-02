@@ -57,6 +57,14 @@ function answerBefore(blocks: Block[], last: number): number {
   return -1;
 }
 
+/** The answer this reply only added to, with no step between them, or -1: a hook can ask for more once the agent has answered. */
+function addedTo(blocks: Block[], at: number): number {
+  let index = at - 1;
+  for (let block = blocks[index]; block?.type === "work" && block.items.every(item => item.type === "reasoning"); block = blocks[index]) index--;
+  const text = index >= 0 ? replyOf(blocks[index]) : null;
+  return text && text.length >= ANSWER_LENGTH && !isProgress(text) ? index : -1;
+}
+
 /**
  * The last reply of each run. Work that ends in the background wakes the agent
  * for a run of its own, with no message from the user in between.
@@ -84,6 +92,9 @@ export function keptReplies(blocks: Block[]): Set<number> {
     // A short "still running" between the first answer and the last is old news; a question is not.
     if (order === 0 || order === ends.length - 1 || !isSignOff(text) || text.endsWith("?")) kept.add(end);
   });
+  for (const end of [...kept]) {
+    for (let index = addedTo(blocks, end); index >= 0; index = addedTo(blocks, index)) kept.add(index);
+  }
   // A message sent into the turn speaks to what stood right above it.
   for (let index = 1; index < blocks.length; index++) {
     const block = blocks[index];
