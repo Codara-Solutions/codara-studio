@@ -160,6 +160,8 @@ const tests = {
     const touch = scrcpy.touchMessage("down", 0.5, 1, 720, 1616);
     assert.equal(touch.length, 32);
     assert.deepEqual([touch[0], touch[1], touch.readInt32BE(10), touch.readInt32BE(14), touch.readUInt16BE(18), touch.readUInt16BE(20), touch.readUInt16BE(22)], [2, 0, 360, 1615, 720, 1616, 0xffff]);
+    assert.deepEqual([...scrcpy.keysMessage("a b")], [1, 0, 0, 0, 3, 97, 32, 98]);
+    assert.equal(scrcpy.keysMessage("ñ"), null, "the key map has no such key");
     const paste = scrcpy.pasteMessage("ñ");
     assert.deepEqual([...paste], [9, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 2, 0xc3, 0xb1]);
   },

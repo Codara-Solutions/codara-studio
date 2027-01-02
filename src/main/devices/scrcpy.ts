@@ -36,6 +36,16 @@ export function touchMessage(phase: TouchPhase, x: number, y: number, width: num
   return message;
 }
 
+/** Types it on the device's own key map, which has plain ASCII only. Null when the text needs a paste. */
+export function keysMessage(text: string): Buffer | null {
+  if (!/^[ -~]{1,300}$/.test(text)) return null;
+  const message = Buffer.alloc(5 + text.length);
+  message.writeUInt8(1, 0);
+  message.writeUInt32BE(text.length, 1);
+  message.write(text, 5, "latin1");
+  return message;
+}
+
 /** Sets the clipboard and presses paste; the device answers once it did. */
 export function pasteMessage(text: string): Buffer {
   const bytes = Buffer.from(text, "utf8");
