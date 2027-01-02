@@ -108,6 +108,7 @@ async function studio(options = {}) {
       return { ok: true, value: "made" };
     },
     close: (key, force) => backend.closeTab(key, force),
+    asked: () => state.open ?? {},
     settled: mod.settledPanes,
     settle: mod.followSettled({
       events: (listener) => { state.stopSettled = mod.panes.onChatEvent(listener); }, paneOf: (id) => mod.panes.openChats().find((chat) => chat.id === id)?.paneId ?? null,
@@ -294,6 +295,18 @@ test("a picture of a message comes small or whole, also of an agent at rest, and
   const resting = await call("chats.open", { key });
   assert.equal((await call("chats.picture", { ...resting, itemId: "s1", imageId: "p1" })).text, "small data:image/png;base64,BB");
   assert.equal(it.fake.running(), 1, "looking at it started nothing");
+});
+
+test("a finished chat that asked something waits for the user on the phone too", async (it) => {
+  const { call } = await it.phone();
+  const key = `${it.prefix}-run`;
+  const shown = async () => (await call("chats.overview")).chats.find((chat) => chat.key === key);
+  const before = await shown();
+  assert.equal(before.state, "idle");
+  it.state.open = { [key]: "Paint the gate green?" };
+  assert.deepEqual(await shown(), { ...before, state: "waiting", detail: "Paint the gate green?" });
+  it.state.open = {};
+  assert.deepEqual(await shown(), before);
 });
 
 test("the phone settles a chat and takes it back", async (it) => {
