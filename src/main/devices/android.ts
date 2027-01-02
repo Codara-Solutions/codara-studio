@@ -25,6 +25,9 @@ const AVD_NAME = "getprop ro.boot.qemu.avd_name; getprop ro.kernel.qemu.avd_name
 const ON_DEVICE = `/data/local/tmp/codara-scrcpy-${SCRCPY_VERSION}.jar`;
 // The emulator ends with Codara, however Codara ends: a crash closes the pipe too.
 const TIED_TO_STDIN = 'exec 3<&0; "$@" </dev/null 3<&- & p=$!; { cat <&3 >/dev/null; kill $p; } 2>/dev/null & wait $p';
+// The adb server outlives Codara. Started from here it would keep every file
+// Codara has open, its agent port and terminals among them.
+export const WITHOUT_OPEN_FILES = 'for f in /dev/fd/*; do n=${f##*/}; [ "$n" -gt 2 ] && eval "exec $n>&-"; done 2>/dev/null; exec "$@"';
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -293,6 +296,7 @@ export function androidBackend(): DeviceBackend {
   };
   /** Virtual device name to adb serial. Real phones are left out. */
   const running = async (adb: string): Promise<Map<string, string>> => {
+    await run("/bin/bash", ["-c", WITHOUT_OPEN_FILES, "bash", adb, "start-server"]).catch(() => undefined);
     const serials = [...(await run(adb, ["devices"])).toString().matchAll(/^(emulator-\d+)\s+device$/gm)].map((match) => match[1]);
     const names = await Promise.all(serials.map(async (serial) =>
       (await run(adb, ["-s", serial, "shell", AVD_NAME]).catch(() => Buffer.alloc(0))).toString().trim().split(/\s+/)[0]));

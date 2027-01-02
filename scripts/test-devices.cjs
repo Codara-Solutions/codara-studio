@@ -3,6 +3,7 @@
 // the adb and SSH sides against fakes, and codara_device's handler.
 
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const net = require("node:net");
 const os = require("node:os");
@@ -217,6 +218,14 @@ const tests = {
     await assert.rejects(android.adbSocket("emulator-5554", "localabstract:scrcpy_1", { port: silent.address().port, timeout: 50 }), /does not answer/);
     await held;
     silent.close();
+  },
+
+  "the adb server starts without the files Codara has open"() {
+    if (process.platform === "win32") return;
+    const run = (...command) => spawnSync("/bin/bash", ["-c", ...command], { stdio: ["ignore", "pipe", "pipe", "pipe"] }).stdout.toString().trim();
+    const probe = "{ true >&3; } 2>/dev/null && echo open || echo closed";
+    assert.equal(run(probe), "open");
+    assert.equal(run(android.WITHOUT_OPEN_FILES, "bash", "/bin/bash", "-c", probe), "closed");
   },
 
   async "two emulators opened together get a port each, and another program's emulator is not taken for ours"() {
