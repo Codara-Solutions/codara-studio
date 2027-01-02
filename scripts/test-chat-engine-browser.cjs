@@ -93,6 +93,20 @@ async function main() {
     await expectSoon(field).toHaveValue("");
   });
 
+  test("a secret in a hidden tab leaves the keyboard of other pages alone", async page => {
+    await page.evaluate(() => { window.engine.openSecrets = ["s1"]; });
+    await start(page, { state: "working", turnId: "t", items: [user("u"), { id: "s1", type: "visual", turnId: "t", at: 2, visual: { id: "s1", title: "Secret", at: 2, kind: "card",
+      card: { type: "secret", name: "KEY_A", reason: "x", file: "/work/atlas/.env.local", shown: ".env.local", outside: false } } }] });
+    const held = async () => (await calls(page, "holdSecret")).at(-1)?.[1];
+    await expect.poll(held).toBe("shown");
+    const hide = visible => page.evaluate(now => { window.update({ visible: now }); document.querySelector("#pane").style.visibility = now ? "" : "hidden"; }, visible);
+    await hide(false);
+    await expect.poll(held).toBe(null);
+    await hide(true);
+    // The tab gives the box its cursor back.
+    await expect.poll(held).toBe("typed");
+  });
+
   test("a secret takes the message box and gives it back with its draft", async page => {
     const visual = (id, name, outcome) => ({ id, type: "visual", turnId: "t", at: 2, visual: { id, title: "Secret: " + name, at: 2, kind: "card",
       card: { type: "secret", name, reason: "To send a test email.", file: "/work/atlas/.env.local", shown: ".env.local", outside: false, ...(outcome ? { outcome } : {}) } } });

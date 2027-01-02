@@ -381,7 +381,7 @@ export const Composer = forwardRef<ComposerHandle, {
     : trigger?.kind === "skill" ? "No skills found. Try / to browse commands." : "No matching command.";
 
   return <div className="ce-dock-inner">
-    {secret && <div ref={secretBox}><SecretPrompt key={secret.id} slot={secretSlot} secret={secret} /></div>}
+    {secret && <div ref={secretBox}><SecretPrompt key={secret.id} slot={secretSlot} secret={secret} visible={visible} /></div>}
     <div className="ce-composer" hidden={!!secret}>
       {menuOpen && <div ref={menuRef} id={menuId} className="ce-command-menu" role="listbox"
         aria-label={trigger.kind === "file" ? "Agents and files" : trigger.kind === "skill" ? "Skills" : "Commands"}>

@@ -97,7 +97,7 @@ const keepKeys = (event: KeyboardEvent) => {
  * The value lives only in the field: never in React state, a draft or storage.
  * Main writes it to the file and answers without it.
  */
-export function SecretPrompt({ slot, secret: { id, card } }: { slot: SecretSlot; secret: OpenSecret }) {
+export function SecretPrompt({ slot, secret: { id, card }, visible = true }: { slot: SecretSlot; secret: OpenSecret; visible?: boolean }) {
   const { ended } = slot;
   const form = useRef<HTMLFormElement>(null);
   const field = useRef<HTMLInputElement>(null);
@@ -115,14 +115,15 @@ export function SecretPrompt({ slot, secret: { id, card } }: { slot: SecretSlot;
   }, [ended]);
   useEffect(() => {
     const box = form.current;
-    if (!box || ended) return;
+    // A Chat in a hidden tab keeps its place, so the observer alone calls it seen.
+    if (!box || ended || !visible) return;
     const observer = new IntersectionObserver((entries) => secretBoxShown(box, entries.at(-1)!.isIntersecting));
     observer.observe(box);
     return () => {
       observer.disconnect();
       secretBoxShown(box, false);
     };
-  }, [ended]);
+  }, [ended, visible]);
   const typing = () => {
     const input = field.current;
     if (!input) return;

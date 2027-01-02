@@ -1934,12 +1934,16 @@ function isLongPollRpc(rpc) {
 
 // Calls that can legitimately run for minutes: a client that passed a
 // progressToken gets a heartbeat so its own request timeout keeps resetting.
+// Opening a device for the first time fetches its tools, then boots it.
+const DEVICE_TIMEOUT_MS = 10 * 60_000;
+
 const PROGRESS_RPCS = new Set([
   ...LONG_POLL_RPCS,
   "terminal.run",
   "session.wait",
   "session.run",
   "browser.use",
+  "device.action",
   "worktree.create",
   "worktree.remove",
   "worktree.setup",
@@ -1967,6 +1971,7 @@ function rpcTimeoutMs(rpc, args) {
   if (rpc === "session.wait") return sessionWaitTimeoutMs(args);
   if (rpc === "session.run") return PREVIEW_TERMINAL_TIMEOUT_MS + sessionWaitTimeoutMs(args);
   if (rpc === "terminal.run") return TERMINAL_RUN_TIMEOUT_MS;
+  if (rpc === "device.action") return DEVICE_TIMEOUT_MS;
   if (rpc === "browser.use") return BROWSER_USE_TIMEOUT_MS;
   if (rpc === "worktree.create") return args && args.workspace ? WORKTREE_CREATE_ELSEWHERE_TIMEOUT_MS : WORKTREE_CREATE_TIMEOUT_MS;
   if (rpc === "worktree.setup") return WORKTREE_SETUP_TIMEOUT_MS;
@@ -2007,6 +2012,7 @@ const CALLER_LOCATED_RPCS = new Set([
   "catchUp.read",
   "catchUp.pin",
   "file.open",
+  "device.action",
   "task.add",
   "task.update",
   "task.list",
@@ -2793,7 +2799,7 @@ function toToolResult(value, rpc = "") {
       return {
         content: [
           { type: "image", mimeType: m[1], data: m[2] },
-          { type: "text", text: JSON.stringify(screenshotMetadata(value, rpc.startsWith("preview."))) },
+          { type: "text", text: JSON.stringify(rpc === "device.action" ? { elements: value.elements } : screenshotMetadata(value, rpc.startsWith("preview."))) },
         ],
       };
     }

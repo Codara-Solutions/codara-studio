@@ -148,7 +148,8 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // The home widget tool adds 800 to studio: its guide comes with action list instead.
 // Shorter descriptions took about 3,800 off studio. The budgets sit just above the lists, so text cannot grow back unnoticed.
 // codara_request_secret adds about 620 to studio, so an agent never has to ask for a key in the chat.
-const LIST_BUDGET = { studio: 45_500, chat: 45_500, run: 26_000, execute: 65_500 };
+// codara_device adds 720 to every list: simulators and emulators in one tool.
+const LIST_BUDGET = { studio: 46_240, chat: 46_240, run: 26_720, execute: 66_220 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",
