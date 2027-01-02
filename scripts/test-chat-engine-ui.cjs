@@ -642,6 +642,7 @@ async function main() {
 
   test("mentions become absolute paths, and paths stay text for an agent without files", async () => {
     assert.deepEqual(lib.mentionedFiles('see @src/a.ts, @"docs/my notes.md" and @alice or me@x.io', "/w"), ["/w/src/a.ts", "/w/docs/my notes.md"]);
+    assert.deepEqual(lib.mentionedFiles("check @/var/log/syslog", "ssh://box/srv/app"), ["ssh://box/var/log/syslog"], "a full path is the machine's own");
     const input = await lib.draftInput({ text: "read", pictures: [], files: ["/w/my file"] }, "/w", false);
     assert.deepEqual(input, { text: 'read\n\n@"/w/my file"' });
   });

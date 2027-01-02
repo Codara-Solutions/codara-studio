@@ -3,7 +3,7 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { endsThere, type AgentMachine } from "../machine";
+import { endsThere, type AgentMachine, type MachineChild } from "../machine";
 import type { RequestId } from "./protocol";
 
 /** Codex answered, and refused. What was asked did not happen. */
@@ -219,6 +219,7 @@ export class CodexRpc {
    * dies. Only a look taken while it lives can find them afterwards.
    */
   watchChildren(): void {
+    if (endsThere(this.child)) return (this.child as MachineChild).watchChildren();
     const pid = this.child.pid;
     if (process.platform === "win32" || pid === undefined || this.gone || this.closing) return;
     if (this.census) clearTimeout(this.census);

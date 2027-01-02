@@ -23,6 +23,7 @@ await build({
       `export { piDriver } from "./src/main/chat-engine/pi";`,
       `export { DeliveryUncertainError } from "./src/main/chat-engine/driver";`,
       `export { SshMachine } from "./src/main/remote/agent-machine";`,
+      `export { MachineTranscripts } from "./src/main/chat-engine/claude/machine-transcripts";`,
       `export { questionForm } from "./src/main/chat-engine/acp/forms";`,
       `export { fileChange, patchChange } from "./src/main/chat-engine/acp/diff";`,
       `export { applyChatEvent, NO_CHAT_CAPABILITIES } from "@shared/chat-engine";`,

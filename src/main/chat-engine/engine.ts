@@ -882,7 +882,7 @@ export class OpenChat {
     if (!this.past || !this.deps.past || this.continued?.told) return null;
     // A command reads all of the message as its own. Only Codex takes notes beside it.
     if (this.runtime !== "codex" && (skill || text.trimStart().startsWith("/"))) return null;
-    return { key: NOTE_KEY, text: handOverNote(this.past, this.deps.past.file(this.past.id)) };
+    return { key: NOTE_KEY, text: handOverNote(this.past, parseRemotePath(this.request.cwd) ? null : this.deps.past.file(this.past.id)) };
   }
 
   private sendQueued(): void {

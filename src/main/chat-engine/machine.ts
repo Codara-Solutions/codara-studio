@@ -9,6 +9,8 @@ export interface MachineChild extends ChildProcessWithoutNullStreams {
    * started are gone there, or can no longer be reached.
    */
   endWith(letGo: () => void): Promise<void>;
+  /** Looks soon at what it started, which could not be found once it crashed. */
+  watchChildren(): void;
 }
 
 export interface AgentMachine {

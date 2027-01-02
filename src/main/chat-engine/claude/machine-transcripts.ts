@@ -1,12 +1,13 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import type { AgentMachine } from "../machine";
+import { machineOutput, type AgentMachine } from "../machine";
 
 // Claude keeps its conversations where it runs. One on another machine is
 // copied here to be read, by the same code as any other, and removed with the chat.
 
-const FIND = 'for file in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$1.jsonl"; do [ -f "$file" ] && printf %s "$file" && exit 0; done; exit 0';
+const CONFIG = { file: "sh", args: ["-c", 'printf %s "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"'] };
+const FIND = 'for file in "$2"/projects/*/"$1.jsonl"; do [ -f "$file" ] && printf %s "$file" && exit 0; done; exit 0';
 
 // Every file as "<bytes> <name>\n" and then the bytes: a file that grows
 // meanwhile is cut at the size it was announced with.
@@ -23,12 +24,20 @@ export class MachineTranscripts {
   /** Its folder there, for each conversation copied so far. */
   private readonly folders = new Map<string, string>();
 
+  private config: Promise<string | null> | null = null;
+
   constructor(private readonly machine: AgentMachine) {}
 
   /** The copy, or null before its first message. */
   async fetch(sessionId: string): Promise<string | null> {
     if (!/^[\w-]+$/.test(sessionId)) return null;
-    const path = (await this.machine.run(FIND, [sessionId])).toString("utf8");
+    // The user's shell files there can move it, so it is asked the way Claude is started.
+    const config = await (this.config ??= machineOutput(this.machine, CONFIG, {}));
+    if (!config) {
+      this.config = null;
+      throw new Error(`The conversation could not be read from ${this.machine.name}.`);
+    }
+    const path = (await this.machine.run(FIND, [sessionId, config])).toString("utf8");
     if (!path) return null;
     const folder = path.slice(0, path.lastIndexOf("/"));
     const bytes = await this.machine.run(READ, [folder, sessionId]);

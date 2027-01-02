@@ -22,6 +22,7 @@ export interface MachineConnection {
 const GRACE_MS = 5_000;
 const TERM_MS = 2_000;
 const RUN_MS = 20_000;
+const LOOK_DELAY_MS = 500;
 const MAX_RUN_BYTES = 512 * 1024 * 1024;
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -31,13 +32,20 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 // those files print goes nowhere, and they cannot read the agent's input.
 // The shell itself hands that over: an interactive bash keeps 3, 4 and 5 from
 // whatever it starts.
+// The watcher outlives both: what is left of the agent's group goes once the
+// agent is gone, or a moment after the connection is. On some servers that
+// process is not the user's to signal, and only a new parent tells it went.
 const START = `exec 3<&0 4>&1 5>&2 </dev/null >/dev/null 2>&1
 printf '%s %s\\n' "$CODARA_MARK" "$$" >&4
 (
   trap '' TERM HUP
-  while kill -0 "$PPID" && kill -0 "$$"; do sleep 2; done
-  kill -0 "$PPID" && exit
-  sleep 5; kill -TERM "-$$"; sleep 3; kill -KILL "-$$"
+  parent() { ps -o ppid= -p "$$"; }
+  first=$(parent); own=; kill -0 "$PPID" && own=1
+  linked() { if [ "$own" ]; then kill -0 "$PPID"; else [ "$(parent)" = "$first" ]; fi; }
+  while kill -0 "$$"; do
+    if linked; then sleep 2; else sleep 5; linked || break; fi
+  done
+  kill -TERM "-$$"; sleep 3; kill -KILL "-$$"
 ) 3<&- 4>&- 5>&- &
 case "\${SHELL##*/}" in
   bash|zsh|ksh|fish) exec "$SHELL" -ilc 'exec sh -c "$CODARA_RUN" <&3 >&4 2>&5' ;;
@@ -93,6 +101,10 @@ class SshChild extends EventEmitter {
   private gone = false;
   private readonly exited: Promise<void>;
   private ending: Promise<void> | null = null;
+  /** What it had started at the last look. */
+  private owned: Entry[] = [];
+  private look: NodeJS.Timeout | null = null;
+  private reaped: Promise<void> = Promise.resolve();
 
   constructor(private readonly machine: SshMachine, command: (opened: (channel: MachineChannel) => void) => Promise<void>, private readonly mark: string) {
     super();
@@ -107,6 +119,8 @@ class SshChild extends EventEmitter {
 
   private finish(): void {
     this.gone = true;
+    if (this.look) clearTimeout(this.look);
+    if (!this.ending) this.reaped = this.reap(this.owned);
     this.emit("gone");
   }
 
@@ -163,6 +177,15 @@ class SshChild extends EventEmitter {
     return true;
   }
 
+  watchChildren(): void {
+    if (this.look) clearTimeout(this.look);
+    if (this.gone || this.ending) return;
+    this.look = setTimeout(() => void this.machine.list().then((all) => {
+      if (this.there && !this.gone) this.owned = below(this.there, all);
+    }), LOOK_DELAY_MS);
+    this.look.unref();
+  }
+
   endWith(letGo: () => void): Promise<void> {
     return this.ending ??= this.end(letGo);
   }
@@ -185,6 +208,11 @@ class SshChild extends EventEmitter {
       }
     }
     await this.exited;
+    await this.reaped;
+    await this.reap(owned);
+  }
+
+  private async reap(owned: Entry[]): Promise<void> {
     for (let attempt = 0; attempt < 6 && owned.length; attempt++) {
       // The start time tells a survivor from a stranger with its number.
       const alive = new Set((await this.machine.list()).map(({ pid, started }) => `${pid} ${started}`));

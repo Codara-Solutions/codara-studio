@@ -160,6 +160,7 @@ export class ClaudeSession implements ChatDriverSession {
       if (request.nativeSessionId) void this.refreshContext();
     } catch (error) {
       if (this.process) await this.endProcess();
+      await this.elsewhere?.remove();
       throw signal?.aborted ? new Error("The chat was closed.") : error;
     } finally {
       signal?.removeEventListener("abort", abort);
@@ -1038,6 +1039,7 @@ export class ClaudeSession implements ChatDriverSession {
     this.compactError ??= message;
     this.timeline.settle("stopped", true);
     this.release(new DeliveryUncertainError(message));
+    void this.elsewhere?.remove();
     this.context.exited({ expected: false, message });
   }
 
