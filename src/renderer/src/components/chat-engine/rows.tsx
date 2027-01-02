@@ -134,7 +134,7 @@ export function Bubble({ text, pictures, mark, files, faded }: { text: string; p
   return <div className={faded ? "ce-sent is-faded" : "ce-sent"}>
     {pictures}
     {files?.map(file => {
-      const parts = file.split(/[\\/]/);
+      const parts = file.replace(/[\\/]$/, "").split(/[\\/]/);
       const name = parts.pop() || file;
       return <span key={file} className="ce-sent-file" title={file}>
         <i><Icon name="file" /></i><span><strong>{name}</strong><small>{parts.slice(-2).join("/")}</small></span>
