@@ -231,7 +231,7 @@ const tests = {
   async "two emulators opened together get a port each, and another program's emulator is not taken for ours"() {
     if (process.platform === "win32") return;
     const sdk = fakeSdk("two", `[ "$1" = -list-avds ] && { echo one; echo two; echo three; exit; }
-echo "$2" > "$SDK/emulator-$4"; exec sleep 60`, `case "$*" in *boot_completed*) [ -f "$SDK/$2" ] || exit 1; echo 1; sed s/three/stranger/ "$SDK/$2";; esac`);
+echo "$2" > "$SDK/$4"; mv "$SDK/$4" "$SDK/emulator-$4"; exec sleep 60`, `case "$*" in *boot_completed*) [ -f "$SDK/$2" ] || exit 1; echo 1; sed s/three/stranger/ "$SDK/$2";; esac`);
     await withSdk(sdk, async () => {
       const backend = android.androidBackend();
       const opened = await Promise.allSettled(["one", "two"].map((name) => backend.open(`android:${name}`)));

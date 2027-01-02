@@ -274,7 +274,8 @@ async function bootOn(port: number, sdk: string, adb: string, name: string, draw
     const answer = await run(adb, ["-s", serial, "shell", `getprop sys.boot_completed; ${AVD_NAME}`], 5_000).catch(() => null);
     const [booted, ...names] = answer?.toString().split("\n").map((line) => line.trim()) ?? [];
     if (booted === "1") {
-      if (names.includes(name)) return { serial, child };
+      // Some old system images do not say their name.
+      if (names.every((running) => !running || running === name)) return { serial, child };
       // Another program's emulator took the port first.
       output += `\nERROR: ${serial} is another emulator. Open it again.`;
       break;
