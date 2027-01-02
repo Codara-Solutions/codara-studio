@@ -57,15 +57,10 @@ const COLORS: Record<SystemResource, string> = {
   swap: "var(--metric-swap)",
 };
 
-function busiestGpu(point: HistoryPoint): number | null {
-  const values = Object.values(point.gpus).filter((value): value is number => typeof value === "number");
-  return values.length > 0 ? Math.max(...values) : null;
-}
-
 const HISTORY: Record<SystemResource, (point: HistoryPoint) => number | null> = {
   cpu: (point) => point.cpu,
   memory: (point) => point.ram,
-  gpu: busiestGpu,
+  gpu: (point) => point.gpu,
   swap: (point) => point.swap,
 };
 

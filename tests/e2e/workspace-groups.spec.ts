@@ -18,7 +18,7 @@ test("workspace folders persist, collapse, move workspaces, and delete without d
     JSON.stringify({
       workspaces: [
         // Achromatic workspace colors used to acquire a false red cast when
-        // blended through OKLCH in the Dracula rail.
+        // blended through OKLCH in the rail.
         { id: "ws-alpha", name: "Alpha", cwd: alpha, color: "#E0E0E0", workers: [] },
         { id: "ws-beta", name: "Beta", cwd: beta, color: "#7FB3FF", workers: [] },
       ],
@@ -40,7 +40,7 @@ test("workspace folders persist, collapse, move workspaces, and delete without d
     let page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
     await page.evaluate(() => {
-      document.documentElement.dataset.theme = "dracula";
+      document.documentElement.dataset.theme = "graphite";
     });
 
     // The Electron window is visible under Wayland, where the real desktop

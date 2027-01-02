@@ -26,7 +26,7 @@ export interface PaneChats {
   work(now: number): { working: number; waking: number };
   session(chat: OpenChat): ChatSession | null;
   /** Resolves to why the agent did not get the message, or null. */
-  send(chat: OpenChat, text: string, author: MessageAuthor): Promise<string | null>;
+  send(chat: OpenChat, text: string, author: MessageAuthor, steer?: boolean): Promise<string | null>;
 }
 
 let chats: PaneChats | null = null;
@@ -139,10 +139,10 @@ export function chatIsFree(chat: OpenChat): boolean {
 /**
  * Gives the agent a message through its protocol. The user's draft is in the
  * composer, never in the agent, so nothing has to be stashed first. A busy
- * agent gets it after its turn.
+ * agent gets it after its turn, or within it with `steer`.
  */
-export function sendToChat(chat: OpenChat, text: string, author: MessageAuthor): Promise<string | null> {
-  return chats?.send(chat, text, author) ?? Promise.resolve("This chat is no longer open.");
+export function sendToChat(chat: OpenChat, text: string, author: MessageAuthor, steer = false): Promise<string | null> {
+  return chats?.send(chat, text, author, steer) ?? Promise.resolve("This chat is no longer open.");
 }
 
 /** The pane of the chat whose agent is among these processes: a caller's own, then its ancestors. */

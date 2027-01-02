@@ -84,13 +84,13 @@ async function sendNote(app: ElectronApplication, workspaceId: string, status: s
 async function shoot(page: Page, name: string): Promise<void> {
   if (!SHOTS) return;
   for (const [mode, themeId] of [
-    ["dark", "codara-classic"],
-    ["light", "codara-daylight"],
+    ["dark", "graphite"],
+    ["light", "graphite-light"],
   ] as const) {
     await page.evaluate(
       ([mode, themeId]) => {
         const root = document.documentElement;
-        root.classList.remove("light", "dark", "theme-codara-daylight", "theme-codara-classic");
+        root.classList.remove("light", "dark", "theme-graphite-light", "theme-graphite");
         root.classList.add(mode, `theme-${themeId}`);
         root.dataset.theme = themeId;
         root.dataset.themeMode = mode;
@@ -108,7 +108,7 @@ async function shoot(page: Page, name: string): Promise<void> {
   }
 }
 
-test("subagents sit behind a count chip on their coordinator's row; an orphan stays a row", async () => {
+test("subagents sit behind a count chip on their coordinator's row; an orphan is not listed", async () => {
   test.setTimeout(150_000);
   const root = await realpath(await mkdtemp(join(tmpdir(), "codara-agent-subagents-")));
   const home = join(root, "home");
@@ -222,11 +222,11 @@ test("subagents sit behind a count chip on their coordinator's row; an orphan st
       await expect(coordinator.locator("[data-agent-subagent]")).toHaveCount(0);
     });
 
-    await test.step("an orphan (its coordinator gone) stays a row; Working counts main agents only", async () => {
+    await test.step("an orphan (its coordinator gone) is not listed; Working counts main agents only", async () => {
       const working = page.locator('[data-agent-section="working"]');
-      await expect(working.locator('[data-agent-card="worktree:wt-orphan"]')).toBeVisible();
-      await expect(working.locator(".agent-inbox__shelf-count")).toHaveText("2");
-      await expect(working.locator("[data-agent-card]")).toHaveCount(2);
+      await expect(working.locator(".agent-inbox__shelf-count")).toHaveText("1");
+      await expect(working.locator("[data-agent-card]")).toHaveCount(1);
+      await expect(page.locator('[data-agent-card="worktree:wt-orphan"]')).toHaveCount(0);
       await expect(page.locator('[data-agent-section="done"] .agent-inbox__shelf-count')).toHaveText("1");
       await shoot(page, "agents-subagent-chip");
     });
@@ -275,6 +275,16 @@ test("subagents sit behind a count chip on their coordinator's row; an orphan st
       await expect(settledShelf.locator(".agent-inbox__shelf-count")).toHaveText("1", { timeout: 15_000 });
       await expect(needs.locator('[data-agent-card="worktree:wt-docs"]')).toBeVisible();
       await expect(needs.locator(".agent-inbox__shelf-count")).toHaveText("1");
+    });
+
+    await test.step("the phone takes the coordinator out of Settled and puts it back", async () => {
+      const settle = (settled: boolean) => app.evaluate(({ BrowserWindow }, on) => {
+        for (const window of BrowserWindow.getAllWindows()) window.webContents.send("agent-board:settle", { paneId: "p-coord", settled: on });
+      }, settled);
+      await settle(false);
+      await expect(settledShelf.locator(".agent-inbox__shelf-count")).toHaveText("0", { timeout: 15_000 });
+      await settle(true);
+      await expect(settledShelf.locator(".agent-inbox__shelf-count")).toHaveText("1", { timeout: 15_000 });
     });
 
     await test.step("a fresh note from a working subagent brings the settled coordinator back", async () => {

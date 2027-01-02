@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createReadStream, promises as fsp } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import type { SessionStoreEntry } from "@anthropic-ai/claude-agent-sdk";
+import type { SDKRateLimitInfo, SessionStoreEntry } from "@anthropic-ai/claude-agent-sdk";
 import { encodeCwdForClaudeProjects } from "../../orchestration/claude-paths";
 import { assertCodaraOwnedWrite, outsideWriteCapability } from "../../outside-write-guard";
 
@@ -24,6 +24,8 @@ export interface TranscriptEntry {
   isVisibleInTranscriptOnly?: boolean;
   isApiErrorMessage?: boolean;
   error?: string;
+  /** Of an `isApiErrorMessage` row: the limit that refused the request. */
+  apiErrorParams?: { rate_limit_info?: Partial<SDKRateLimitInfo> };
   origin?: { kind?: string };
   timestamp?: string;
   /** Of a `system` row, such as what a local command printed. */

@@ -54,6 +54,27 @@ const states = {
       make.item("todo", { steps: [{ text: "Find the entry point", status: "done" }, { text: "Add the token bucket", status: "running" }, { text: "Cover it with tests", status: "pending" }] }),
     ] });
   },
+  secret: ({ make, card = {} }) => {
+    const secret = (id, rest) => make.item("visual", { visual: { id, title: "Secret", at: 1, kind: "card", card: { type: "secret", reason: "To send a test email.",
+      file: "/work/atlas/.env.local", shown: ".env.local", outside: false, ...rest } } });
+    window.engine.openSecrets = ["s2"];
+    window.engine.set({ state: "working", turnId: "t1", items: [make.user("Send the receipt email when an order is paid"),
+      make.say("The email is ready. To send a test one I need your key for the mail service."),
+      secret("s1", { name: "PAYMENTS_TEST_KEY", outcome: "saved" }),
+      secret("s2", { name: "MAIL_API_KEY", link: "https://example.com/keys", ...card })] });
+  },
+  "secret-outside": ({ make }) => states.secret({ make, card: { file: "/work/shared/mail.env", shown: "/work/shared/mail.env", outside: true } }),
+  "secret-ended": ({ make }) => { states.secret({ make }); window.secretEnds = true; },
+  waiting: ({ make }) => {
+    const { user, say, tool } = make;
+    window.engine.set({ items: [
+      user("Fix the GPU meter and merge it when the checks pass"), tool("read", "Read", "src/main/system-metrics.ts"), tool("edit", "Edit", "src/main/system-metrics.ts"),
+      tool("command", "npm test", "Run the tests", { output: "42 passing", exitCode: 0 }),
+      tool("command", "gh pr checks 12 --watch", "Wait for the checks", { status: "running", background: true, taskId: "b1" }),
+      tool("mcp", "codara_wait", "codara-studio", { mcp: { server: "codara-studio", tool: "codara_wait", arguments: { for: "GitHub's checks on #12", taskIds: ["b1"] } } }),
+      say("The meter now follows the graphics card. I merge #12 as soon as GitHub's checks pass."),
+    ] });
+  },
   queue: ({ make }) => { states.streaming({ make }); window.engine.chat.queue = [{ id: "q1", text: "Also log the rejected requests", imageCount: 0, at: 0 }, { id: "q2", text: "Then update the changelog with a short note about the new limits", imageCount: 2, at: 0, images: [{ id: "a", name: "limits.png", mime: "image/svg+xml", url: "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'><rect width='9' height='9' fill='steelblue'/></svg>") }, { id: "b", name: "recording.png", mime: "image/png" }] }]; },
   "queue-held": ({ make }) => {
     window.engine.set({ items: [make.user("Migrate the database"), make.tool("command", "Run", "npm run migrate", { status: "stopped" })], queueHeld: true, queue: [{ id: "q1", text: "Then seed the test accounts", imageCount: 0, at: 0 }] });
@@ -278,9 +299,14 @@ async function main() {
     const file = `${name}-${view.mode}-${view.width}`;
     try {
       await page.evaluate(`(() => { ${shared} const make = (${data})(); states[${JSON.stringify(name)}]({ make, DIFF, ANSWER }); if (window.terminalRows) { window.engine.agents = window.terminalRows; window.terminal(); } else window.show(window.engine.chat && window.engine.chat.state === "closed" ? { chatId: "chat-1" } : window.engine.chat ? (window.engine.live = true, {}) : {}); })()`);
-      const plan = await page.evaluate(() => ({ after: window.after, hold: window.hold, pictures: window.pictures, terminal: !!window.terminalRows, list: window.list, find: window.find, change: window.change, quote: window.quote, click: (window.click ?? []).map(item => item.source) }));
-      await page.waitForSelector(plan.terminal ? ".pane-subagents" : "textarea");
+      const plan = await page.evaluate(() => ({ secret: !!window.engine.openSecrets, ends: window.secretEnds, after: window.after, hold: window.hold, pictures: window.pictures, terminal: !!window.terminalRows, list: window.list, find: window.find, change: window.change, quote: window.quote, click: (window.click ?? []).map(item => item.source) }));
+      await page.waitForSelector(plan.terminal ? ".pane-subagents" : plan.secret ? ".secret-prompt" : "textarea");
       await page.waitForTimeout(150);
+      if (plan.secret) await page.locator(".secret-prompt input").fill("FAKE_key_for_pictures");
+      if (plan.ends) await page.evaluate(() => {
+        const item = window.engine.chat.items.at(-1);
+        window.engine.emit({ type: "item", item: { ...item, visual: { ...item.visual, card: { ...item.visual.card, outcome: "expired" } } } });
+      });
       if (plan.after) {
         await page.locator("textarea").fill(plan.after);
         await page.locator("textarea").press("End");
@@ -322,7 +348,7 @@ async function main() {
       await page.waitForTimeout(350);
       const wide = await page.evaluate(() => {
         const pane = document.querySelector(".ce-root") ?? document;
-        return [...pane.querySelectorAll(".ce-content, .ce-dock, .ce-composer, .ce-strip, .ce-request")].filter(node => node.scrollWidth > node.clientWidth + 2).map(node => node.className);
+        return [...pane.querySelectorAll(".ce-content, .ce-dock, .ce-composer, .secret-prompt, .ce-strip, .ce-request")].filter(node => node.scrollWidth > node.clientWidth + 2).map(node => node.className);
       });
       if (wide.length) problems.push(file + ": overflows sideways in " + wide.join(", "));
       if (errors.length) problems.push(file + ": " + errors.join(" | "));
@@ -337,8 +363,8 @@ async function main() {
     for (const name of Object.keys(states)) {
       if (only && !only.test(name)) continue;
       await Promise.all([
-        shoot(name, { mode: "dark", theme: "codara-graphite", width: 960, height: 720 }), shoot(name, { mode: "light", theme: "codara-daylight", width: 960, height: 720 }),
-        shoot(name, { mode: "dark", theme: "codara-graphite", width: 320, height: 640 }), shoot(name, { mode: "light", theme: "codara-daylight", width: 320, height: 640 }),
+        shoot(name, { mode: "dark", theme: "graphite", width: 960, height: 720 }), shoot(name, { mode: "light", theme: "graphite-light", width: 960, height: 720 }),
+        shoot(name, { mode: "dark", theme: "graphite", width: 320, height: 640 }), shoot(name, { mode: "light", theme: "graphite-light", width: 320, height: 640 }),
       ]);
     }
   } finally {

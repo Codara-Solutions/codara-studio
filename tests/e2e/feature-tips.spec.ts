@@ -37,7 +37,7 @@ test("tips never appear in a test run that did not ask, and Settings lists them 
   });
 });
 
-for (const theme of ["codara-daylight", "codara-classic"]) {
+for (const theme of ["graphite-light", "graphite"]) {
   test(`an agent that waits elsewhere brings one tip, once (${theme})`, async ({}, testInfo) => {
     test.setTimeout(120_000);
     await withApp({ theme, only: ["agent-board"] }, async ({ app, page, fixture }) => {
@@ -149,7 +149,7 @@ async function shoot(page: Page, fallback: string, name: string, theme: string):
   for (const [size, width, height] of [["small", 800, 600], ["normal", 1360, 900]] as const) {
     await page.setViewportSize({ width, height });
     await page.waitForTimeout(250);
-    await takeScreenshot(page, { path: join(dir, `${name}-${theme === "codara-classic" ? "dark" : "light"}-${size}.png`), animations: "disabled" });
+    await takeScreenshot(page, { path: join(dir, `${name}-${theme === "graphite" ? "dark" : "light"}-${size}.png`), animations: "disabled" });
   }
 }
 

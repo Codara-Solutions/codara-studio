@@ -38,6 +38,7 @@ import { formatPaneExitLine } from "@shared/pane-format";
 import { isRemotePath, makeRemotePath, parseRemotePath } from "@shared/remote";
 import { pasteBody } from "@shared/terminal-text";
 import { applyUnicode11Widths } from "@shared/terminal-unicode";
+import { secretFieldHeld } from "../../lib/secretHold";
 import { detectMonoFontFamily } from "../../lib/fonts";
 import { subscribeAppTokens } from "../../lib/theme-tokens";
 import { createFileLinkProvider } from "./file-link-provider";
@@ -755,6 +756,7 @@ function modalDialogIsOpen(): boolean {
 
 // A new workspace starts its shell while the name field is already editing.
 function outsideEditorHasFocus(): boolean {
+  if (secretFieldHeld()) return true;
   const active = document.activeElement;
   return !!active?.matches("input, textarea, [contenteditable=true]") && !active.closest(".xterm");
 }

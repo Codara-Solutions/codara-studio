@@ -3287,6 +3287,26 @@ function SessionsSettings({
         ) : null}
       </SettingsSection>
 
+      <SettingsSection title="Long chats">
+        {hydrated ? (
+          <ToggleRow
+            title="Compact long chats"
+            desc="From 300,000 tokens a chat is compacted at a quiet moment, above 350,000 when its turn ends, and at 400,000 at once. It applies to the agents your chats start too. Agents with a smaller context compact sooner by themselves."
+            {...bindToggle("compactLongChats", preferences, setPreference)}
+          />
+        ) : null}
+      </SettingsSection>
+
+      <SettingsSection title="Usage limits">
+        {hydrated ? (
+          <ToggleRow
+            title="Continue when a usage limit resets"
+            desc="A chat stopped by a usage limit goes on by itself a minute after the reset, and so do the agents it started. You can cancel it in each chat. It needs an agent that says when its limit resets; Grok often does not."
+            {...bindToggle("continueAfterLimit", preferences, setPreference)}
+          />
+        ) : null}
+      </SettingsSection>
+
       <SettingsSection title="Idle agents">
         {hydrated ? (
           <SettingRow

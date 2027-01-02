@@ -1,4 +1,5 @@
 import type { ChatItem, ChatLimit } from "./chat-engine";
+import { studioTypedLine } from "./studio-message";
 
 // Going on by itself once a usage limit is over. What stopped the chat, and
 // when it may go on, are decided here for main and for the notice's button.
@@ -6,6 +7,12 @@ import type { ChatItem, ChatLimit } from "./chat-engine";
 // (c) T3 Tools Inc.: usageLimitRecovery).
 
 export const CONTINUE_TEXT = "Continue where you left off.";
+
+/** To an agent whose work Studio's own restart cut off. */
+export const RESTARTED_TEXT = studioTypedLine("Studio restarted while you were working, so commands and subagents that were running have stopped. Check where things stand, then continue where you left off.");
+
+/** To an agent Studio paused to compact its conversation. */
+export const COMPACTED_TEXT = studioTypedLine("Studio paused you between two steps to compact this long conversation. Continue where you left off.");
 
 const MINUTE = 60_000;
 

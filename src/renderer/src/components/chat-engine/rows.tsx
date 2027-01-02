@@ -1,5 +1,6 @@
 import { isAgentInboxNotice } from "@shared/agent-sessions";
-import React, { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { studioTypedMessage } from "@shared/studio-message";
+import React, { lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import type { ChatImage, ChatItem, ChatQueued } from "@shared/chat-engine";
 import { continueTime } from "@shared/chat-limit";
@@ -14,13 +15,18 @@ import { shouldCollapseUserMessage } from "../chat/turn-fold";
 import ChangeCounts from "../Terminal/ChangeCounts";
 import RecordedPatch from "../Terminal/RecordedPatch";
 import "../Terminal/recorded-diff.css";
+import { WorkspaceMenuContext } from "../../tabs/WorkspaceMenuItems";
+import { PhoneIcon } from "../icons";
+import { openDevice } from "../simulator/simulatorStore";
 import type { PendingSend } from "./chatClient";
 import { agentEngine } from "./agentMemory";
 import { useChatRows } from "./chatContext";
 import { canContinue } from "./continueAgents";
 import { AgentMark, Icon, Spinner, type IconName } from "./icons";
+import { asSecret, SecretLine } from "../chat-visuals/SecretPrompt";
 import { MoreMenu } from "./MoreMenu";
 import { Lightbox, useBytesUrl } from "./pictures";
+import { openedPhone } from "./openedPhone";
 import {
   agentSince, compactNumber, deriveBlocks, duration, outputSpans, plainOutput, recordedFiles, reuseBlocks, summarizeWork, waitingLabel,
   type Block, type ToolItem, type UserItem, type WorkItem,
@@ -129,7 +135,7 @@ export function Bubble({ text, pictures, mark, files, faded }: { text: string; p
   return <div className={faded ? "ce-sent is-faded" : "ce-sent"}>
     {pictures}
     {files?.map(file => {
-      const parts = file.split(/[\\/]/);
+      const parts = file.replace(/[\\/]$/, "").split(/[\\/]/);
       const name = parts.pop() || file;
       return <span key={file} className="ce-sent-file" title={file}>
         <i><Icon name="file" /></i><span><strong>{name}</strong><small>{parts.slice(-2).join("/")}</small></span>
@@ -150,6 +156,8 @@ export const UserMessage = React.memo(function UserMessage({ item }: { item: Use
   const [editing, setEditing] = useState(false);
   const [resent, setResent] = useState(false);
   if (isAgentInboxNotice(item.text)) return <p className="ce-quiet">Studio told the agent that its inbox has an answer or a message.</p>;
+  const fromStudio = studioTypedMessage(item.text);
+  if (fromStudio) return <p className="ce-quiet">From Codara Studio: {fromStudio}</p>;
   return <div className="ce-user" role="article" aria-label="You" data-message={item.id}>
     <Bubble text={editing ? "" : item.text} files={item.files} faded={item.delivery === "sending"} mark={item.images?.length ? number => {
       const image = item.images![number - 1];
@@ -316,6 +324,16 @@ function meaningful(value: unknown): boolean {
   return value != null && value !== "" && !(typeof value === "object" && !Object.keys(value).length);
 }
 
+/** The way to the phone an agent opened in this turn and left on. Nothing opens by itself. */
+export function OpenedPhone({ items }: { items: ChatItem[] }) {
+  const workspace = useContext(WorkspaceMenuContext);
+  const device = useMemo(() => openedPhone(items), [items]);
+  if (!device || !workspace) return null;
+  return <div><button type="button" className="ce-btn" onClick={() => { workspace.open("simulator"); void openDevice(device); }}>
+    <PhoneIcon /> Show the phone
+  </button></div>;
+}
+
 function FileDiffs({ files }: { files: RecordedFile[] }) {
   const { actions } = useChatRows();
   const [selected, setSelected] = useState<number | null>(null);
@@ -349,7 +367,7 @@ function StatusTag({ item }: { item: ToolItem }) {
 
 function toolBody(item: ToolItem): boolean {
   return !!(item.output?.trim() || item.changes?.length || meaningful(item.mcp?.arguments) || meaningful(item.mcp?.result) ||
-    item.kind === "command" && (item.detail || item.title).length > 60);
+    item.kind === "command" && item.title.length > 60);
 }
 
 const ToolRow = React.memo(function ToolRow({ item }: { item: ToolItem }) {
@@ -374,7 +392,7 @@ const ToolRow = React.memo(function ToolRow({ item }: { item: ToolItem }) {
     {!running && <span className="ce-row-time"><Time at={item.at} /></span>}
   </>;
   if (!expandable) return <div className="ce-row" data-status={item.status}>{line}</div>;
-  const command = item.kind === "command" ? item.detail || item.title : null;
+  const command = item.kind === "command" ? item.title : null;
   return <div className="ce-step">
     <button type="button" className="ce-row" data-status={item.status} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
       {line}
@@ -572,20 +590,38 @@ function Agents({ agents }: { agents: AgentsBlock["agents"] }) {
 }
 
 /** The last line of a chat where only work in the background still runs. */
-export function WaitingLine({ agents, stopping, stop }: { agents: ToolItem[]; stopping: boolean; stop?(): unknown }) {
+export function WaitingLine({ agents, after, stopping, stop }: { agents: ToolItem[]; /** The agent goes on by itself after this. */ after: { items: ToolItem[]; label: string; since: number } | null; stopping: boolean; stop?(): unknown }) {
   const { asking } = useChatRows();
   const [asked, setAsked] = useState(false);
+  const [open, setOpen] = useState(false);
+  const id = useId();
   const busy = stopping || asked;
   const needing = agents.filter(agent => needsYou(agent, asking));
-  return <div className="ce-row ce-waiting" role="status" data-needs-you={needing.length > 0 || undefined}>
-    <span className="ce-row-icon"><Icon name={needing.length ? "alert" : "waiting"} /></span>
+  // Subagents have rows of their own to open.
+  const work = agents.filter(agent => agent.kind !== "subagent");
+  const label = after && !needing.length ? <>
+    <span className="ce-waiting-label is-after">{after.label}</span>
+    <span className="ce-waiting-names"><Elapsed since={after.since} /> · continues by itself</span>
+  </> : <>
     <span className="ce-waiting-label">{waitingLabel(agents, needing.length)}</span>
     <span className="ce-waiting-names">{(needing.length ? needing : agents).map(agent => agent.kind === "command" && agent.detail || agent.title).join(", ")}</span>
+  </>;
+  return <><div className="ce-row ce-waiting" role="status" data-needs-you={needing.length > 0 || undefined}>
+    <span className="ce-row-icon"><Icon name={needing.length ? "alert" : "waiting"} /></span>
+    {work.length ? <button type="button" className="ce-waiting-open" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+      {label}<Disclosure open={open} />
+    </button> : label}
     {stop && !needing.length && <button type="button" className="ce-inline" disabled={busy} onClick={() => {
       setAsked(true);
       void Promise.resolve(stop()).finally(() => setAsked(false));
     }}>{busy ? "Stopping…" : "Stop"}</button>}
-  </div>;
+  </div>
+  {work.length > 0 && <div id={id} hidden={!open}>{open && work.map(item => <div key={item.id} className="ce-panel">
+    <p className="ce-quiet">{item.detail && item.detail + " · "}<Elapsed since={item.at} /></p>
+    <pre className="ce-command">{item.kind === "command" && <span aria-hidden="true">$ </span>}{item.title}</pre>
+    {item.output?.trim() && <Output text={item.output} live />}
+  </div>)}</div>}
+  </>;
 }
 
 // ── Tasks, plans, notices ────────────────────────────────────────────────
@@ -711,9 +747,14 @@ export const BlockView = React.memo(function BlockView({ block }: { block: Block
     case "notice": return <Notice item={item} />;
     case "compact": return <Compaction item={item} />;
     case "agent-switch": return <p className="ce-agent-changed"><AgentMark runtime={item.to} size={14} /><span>Continued with {AGENT_CLI_LABELS[item.to]}</span></p>;
-    case "visual": return <div className="ce-visual"><Suspense fallback={<div className="ce-visual-wait" role="status"><Spinner />Loading {item.visual.title}</div>}>
+    case "visual": {
+      // Typed at the message box: the conversation keeps one line.
+      const secret = asSecret(item.visual);
+      if (secret) return <SecretLine secret={secret} />;
+      return <div className="ce-visual"><Suspense fallback={<div className="ce-visual-wait" role="status"><Spinner />Loading {item.visual.title}</div>}>
       <ChatVisualView visual={item.visual} chatId={chatId} draft={item.draft} onReply={actions.reply} onDraft={actions.draft} />
     </Suspense></div>;
+    }
   }
 });
 

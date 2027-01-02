@@ -512,6 +512,7 @@ import { registerChatHandoffIpc } from "./chat-engine/handoff";
 import { registerAntigravityIpc } from "./antigravity-cli";
 import { chatOwnsSession, forgetChatSession, registerChatEngineIpc } from "./chat-engine/ipc";
 import { registerComputersIpc } from "./computers/ipc";
+import { registerSimulatorIpc } from "./devices/panel-ipc";
 import { openChats } from "./chat-engine/studio-panes";
 import { isAntigravityConversationId } from "./antigravity-presence";
 import { currentAntigravityConversations } from "./session-search/antigravity-summaries";
@@ -3586,7 +3587,7 @@ export function registerIpc(): void {
     async (e, theme: { color?: unknown; symbolColor?: unknown }): Promise<void> => {
       const win = BrowserWindow.fromWebContents(e.sender);
       if (!win) return;
-      const color = typeof theme?.color === "string" && theme.color ? theme.color : "#171513";
+      const color = typeof theme?.color === "string" && theme.color ? theme.color : "#131313";
       try {
         // All platforms: keep the window's own background in key with the
         // active theme so resize exposes theme-colored (not hardcoded-dark)
@@ -4047,6 +4048,7 @@ export function registerIpc(): void {
   registerAntigravityIpc(handle);
   registerChatEngineIpc(handle);
   registerComputersIpc(handle);
+  registerSimulatorIpc(handle);
   registerWorktreeCleanupIpc(handle);
   registerCrossWorkspaceIpc(handle);
   registerTabActionIpc(handle);

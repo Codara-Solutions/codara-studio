@@ -1,4 +1,5 @@
-import { isAgentInboxNotice, isSessionPane, type ChatChild } from "@shared/agent-sessions";
+import { studioTypedMessage } from "@shared/studio-message";
+import { isAgentInboxNotice, type ChatChild } from "@shared/agent-sessions";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import type {
@@ -26,6 +27,8 @@ import { collapseMentions } from "./draftMentions";
 import { chosenAgent, rememberAgent, rememberChosenSettings } from "./agentMemory";
 import { takeFirstMessage } from "./firstMessage";
 import { Icon, Spinner } from "./icons";
+import { secretFieldHeld } from "../../lib/secretHold";
+import { asSecret, useSecretSlot } from "../chat-visuals/SecretPrompt";
 import { publishChat } from "./openChats";
 import { QuoteButton } from "./QuoteButton";
 import { inTimeline, RequestPanel, requestTitle } from "./Requests";
@@ -258,6 +261,8 @@ export default function EngineChat(props: EngineChatProps) {
   const turns = useMemo(() => derive({
     items, active: working && !!snapshot?.turnId, turns: snapshot?.turns,
   }), [derive, items, snapshot?.turnId, snapshot?.turns, working]);
+  const secrets = useMemo(() => (snapshot?.items ?? []).flatMap(item => item.type === "visual" ? asSecret(item.visual) ?? [] : []), [snapshot?.items]);
+  const secretSlot = useSecretSlot(secrets);
   const { away, unseen, jump, unpin } = useStickToBottom(scroller, content, visible, snapshot?.items);
   const [finding, setFinding] = useState(false);
   const findingNow = useRef(finding);
@@ -271,7 +276,7 @@ export default function EngineChat(props: EngineChatProps) {
   useReveal(content, paneId, visible, itemsNow);
 
   useEffect(() => {
-    if (!visible || !active) return;
+    if (!visible || !active || secretFieldHeld()) return;
     const focused = document.activeElement;
     // Another pane's field may hold a half-typed line.
     if (!focused || focused === document.body || !focused.matches("input, textarea, [contenteditable=true]")) composer.current?.focus();
@@ -439,7 +444,7 @@ export default function EngineChat(props: EngineChatProps) {
   const canStopBackground = !!snapshot?.capabilities.stopBackground;
   const settled = state === "idle";
   const continuesAt = snapshot?.continuesAt ?? null;
-  const continuable = snapshot && settled && !continuesAt && paneId && !isSessionPane(paneId) ? limitStop(snapshot.items)?.id ?? null : null;
+  const continuable = snapshot && settled && !continuesAt && paneId ? limitStop(snapshot.items)?.id ?? null : null;
   const asking = useMemo(() => askingAgents(snapshot?.items ?? [], snapshot?.requests ?? []), [snapshot?.items, snapshot?.requests]);
   const askedIds = useMemo(() => askedToContinue(snapshot?.items ?? [], [
     ...(snapshot?.queue ?? []).map(item => item.text), ...pending.map(item => item.input.text),
@@ -514,7 +519,7 @@ export default function EngineChat(props: EngineChatProps) {
     return recalledDraft(item.text, item.images?.length ?? 0, images);
   };
   const history = () => (client.getView().snapshot?.items ?? []).flatMap(item =>
-    item.type === "user" && !item.parentId && item.text.trim() && !isAgentInboxNotice(item.text)
+    item.type === "user" && !item.parentId && item.text.trim() && !isAgentInboxNotice(item.text) && !studioTypedMessage(item.text)
       ? [{ id: item.id, text: collapseMentions(item.text).text, recall: () => recalled(item) }] : []);
   const waitsBelow = requests.some(inTimeline) ? "Needs your approval" : unseen ? "New messages" : null;
   const panel = <RequestPanel requests={requests} respond={respond} stop={stop} declineOnly={props.declineOnly} />;
@@ -609,7 +614,7 @@ export default function EngineChat(props: EngineChatProps) {
         {request && !inTimeline(request) && panel}
         <Composer ref={composer} draftKey={draftKey} cwd={opening.cwd} label={label} runtime={opening.runtime} history={history} decline={decline} snapshot={snapshot} settings={settings}
           working={working} stopping={stopping} compacting={compacting} visible={visible} paneControls={props.paneControls}
-          submit={submit} stop={stop} configure={configure} compact={compact} openInTerminal={props.onOpenInTerminal} report={setError} remote={!!props.remote}
+          secretSlot={secretSlot} submit={submit} stop={stop} configure={configure} compact={compact} openInTerminal={props.onOpenInTerminal} report={setError} remote={!!props.remote}
           agentChange={agentChange} hold={next && !next.untrusted ? `Wait until ${AGENT_CLI_LABELS[next.runtime]} has started, then send.` : null}
           subagents={parent && <SubagentMenu rows={agentRows} className="ce-strip-btn" icon={<Icon name="subagent" size={14} />}
             open={row => openAgentRow(parent, row)} stop={stopRow} />} />

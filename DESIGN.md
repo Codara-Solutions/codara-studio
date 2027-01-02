@@ -18,6 +18,15 @@ choice refers to another, and one line says what a report holds. It lives in
 Settings > Privacy; the first run does not ask. Feedback an agent
 writes is always reviewed, so it has a note and no control.
 
+## Two themes (2027-01)
+
+**Chosen:** Graphite, in the charcoal it already had, and Graphite Light, in the
+phone app's white, with one fixed accent each. The phone's true black was tried
+here and turned down: it looks better on the phone than on a large screen. The seven other themes are gone; a saved one opens as
+Graphite or Graphite Light, whichever matches its dark or light side. The two
+quietest greys of the light one are a little stronger than on the phone, because the desktop
+also writes them on selected rows. The editor keeps its own syntax colours.
+
 ## Workspace menu and delegated tabs
 
 The compact text menu follows the terminal pane menu. Keep rename, icon,
@@ -429,8 +438,7 @@ pages) it still showed a share button that could never work.
 
 **Rules:**
 
-- The popup uses Studio's tokens (Codara Daylight when the browser is light,
-  Codara Classic when it is dark) copied into `popup.css`, and no colour of
+- The popup uses its own warm tokens (light or dark, as the browser is) copied into `popup.css`, and no colour of
   its own. An agent's dot uses `--agent-<runtime>`, otherwise the accent.
 - Each reach is a view of the sharing state that already existed (every tab,
   shared windows, tabs shared one by one, stopped tabs): picking one never
@@ -1303,6 +1311,11 @@ section headers and the undo notice in the footer).
 - Use 14px status titles with a small count beside each title and a
   chevron on the right. Leave an 8px gap between rounded groups.
   Working has a blue dot and Needs you uses amber when occupied.
+- Show only agents that are open (2027-01-01, the owner: "only the ones
+  opened!"). One that is asleep or not opened yet stays under Workspaces. A
+  worktree's agent with no session here is not a row either ("I dont want to
+  see sub agents here"): an open parent counts its subagents. A sleeping
+  parent stays only while one of them waits for the user.
 - Put titles first. The accessible name and title tooltip include the
   agent and workspace. Needs you and
   Working have a second line for the current question or activity when
@@ -3062,3 +3075,17 @@ Antigravity and Pi have separate Google sign-ins.
   over it and gives each mark the place of its first character, so caret,
   selection, undo and spelling are the field's own. Other marks in the text use
   the same layer.
+
+## Simulator panel (2027-01-02)
+
+Etienne chose the panel beside the chat: an iPhone simulator or an Android
+emulator, live, in the same kind of pane as the other workspace tools.
+
+- One band: the device, where it runs with a status dot, enlarge and close. In
+  a narrow pane the place shrinks to its dot before the name shortens.
+- The phone is the only thing on the stage: a thin dark frame, scaled to fit.
+  Under it, icons only: home, rotate, copy a picture, turn off.
+- The frame takes an accent ring while the phone has the keyboard.
+- An agent's tap or swipe shows a short ring where it lands. An agent that opens
+  a device moves nothing on screen: its turn in the chat gets "Show the phone".
+- Every state without a picture is one sentence and at most one button.

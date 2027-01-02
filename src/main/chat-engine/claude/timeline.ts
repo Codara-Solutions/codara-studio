@@ -1,6 +1,7 @@
 import type { ChatDelivery, ChatEvent, ChatImage, ChatInput, ChatItem, ChatStatus } from "@shared/chat-engine";
 import { joinImagePart } from "@shared/image-marks";
 import { drawsPage } from "../drawing";
+import { reachedLimit } from "./settings";
 import {
   contentText, describeTool, failureStatus, isRecord, isSubagentTool, isTodoTool, text, toolOutcome, type McpServer, type ToolItem,
 } from "./tools";
@@ -440,7 +441,10 @@ export class Timeline {
       return;
     }
     if (entry.type === "assistant") {
-      if (entry.isApiErrorMessage) this.notice(entry.uuid, "error", contentText(content), at, parentId ? { parentId } : {});
+      if (entry.isApiErrorMessage) {
+        const limit = !parentId && entry.error === "rate_limit" ? reachedLimit(entry.apiErrorParams?.rate_limit_info) : null;
+        this.notice(entry.uuid, "error", contentText(content), at, { ...(parentId ? { parentId } : {}), ...(limit ? { limit } : {}) });
+      }
       else if (entry.message) this.assistant(entry.message, at, parentId);
       return;
     }

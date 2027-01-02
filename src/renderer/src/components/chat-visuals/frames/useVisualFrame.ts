@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { visualTheme, type VisualTheme } from "@shared/chat-html";
 import type { ChatVisualFrame } from "@shared/chat-visual-frames";
 import { subscribeAppTokens, type AppTokens } from "../../../lib/theme-tokens";
+import { onSecretHold, secretFieldHeld } from "../../../lib/secretHold";
 import { usePreferences } from "../../../preferences/usePreferences";
 
 function hex(color: string): string {
@@ -50,25 +51,31 @@ export type VisualFrameState =
   | { status: "gone" }
   | { status: "failed" };
 
+const LOADING: VisualFrameState = { status: "loading" };
+
+/** The user is typing a secret, so no page may be loaded: it could take the keyboard. */
+export const useSecretHeld = (): boolean => useSyncExternalStore(onSecretHold, secretFieldHeld);
+
 type OpenFrame = (id: string, theme: VisualTheme) => Promise<ChatVisualFrame | null>;
 
 const openVisual: OpenFrame = (id, theme) => window.spark.chatVisualFrames.open(id, theme);
 
-/** Opens the visual's document, and opens it again on `reload` and when the internet setting changes. */
+/** Opens the visual's document, and opens it again on `reload` and when the internet setting changes. Closed while the user types a secret. */
 export function useVisualFrame(id: string, enabled: boolean, theme: VisualTheme, openFrame = openVisual): { state: VisualFrameState; reload(): void } {
   const { preferences, hydrated } = usePreferences();
   const network = preferences.chatVisualsNetwork ?? "allow";
   const [round, setRound] = useState(0);
-  const [state, setState] = useState<VisualFrameState>({ status: "loading" });
+  const [state, setState] = useState<VisualFrameState>(LOADING);
   // The page starts in the current theme and is told about later ones.
   const themeRef = useRef(theme);
   themeRef.current = theme;
-  const open = enabled && hydrated;
+  const held = useSecretHeld();
+  const open = enabled && hydrated && !held;
   useEffect(() => {
+    setState(LOADING);
     if (!open) return;
     let closed = false;
     let token: string | null = null;
-    setState({ status: "loading" });
     openFrame(id, themeRef.current).then(
       (frame) => {
         if (closed) {
@@ -85,7 +92,7 @@ export function useVisualFrame(id: string, enabled: boolean, theme: VisualTheme,
       if (token) void window.spark.chatVisualFrames.close(token);
     };
   }, [id, open, openFrame, network, round]);
-  return useMemo(() => ({ state, reload: () => setRound((value) => value + 1) }), [state]);
+  return useMemo(() => ({ state: held ? LOADING : state, reload: () => setRound((value) => value + 1) }), [state, held]);
 }
 
 const MAX_MESSAGES_PER_SECOND = 300;

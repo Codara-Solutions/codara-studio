@@ -18,7 +18,15 @@ const HARNESS = `
   import { flushSync } from "react-dom";
   import "./styles.css";
   import ChatVisualView from "./components/chat-visuals/ChatVisualView";
+  import { AnswerScope, TerminalAnswers } from "./components/Terminal/InlineAnswer";
   let root;
+  const quiet = () => ({ dispose() {} });
+  const terminal = { current: { registerMarker: () => ({ line: 0, isDisposed: false, dispose() {} }), onScroll: quiet, onResize: quiet, onWriteParsed: quiet } };
+  window.showTerminal = () => {
+    root?.unmount();
+    root = createRoot(document.querySelector("main"));
+    flushSync(() => root.render(<AnswerScope paneId="p"><TerminalAnswers paneId="p" terminal={terminal} /></AnswerScope>));
+  };
   window.show = (visual, reply) => {
     root?.unmount();
     root = createRoot(document.querySelector("main"));
@@ -76,6 +84,11 @@ const CARDS = {
   compare: ["Sidebar spacing", { type: "compare", before: { path: "/w/a.png" }, after: { path: "/w/b.png", label: "New spacing" } }],
   choices: ["Storage", { type: "choices", prompt: "Where should drafts be kept?", options: [
     { id: "1", label: "SQLite", description: "One file, survives a crash, needs a migration." }, { id: "2", label: "JSON files", description: "Easy to read, one file for each chat." }, { id: "3", label: "Memory only" }] }],
+  secret: ["Secret: PAYMENTS_API_KEY", { type: "secret", name: "PAYMENTS_API_KEY", reason: "To create test payments while I build the checkout page.",
+    file: "/home/sam/shop/.env.local", shown: ".env.local", outside: false, link: "https://dashboard.example.com/keys" }],
+  "secret-outside": ["Secret: PAYMENTS_API_KEY", { type: "secret", name: "PAYMENTS_API_KEY", reason: "To create test payments while I build the checkout page.",
+    file: "/home/sam/shared/payments.env", shown: "/home/sam/shared/payments.env", outside: true }],
+  "secret-saved": ["Secret: PAYMENTS_API_KEY", { type: "secret", name: "PAYMENTS_API_KEY", reason: "x", file: "/home/sam/shop/.env.local", shown: ".env.local", outside: false, outcome: "saved" }],
 };
 
 async function main() {
@@ -99,9 +112,13 @@ async function main() {
     await page.evaluate(images => {
       window.copied = [];
       window.asked = [];
+      window.answers = [];
+      window.openSecrets = ["secret", "secret-outside"];
+      window.secretAnswer = { ok: false, error: "The file could not be written." };
       window.spark = {
+        paneAgent: { onAnswer: listener => { window.toTerminal = visual => listener({ paneId: "p", visual }); return () => {}; } },
         clipboard: { writeText: async text => { window.copied.push(text); } },
-        chatVisuals: { image: async (id, index) => { window.asked.push([id, index]); return images[index]; } },
+        chatVisuals: { list: async () => [], openSecrets: async () => window.openSecrets, answerSecret: async (id, value) => { window.answers.push([id, value]); return window.secretAnswer; }, image: async (id, index) => { window.asked.push([id, index]); return images[index]; } },
       };
     }, [png(320, 200, [70, 110, 190], [226, 230, 238]), png(320, 200, [190, 90, 70], [238, 232, 224]), null]);
     await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith(".css")).text });
@@ -113,10 +130,11 @@ async function main() {
       if (name === "diagram") await page.locator(".chat-visual-diagram img").waitFor();
       if (["bar", "line", "area", "pie"].includes(name.split("-")[0])) await page.locator(".chat-chart svg").waitFor();
       if (name === "gallery") await page.locator(".chat-visual-missing[role=img]").waitFor();
+      if (name === "secret" || name === "secret-outside") await page.locator(".secret-prompt").waitFor();
       if (name === "compare") await page.locator(".chat-visual-stage").waitFor();
     };
 
-    for (const [theme, mode] of [["graphite", "dark"], ["codara-daylight", "light"]]) {
+    for (const [theme, mode] of [["graphite", "dark"], ["graphite-light", "light"]]) {
       await page.evaluate(([theme, mode]) => Object.assign(document.documentElement.dataset, { theme, themeMode: mode }), [theme, mode]);
       for (const width of [320, 760]) {
         await page.setViewportSize({ width, height: 900 });
@@ -198,6 +216,42 @@ async function main() {
     assert.deepEqual(await page.evaluate(() => window.replies), ["Storage: SQLite"], "one answer, once");
     await show("choices");
     assert.equal(await sqlite.getAttribute("aria-pressed"), "true", "the answer survives a remount");
+
+    await show("secret");
+    const secret = card.getByLabel("PAYMENTS_API_KEY", { exact: true });
+    await card.getByRole("button", { name: "Find it at dashboard.example.com", exact: true }).waitFor();
+    await secret.evaluate(node => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "FAKE_line1\nFAKE_line2");
+      node.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    });
+    await card.getByText(/several lines/).waitFor();
+    await secret.fill("FAKE_typed_canary");
+    await secret.press("Enter");
+    await card.getByText("The file could not be written.").waitFor();
+    assert.equal(await secret.inputValue(), "FAKE_typed_canary", "a failed save can be tried again");
+    await page.evaluate(() => { window.secretAnswer = { ok: false, gone: true, error: "Nobody waits." }; });
+    await card.getByRole("button", { name: "Save" }).click();
+    await card.getByText("The agent stopped waiting. Nothing was saved.").waitFor();
+    assert.equal(await secret.inputValue(), "", "a box nobody waits for holds nothing");
+    await card.getByRole("button", { name: "Dismiss" }).click();
+    await secret.waitFor({ state: "detached" });
+    assert.deepEqual(await page.evaluate(() => window.answers), [["secret", "FAKE_typed_canary"], ["secret", "FAKE_typed_canary"]]);
+    assert.deepEqual(await page.evaluate(() => window.replies), [], "nothing goes to the agent as a reply");
+    assert.ok(!(await page.content()).includes("FAKE_typed_canary"), "the value never enters the page's markup");
+
+    // In a terminal later cards wait behind an open box, then the next secret comes up.
+    const arrive = (name, outcome) => page.evaluate(value => window.toTerminal(value),
+      { ...visual(name), card: { ...CARDS[name][1], ...(outcome ? { outcome } : {}) } });
+    await page.evaluate(() => window.showTerminal());
+    await arrive("secret");
+    await secret.fill("FAKE_half");
+    await arrive("table");
+    await arrive("secret-outside");
+    assert.equal(await secret.inputValue(), "FAKE_half", "a later card leaves the box and what is in it");
+    await page.evaluate(() => { window.openSecrets = ["secret-outside"]; });
+    await arrive("secret", "saved");
+    await card.getByText("outside the agent's workspace").waitFor();
 
     await page.evaluate(value => window.show(value), { ...visual("diagram"), card: { type: "diagram", mermaid: "flowchart LR\n  A -->" } });
     await card.getByText(/This diagram has an error/).waitFor();

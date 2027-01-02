@@ -960,6 +960,27 @@ async function antigravityTests(m, work) {
     fs.renameSync(`${dbPath}.away`, dbPath);
   });
 
+  await check("Antigravity: live rows use the same top-level filter as the list and work without the parent column", () => {
+    const busyDb = path.join(work, "agy-busy", m.ANTIGRAVITY_SUMMARY_DB);
+    fs.mkdirSync(path.dirname(busyDb), { recursive: true });
+    const full = new DatabaseSync(busyDb);
+    full.exec("CREATE TABLE conversation_summaries (conversation_id TEXT, parent_conversation_id TEXT, nesting_depth INTEGER, not_fully_idle NUMERIC)");
+    const insert = full.prepare("INSERT INTO conversation_summaries VALUES (?, ?, ?, ?)");
+    insert.run("top-busy", "", 0, 1);
+    insert.run("child-busy", "top-busy", 0, 1);
+    insert.run("top-idle", "", 0, 0);
+    full.close();
+    assert.deepEqual(m.readLiveAntigravityConversations(busyDb), ["top-busy"], "a busy row with a parent is not top-level");
+
+    const olderDb = path.join(work, "agy-older", m.ANTIGRAVITY_SUMMARY_DB);
+    fs.mkdirSync(path.dirname(olderDb), { recursive: true });
+    const older = new DatabaseSync(olderDb);
+    older.exec("CREATE TABLE conversation_summaries (conversation_id TEXT, nesting_depth INTEGER, not_fully_idle NUMERIC)");
+    older.prepare("INSERT INTO conversation_summaries VALUES (?, ?, ?)").run("older-busy", 0, 1);
+    older.close();
+    assert.deepEqual(m.readLiveAntigravityConversations(olderDb), ["older-busy"], "an older database without parent_conversation_id still reports busy rows");
+  });
+
   await check("Antigravity: --continue skips a conversation another pane names, saved layouts count, folders fold case on Windows", () => {
     const row = (id, cwd, lastAt) => ({ id, title: "", preview: "", steps: 1, lastAt, cwd });
     const list = [row("a", "/w", 100), row("b", "/w", 200), row("c", "/other", 300)];

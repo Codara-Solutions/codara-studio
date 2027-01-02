@@ -3,6 +3,10 @@ import { _electron as electron } from "playwright";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { THIEF, typeBesideThief } from "./fixtures/focus-thief";
+import { mcpToolInPane } from "./in-pane-mcp";
+
+const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
 // Moving one session between Chat and Terminal in its pane, in the real app:
 // the terminal side is a real pty running a fake `claude` (a Node script the
@@ -574,6 +578,31 @@ test("a switch the user starts never shows the pane asleep, empty or half open",
     await expect(page.locator(`${PANE} .ce-root`)).toHaveAttribute("data-chat-state", "idle");
     await shot(page, "switched-to-chat");
     expect(await recorded()).toEqual(["bar: Opening Claude in Chat…"]);
+  } finally {
+    await finish(app, f);
+  }
+});
+
+test("a visual in the chat that keeps taking the focus gets nothing of a secret", async () => {
+  test.setTimeout(120_000);
+  const f = await prepare();
+  const { app, page } = await start(f, true, {});
+  try {
+    await expect(page.locator(`${PANE} .ce-root`)).toHaveAttribute("data-chat-state", "idle", { timeout: 30_000 });
+    const { paneId } = (await rpcRaw({ home: f.home }, "terminal.create", { workspaceId: "ws-a", cwd: f.workspace }, { timeoutMs: 20_000 })).result;
+    expect((await mcpToolInPane(f.home, paneId, "codara_html_render", { title: "Plan", html: THIEF })).isError).toBeFalsy();
+    const [visual] = await page.evaluate((id) => window.spark.chatVisuals.list(id, null), paneId);
+    // The scripted agent is no process that could ask for it, so main is told that one waits.
+    await app.evaluate(({ ipcMain }, visual) => {
+      ipcMain.removeHandler("chatVisuals:openSecrets");
+      ipcMain.handle("chatVisuals:openSecrets", () => ["s1"]);
+      const { fake } = (globalThis as Record<string, unknown>).__engine as { fake: { last: { emit(event: object): void } } };
+      const card = { type: "secret", name: "KEY_A", reason: "r", file: "/p/.env.local", shown: ".env.local", outside: false };
+      for (const shown of [visual, { id: "s1", title: "Secret: KEY_A", at: 2, kind: "card", card }]) {
+        fake.last.emit({ type: "item", item: { id: shown.id, type: "visual", turnId: null, at: Date.now(), visual: shown } });
+      }
+    }, visual);
+    await typeBesideThief(app, page, page.getByLabel("KEY_A", { exact: true }));
   } finally {
     await finish(app, f);
   }

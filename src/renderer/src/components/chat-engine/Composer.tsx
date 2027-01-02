@@ -11,7 +11,7 @@ import LazyFileNodeIcon from "../file-icons/LazyFileNodeIcon";
 import { editText, heldMarks } from "./imageMarks";
 import { useDraftMarks } from "./useDraftMarks";
 import { pasteDraftImages } from "./pasteImages";
-import { completeMention } from "./fileMentions";
+import { completeMention, enterFolder } from "./fileMentions";
 import { composerPlaceholder, findTrigger, menuItems, reportPrompt, scopeLabel, type MenuItem, type StudioAction, type Trigger } from "./commandMenu";
 import {
   EMPTY_DRAFT, isEmptyDraft, readDraft, stepHistory, subscribeDraft, writeDraft, type ComposerDraft, type HistoryPosition,
@@ -20,6 +20,7 @@ import { DraftMarks, type DraftMark } from "./DraftMarks";
 import { addMention, collapseMentions, expandMentions, findMentions, mentionAt } from "./draftMentions";
 import { AgentMark, Icon, Spinner } from "./icons";
 import { DraftPictureView } from "./pictures";
+import { SecretPrompt, type SecretSlot } from "../chat-visuals/SecretPrompt";
 import { currentModel, ModelPicker, PermissionPicker, UsageMeter, type AgentChange, type AgentChoice } from "./pickers";
 
 // The composer's layout, its command menu and the choice between queue and
@@ -69,15 +70,20 @@ export const Composer = forwardRef<ComposerHandle, {
   agentChange?: AgentChange;
   /** Why nothing can be sent for now. */
   hold?: string | null;
+  /** A secret an agent waits for. It takes the box until it is answered; the draft stays below it. */
+  secretSlot?: SecretSlot;
   /** Where the chat will run, at the start of the strip. */
   place?: ReactNode;
 }>(function Composer(props, ref) {
-  const { draftKey, cwd, label, snapshot, settings, working, stopping, visible, configure, report } = props;
+  const { draftKey, cwd, label, snapshot, settings, working, stopping, visible, configure, report, secretSlot } = props;
+  const secret = secretSlot?.secret;
   const draft = useSyncExternalStore(listener => subscribeDraft(draftKey, listener), () => readDraft(draftKey));
   const capabilities = snapshot?.capabilities;
   const model = currentModel(snapshot?.models ?? [], settings);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const secretBox = useRef<HTMLDivElement>(null);
+  const lastSecret = useRef<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const [caret, setCaret] = useState<number | null>(null);
@@ -140,7 +146,7 @@ export const Composer = forwardRef<ComposerHandle, {
   attachRef.current = attach;
 
   useImperativeHandle(ref, () => ({
-    focus: () => textarea.current?.focus({ preventScroll: true }),
+    focus: () => (secretBox.current?.querySelector("input") ?? textarea.current)?.focus({ preventScroll: true }),
     focusEnd: () => {
       const { length } = readDraft(draftKey).text;
       setCaret(length);
@@ -149,6 +155,17 @@ export const Composer = forwardRef<ComposerHandle, {
     },
     attach: added => attachRef.current(added),
   }), [draftKey]);
+
+  // Only the user's own Save or Skip moves the focus on. After any other change
+  // they may still be typing, and the rest would go to the wrong place.
+  const secretId = secret?.id ?? null;
+  useLayoutEffect(() => {
+    const last = lastSecret.current;
+    lastSecret.current = secretId;
+    if (last && last !== secretId && secretSlot?.answered(last) && document.activeElement === document.body) {
+      (secretBox.current?.querySelector("input") ?? textarea.current)?.focus({ preventScroll: true });
+    }
+  }, [secretId]);
 
   useLayoutEffect(() => {
     const node = textarea.current;
@@ -264,7 +281,7 @@ export const Composer = forwardRef<ComposerHandle, {
     else props.openInTerminal?.();
   };
 
-  const accept = (item: MenuItem) => {
+  const accept = (item: MenuItem, goInside = false) => {
     if (!trigger) return;
     const without = draft.text.slice(0, trigger.start) + draft.text.slice(trigger.end).replace(/^ /, "");
     if (item.type === "mention") {
@@ -274,8 +291,9 @@ export const Composer = forwardRef<ComposerHandle, {
       update({ agents: added.agents });
       place(text + rest, text.length);
     } else if (item.type === "file") {
-      const next = completeMention(draft.text, trigger, item.path);
+      const next = (goInside && item.isDir ? enterFolder : completeMention)(draft.text, trigger, item.path);
       place(next.draft, next.caret);
+      setHighlighted(0);
     } else if (item.type === "studio" && item.action !== "report") {
       place(without, trigger.start);
       act(item.action);
@@ -326,7 +344,7 @@ export const Composer = forwardRef<ComposerHandle, {
       }
       if (items.length && (event.key === "Tab" || event.key === "Enter") && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
         event.preventDefault();
-        accept(items[active]);
+        accept(items[active], event.key === "Tab");
         return;
       }
     }
@@ -364,17 +382,19 @@ export const Composer = forwardRef<ComposerHandle, {
     : trigger?.kind === "skill" ? "No skills found. Try / to browse commands." : "No matching command.";
 
   return <div className="ce-dock-inner">
-    <div className="ce-composer">
+    {secret && <div ref={secretBox}><SecretPrompt key={secret.id} slot={secretSlot} secret={secret} visible={visible} /></div>}
+    <div className="ce-composer" hidden={!!secret}>
       {menuOpen && <div ref={menuRef} id={menuId} className="ce-command-menu" role="listbox"
         aria-label={trigger.kind === "file" ? "Agents and files" : trigger.kind === "skill" ? "Skills" : "Commands"}>
         {items.map((item, index) => <button key={item.id} id={menuId + index} type="button" role="option" tabIndex={-1} aria-selected={index === active}
           // The text keeps the focus, so typing goes on filtering.
           onMouseDown={event => event.preventDefault()} onMouseMove={() => setHighlighted(index)} onClick={() => accept(item)}>
-          {item.type === "file" ? <LazyFileNodeIcon name={item.label} isDir={false} size={16} />
+          {item.type === "file" ? <LazyFileNodeIcon name={item.label} isDir={item.isDir} size={16} />
             : item.type === "mention" ? <AgentMark runtime={item.agent.runtime} />
             : <Icon name={item.type === "agent" && item.command.kind === "skill" ? "skill" : "command"} />}
           <strong>{item.label}</strong><span title={item.detail}>{item.detail}</span>
           {item.type === "agent" && item.command.scope && <small>{scopeLabel(item.command, trigger.kind === "skill")}</small>}
+          {item.type === "file" && item.isDir && index === active && item.path.toLowerCase() !== trigger.query.toLowerCase() && <small>Tab to look inside</small>}
         </button>)}
         {!items.length && <p className="ce-quiet">{emptyMenu}</p>}
       </div>}
@@ -384,7 +404,7 @@ export const Composer = forwardRef<ComposerHandle, {
           <button type="button" aria-label={"Remove skill " + draft.skill.name} onClick={() => update({ skill: undefined })}><Icon name="close" size={11} /></button>
         </span>}
         {draft.files.map(file => {
-          const name = file.split(/[\\/]/).pop();
+          const name = file.replace(/[\\/]$/, "").split(/[\\/]/).pop();
           return <span key={file} className="ce-attached" title={file}><Icon name="file" /><span>{name}</span>
             <button type="button" className="ce-ghost" aria-label={"Remove " + name} onClick={() => update({ files: readDraft(draftKey).files.filter(item => item !== file) })}><Icon name="close" size={14} /></button>
           </span>;

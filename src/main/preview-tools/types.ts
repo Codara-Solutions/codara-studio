@@ -2,6 +2,8 @@
 // A module exports a table from socket method name to handler; index.ts
 // merges the tables, so a module that adds a method edits only itself.
 
+import type { DeviceService } from "../devices/service";
+
 /** What a handler needs from the agent socket, passed in so modules import no socket internals. */
 export interface PreviewToolHost {
   /** Stamps the caller's workspace and pane from callerPid / callerPaneId (no run). */
@@ -18,6 +20,12 @@ export interface PreviewToolHost {
   ownsTerminalPane?(paneId: string, params: Record<string, unknown>): Promise<boolean>;
   /** Whether an agent CLI still holds a session in this pane, idle at its prompt included. */
   agentRunningIn?(paneId: string): boolean;
+  /** Simulators and emulators (codara_device). */
+  devices?(): DeviceService;
+  /** Whether a terminal or a chat still holds this pane. */
+  paneRuns?(paneId: string): boolean;
+  /** Whether its chat, or an agent in its terminal, is still there: between turns and after a failed one too. */
+  paneAgentRuns?(paneId: string): boolean;
   /** The agent CLI running in a terminal pane (claude, codex, ...), for the tab's driving banner. */
   paneRuntime?(paneId: string): string | null;
   /** Aborts when the caller stops waiting for this call: its request timed out or its connection closed. */

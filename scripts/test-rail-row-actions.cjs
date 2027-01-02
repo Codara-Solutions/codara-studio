@@ -91,7 +91,7 @@ const workspaces = [
   { id: "ws-api", name: "Api server", cwd: "ssh://staging-eu-west-development/work/api", icon: "api", color: "#d9708f", workers: [] },
 ];
 const noop = () => undefined;
-const theme = { theme: "codara-classic", resolvedTheme: "codara-classic", themeMode: "dark", setTheme: noop };
+const theme = { theme: "graphite", resolvedTheme: "graphite", themeMode: "dark", setTheme: noop };
 const props = {
   side: "left",
   sections: ["workspaces"],
@@ -200,7 +200,7 @@ async function main() {
     const css = fs.readFileSync(path.join(directory, "view.css"), "utf8").replace(/<\/style/gi, "<\\/style");
     fs.writeFileSync(
       path.join(directory, "index.html"),
-      `<!doctype html><html data-theme="codara-classic" data-theme-mode="dark"><head><meta charset="utf-8"><style>${css}</style>
+      `<!doctype html><html data-theme="graphite" data-theme-mode="dark"><head><meta charset="utf-8"><style>${css}</style>
       <style>html, body { margin: 0; background: var(--bg); color: var(--ink); }</style></head>
       <body><div id="root"></div><script src="view.js"></script></body></html>`,
     );

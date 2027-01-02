@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { agentStepText } from "@shared/agent-step";
 import { isSessionPane } from "@shared/agent-sessions";
+import { backgroundWaitOf, isAwaited, saidAwaited, type BackgroundWait } from "@shared/background-wait";
 import type { ChatEvent, ChatEventEnvelope, ChatItem, ChatRequest } from "@shared/chat-engine";
 import { withoutImageMarks } from "@shared/image-marks";
-import { isServiceCommand, reportedTaskRuns } from "../agent-background-work";
 import { signalAgentBoardChanged } from "../agent-board-signal";
 import { latestSessionStart, recordSessionStart } from "../agent-session-registry";
 import {
@@ -21,6 +21,8 @@ interface Followed {
   prompts: Set<string>;
   running: Map<string, ToolItem>;
   background: Map<string, ToolItem>;
+  /** What the agent said it waits for. */
+  wait: BackgroundWait | null;
   /** The last error the agent wrote in the conversation during this turn. */
   error: string | null;
   /** A message went in since the last turn ended. */
@@ -30,6 +32,8 @@ interface Followed {
   bound: string | null;
   session: ChatSession | null;
 }
+
+const anyRuns = ({ background, wait }: Followed, now: number): boolean => [...background.values()].some((item) => isAwaited(item, wait, now));
 
 /** Where each CLI keeps a session, for the readers that open its file. */
 export type FindTranscript = (runtime: OpenChat["runtime"], sessionId: string, cwd: string) => Promise<string | null>;
@@ -54,7 +58,7 @@ export class StudioChats implements PaneChats {
   } = {}) {}
 
   opened(chat: OpenChat): void {
-    const followed: Followed = { chat, prompts: new Set(), running: new Map(), background: new Map(), error: null, prompted: false, told: chat.nativeSessionId, bound: null, session: null };
+    const followed: Followed = { chat, prompts: new Set(), running: new Map(), background: new Map(), wait: null, error: null, prompted: false, told: chat.nativeSessionId, bound: null, session: null };
     this.chats.set(chat.id, followed);
     announceChatChanged(chat.id);
     if (chat.paneId === null) return;
@@ -78,12 +82,11 @@ export class StudioChats implements PaneChats {
   work(now: number): { working: number; waking: number } {
     const count = { working: 0, waking: 0 };
     const continuing = new Set(this.deps.continuing?.(now));
-    for (const { chat, background } of this.chats.values()) {
+    for (const followed of this.chats.values()) {
+      const { chat } = followed;
       if (chat.phase !== "live") continue;
       const continues = chat.paneId !== null && continuing.delete(chat.paneId);
-      const running = chat.working === "working" || [...background.values()].some((item) => reportedTaskRuns({
-        shell: item.kind !== "subagent", service: isServiceCommand(item.title, item.detail), since: item.at,
-      }, now));
+      const running = chat.working === "working" || anyRuns(followed, now);
       if (running) count.working += 1;
       else if (chat.working === null && (continues || chat.wakesSoon(now))) count.waking += 1;
     }
@@ -91,10 +94,16 @@ export class StudioChats implements PaneChats {
     return count;
   }
 
-  async send(chat: OpenChat, text: string, author: MessageAuthor): Promise<string | null> {
+  /** Chats a quit stops in the middle of something. Work left running counts only where the agent wakes for it. */
+  cutOff(now: number): OpenChat[] {
+    return [...this.chats.values()].filter((followed) => followed.chat.phase === "live" &&
+      (followed.chat.working !== null || followed.chat.runtime === "claude" && anyRuns(followed, now))).map(({ chat }) => chat);
+  }
+
+  async send(chat: OpenChat, text: string, author: MessageAuthor, steer = false): Promise<string | null> {
     const clientId = randomUUID();
     if (author !== "user") this.authors.set(clientId, author);
-    const result = await chat.send({ text }, { clientId });
+    const result = await chat.send({ text }, { clientId, steer });
     if (!result.ok) {
       this.authors.delete(clientId);
       return result.error;
@@ -178,6 +187,11 @@ export class StudioChats implements PaneChats {
 
   private tool(followed: Followed, note: (event: EngineAgentEvent) => void, item: ToolItem): void {
     const { running, background } = followed;
+    const wait = backgroundWaitOf(item);
+    if (wait && wait.at >= (followed.wait?.at ?? 0)) {
+      followed.wait = wait;
+      this.background(followed, note);
+    }
     const listed = background.has(item.id);
     if (item.background && item.status === "running") {
       background.set(item.id, item);
@@ -196,11 +210,11 @@ export class StudioChats implements PaneChats {
 
   // Only Claude wakes by itself when such work ends, so only there does the
   // turn's end wait for it (the notifier's background work).
-  private background({ chat, background }: Followed, note: (event: EngineAgentEvent) => void): void {
+  private background({ chat, background, wait }: Followed, note: (event: EngineAgentEvent) => void): void {
     if (chat.runtime !== "claude") return;
     note({ type: "background", tasks: [...background.values()].map((item) => ({
       id: item.id, type: item.kind === "subagent" ? "agent" : "shell", description: item.title,
-      ...(item.kind === "command" ? { command: item.title } : {}),
+      ...(item.kind === "command" ? { command: item.title } : {}), awaited: saidAwaited(item, wait),
     })) });
   }
 

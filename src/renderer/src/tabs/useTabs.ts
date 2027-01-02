@@ -3070,6 +3070,7 @@ export function useTabs(
         direction: TerminalSplit["direction"];
         position: "before" | "after";
         mode: "split" | "line";
+        ratio?: number;
       },
     ): boolean => {
       if (tabId === hostTabId) return false;
@@ -3130,7 +3131,7 @@ export function useTabs(
                 target.direction,
                 cell,
                 target.position,
-                { rebalanceLine: target.mode === "line" },
+                { rebalanceLine: target.mode === "line", ratio: target.ratio },
               )
             : (() => {
                 const add = smartAddTarget(destination.root, 1600, 900);
@@ -4113,6 +4114,8 @@ export function useTabs(
     if (source) {
       dockTabInTerminal(id, source.tabId, {
         paneId: source.paneId, direction: "horizontal", position: "after", mode: "split",
+        // A phone is narrow: the chat beside it keeps the room.
+        ...(tool === "simulator" && { ratio: 0.63 }),
       });
     } else {
       if (existing) undockTab(id);

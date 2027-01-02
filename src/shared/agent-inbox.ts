@@ -480,7 +480,7 @@ function row(card: AgentBoardCard, prefs: AgentInboxPrefs, context: AgentInboxCo
  * The board split into the agents the user talks to and, by parent key, the
  * background agents each one started. A subagent whose parent is not on the
  * board (its session closed) stays a main agent, and so does one whose parent
- * is itself listed under another card, so no card is ever lost. A subagent
+ * is itself listed under another card; the list then leaves it out. A subagent
  * waiting on the user under a settled parent stays a row too: the user may
  * put the parent away while it waits, and the question must still show.
  */
@@ -538,7 +538,7 @@ export function agentInboxSubagentChip(subagents: readonly AgentInboxRow[]): Age
 }
 
 /**
- * Sorts every agent into its section. Expects prefs already reconciled
+ * Sorts every open agent into its section. Expects prefs already reconciled
  * (reconcileAgentInbox).
  */
 export function buildAgentInbox(
@@ -551,14 +551,22 @@ export function buildAgentInbox(
   const done: AgentInboxRow[] = [];
   const settled: AgentInboxRow[] = [];
   const { main, children } = groupAgentInboxCards(model, prefs);
+  let total = 0;
   for (const card of main) {
+    // Only agents that are open. One asleep stays in its workspace's tabs, and
+    // a worktree whose agent has no session here stays under Workspaces. A
+    // question of a subagent still shows: on its sleeping parent, or as a row
+    // when the user put that parent away.
+    const kids = (children.get(card.key) ?? []).filter((kid) => !kid.sleeping);
+    const waiting = kids.some((kid) => kid.bucket === "needs-you");
+    if (card.sleeping && !waiting) continue;
+    if (card.source === "background" && !(card.parentKey && prefs.settled[card.parentKey])) continue;
+    total += 1;
     const entry = row(card, prefs, context);
-    const kids = children.get(card.key) ?? [];
     // A subagent follows its parent to whichever section it is in; what the
     // user decided about the subagent itself does not move it. One that
     // waits on the user lifts its parent into Needs you.
     entry.subagents = kids.map((kid) => row(kid, prefs, context));
-    const waiting = kids.some((kid) => kid.bucket === "needs-you");
     if (prefs.settled[card.key]) settled.push(entry);
     else if (card.bucket === "needs-you" || waiting) needs.push(entry);
     else if (card.bucket === "working") working.push(entry);
@@ -581,7 +589,7 @@ export function buildAgentInbox(
     done,
     settled,
     needsYou: needs.length,
-    total: main.length,
+    total,
   };
 }
 

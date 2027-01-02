@@ -48,6 +48,8 @@ interface Scope {
   /** The card on show. */
   card: Card;
   show: (id: string) => void;
+  /** A box for a secret is open in the card on show, or no longer. */
+  hold: (held: boolean) => void;
 }
 
 const Context = createContext<Scope | null>(null);
@@ -65,6 +67,16 @@ export function AnswerScope({ paneId, session, runtime, children }: {
   const byHand = useRef(false);
   const [shown, show] = useState<string | null>(null);
   const card = cards.find(item => item.id === shown) ?? cards.at(-1);
+  const holding = useRef(false);
+  const latest = useRef(cards);
+  latest.current = cards;
+  const hold = (held: boolean) => {
+    holding.current = held;
+    if (!held) void window.spark.chatVisuals.openSecrets().then(ids => {
+      const next = latest.current.find(item => ids.includes(item.id));
+      if (next && !holding.current) show(next.id);
+    }, () => undefined);
+  };
   const previous = useRef({ paneId, session });
   useLayoutEffect(() => {
     // The first tool call can arrive before Studio discovers the transcript.
@@ -77,7 +89,8 @@ export function AnswerScope({ paneId, session, runtime, children }: {
       const card = toCard(event);
       if (!card) return;
       set(items => [...items.filter(item => item.id !== card.id).slice(1 - SHOWN), card]);
-      show(card.id);
+      // An open secret box keeps its place, and what is typed in it.
+      if (!holding.current) show(card.id);
       byHand.current = false;
       setOpen(true);
     });
@@ -105,7 +118,7 @@ export function AnswerScope({ paneId, session, runtime, children }: {
     return () => { live = false; };
   }, [paneId, session]);
   const update = (next: Card) => set(items => items.map(item => item.id === next.id ? next : item));
-  return <Context.Provider value={card ? { paneId, session, runtime, cards, update, open, setOpen, byHand, card, show } : null}>{children}</Context.Provider>;
+  return <Context.Provider value={card ? { paneId, session, runtime, cards, update, open, setOpen, byHand, card, show, hold } : null}>{children}</Context.Provider>;
 }
 
 export function AnswerToggle() {
@@ -225,7 +238,7 @@ function AnswerView({ card, scope, onReply }: { card: Card; scope: Scope; onRepl
     if (event.key === "Escape") close();
   }}>
     <Suspense fallback={null}>
-      <ChatVisualView visual={visual} chatId={scope.paneId} onReply={onReply}
+      <ChatVisualView visual={visual} chatId={scope.paneId} onReply={onReply} onHold={scope.hold}
         actions={actions("chat-visual-action")} />
     </Suspense>
   </div> : null;

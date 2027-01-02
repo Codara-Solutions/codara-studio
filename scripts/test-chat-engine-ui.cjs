@@ -17,7 +17,7 @@ async function load() {
   const { outputFiles } = await esbuild.build({
     stdin: { resolveDir: path.join(root, "src/renderer/src/components/chat-engine"), loader: "ts", contents: `
       export * from "./chatClient"; export * from "./turns"; export * from "./sessions"; export * from "./continueAgents"; export * from "./composerDraft";
-      export * from "./commandMenu"; export * from "./draftMentions"; export * from "./formSchema"; export { agentAtWork, endedAgents, sessionRow } from "@shared/pane-agent"; export { nextPinned } from "./useStickToBottom";` },
+      export * from "./commandMenu"; export * from "./draftMentions"; export * from "./formSchema"; export * from "./openedPhone"; export { agentAtWork, endedAgents, sessionRow } from "@shared/pane-agent"; export { nextPinned } from "./useStickToBottom";` },
     bundle: true, write: false, platform: "node", format: "cjs", alias: { "@shared": path.join(root, "src/shared") }, external: ["react"],
   });
   const module = { exports: {} };
@@ -284,6 +284,8 @@ async function main() {
     assert.deepEqual(kept(answer, tool("x"), tool("y"), said("end", "Done.")), ["end"], "more work means a new answer");
     assert.deepEqual(kept(answer, tool("x"), said("end", "A full second answer. ".repeat(20))), ["end"]);
     assert.deepEqual(kept(said("n", "Let me check the tests. ".repeat(10)), chore("n1"), said("end", "Done.")), ["end"], "progress is not an answer");
+    const list = said("list", "To be exact:\n- **One:** the first part.\n- **Two:** the second part.\n- **Three:** the third part.");
+    assert.deepEqual(kept(tool("x"), answer, list), ["answer", "list"], "an addition with no step in between");
     const reply = said("reply", "The limits come from the account itself, so the bar only shows what it reports to us, and nothing is guessed along the way.");
     assert.deepEqual(kept(reply, { ...asked("s"), steered: true }, tool("x"), tool("y"), said("end", "Done.")), ["reply", "s", "end"]);
   });
@@ -484,6 +486,30 @@ async function main() {
     assert.equal(lib.waitingLabel([left[1], left[1]]), "Waiting on 2 subagents");
     const over = [asked("u"), { ...server, status: "stopped", endedAt: 900_000 }];
     assert.equal(lib.createTimeline()({ items: over, active: false, turns: { t: { startedAt: 1, endedAt: 5000, status: "done" } } })[0].endedAt, 5000);
+  });
+
+  test("an agent that goes on by itself is waiting, and one with only a server left is not", () => {
+    const work = (id, title, rest) => tool(id, "command", { title, taskId: id, status: "running", background: true, at: 10, ...rest });
+    const wait = (taskIds, rest) => tool("w", "mcp", { at: 20, mcp: { server: "codara-studio", tool: "codara_wait", arguments: { for: "GitHub's checks", taskIds } }, ...rest });
+    const after = (...items) => lib.goesOnAfter(lib.createTimeline()({ items: [asked("u"), ...items], active: false }), 1000);
+    const ids = (...items) => after(...items)?.items.map(item => item.id);
+    const tests = work("t", "npm test"), server = work("s", "npm run dev"), odd = work("o", "./serve.sh");
+    assert.equal(after(server), null);
+    assert.deepEqual([ids(tests, server), after(tests, server).label], [["t"], "Waiting on a command"]);
+    assert.deepEqual([ids(tests, odd, wait(["t"])), after(tests, odd, wait(["t"])).label], [["t"], "Waiting for GitHub's checks"]);
+    assert.deepEqual(ids(server, wait(["s"])), ["s"]);
+    // Work it started after it said so still counts, without its words.
+    assert.equal(after(wait(["gone"]), work("n", "npm test", { at: 30 })).label, "Waiting on a command");
+    assert.equal(after({ ...tests, status: "done" }, wait(["t"])), null);
+    assert.equal(after(tests, { id: "x", type: "notice", turnId: "t", at: 40, level: "error", text: "No" }), null);
+  });
+
+  test("the way to a phone stays only while the agent leaves it on", () => {
+    const step = (action, id = "android:pixel", args = { action, id }) => ({ id: action + id, type: "tool", status: "done", mcp: { server: "codara-studio", tool: "codara_device", arguments: args } });
+    assert.equal(lib.openedPhone([step("open"), step("tap")]), "android:pixel");
+    assert.equal(lib.openedPhone([step("open"), step("close")]), null);
+    assert.equal(lib.openedPhone([step("open"), step("open", "ios:a"), step("close", "ios:a")]), "android:pixel");
+    assert.equal(lib.openedPhone([step("open", "x", JSON.stringify({ action: "open", id: "x" })), { ...step("open", "y"), status: "error" }]), "x");
   });
 
   test("the hint names only what the agent has", () => {

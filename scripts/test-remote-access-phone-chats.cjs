@@ -36,6 +36,11 @@ const EXPORTS = `
   export { RemoteAccessService, CHAT_CALL_BURST } from "./remote-access/index";
   export { PhoneChats } from "./remote-access/phone-chats";
   export { createRemoteImageUpload } from "./remote-access/image-upload";
+  export { phoneSessions } from "./remote-access/phone-sessions";
+  export { phoneLimits, chosenAccount } from "./remote-access/phone-limits";
+  export { orientationOf, seeThrough, turn } from "./remote-access/phone-picture";
+  export { phonePage, phoneMcpApp } from "./chat-visuals/phone-page";
+  export { followSettled, rememberSettled, settledPanes } from "./settled-agents";
   export { StudioChatsBackend } from "./computers/studio-chats";
   export { applyChatEvent } from "@shared/chat-engine";
 `;
@@ -59,10 +64,11 @@ async function studio(options = {}) {
   const { registry, fake } = createWorld(mod, options);
   const listeners = new Set();
   const state = globalThis.__PHONE = {
-    registry, trusted: [], asked: [], open: (request) => registry.open(request),
+    registry, told: [], hasWindow: true, trusted: [], asked: [], children: [], rested: [], pages: {}, open: (request) => registry.open(request),
     workspaces: [
-      { id: "ws", name: "App", cwd: "/work/app" },
+      { id: "ws", name: "App", cwd: "/work/app", color: "#ff8800", icon: "cart", groupId: "web" },
       { id: "tree", name: "App fix", cwd: "/work/tree", copyBranch: { branch: "fix", repoCwd: "/work/app" } },
+      { id: "lab", name: "Lab", cwd: "/work/lab", copyBranch: { branch: "lab", repoCwd: "/work/app/tools/lab" } },
       { id: "far", name: "Server", cwd: "ssh://host/srv" },
     ],
     tabs: [
@@ -89,6 +95,8 @@ async function studio(options = {}) {
   const backend = new mod.StudioChatsBackend();
   const phones = new mod.PhoneChats({
     backend: backend.backend, ready: () => backend.ready(), workspaces: () => backend.shown(),
+    branch: async (cwd) => ({ "/work/app": "main", "/work/lab": "lab-2" })[cwd] ?? null, mergedInto: (id) => (id === "lab" ? "main" : undefined),
+    organization: async () => ({ groups: [{ id: "web", name: "Websites", collapsed: true }], railOrder: ["web", "tree"] }),
     agents: async (runtimes) => runtimes.map((runtime) => ({
       runtime, favourites: ["m-2"], permissionModes: [{ id: "ask", label: "Ask" }], defaults: { model: "m-2" },
       models: Array.from({ length: 3_000 }, (_, index) => ({ id: `m-${index}`, label: `Model ${index}`, efforts: [] })).reverse(),
@@ -100,6 +108,34 @@ async function studio(options = {}) {
       return { ok: true, value: "made" };
     },
     close: (key, force) => backend.closeTab(key, force),
+    settled: mod.settledPanes,
+    settle: mod.followSettled({
+      events: (listener) => { state.stopSettled = mod.panes.onChatEvent(listener); }, paneOf: (id) => mod.panes.openChats().find((chat) => chat.id === id)?.paneId ?? null,
+      tell: async (...change) => { state.told.push(change); return state.hasWindow; },
+    }),
+    sessions: {
+      chat: mod.phoneSessions.chat,
+      children: async () => state.children,
+      saved: async (id) => ({ ok: true, value: { ...registry.peek(chatId).snapshot(), id: `saved:${id}`, state: "closed", items: state.rested } }),
+      wake: (id) => registry.open({ runtime: "codex", cwd: "/work/app", paneId: id, workspaceId: "ws" }),
+    },
+    page: async (id) => state.pages[id] ?? null,
+    shrink: async (url, full) => (url.startsWith("data:") ? `${full ? "full" : "small"} ${url}` : null),
+    limits: async () => [],
+    useAccount: async (id) => {
+      if (id === "broken") throw new Error("EACCES: open '/home/me/accounts.json'");
+      state.asked.push(["account", id]);
+      return id === "gone" ? { ok: false, error: "This account is no longer in Studio." } : { ok: true, value: { id } };
+    },
+    app: {
+      callTool: async (...call) => {
+        state.asked.push(call);
+        await state.running;
+        return call[4] ? { kind: "result", result: { content: [] } } : { kind: "ask", title: "Delete" };
+      },
+      readResource: async () => ({ contents: ["x".repeat(1024 * 1024)] }),
+      setContext: async () => { throw new Error("Model context is too large."); },
+    },
     events: (listener) => {
       listeners.add(listener);
       const stop = mod.panes.onChatEvent(listener);
@@ -112,7 +148,7 @@ async function studio(options = {}) {
     phoneChats: phones,
     engineChats: mod.createRemoteEngineChats({
       chats: mod.panes.openChats, placement: (paneId) => (paneId === `${prefix}-run` ? { workspaceId: "ws", tabId: "t1" } : null),
-      started: (id) => backend.backend.chat(id),
+      started: (id) => backend.backend.chat(id) ?? mod.phoneSessions.chat(id),
     }),
     beginImageUpload: (request) => mod.createRemoteImageUpload(join(dir, "pictures"), request),
     createTerminal: async () => { throw new Error("not used"); },
@@ -155,6 +191,8 @@ async function studio(options = {}) {
     state, registry, fake, agent, chatId, phone, service, phones, listeners, logged, prefix,
     current: () => registry.peek(chatId).current,
     async end() {
+      state.stopSettled();
+      mod.rememberSettled([]);
       for (const chat of mod.panes.openChats()) await registry.close(chat.id, { force: true });
       await service.setEnabled(false).catch(() => undefined);
       rmSync(dir, { recursive: true, force: true });
@@ -167,7 +205,10 @@ test("the overview has every chat, also one that rests, and what a new one can s
   it.agent.emit(said("a1", "Sub steps", { parentId: "x" }));
   it.agent.emit(said("a2", `Fixed\n  the ${"long ".repeat(100)}tail`, { at: 5_000 }));
   const seen = await call("chats.overview");
-  assert.deepEqual(seen.workspaces, [{ id: "ws", name: "App" }, { id: "tree", name: "App fix", branch: "fix", parentId: "ws" }]);
+  assert.deepEqual(seen.workspaces, [{ id: "ws", name: "App", branch: "main", color: "#ff8800", icon: "cart", groupId: "web" }, { id: "tree", name: "App fix", branch: "fix", parentId: "ws" },
+    { id: "lab", name: "Lab", branch: "lab-2", parentId: "ws", mergedInto: "main" }]);
+  assert.deepEqual(seen.groups, [{ id: "web", name: "Websites", collapsed: true }]);
+  assert.deepEqual(seen.railOrder, ["web", "tree"]);
   const [running, resting] = seen.chats;
   assert.deepEqual([running.key, running.workspaceId, running.state, running.at], [`${it.prefix}-run`, "ws", "idle", 5_000]);
   assert.match(running.detail, /^Fixed the long/);
@@ -180,6 +221,222 @@ test("the overview has every chat, also one that rests, and what a new one can s
   it.agent.emit(approval("r1", "npm publish"));
   const [asking] = (await call("chats.overview")).chats;
   assert.deepEqual([asking.requests, asking.detail], [1, "npm publish"]);
+});
+
+test("an agent that an agent started is read at rest without starting it, and woken for a message", async (it) => {
+  const { call, events } = await it.phone();
+  const key = "as-00000000-0000-4000-8000-000000000001";
+  it.state.children = [{ id: key, runtime: "codex", title: "Look it up", status: "working", activity: "npm\n test", startedAt: 5, promptAt: 5, canStop: true, answer: "long" }];
+  assert.deepEqual((await call("chats.children", { chatId: it.chatId })).children,
+    [{ id: key, runtime: "codex", title: "Look it up", status: "working", detail: "npm test", startedAt: 5 }]);
+  const resting = await call("chats.open", { key });
+  assert.equal(resting.chatId, `saved:${key}`);
+  assert.equal((await call("chats.follow", resting)).snapshot.state, "closed");
+  it.state.rested = Array.from({ length: 70 }, (_, index) => ({ id: `s${index}`, turnId: null, at: index, type: "assistant", text: `${index}`, streaming: false }));
+  const { snapshot } = await call("chats.follow", resting);
+  assert.equal(snapshot.earlier, true);
+  const older = await call("chats.earlier", { ...resting, itemId: snapshot.items[0].id });
+  assert.deepEqual([older.items.length + snapshot.items.length, older.items[0].id, older.earlier], [70, "s0", false]);
+  assert.equal((await call("chats.children", resting)).children.length, 1);
+  assert.equal(it.fake.running(), 1, "reading it started nothing");
+
+  const { chatId } = await call("chats.open", { key, wake: true });
+  assert.equal(it.fake.running(), 2);
+  assert.equal((await call("chats.open", { key })).chatId, chatId);
+  assert.equal((await call("chats.follow", resting)).snapshot.id, chatId, "it runs by now, so it is followed live");
+  await call("chats.post", { chatId, clientId: "c-1", text: "Go on" });
+  it.fake.last.turn("t1");
+  await waitUntil(() => events().some(({ id, event }) => id === chatId && event.type === "turn-started"), "its events");
+  await call("chats.stop", { chatId });
+  assert.equal(it.fake.last.named("stop").length, 1);
+  assert.ok(!(await call("chats.overview")).chats.some((chat) => chat.key === key), "it stays with the chat that started it");
+});
+
+test("a page comes in parts that fit, and a changed one has another version", async (it) => {
+  const { call, ask } = await it.phone();
+  const page = `<p>${"\u0001é😀".repeat(300_000)}</p>`;
+  it.state.pages.v1 = page;
+  let text = "";
+  const versions = new Set();
+  for (let size = 1; text.length < size;) {
+    const part = await call("chats.visual", { visualId: "v1", theme: {}, at: text.length });
+    ({ size } = part);
+    versions.add(part.version);
+    text += part.text;
+  }
+  assert.ok(text === page && versions.size === 1);
+  it.state.pages.v1 = "<p>new</p>";
+  assert.ok(!versions.has((await call("chats.visual", { visualId: "v1", theme: {} })).version));
+  assert.match((await ask("chats.visual", { visualId: "gone", theme: {} })).error.message, /no longer saved/);
+});
+
+test("a picture of a message comes small or whole, also of an agent at rest, and only from its own chat", async (it) => {
+  const { call, ask } = await it.phone();
+  const url = `data:image/png;base64,${"A".repeat(900_000)}`;
+  const message = (id, images) => ({ id, turnId: null, at: 1, type: "user", text: "Look", delivery: "sent", images });
+  it.agent.emit({ type: "item", item: message("u1", [{ id: "p1", name: "a.png", mime: "image/png", url }, { id: "p2", name: "b.png", mime: "image/png" }]) });
+  const about = { chatId: it.chatId, itemId: "u1", imageId: "p1" };
+  const { snapshot } = await call("chats.follow", { chatId: it.chatId });
+  assert.deepEqual(snapshot.items.find(({ id }) => id === "u1").images[0], { id: "p1", name: "a.png", mime: "image/png" });
+  let text = "";
+  for (let size = 1; text.length < size;) {
+    const part = await call("chats.picture", { ...about, full: true, at: text.length });
+    ({ size } = part);
+    text += part.text;
+  }
+  assert.ok(text === `full ${url}`);
+  assert.match((await call("chats.picture", about)).text, /^small data:/);
+  assert.match((await ask("chats.picture", { ...about, imageId: "p2" })).error.message, /not kept/);
+  assert.match((await ask("chats.picture", { ...about, itemId: "elsewhere" })).error.message, /not kept/);
+
+  const key = "as-00000000-0000-4000-8000-000000000003";
+  it.state.rested = [message("s1", [{ id: "p1", name: "c.png", mime: "image/png", url: "data:image/png;base64,BB" }])];
+  const resting = await call("chats.open", { key });
+  assert.equal((await call("chats.picture", { ...resting, itemId: "s1", imageId: "p1" })).text, "small data:image/png;base64,BB");
+  assert.equal(it.fake.running(), 1, "looking at it started nothing");
+});
+
+test("the phone settles a chat and takes it back", async (it) => {
+  const { call, ask } = await it.phone();
+  const key = `${it.prefix}-run`;
+  const settled = async () => (await call("chats.overview")).settled;
+  mod.rememberSettled(["closed-long-ago"]);
+  assert.deepEqual(await settled(), [], "one that is no longer a chat is left out");
+  assert.deepEqual(await call("chats.settle", { key, settled: true }), {});
+  assert.deepEqual(await settled(), [key]);
+  await call("chats.settle", { key, settled: false });
+  assert.deepEqual(await settled(), []);
+  assert.ok((await ask("chats.settle", { key: "someone-else", settled: true })).error);
+  assert.ok((await ask("chats.settle", { key })).error);
+  it.state.hasWindow = false;
+  assert.match((await ask("chats.settle", { key, settled: true })).error.message, /window/);
+  assert.deepEqual(await settled(), []);
+});
+
+test("new work brings a settled chat back while no window looks", async (it) => {
+  const { call } = await it.phone();
+  const key = `${it.prefix}-run`;
+  const settled = mod.settledPanes;
+  for (const news of [{ type: "turn-started", turnId: "t1", at: 9_000 }, approval("r1", "npm publish"), { type: "turn-ended", turnId: "t1", status: "done" }, { type: "patch", patch: { state: "failed" } }]) {
+    await call("chats.settle", { key, settled: true });
+    it.agent.emit(said("a1", "Still on the same turn"));
+    assert.deepEqual(settled(), [key], "more words are not news");
+    it.agent.emit(news);
+    assert.deepEqual(settled(), [], news.type);
+    assert.deepEqual(it.state.told.at(-1), [key, true], "the window decides for itself");
+    mod.rememberSettled([key]);
+    assert.deepEqual(settled(), [], "the same list from the window changes nothing");
+  }
+  mod.rememberSettled([]);
+  mod.rememberSettled([key]);
+  assert.deepEqual(settled(), [key], "settled anew on the computer");
+});
+
+test("the phone changes which account new chats use", async (it) => {
+  const { call, ask } = await it.phone();
+  assert.deepEqual(await call("chats.useAccount", { accountId: "a-2" }), {});
+  assert.deepEqual(it.state.asked.at(-1), ["account", "a-2"]);
+  assert.match((await ask("chats.useAccount", { accountId: "gone" })).error.message, /no longer in Studio/);
+  assert.doesNotMatch((await ask("chats.useAccount", { accountId: "broken" })).error.message, /home/);
+  assert.ok((await ask("chats.useAccount", {})).error);
+
+  const account = (id, more) => ({ id, provider: "anthropic", label: id, isDefault: false, connected: true, expired: false, canRefresh: true, expiresAt: null, cliProfileId: `cli-${id}`, ...more });
+  const all = [
+    account("good"), account("cora-only", { cliProfileId: undefined }), account("expired", { expired: true, canRefresh: false }),
+    account("system", { builtIn: true, coraHalf: "none", connected: false, terminal: { connected: true } }),
+    account("out", { builtIn: true, coraHalf: "none", connected: false, terminal: { connected: false } }),
+  ];
+  assert.deepEqual([...all.map(({ id }) => id), "gone"].filter((id) => mod.chosenAccount(all, id).ok), ["good", "system"]);
+  assert.match(mod.chosenAccount(all, "cora-only").error, /Share it with Claude Code/);
+  const usage = all.map(({ id }) => ({ profileId: id, provider: "anthropic", label: id, isDefault: false, windows: [], checkedAt: "", status: id === "system" || id === "out" ? "not_connected" : "ok" }));
+  const shown = mod.phoneLimits({ checkedAt: "", providers: [], profiles: usage }, all, { state: "unknown" }, 10);
+  assert.deepEqual(shown.map(({ id, blocked }) => [id, !blocked]), [["good", true], ["cora-only", false], ["expired", false], ["system", true]]);
+});
+
+test("a photo is turned upright and a see-through picture is noticed", () => {
+  // a b c      d a
+  // d e f  ->  e b   (6: turn it a quarter to the right)
+  //            f c
+  const pixels = (text) => Buffer.from([...text].flatMap((letter) => [letter.charCodeAt(0), 0, 0, 255]));
+  const turned = (orientation) => {
+    const { bitmap, width, height } = mod.turn(pixels("abcdef"), { width: 3, height: 2 }, orientation);
+    return `${width}x${height} ${[...bitmap].filter((_, index) => index % 4 === 0).map((code) => String.fromCharCode(code)).join("")}`;
+  };
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map(turned),
+    ["3x2 abcdef", "3x2 cbafed", "3x2 fedcba", "3x2 defabc", "2x3 adbecf", "2x3 daebfc", "2x3 fcebda", "2x3 cfbead"]);
+  const exif = (value) => Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, 34, ...Buffer.from("Exif\0\0MM\0*", "latin1"), 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, value, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual([exif(6), exif(1), exif(6).subarray(0, 20), Buffer.from("none")].map(mod.orientationOf), [6, 1, 1, 1]);
+  assert.deepEqual([mod.seeThrough(pixels("ab")), mod.seeThrough(Buffer.from([1, 1, 1, 255, 1, 1, 1, 0]))], [false, true]);
+});
+
+test("the policy of a page for the phone comes before anything the page brings", async () => {
+  const about = { id: "v1", title: "T", at: 1 };
+  const made = (visual, more) => mod.phonePage({ ...about, ...visual }, { theme: { appearance: "light" }, content: null, state: null, network: true, ...more });
+  const page = made({ kind: "html" }, { content: "<script>mine()</script>", network: false });
+  const policy = page.indexOf('<meta http-equiv="Content-Security-Policy"');
+  assert.ok(policy > 0 && policy < page.indexOf("<script"));
+  assert.ok(!/https:/.test(page.slice(policy, page.indexOf(">", policy))), "no network when the user turned it off");
+  const chart = made({ kind: "card", card: { type: "chart", chart: "pie", x: ['a"><script>bad()'], series: [{ name: "N", values: [1] }] } });
+  assert.ok(chart.includes('chart="bar"') && !chart.includes("<script>bad()"));
+  const gallery = made({ kind: "card", card: { type: "gallery", images: [{ path: "/a.png", caption: "<b>{{x}}" }] } }, { images: ["data:image/png;base64,AA"] });
+  assert.ok(gallery.includes("data:image/png;base64,AA") && gallery.includes("&lt;b>{{x}}"));
+  assert.equal(made({ kind: "mcp-app", server: "s", tool: "t", resourceUri: "u" }), null);
+});
+
+test("an agent's session that has a tab wakes like every other tab", async (it) => {
+  const { call } = await it.phone();
+  const key = "as-00000000-0000-4000-8000-000000000002";
+  it.state.tabs = it.state.tabs.map((tab) => (tab.paneId === `${it.prefix}-rest` ? { ...tab, paneId: key } : tab));
+  const { chatId } = await call("chats.open", { key });
+  assert.ok(!chatId.startsWith("saved:"));
+  assert.equal(it.fake.running(), 2);
+});
+
+test("a tool of an MCP App runs only once the phone says the user approved it", async (it) => {
+  const { call, ask } = await it.phone();
+  const about = { chatId: it.chatId, visualId: "v1" };
+  const tool = { ...about, tool: "delete", args: { id: 1 } };
+  it.registry.peek(it.chatId).showVisual({ id: "v1", title: "Files", at: 1, kind: "mcp-app", server: "files", tool: "list", resourceUri: "ui://files", toolItemId: "t" });
+  assert.deepEqual(await call("chats.app", { ...tool, approved: "yes" }), { value: { kind: "ask", title: "Delete" } });
+  assert.equal((await call("chats.app", { ...tool, approved: true, once: "o1" })).value.kind, "result");
+  let finish;
+  it.state.running = new Promise((resolve) => { finish = resolve; });
+  const before = it.state.asked.length;
+  const slow = call("chats.app", { ...tool, approved: true, once: "slow" });
+  await waitUntil(() => it.state.asked.length === before + 1, "the slow tool to start");
+  const runs = before + 1;
+  const again = [call("chats.app", { ...tool, approved: true, once: "slow" }), call("chats.app", { ...tool, approved: true, once: "o1" })];
+  finish();
+  await Promise.all([slow, ...again]);
+  assert.equal(it.state.asked.length, runs, "a repeat after a lost answer ran the tool again");
+  assert.ok((await ask("chats.app", { ...tool, approved: true })).error, "an approved call needs an id");
+  assert.match((await ask("chats.app", { ...tool, visualId: "elsewhere" })).error.message, /not in this chat/);
+  assert.ok((await ask("chats.app", { ...about, tool: 5 })).error, "it must not clear the app's note");
+  assert.ok((await ask("chats.app", { ...about, context: [] })).error);
+  assert.equal(it.state.asked.length, runs);
+  assert.deepEqual(it.state.asked.at(-1), [it.chatId, "v1", "delete", { id: 1 }, true]);
+  assert.match((await ask("chats.app", { ...about, uri: "ui://big" })).error.message, /too large/);
+  assert.match((await ask("chats.app", { ...about, context: {} })).error.message, /Model context/);
+
+  const app = JSON.parse(mod.phoneMcpApp("files", JSON.stringify({ html: "<!doctype html><script>mine()</script>", csp: { connectDomains: ["https://a.example"] }, arguments: { a: 1 } }), {}, false, "1"));
+  assert.ok(app.html.indexOf("Content-Security-Policy") < app.html.indexOf("<script"));
+  assert.ok(app.html.includes("connect-src 'none'") && app.arguments.a === 1);
+});
+
+test("every connected subscription says what it used", async () => {
+  const general = (id, label, usedPercent, more) => ({ id, label, usedPercent, remainingPercent: 100 - usedPercent, scope: { kind: "general" }, ...more });
+  const profile = (profileId, more) => ({ profileId, provider: "anthropic", label: profileId, isDefault: false, status: "ok", windows: [], checkedAt: "", ...more });
+  const list = mod.phoneLimits({ checkedAt: "", providers: [], profiles: [
+    profile("work", { isDefault: true, windows: [general("a", "5-hour", 38, { resetsAt: "2027-01-01T10:00:00Z" }), general("b", "7-day", 130), { ...general("c", "Code review 7-day", 1), scope: { kind: "code_review" } }] }),
+    profile("old", { status: "expired" }), profile("none", { status: "not_connected" }),
+  ] }, [], { state: "signed-in", email: "me", quotas: [{ group: "Gemini models", window: "five-hour", remaining: 0.25, resetAt: 50 }, { group: "Gemini models", window: "weekly", remaining: 0.5, resetAt: 5 }] }, 10);
+  assert.deepEqual(list.map(({ id, active, limits }) => [id, active, ...limits.map(({ label, usedPercent }) => `${label} ${usedPercent}`)]),
+    [["work", true, "5-hour 38", "Week 100"], ["old", false], ["antigravity", true, "Gemini 5-hour 75"]]);
+  assert.equal(list[0].limits[0].resetsAt, Date.parse("2027-01-01T10:00:00Z"));
+  assert.ok(list[1].problem);
+  const old = mod.phoneLimits({ checkedAt: "", providers: [], profiles: [profile("work", { staleReason: "Claude is busy.", checkedAt: "2027-01-01T10:00:00Z" })] }, [], { state: "unknown" }, 10);
+  assert.match(old[0].problem, /Read at .*busy/);
+  assert.throws(() => mod.phoneLimits({ checkedAt: "", profiles: [], providers: [{ status: "error" }] }, [], { state: "unknown" }, 10));
 });
 
 test("a chat that rests is opened once, and both can be closed", async (it) => {

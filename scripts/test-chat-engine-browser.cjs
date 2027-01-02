@@ -39,6 +39,108 @@ async function main() {
     assert.equal((await calls(page, "send"))[0][2].text, "Hello\nthere");
   });
 
+  test("a secret that ends while it is typed takes the rest and sends nothing", async page => {
+    const visual = (id, name, outcome) => ({ id, type: "visual", turnId: "t", at: 2, visual: { id, title: "Secret: " + name, at: 2, kind: "card",
+      card: { type: "secret", name, reason: "To send a test email.", file: "/work/atlas/.env.local", shown: ".env.local", outside: false, ...(outcome ? { outcome } : {}) } } });
+    await page.evaluate(() => { window.engine.openSecrets = ["s1", "s2"]; });
+    await start(page, { state: "working", turnId: "t", items: [user("u"), visual("s1", "KEY_A"), visual("s2", "KEY_B")] });
+    await page.getByLabel("KEY_A", { exact: true }).focus();
+    await page.keyboard.type("FAKE_first");
+    await page.evaluate(item => window.engine.emit({ type: "item", item }), visual("s1", "KEY_A", "expired"));
+    await expectSoon(page.getByRole("status").filter({ hasText: "The agent stopped waiting. Nothing was saved." })).toBeVisible();
+    await page.keyboard.type("_second_half");
+    await page.keyboard.press("Enter");
+    await expectSoon(page.getByLabel("KEY_A", { exact: true })).toHaveValue("");
+    assert.deepEqual([...await calls(page, "send"), ...await calls(page, "answerSecret")], []);
+    await page.getByRole("button", { name: "Dismiss" }).click();
+    await expectSoon(page.getByLabel("KEY_B", { exact: true })).toHaveValue("");
+    await page.evaluate(item => window.engine.emit({ type: "item", item }), visual("s2", "KEY_B", "expired"));
+    await expectSoon(box(page)).toHaveValue("");
+  });
+
+  test("focus that moves by itself leaves a secret alone, and the user's own click does not", async page => {
+    await page.evaluate(() => { window.engine.openSecrets = ["s1"]; });
+    await start(page, { state: "working", turnId: "t", items: [user("u"), { id: "s1", type: "visual", turnId: "t", at: 2, visual: { id: "s1", title: "Secret: KEY_A", at: 2, kind: "card",
+      card: { type: "secret", name: "KEY_A", reason: "To send a test email.", file: "/work/atlas/.env.local", shown: ".env.local", outside: false } } }] });
+    const field = page.getByLabel("KEY_A", { exact: true });
+    await field.click();
+    await page.keyboard.type("FAKE_a");
+    await page.evaluate(() => {
+      const pane = document.createElement("input");
+      pane.id = "other-pane";
+      pane.style.cssText = "position:fixed;top:0;left:0;z-index:99";
+      const frame = document.createElement("iframe");
+      frame.srcdoc = "<input autofocus>";
+      document.body.append(pane, frame);
+      pane.focus();
+    });
+    await page.keyboard.type("b");
+    await page.evaluate(() => new Promise(done => {
+      const inside = document.querySelector("iframe").contentWindow;
+      const take = () => { inside.focus(); inside.document.querySelector("input").focus(); setTimeout(done, 50); };
+      if (inside.document.querySelector("input")) take(); else document.querySelector("iframe").onload = take;
+    }));
+    await page.keyboard.type("c");
+    await expectSoon(field).toHaveValue("FAKE_abc");
+    await page.locator("#other-pane").click();
+    await page.keyboard.type("mine");
+    await expectSoon(page.locator("#other-pane")).toHaveValue("mine");
+
+    // Ended with text in the field and the focus elsewhere.
+    await page.evaluate(item => window.engine.emit({ type: "item", item }), { id: "s1", type: "visual", turnId: "t", at: 2, visual: { id: "s1", title: "Secret: KEY_A", at: 2, kind: "card",
+      card: { type: "secret", name: "KEY_A", reason: "x", file: "/work/atlas/.env.local", shown: ".env.local", outside: false, outcome: "expired" } } });
+    await expectSoon(page.getByRole("status").filter({ hasText: "The agent stopped waiting. Nothing was saved." })).toBeVisible();
+    await expectSoon(field).toHaveValue("");
+  });
+
+  test("a secret in a hidden tab leaves the keyboard of other pages alone", async page => {
+    await page.evaluate(() => { window.engine.openSecrets = ["s1"]; });
+    await start(page, { state: "working", turnId: "t", items: [user("u"), { id: "s1", type: "visual", turnId: "t", at: 2, visual: { id: "s1", title: "Secret", at: 2, kind: "card",
+      card: { type: "secret", name: "KEY_A", reason: "x", file: "/work/atlas/.env.local", shown: ".env.local", outside: false } } }] });
+    const held = async () => (await calls(page, "holdSecret")).at(-1)?.[1];
+    await expect.poll(held).toBe("shown");
+    const hide = visible => page.evaluate(now => { window.update({ visible: now }); document.querySelector("#pane").style.visibility = now ? "" : "hidden"; }, visible);
+    await hide(false);
+    await expect.poll(held).toBe(null);
+    await hide(true);
+    // The tab gives the box its cursor back.
+    await expect.poll(held).toBe("typed");
+  });
+
+  test("a secret takes the message box and gives it back with its draft", async page => {
+    const visual = (id, name, outcome) => ({ id, type: "visual", turnId: "t", at: 2, visual: { id, title: "Secret: " + name, at: 2, kind: "card",
+      card: { type: "secret", name, reason: "To send a test email.", file: "/work/atlas/.env.local", shown: ".env.local", outside: false, ...(outcome ? { outcome } : {}) } } });
+    await page.evaluate(() => { window.engine.openSecrets = ["s1", "s2"]; });
+    // One that outlived its agent keeps its line and never takes the box.
+    await start(page, { state: "working", turnId: "t", items: [user("u"), visual("old", "OLD_KEY")] });
+    await box(page).fill("half a mess");
+    await page.evaluate(item => window.engine.emit({ type: "item", item }), visual("s1", "MAIL_API_KEY"));
+    const field = page.getByLabel("MAIL_API_KEY", { exact: true });
+    await expectSoon(field).toBeVisible();
+    await expectSoon(box(page)).toBeHidden();
+    await page.keyboard.type("age");
+    await expectSoon(field).toHaveValue("");
+    await field.fill("FAKE_typed_canary");
+    await field.press("Escape");
+    assert.equal((await calls(page, "answerSecret")).length, 0, "Escape neither skips nor saves");
+    assert.equal((await calls(page, "stop")).length, 0);
+    await field.press("Enter");
+    await expect.poll(() => calls(page, "answerSecret")).toEqual([["answerSecret", "s1", "FAKE_typed_canary"]]);
+    await page.evaluate(item => window.engine.emit({ type: "item", item }), visual("s1", "MAIL_API_KEY", "saved"));
+    await expectSoon(page.getByText("MAIL_API_KEY saved in .env.local")).toBeVisible();
+    await expectSoon(page.getByText("The agent stopped waiting for OLD_KEY.")).toBeVisible();
+    await expectSoon(box(page)).toBeFocused();
+    await expectSoon(box(page)).toHaveValue("half a mess");
+
+    await box(page).fill("");
+    await page.evaluate(item => window.engine.emit({ type: "item", item }), visual("s2", "OTHER_KEY"));
+    await expectSoon(page.getByLabel("OTHER_KEY", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Skip" }).click();
+    await expect.poll(async () => (await calls(page, "answerSecret"))[1]).toEqual(["answerSecret", "s2", null]);
+    assert.equal((await calls(page, "send")).length, 0);
+    assert.ok(!(await page.content()).includes("FAKE_typed_canary"), "the value never enters the page's markup");
+  });
+
   test("a failed send returns text and image, and a remount keeps them", async page => {
     await page.evaluate(() => { window.engine.replies.send = { ok: false, error: "The agent did not take it." }; });
     await start(page);
@@ -70,6 +172,12 @@ async function main() {
     assert.deepEqual((await calls(page, "cancelContinue")).map(call => call.slice(1)), [["pane-1"]]);
     await expectSoon(page.getByText(/^Claude continues/)).toHaveCount(0);
     await expectSoon(button).toBeVisible();
+  });
+
+  test("a message Studio sent the agent is shown as Studio's, not as the user's", async page => {
+    await start(page, { items: [user("u1", "[From Codara Studio, not typed by you] CI failed on PR #7: a check.")] });
+    await expectSoon(page.getByText("From Codara Studio: CI failed on PR #7: a check.")).toBeVisible();
+    await expectSoon(page.getByRole("article", { name: "You" })).toHaveCount(0);
   });
 
   test("no button to continue without a reset time, or once the chat went on", async page => {
@@ -425,16 +533,35 @@ async function main() {
   });
 
   test("a dev server left running can be stopped after the turn, when the agent can", async page => {
-    const server = { id: "dev", type: "tool", kind: "command", turnId: "t", at: 1, title: "Run", detail: "npm run dev", status: "running", background: true };
+    const server = { id: "dev", type: "tool", kind: "command", turnId: "t", at: 1, title: "npm run dev -- --port 4100", detail: "Start the site", status: "running", background: true };
     await start(page, { items: [user("u"), server, say("s", "It runs.")] });
     const line = page.locator(".ce-waiting");
     await expectSoon(line).toContainText("Running a command");
-    await expectSoon(line).toContainText("npm run dev");
-    await expectSoon(line.getByRole("button")).toHaveCount(0);
+    await expectSoon(line).toContainText("Start the site");
+    await expectSoon(line.getByRole("button", { name: "Stop" })).toHaveCount(0);
+    const command = page.getByText("npm run dev -- --port 4100").and(page.locator(".ce-command"));
+    await expectSoon(command).toHaveCount(0);
+    await line.getByRole("button", { name: /Running a command/ }).click();
+    await expectSoon(command).toBeVisible();
     await page.evaluate(() => window.engine.emit({ type: "patch", patch: { capabilities: { ...window.engine.chat.capabilities, stopBackground: true } } }));
     await line.getByRole("button", { name: "Stop" }).click();
     assert.deepEqual((await calls(page, "stopBackground"))[0].slice(1), ["chat-1", ["dev"]]);
     assert.equal((await calls(page, "stop")).length, 0);
+  });
+
+  test("a turn that ends to wait for a command stays open until it is done", async page => {
+    const at = Date.now() - 5000;
+    const checks = { id: "ci", type: "tool", kind: "command", turnId: "t", at, title: "gh pr checks --watch 12", taskId: "b1", status: "running", background: true };
+    const wait = { id: "w", type: "tool", kind: "mcp", turnId: "t", at: at + 1, title: "codara_wait", status: "done", mcp: { server: "codara-studio", tool: "codara_wait", arguments: { for: "GitHub's checks on #12", taskIds: ["b1"] } } };
+    await start(page, { items: [user("u"), checks, wait, say("s", "I merge it when they pass.")] });
+    const line = page.locator(".ce-waiting");
+    await expectSoon(line).toContainText("Waiting for GitHub's checks on #12");
+    await expectSoon(line).toContainText("continues by itself");
+    await expectSoon(page.getByText(/^Waiting, worked for/)).toBeVisible();
+    await expectSoon(page.getByRole("button", { name: /^Worked for/ })).toHaveCount(0);
+    await page.evaluate(item => window.engine.emit({ type: "item", item: { ...item, status: "done", endedAt: item.at + 2 } }), checks);
+    await expectSoon(page.getByRole("button", { name: /^Worked for/ })).toBeVisible();
+    await expectSoon(line).toHaveCount(0);
   });
 
   test("a chat that cannot open offers Terminal beside the reason", async page => {
@@ -881,11 +1008,12 @@ async function main() {
   });
 
   test("command output keeps its colours and its height can be set", async page => {
-    await start(page, { items: [user("u"), { id: "c", type: "tool", kind: "command", turnId: "t", at: 1, title: "Run", detail: "npm test", status: "error", exitCode: 1, output: "\u001b[31mfailed\u001b[0m\n" + "line\n".repeat(60) }] });
+    await start(page, { items: [user("u"), { id: "c", type: "tool", kind: "command", turnId: "t", at: 1, title: "npm test", detail: "Run the tests", status: "error", exitCode: 1, output: "\u001b[31mfailed\u001b[0m\n" + "line\n".repeat(60) }] });
     // A turn that failed stays open, so the row is in view.
     await emit(page, { type: "turn-started", turnId: "t", at: 1 });
     await emit(page, { type: "turn-ended", turnId: "t", status: "error" });
     await page.getByRole("button", { name: /npm test/ }).click();
+    await expectSoon(page.locator(".ce-command")).toHaveText("$ npm test");
     await expectSoon(page.locator("[data-ansi=red]")).toHaveText("failed");
     const output = page.getByLabel("Output", { exact: true });
     const before = await output.evaluate(node => node.clientHeight);

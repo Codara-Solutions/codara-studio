@@ -18,6 +18,7 @@ import { listProcessesWithCommands, processChain, processChainIn, processStartMs
 import { latestSessionStart } from "./agent-session-registry";
 import { agentPaneOfProcesses, chatInPane, chatPanesUnder, chatSession, onChatChanged, onSessionChat, sendToChat, sessionChatPlace } from "./chat-engine/studio-panes";
 import { CallerPaneResolver, ROOT_CALLER_PROCESS } from "./caller-pane";
+import { deviceService } from "./devices";
 import { processCwds } from "./pi-session-tracker";
 import { cachedStudioTerminalInventory, requestTerminalOp } from "./terminal-bridge";
 import { createDeadline, createOpOptions, lookupOptions, type CreateDeadline } from "./terminal-create-deadline";
@@ -2963,7 +2964,7 @@ async function handleSessionInbox(params: Record<string, unknown>, id: JsonRpcId
     if (typeof checked === "string") return errorResponse(id, ERR_INVALID_PARAMS, checked);
     const pane = panes.find(entry => entry.paneId === paneId && entry.workspaceId === workspaceId);
     if (!pane || !agentSessions().report(params.target, pane, checked.text)) {
-      return errorResponse(id, ERR_FORBIDDEN, "Only the delegated Antigravity conversation can report its own result.");
+      return errorResponse(id, ERR_FORBIDDEN, "An as- id takes only that Antigravity session's own report here. To message a session you started, use codara_session_message.");
     }
     return successResponse(id, { recorded: true });
   }
@@ -3355,6 +3356,11 @@ const PREVIEW_TOOL_HOST: PreviewToolHost = {
   // Only an exited agent loses nothing when its pane closes.
   agentRunningIn: (paneId) =>
     terminalAgentStateSnapshot().some((entry) => entry.paneId === paneId && entry.state !== "done" && entry.state !== "error"),
+  paneRuns,
+  // "error" is a failed turn: that agent is back at its prompt.
+  paneAgentRuns: (paneId) =>
+    chatInPane(paneId) !== null || terminalAgentStateSnapshot(undefined, paneId).some((entry) => entry.state !== "done"),
+  devices: deviceService,
   paneRuntime: paneAgentRuntime,
 };
 
@@ -3366,6 +3372,10 @@ async function handlePreviewToolRpc(
 ): Promise<JsonRpcResponse> {
   if (method === "catchUp.pin" && !(await verifiedToolProcess(params, res))) {
     return errorResponse(id, ERR_FORBIDDEN, "Only the agent in this session can change its Catch-up pin.");
+  }
+  // The box must stand in the pane of the agent that gets the answer.
+  if (method === "secret.request" && !(await verifiedToolProcess(params, res))) {
+    return errorResponse(id, ERR_FORBIDDEN, "Studio could not verify which agent asks. Ask the user to add it to the file themselves.");
   }
   // A handler that waits on the user (codara_tab's card) stops when the
   // caller does: its request timed out or its connection dropped.

@@ -140,7 +140,7 @@ async function main() {
     await expect(cell(-1, 0)).toBeInViewport();
     await page.locator(".grid-scroll").evaluate((el) => el.scrollTo(0, 0));
     // Text is readable on every background.
-    for (const [theme, mode] of [["dracula", "dark"], ["codara-daylight", "light"]]) {
+    for (const [theme, mode] of [["graphite", "dark"], ["graphite-light", "light"]]) {
       await page.evaluate(([theme, mode]) => { document.documentElement.dataset.theme = theme; document.documentElement.dataset.themeMode = mode; }, [theme, mode]);
       for (const background of ["theme", "paper", "charcoal"]) {
         await page.locator(".grid-view").evaluate((el, background) => { el.dataset.readerBackground = background; }, background);

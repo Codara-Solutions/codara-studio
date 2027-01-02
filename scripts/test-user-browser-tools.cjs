@@ -22,6 +22,7 @@ async function load(home) {
     "codara-home": `module.exports = { codaraHome: () => ${JSON.stringify(home)} };`,
     "preview-input": `module.exports = { handlePreviewInputOp: async () => ({}) };`,
     "preview-navigation": `module.exports = { waitForLoopbackPreviewServer: async () => true };`,
+    "connections": `module.exports = {};`,
   };
   const out = await esbuild.build({
     stdin: {
