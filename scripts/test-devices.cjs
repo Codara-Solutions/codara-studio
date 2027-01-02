@@ -182,6 +182,35 @@ const tests = {
     server.close();
   },
 
+  async "an emulator without a graphics card draws in software, and one that cannot be used is stopped"() {
+    if (process.platform === "win32") return;
+    const sdk = path.join(out, "sdk");
+    const script = (file, body) => {
+      fs.mkdirSync(path.dirname(path.join(sdk, file)), { recursive: true });
+      fs.writeFileSync(path.join(sdk, file), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    };
+    script("emulator/emulator", `[ "$1" = -list-avds ] && { echo phone; exit; }
+echo "$$ $*" >> "${sdk}/started"
+case "$*" in *swiftshader*) touch "${sdk}/up";; *) echo "Could not start renderer";; esac
+exec sleep 60`);
+    script("platform-tools/adb", `case "$*" in *boot_completed*) [ -f "${sdk}/up" ] && echo 1;; esac`);
+    const before = { ANDROID_HOME: process.env.ANDROID_HOME, CODARA_HOME_DIR: process.env.CODARA_HOME_DIR, fetch: globalThis.fetch };
+    Object.assign(process.env, { ANDROID_HOME: sdk, CODARA_HOME_DIR: path.join(out, "home") });
+    globalThis.fetch = async () => { throw new Error("offline"); };
+    try {
+      await assert.rejects(android.androidBackend().open("android:phone"), /offline/);
+    } finally {
+      globalThis.fetch = before.fetch;
+      for (const key of ["ANDROID_HOME", "CODARA_HOME_DIR"]) {
+        if (before[key] === undefined) delete process.env[key];
+        else process.env[key] = before[key];
+      }
+    }
+    const started = fs.readFileSync(path.join(sdk, "started"), "utf8").trim().split("\n");
+    assert.deepEqual(started.map((line) => [line.includes("-no-window"), line.includes("swiftshader")]), [[true, false], [true, true]]);
+    for (const line of started) assert.throws(() => process.kill(Number(line.split(" ")[0]), 0), /ESRCH/, "the emulator is stopped");
+  },
+
   async "an iPhone is driven over SSH with a token, and its helper ends with the session"() {
     const udid = "E9ADFC55-0000-0000-0000-000000000000";
     const commands = [];
