@@ -2331,6 +2331,11 @@ app.on("before-quit", (event) => {
       const scrollback = flushTerminalScrollback().catch(() => undefined);
       // Beside the drains below, which together leave no room for a third wait.
       const chats = closeAllChats(2_500).catch(() => undefined);
+      // Simulators Studio booted. One that takes longer still ends with this process.
+      const devices = Promise.race([
+        import("./devices").then((m) => m.closeDevices()).catch(() => undefined),
+        new Promise((resolve) => setTimeout(resolve, 2_500)),
+      ]);
       // Drain orchestration-owned workers and all provider sessions before the
       // broad PTY sweep. This drain is single-flight and bounded (≤2s), leaving
       // room for graceful PTY teardown inside the 5s hard-exit fallback.
@@ -2342,6 +2347,7 @@ app.on("before-quit", (event) => {
       // the 5s hard-exit fallback above. See disposeAllGraceful.
       await pty.disposeAllGraceful();
       await chats;
+      await devices;
       await import("./session-search/service")
         .then((m) => m.stopSessionSearch())
         .catch(() => undefined);
