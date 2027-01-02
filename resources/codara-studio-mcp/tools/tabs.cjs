@@ -15,7 +15,7 @@ module.exports = {
       name: "codara_tab",
       rpc: "tab.action",
       description:
-        "Tab or group by link or tabId. info, focus, close, split, unsplit. Other tabs and group closes with terminals need approval. For one child use codara_terminal_close with its paneId.",
+        "Act on a tab or group by link or tabId. Closing or splitting a tab you did not open, or closing a group with terminals, needs the user's approval. To close one terminal use codara_terminal_close.",
       inputSchema: {
         type: "object",
         properties: {

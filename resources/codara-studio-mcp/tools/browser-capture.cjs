@@ -11,13 +11,13 @@ const img = {
 };
 const what = {
   fullPage: { type: "boolean" },
-  selector: { type: "string", description: "@ref or unique selector" },
+  selector: { type: "string" },
   clip: { type: "object", description: "{x,y,width,height} CSS px" },
 };
 
 module.exports = {
   order: 20,
-  budget: 2125,
+  budget: 2010,
   tools: [
     {
       name: "codara_preview_screenshot",
@@ -25,7 +25,7 @@ module.exports = {
       annotations: { readOnly: true },
       step: { order: 80, properties: { fullPage: what.fullPage, format: img.format } },
       description:
-        "The tab (or fullPage, one element, a clip region) as an image, also saved to path. Default JPEG q70, 1280 px wide; scale: image px per CSS px.",
+        "The tab, one element or a clip region as an image, also saved to path. Default JPEG q70, 1280 px wide; scale: image px per CSS px.",
       inputSchema: {
         type: "object",
         properties: { tabId: tab, ...img, scale: { type: "number" }, ...what },
@@ -37,7 +37,7 @@ module.exports = {
       rpc: "preview.compare",
       annotations: { readOnly: true },
       description:
-        "Before/after a change, or across screen sizes. baseline saves one per viewport; diff (default): percent changed, regions, marked image; sizes: all sizes in one image; list: baselines.",
+        "Before/after a change, or across screen sizes. baseline saves one per viewport; diff (default) marks what changed since; sizes: all in one image.",
       inputSchema: {
         type: "object",
         properties: {
