@@ -116,6 +116,27 @@ const tests = {
     assert.deepEqual(backend.log, ["open android:x", "close"]);
   },
 
+  async "overlapping checks count as one miss, and a slow close does not hold up the others"() {
+    const backend = fakeBackend("android");
+    const devices = new service.DeviceService([backend]);
+    const answers = [];
+    const gone = { key: "pane:gone", alive: () => false };
+    const moving = { key: "pane:moving", alive: () => new Promise((resolve) => answers.push(resolve)) };
+    (await devices.open("android:slow", gone)).close = () => new Promise(() => {});
+    await devices.open("android:x", moving);
+    const passes = [devices.dropGoneOwners(), devices.dropGoneOwners()];
+    await waitUntil(() => answers.length);
+    await new Promise(setImmediate);
+    for (const answer of answers) answer(false);
+    await Promise.all(passes);
+    await devices.session("android:x", "pane:moving");
+    answers.length = 0;
+    void devices.dropGoneOwners();
+    await waitUntil(() => answers.length, "the check after a slow close");
+    await assert.rejects(devices.session("android:slow", "pane:gone"), /first/);
+    answers[0](true);
+  },
+
   async "quitting closes a device that is still booting, and opens no more"() {
     const backend = fakeBackend("ios");
     const booted = backend.hold();
