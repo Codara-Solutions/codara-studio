@@ -53,7 +53,7 @@ async function main() {
     ["grok", ["default"], ["plan"], "always-approve"],
     ["pi", ["ask", "edits"], [], "full"],
     ["omp", ["default"], ["plan"], null],
-    ["antigravity", ["default", "accept-edits", "auto"], ["plan"], null],
+    ["antigravity", ["default", "accept-edits", "auto"], ["plan"], "bypassPermissions"],
   ]) {
     for (const mode of asks) assert.equal(chatLimit(chat(runtime, mode)), "asks", `${runtime} ${mode}`);
     for (const mode of [...reads, "newer"]) assert.equal(chatLimit(chat(runtime, mode)), "reads", `${runtime} ${mode}`);

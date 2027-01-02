@@ -398,6 +398,49 @@ async function studioTools() {
   await chat.session.close();
 }
 
+/** Its CLI can only skip permissions for a whole process, so the chat answers for the user. */
+async function bypass() {
+  const mode = "bypassPermissions";
+  const { options, heard } = setup("antigravity", null, { FAKE_REFUSED_MODE: "plan" });
+  const chat = await Chat.open(antigravityDriver, options);
+  assert.deepEqual(chat.snapshot.capabilities.permissionModes.map(({ id, dangerous }) => [id, !!dangerous]), [["default", false], ["plan", false], [mode, true]]);
+  const allowed = { outcome: { outcome: "selected", optionId: "yes" } };
+  const asks = async () => {
+    const turn = await chat.send("approve");
+    const asked = await chat.request("approval");
+    await chat.session.respond(asked.id, { type: "approval", optionId: "no" });
+    await turn.ended();
+  };
+  await asks();
+
+  await chat.session.configure({ permissionMode: mode });
+  assert.equal(chat.snapshot.settings.permissionMode, mode);
+  assert.equal(heard().at(-1).params.modeId, "default", "Antigravity never hears of a mode it does not have");
+  assert.equal(await chat.run("approve"), "done");
+  // Once, never always: that would outlast the mode.
+  assert.deepEqual(JSON.parse(last(chat, "assistant").text), allowed);
+  assert.deepEqual([last(chat, "tool").status, last(chat, "tool").exitCode], ["done", 0]);
+
+  // What only the user can answer is still asked, and so is a call that offers no "once".
+  for (const [text, type, response] of [["form", "elicitation", { action: "decline" }], ["declined", "approval", { optionId: "no", message: "steer clear of it" }]]) {
+    const turn = await chat.send(text);
+    await chat.session.respond((await chat.request(type)).id, { type, ...response });
+    await turn.ended();
+  }
+
+  await assert.rejects(chat.session.configure({ permissionMode: "plan" }), /no such mode/);
+  assert.equal(chat.snapshot.settings.permissionMode, "default", "a refused change leaves the chat asking");
+  await asks();
+  await chat.session.close();
+
+  const again = await Chat.open(antigravityDriver, { ...options, nativeSessionId: "s-1", settings: { permissionMode: mode } });
+  assert.equal(again.snapshot.settings.permissionMode, mode, "a reopened chat keeps it");
+  await again.run("approve");
+  assert.deepEqual(JSON.parse(last(again, "assistant").text), allowed);
+  await again.session.close();
+  console.log("antigravity bypass: ok");
+}
+
 async function antigravity() {
   const { options, heard } = setup("antigravity");
   const chat = await Chat.open(antigravityDriver, options);
@@ -487,7 +530,7 @@ assert.ok(existsSync(fake));
 try {
   await Promise.all(Object.keys(STYLES).map(common));
   await Promise.all(Object.keys(STYLES).map(approvals));
-  await Promise.all([grok(), antigravity(), omp()]);
+  await Promise.all([grok(), antigravity(), bypass(), omp()]);
 } finally {
   await Chat.closeAll();
 }

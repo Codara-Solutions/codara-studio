@@ -199,7 +199,10 @@ const METHODS = {
     return setup;
   },
   "session/resume": () => ({}),
-  "session/set_mode": () => ({}),
+  "session/set_mode": ({ modeId }) => {
+    if (modeId === process.env.FAKE_REFUSED_MODE) throw { code: -32602, message: "no such mode" };
+    return {};
+  },
   "session/set_config_option": ({ configId, value }) => {
     options = options.map((entry) => entry.id === configId ? { ...entry, currentValue: value } : entry);
     return { configOptions: options };

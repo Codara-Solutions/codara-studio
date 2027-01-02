@@ -35,6 +35,14 @@ export const GROK_PERMISSION_MODES: ChatPermissionMode[] = [
   { id: "always-approve", label: "Always approve", description: "Grok runs commands and edits files without asking.", dangerous: true },
 ];
 
+/**
+ * Antigravity names its other modes itself. Its CLI has this one only as a
+ * flag for the whole process, so in Chat Studio answers its requests instead.
+ */
+export const ANTIGRAVITY_BYPASS_MODE: ChatPermissionMode = {
+  id: "bypassPermissions", label: "Bypass permissions", description: "Does everything without asking.", dangerous: true,
+};
+
 export const PI_PERMISSION_MODES: ChatPermissionMode[] = [
   { id: "full", label: "Full access", description: "Pi runs commands and edits files without asking, as it does in a terminal.", dangerous: true, isDefault: true },
   { id: "edits", label: "Accept edits", description: "Pi edits files freely and asks before anything else that changes something." },

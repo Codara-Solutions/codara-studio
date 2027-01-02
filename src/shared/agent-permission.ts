@@ -3,7 +3,7 @@
 
 import type { AgentSessionRuntime } from "./agent-sessions";
 import type { ChatPermissionMode, ChatSnapshot } from "./chat-engine";
-import { CLAUDE_PERMISSION_MODES, CODEX_PERMISSION_MODES, GROK_PERMISSION_MODES, PI_PERMISSION_MODES } from "./chat-permission-modes";
+import { ANTIGRAVITY_BYPASS_MODE, CLAUDE_PERMISSION_MODES, CODEX_PERMISSION_MODES, GROK_PERMISSION_MODES, PI_PERMISSION_MODES } from "./chat-permission-modes";
 
 /**
  * What a session that comes from Chat may do without asking. It stays with the
@@ -42,7 +42,7 @@ export function permissionFlags({ runtime, mode, asksFirst }: AgentPermission): 
     if (mode === "default" || mode === "plan") return `--permission-mode ${mode}`;
     return asksFirst ? `--permission-mode ${mode ? "plan" : "default"}` : "--yolo";
   }
-  if (!asksFirst) return "";
+  if (!asksFirst) return runtime === "antigravity" && mode === ANTIGRAVITY_BYPASS_MODE.id ? "--dangerously-skip-permissions" : "";
   if (runtime !== "antigravity") return null;
   if (!mode || mode === "default") return "";
   return ANTIGRAVITY_MODES.has(mode) ? `--mode ${mode}` : null;

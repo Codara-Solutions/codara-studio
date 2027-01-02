@@ -1,6 +1,7 @@
 // The steering and resume rules follow T3 Code's AntigravityAdapter
 // (apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts), MIT, (c) T3 Tools Inc.
-import type { ChatCapabilities, ChatInput } from "@shared/chat-engine";
+import { ANTIGRAVITY_BYPASS_MODE as BYPASS } from "@shared/chat-permission-modes";
+import type { ChatCapabilities, ChatInput, ChatSettings } from "@shared/chat-engine";
 import type { ChatDriver, ChatDriverContext, ChatDriverSession } from "../driver";
 import {
   aliveProcesses, descendantProcessesWithCommands, type OwnedProcessIdentity,
@@ -15,6 +16,7 @@ import { filled, record, records, text, type Json } from "../acp/values";
 const MINIMUM_VERSION = "1.5.0";
 const COMMAND_RESULT = /^Command [^\n]*\n\n(?:Command output:\n)?/;
 const SPAWN = "invoke_subagent";
+const QUESTION = "ask_question";
 // How it names a tool of a server the client marked eager. A server name with
 // an underscore cannot be told from the tool's, so that call keeps its title.
 const DIRECT_MCP = /^mcp_([^_]+)_([^_].*)$/;
@@ -25,6 +27,7 @@ class AntigravitySession extends AcpSession {
   protected readonly signIn = "Antigravity is not signed in. Run `agy` in a terminal and sign in, then try again.";
   // Antigravity ends a turn this way only when its quota is used up.
   protected get refusal(): string { return "You have reached your Antigravity quota for this period."; }
+  private bypass = false;
   private readonly daemons = new Map<string, OwnedProcessIdentity[]>();
 
   protected command(): Promise<AgentCommand> {
@@ -50,8 +53,28 @@ class AntigravitySession extends AcpSession {
       images: record(agent.promptCapabilities).image === true, files: true, steer: true,
       fork: record(agent.sessionCapabilities).fork !== undefined, rewind: false, compact: true, fastMode: false,
       modelChange: !!this.option("model"), effortChange: !!this.option("thought_level"),
-      permissionModes: this.modes.available, mcpApps: false, stopBackground: true,
+      permissionModes: this.modes.available.length ? [...this.modes.available, BYPASS] : [], mcpApps: false, stopBackground: true,
     };
+  }
+
+  protected currentSettings(): ChatSettings {
+    return { ...super.currentSettings(), ...(this.bypass ? { permissionMode: BYPASS.id } : {}) };
+  }
+
+  protected async setPermissionMode(mode: string): Promise<void> {
+    // Off before Antigravity answers, and left off if it refuses: the chat then asks.
+    this.bypass = false;
+    try {
+      await super.setPermissionMode(mode === BYPASS.id ? "default" : mode);
+      this.bypass = mode === BYPASS.id;
+    } catch (error) {
+      this.refresh();
+      throw error;
+    }
+  }
+
+  protected allowsUnasked(tool: AcpTool | undefined): boolean {
+    return this.bypass && tool?.name !== QUESTION;
   }
 
   protected async limitReset(): Promise<number | null> {
@@ -78,7 +101,7 @@ class AntigravitySession extends AcpSession {
         agent: { runtime: "antigravity", ...(model && model !== "inherit" ? { model } : {}) },
       };
     }
-    if (tool.name === "ask_question") return null;
+    if (tool.name === QUESTION) return null;
     if (tool.name === "update_steps") {
       const steps = records(tool.input.steps).flatMap((step) => {
         const title = filled(step.title);
