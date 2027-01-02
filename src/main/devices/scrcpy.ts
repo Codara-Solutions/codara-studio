@@ -1,4 +1,4 @@
-import type { DeviceFrame, TouchPhase } from "@shared/devices";
+import type { DeviceFrame, DeviceKey, TouchPhase } from "@shared/devices";
 
 // The wire format of scrcpy-server (Apache-2.0), which Codara runs on an
 // Android device for its picture and input. It changes between versions, so
@@ -9,7 +9,7 @@ export const SCRCPY_URL = `https://github.com/Genymobile/scrcpy/releases/downloa
 export const SCRCPY_SHA256 = "24c077cb675b72adfa759e9d46a561585201a999fba172e196de85c71aae7e56";
 
 export const KEY_HOME = 3;
-export const KEY_ENTER = 66;
+export const KEYS: Record<DeviceKey, number> = { enter: 66, backspace: 67, up: 19, down: 20, left: 21, right: 22 };
 const ACTION = { down: 0, up: 1, move: 2 } as const;
 const FINGER = -2n;
 

@@ -8,7 +8,7 @@ import type { Device, DeviceElement, DeviceSession } from "@shared/devices";
 import { codaraHome } from "../codara-home";
 import { sanitizeAppImageChildEnv } from "../env-sanitize";
 import {
-  KEY_ENTER, KEY_HOME, keyMessage, messageReader, pasteMessage,
+  KEY_HOME, KEYS, keyMessage, messageReader, pasteMessage,
   SCRCPY_SHA256, SCRCPY_URL, SCRCPY_VERSION, touchMessage, videoReader,
 } from "./scrcpy";
 import { DeviceError, type DeviceBackend } from "./service";
@@ -194,7 +194,8 @@ async function attach(adb: string, serial: string, device: Device, emulator: Chi
       });
       await Promise.all([send(pasteMessage(text)), answered]);
     },
-    enter: () => send(keyMessage(KEY_ENTER)),
+    enter: () => send(keyMessage(KEYS.enter)),
+    press: (key) => send(keyMessage(KEYS[key])),
     home: () => send(keyMessage(KEY_HOME)),
     async rotate() {
       // Turning the phone itself: scrcpy's own rotation is undone at once by
@@ -203,6 +204,7 @@ async function attach(adb: string, serial: string, device: Device, emulator: Chi
       const sideways = tilt !== null && Math.abs(Number(tilt[1])) > Math.abs(Number(tilt[2]));
       for (let turns = sideways ? 3 : 1; turns > 0; turns--) await run(adb, ["-s", serial, "emu", "rotate"]);
     },
+    turned: () => false,
     async screenshot() {
       return { data: await shell("screencap -p"), mimeType: "image/png" };
     },
@@ -217,6 +219,7 @@ async function attach(adb: string, serial: string, device: Device, emulator: Chi
       control.stop();
       if (emulator) await stopEmulator(emulator);
     },
+    shutDown: async () => void await run(adb, ["-s", serial, "emu", "kill"]),
   };
 }
 
