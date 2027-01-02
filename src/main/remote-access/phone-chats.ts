@@ -77,6 +77,8 @@ export interface PhoneChatsDeps {
   /** Makes a worktree of this workspace's repository, and answers with its workspace. */
   worktree(workspaceId: string): Promise<ChatResult<string>>;
   close(key: string, force: boolean): Promise<ChatResult>;
+  /** The questions finished chats left open, by the key of the chat. */
+  asked(): Readonly<Record<string, string>>;
   /** What the user settled in the Agents view, by the key of the chat. */
   settled(): readonly string[];
   /** False: Studio has no window that keeps it. */
@@ -261,6 +263,7 @@ export class PhoneChats {
     const all = this.deps.workspaces();
     const [startable, { groups, railOrder }] = await Promise.all([this.deps.agents(agents.map(({ runtime }) => runtime)), this.deps.organization()]);
     const { parentOf } = buildRailTree(all, railOrder, RAIL_TREE_OPTIONS);
+    const asked = this.deps.asked();
     const branches = new Map(await Promise.all(all.map(async ({ id, cwd, copyBranch }) =>
       [id, (await this.deps.branch(cwd)) ?? copyBranch?.branch] as const)));
     return {
@@ -276,7 +279,12 @@ export class PhoneChats {
       }), OVERVIEW_WORKSPACES_BYTES),
       groups: groups.map((group) => ({ ...group, name: group.name.slice(0, NAME_CHARS) })), railOrder,
       // The ones that run come first.
-      chats: thatFit(chats.map((about) => summaryOf(about, this.deps.backend.chat(about.key))), OVERVIEW_CHATS_BYTES),
+      chats: thatFit(chats.map((about) => {
+        const summary = summaryOf(about, this.deps.backend.chat(about.key));
+        // A finished chat that asked something waits for the user, as in the Agents view.
+        return summary.state === "idle" && asked[about.key]
+          ? { ...summary, state: "waiting" as const, detail: asked[about.key].slice(0, DETAIL_CHARS) } : summary;
+      }), OVERVIEW_CHATS_BYTES),
       settled: this.deps.settled().filter((key) => chats.some((chat) => chat.key === key)),
       agents: agents.map(({ runtime, problem }) => {
         const about: Omit<PhoneChatAgent, "runtime"> = startable.find((agent) => agent.runtime === runtime)

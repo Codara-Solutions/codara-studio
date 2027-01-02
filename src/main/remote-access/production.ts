@@ -181,6 +181,7 @@ import {
   type RemoteBoardReadProjection,
 } from "./board-projection";
 import { branchOrCommitFromFiles } from "../git-checkout-remote";
+import { openCatchUpQuestions } from "../catch-up-ipc";
 import { onSettledChanged, settledPanes } from "../settled-agents";
 import { mergedInto, onMergedChanged } from "../worktree-cleanup/merged";
 import { createBranchReader } from "./phone-branches";
@@ -482,6 +483,7 @@ export function getRemoteAccessService(): RemoteAccessService {
         agents: chatAgentsForRemote,
         worktree: createWorktreeForRemote,
         close: (key, force) => studioChats().closeTab(key, force),
+        asked: openCatchUpQuestions,
         settled: settledPanes,
         settle: async (key, settled) => (await import("../agent-board")).settleAgentFromPhone(key, settled),
         sessions: phoneSessions,

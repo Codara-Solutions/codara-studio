@@ -47,6 +47,11 @@ export function catchUpAgentRuns(paneId: string, sessionId: string): CatchUpAgen
   return pane?.sessionId === sessionId ? pane.agents ?? [] : [];
 }
 
+/** The panes whose last report left a question open, each with that question; none while the setting is off. */
+export function openCatchUpQuestions(): Record<string, string> {
+  return store ? catchUpOpenQuestions(store.list()) : {};
+}
+
 export function catchUpInboxCollected(...args: Parameters<CatchUpStore["inboxCollected"]>): void {
   store?.inboxCollected(...args);
 }
@@ -158,9 +163,7 @@ export function registerCatchUpIpc(handle: IpcHandle): void {
     if (typeof paneId === "string") await live.refreshVisible(workspaceId, paneId);
     return live.list(workspaceId);
   });
-  // Every pane whose last report left a question open, for the Agents tab
-  // and the rail; empty while the setting is off.
-  handle("catchUp:openQuestions", async (): Promise<Record<string, string>> => catchUpOpenQuestions(live.list()));
+  handle("catchUp:openQuestions", async (): Promise<Record<string, string>> => openCatchUpQuestions());
   handle("catchUp:gotIt", async (_event, input: unknown): Promise<CatchUpPane[]> => {
     const { workspaceId, seen } = (input ?? {}) as { workspaceId?: unknown; seen?: unknown };
     if (typeof workspaceId !== "string") return [];

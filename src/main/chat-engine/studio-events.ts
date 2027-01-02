@@ -3,6 +3,7 @@ import { isAbsolute } from "node:path";
 import { agentStepText } from "@shared/agent-step";
 import { isSessionPane } from "@shared/agent-sessions";
 import { backgroundWaitOf, isAwaited, saidAwaited, type BackgroundWait } from "@shared/background-wait";
+import { parseCatchUpReport } from "@shared/catch-up";
 import type { ChatEvent, ChatEventEnvelope, ChatItem, ChatRequest } from "@shared/chat-engine";
 import { withoutImageMarks } from "@shared/image-marks";
 import { signalAgentBoardChanged } from "../agent-board-signal";
@@ -287,15 +288,25 @@ export class StudioChats implements PaneChats {
   }
 }
 
-/** The answer of a turn: what the agent itself said last, not a subagent. */
+/**
+ * The answer of a turn: what the agent itself said last, not a subagent. A
+ * Stop hook can make it add a line after its report, and what that report
+ * asked the user must not be lost with it.
+ */
 function lastWords(items: readonly ChatItem[], turnId: string): string | null {
+  let last: string | null = null;
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index];
-    if (item.type === "user") return null;
+    if (item.type === "user") break;
     if (item.parentId || item.turnId !== turnId) continue;
-    if ((item.type === "assistant" || item.type === "plan") && item.text.trim()) return item.text;
+    if ((item.type !== "assistant" && item.type !== "plan") || !item.text.trim()) continue;
+    const report = parseCatchUpReport(item.text);
+    if (last === null) {
+      last = item.text;
+      if (report.needs?.length) break;
+    } else if (report.structured) return report.needs?.length ? `${item.text}\n\n${last}` : last;
   }
-  return null;
+  return last;
 }
 
 export function questionOf(request: ChatRequest): string {

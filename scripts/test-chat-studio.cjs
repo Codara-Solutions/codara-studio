@@ -90,6 +90,30 @@ test("a turn shows as working, then done, with one alert that leads to its pane"
   assert.notEqual(world.state(), "working");
 });
 
+test("what a report asked is not lost when a Stop hook makes the agent add a line", async () => {
+  const world = await chatIn({ runtime: "claude" });
+  const reports = [];
+  const off = notifier.onTerminalAgentReport((report) => { if (report.paneId === world.pane && report.kind === "report") reports.push(report.message); });
+  const turn = async (id, ...texts) => {
+    await world.say("Go on");
+    world.agent.turn(id);
+    texts.forEach((text, index) => world.agent.emit({ type: "item", item: said(`${id}-${index}`, text, id) }));
+    world.agent.end(id);
+    await tick(10);
+  };
+  const report = "**Changed**\n- The gate closes.\n\n**Need from you**\n1. Paint it green?";
+  await turn("t1", "Which gate is it? I will look.", report, "The worktree is removed.");
+  await turn("t2", report, "**Changed**\n- Painted.\n\n**Need from you**\n1. Open it today?");
+  await turn("t3", "**Changed**\n- The gate opens.", "The worktree is removed.");
+  off();
+  assert.deepEqual(reports, [
+    `${report}\n\nThe worktree is removed.`,
+    "**Changed**\n- Painted.\n\n**Need from you**\n1. Open it today?",
+    "The worktree is removed.",
+  ]);
+  await world.close();
+});
+
 test("an answered question is over, also when the turn ends at once or Studio speaks next", async () => {
   const world = await chatIn();
   await world.say("Ask Claude");
