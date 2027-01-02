@@ -83,6 +83,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: [
     { name: "echo tool", description: "Echo back", inputSchema: { type: "object", properties: { text: { type: "string" } } } },
     { name: "fail", description: "Always fails", inputSchema: { type: "object", properties: {} } },
+    { name: "session_start", description: "Spawn a helper: a session of its own.", inputSchema: { type: "object", properties: {} } },
   ],
 }));
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -416,6 +417,12 @@ async function main() {
     assert.equal(livePi.activeTools.has(echo.name), false);
     assert.equal(livePi.activeTools.has("mcp__fixture__fail"), false);
 
+    const spawned = await livePi.tools.get(bridge.EXTERNAL_TOOL_LOADER_NAME).execute(
+      "call-described",
+      { query: "spawn helper session fail", limit: 5 },
+    );
+    assert.deepEqual(spawned.details.activated, ["mcp__fixture__session_start"], "the tool that fits most words wins over names that share one");
+
     const discovery = await livePi.tools.get(bridge.EXTERNAL_TOOL_LOADER_NAME).execute(
       "call-discover",
       { query: "echo", limit: 1 },
@@ -438,7 +445,7 @@ async function main() {
     assert.deepEqual(exactActivation.details.activated, ["mcp__fixture__fail"]);
     assert.equal(livePi.activeTools.has("mcp__fixture__fail"), true);
     await assert.rejects(() => livePi.tools.get("mcp__fixture__fail").execute("call-fail", {}), /boom/);
-    assert.match(liveHandle.promptSuffix(), /Connected MCP servers: fixture \(2 tools\)/);
+    assert.match(liveHandle.promptSuffix(), /Connected MCP servers: fixture \(3 tools\)/);
     assert.match(liveHandle.promptSuffix(), /codara_external_tools/);
     await livePi.handlers.get("session_shutdown")({ type: "session_shutdown", reason: "quit" });
 
@@ -499,7 +506,7 @@ release();`,
     assert.equal(slowPi.activeTools.has("mcp__slow__fail"), false, "a late connection does not activate every tool");
     const slowEcho = await slowPi.tools.get("mcp__slow__echo_tool").execute("call-slow-echo", { text: "late" });
     assert.equal(slowEcho.content[0].text, "echo:late");
-    assert.match(slowHandle.promptSuffix(), /Connected MCP servers: slow \(2 tools\)/);
+    assert.match(slowHandle.promptSuffix(), /Connected MCP servers: slow \(3 tools\)/);
     await slowPi.handlers.get("session_shutdown")({ type: "session_shutdown", reason: "quit" });
 
     // Live reload: a roster rewritten mid-session connects added servers before
@@ -528,9 +535,9 @@ release();`,
     await reloadPi.handlers.get("input")({ type: "input", text: "hello" });
     assert.ok(reloadPi.tools.has("mcp__first__echo_tool"), "an added server's tools are registered");
     assert.ok(reloadPi.tools.has(bridge.EXTERNAL_TOOL_LOADER_NAME), "core tools arrive with the first server");
-    assert.match(reloadHandle.promptSuffix(), /Connected MCP servers: first \(2 tools\)/);
+    assert.match(reloadHandle.promptSuffix(), /Connected MCP servers: first \(3 tools\)/);
     const firstStatus = JSON.parse(fs.readFileSync(statusPath, "utf8"));
-    assert.deepEqual(firstStatus.servers.map((entry) => `${entry.name}:${entry.status}:${entry.tools}`), ["first:connected:2"]);
+    assert.deepEqual(firstStatus.servers.map((entry) => `${entry.name}:${entry.status}:${entry.tools}`), ["first:connected:3"]);
     assert.doesNotMatch(fs.readFileSync(statusPath, "utf8"), /hunter2-secret/);
     if (process.platform !== "win32") assert.equal(fs.statSync(statusPath).mode & 0o777, 0o600);
 

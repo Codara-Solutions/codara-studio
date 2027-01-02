@@ -100,7 +100,7 @@ export function sessionResult(view: AgentSessionView, verbose: unknown, listed =
   if (verbose === true) return view;
   const { id, status, turn, detail, promptAt, finishedAt, finalMessage, finalMessageAt, finalMessageCut } = view;
   return {
-    id, status, turn, ...(listed && { runtime: view.runtime, title: view.title }),
+    id, status, turn, ...(view.model && { model: view.model }), ...(listed && { runtime: view.runtime, title: view.title }),
     ...(detail && { detail }), ...(finishedAt ? { finishedAt } : { promptAt }),
     ...(status === "needs_you" && view.link ? { link: view.link } : {}),
     finalMessage, ...(finalMessageAt && { finalMessageAt }), ...(finalMessageCut && { finalMessageCut }),
@@ -579,6 +579,7 @@ export class AgentSessions {
   view(record: AgentSessionRecord, options: { cut?: boolean } = {}): AgentSessionView {
     const { status, detail } = this.reported(record);
     const tab = record.tabId !== "";
+    const engine = sessionEngine(record);
     const finishedAt = (status === "finished" || status === "failed") && record.turnEndedAt !== null &&
       record.turnEndedAt >= record.promptAt ? new Date(record.turnEndedAt).toISOString() : null;
     const finalMessage = finishedAt && !record.externalTurn ? record.finalMessage : null;
@@ -591,8 +592,8 @@ export class AgentSessions {
       status,
       detail,
       runtime: record.runtime,
-      model: record.model,
-      effort: record.effort,
+      model: engine.model,
+      effort: engine.effort ?? null,
       title: record.title,
       workspaceId: record.workspaceId,
       workspace: record.workspaceName,
