@@ -2106,6 +2106,7 @@ function TerminalDragGhost({ x, y }: { x: number; y: number }) {
   return (
     <div
       aria-hidden
+      data-pane-drag-ghost
       style={{
         position: "fixed",
         left: x + 14,
