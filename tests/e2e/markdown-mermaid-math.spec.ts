@@ -105,7 +105,9 @@ test("the markdown preview renders mermaid math, relative images and data images
     expect(await diagram.textContent()).not.toContain("$$");
     await expect(page.getByRole("img", { name: "Relative plot" })).toHaveJSProperty("naturalWidth", 2);
     await expect(page.getByRole("img", { name: "Embedded plot" })).toHaveJSProperty("naturalWidth", 2);
-    await expect(page.locator('img[alt="Outside workspace"]')).not.toHaveAttribute("src");
+    // Refused by main: its name shows, and no img is left to load it.
+    await expect(page.getByText("Cannot show image: Outside workspace")).toBeVisible();
+    await expect(page.locator('img[alt="Outside workspace"]')).toHaveCount(0);
     await expect(page.locator('img[alt="Invalid image"]')).not.toHaveAttribute("src");
 
     const shot = testInfo.outputPath("mermaid-math.png");

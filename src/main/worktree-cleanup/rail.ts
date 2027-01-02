@@ -43,6 +43,7 @@ import {
   lastWorkAt,
   mergeFacts,
   pathKey,
+  readStatus,
   targetFor,
   usageContext,
   agentTabText,
@@ -196,7 +197,7 @@ async function quietRefusal(path: string, head: string | null, root: string, now
 // can open this workspace and start typing in a buffer nothing in main can see,
 // or open a file inside it from another workspace (an agent's codara_open_file
 // lands in the agent's own workspace).
-async function lastMomentRefusal(deps: WorktreeCleanupDeps, workspace: Workspace, path: string, aside?: string): Promise<string | null> {
+export async function lastMomentRefusal(deps: WorktreeCleanupDeps, workspace: Workspace, path: string, aside?: string): Promise<string | null> {
   const state = await deps.loadState().catch(() => null);
   if (!state || state.activeWorkspaceId === workspace.id) return "It is the workspace on screen.";
   const current = state.workspaces.find((row) => row.id === workspace.id);
@@ -212,7 +213,7 @@ async function lastMomentRefusal(deps: WorktreeCleanupDeps, workspace: Workspace
   return held === false ? null : "It has open tabs, a tab shows a file in it, or the window did not answer.";
 }
 
-function isLocalCopy(workspace: Workspace): workspace is Workspace & { copyBranch: NonNullable<Workspace["copyBranch"]> } {
+export function isLocalCopy(workspace: Workspace): workspace is Workspace & { copyBranch: NonNullable<Workspace["copyBranch"]> } {
   return Boolean(workspace.copyBranch && !workspace.remote && workspace.cwd && !isRemotePath(workspace.cwd));
 }
 
@@ -236,7 +237,7 @@ async function parentHoldsFolders(path: string): Promise<boolean> {
 
 // canonicalPath falls back to the path as given once it is gone, which no
 // longer matches git's real path when a parent folder is a symlink.
-async function registrationOf(repo: RepoContext, cwd: string): Promise<WorktreeRegistration | undefined> {
+export async function registrationOf(repo: RepoContext, cwd: string): Promise<WorktreeRegistration | undefined> {
   const key = pathKey(await canonicalMaybeMissing(cwd));
   for (const entry of repo.registrations) {
     if (pathKey(await canonicalMaybeMissing(entry.path)) === key) return entry;
@@ -435,7 +436,17 @@ async function statesOf(
     if (!head) return { ...base, merge: "gone", autoCandidate: missing };
     const headAt = await commitTime(repo.root, head);
     const facts = await mergeFacts(repo, head, branch, await targetFor(repo, workspace)).catch(() => ({ state: "unknown" as const }));
-    const empty = facts.state === "merged" && "proof" in facts && facts.proof === "ancestor" && !(await hasOwnCommits(repo, head, workspace));
+    // A worktree used again for a new branch is older than the base commit
+    // that branch starts at, so its age alone would call that commit its own
+    // work: the branch's own start is asked too, as the removal does. On no
+    // branch, a commit of the base is nobody's work here.
+    const ancestor = "proof" in facts && facts.proof === "ancestor";
+    const detached = registration !== undefined && registration !== null && !registration.branch && tip !== head;
+    const empty =
+      facts.state === "merged" &&
+      ((ancestor && (detached || !(await hasOwnCommits(repo, head, workspace)))) ||
+        !(await finishedWork(repo.root, facts, head, branch, [workspace])));
+    const uncommitted = facts.state === "merged" && !empty && !missing && !base.appRunsHere && (await hasUncommitted(workspace.cwd));
     // Only rows that passed the cheap facts pay for reading their activity.
     const offerAuto =
       autoMerged?.enabled === true &&
@@ -461,8 +472,16 @@ async function statesOf(
       ...(headAt ? { headAt } : {}),
       ...(offerAuto ? { autoRemoveMerged: true } : {}),
       ...(stale ? { stale: true } : {}),
+      ...(uncommitted ? { uncommitted: true } : {}),
     };
   });
+}
+
+// A status git cannot read says nothing here: the removal reads it again and
+// refuses what it cannot read.
+async function hasUncommitted(path: string): Promise<boolean> {
+  const status = await readStatus(path, "normal").catch(() => null);
+  return status !== null && status.tracked.length + status.untracked.length > 0;
 }
 
 // The check refuses it for as long as this Codara runs ("Codara runs from
@@ -481,9 +500,15 @@ async function freshlyMade(deps: WorktreeCleanupDeps, repo: RepoContext, workspa
   const head = registration?.head && !/^0+$/.test(registration.head) ? registration.head : null;
   const target = await targetFor(repo, workspace).catch(() => null);
   if (!head || !target) return true;
-  if (!(await isAncestor(repo.root, head, target.commit).catch(() => true))) return false;
-  const merge = { state: "merged" as const, proof: "ancestor" as const };
-  if (await finishedWork(repo.root, merge, head, shortName(registration?.branch), [workspace]).catch(() => false)) return false;
+  const branch = shortName(registration?.branch);
+  if (await isAncestor(repo.root, head, target.commit).catch(() => true)) {
+    if (branch && (await finishedWork(repo.root, { state: "merged", proof: "ancestor" }, head, branch, [workspace]).catch(() => false))) return false;
+  } else {
+    if (!branch) return false;
+    const facts = await mergeFacts(repo, head, branch, target).catch(() => null);
+    if (!facts || facts.state === "unknown") return true;
+    if (facts.state !== "merged" || (await finishedWork(repo.root, facts, head, branch, [workspace]).catch(() => false))) return false;
+  }
   // Whether the maker's tab holds it keeps the cautious clock (git's own
   // files too): what lets a removal go is not this clock's to decide.
   return !(await isStale(workspace, head, repo.root, deps.now().getTime(), cautiousClock).catch(() => false));
@@ -495,13 +520,13 @@ const cautiousClock: ActivityClock = (workspace, head, root) => lastActivity(wor
 
 // The row's "stale": its last commit, changed file or agent turn, not the
 // times git gives its own files with nobody there.
-function workClock(deps: WorktreeCleanupDeps): ActivityClock {
+export function workClock(deps: WorktreeCleanupDeps): ActivityClock {
   return (workspace, head, root) => lastWorkAt(workspace.cwd, head, root, deps.lastAgentTurnAt?.([workspace.id], [workspace.cwd]) ?? null);
 }
 
 // Created long ago and not touched since. A worktree of no known age is not
 // old enough to offer: only a row that says when it was made counts.
-async function isStale(workspace: Workspace, head: string, root: string, now: number, clock: ActivityClock): Promise<boolean> {
+export async function isStale(workspace: Workspace, head: string, root: string, now: number, clock: ActivityClock): Promise<boolean> {
   const createdAt = Date.parse(workspace.copyBranch?.createdAt ?? "");
   if (!Number.isFinite(createdAt) || now - createdAt < STALE_AFTER_MS) return false;
   const active = await clock(workspace, head, root).catch(() => null);
@@ -659,7 +684,7 @@ async function cleanUpRegistered(
     if (!check) return refused("The worktree could not be checked.", workspace.name, "CHECK_FAILED");
     if ((stopAnswered || stopped) && check.blockers.some((entry) => entry.code === "UNCHECKED" && entry.message.startsWith("What is running in it"))) {
       const what = stopped ? "Its programs were stopped, but what" : "What";
-      return refused(`${what} runs in it could not be read in full, so it was kept. Try Clean up again.`, workspace.name, "UNCHECKED");
+      return refused(`${what} runs in it could not be read in full, so it was kept. Try again.`, workspace.name, "UNCHECKED");
     }
     // Neither automatic mode goes ahead on a branch git could not read: the
     // one the check judged (the worktree may have switched) and the row's.

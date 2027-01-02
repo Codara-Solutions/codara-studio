@@ -124,6 +124,8 @@ async function openBlock(page: Page): Promise<{ dialog: Locator; block: Locator 
 
 const rowTitles = (block: Locator) => block.locator(".st-row__title").allTextContents();
 const menu = (page: Page) => page.getByTestId("idle-workspace-menu");
+// The dropdown opens over the dialog, outside the block.
+const choice = (page: Page, name: string) => page.getByRole("option", { name, exact: true });
 const trigger = (block: Locator, name: string) => block.getByRole("button", { name, exact: true });
 
 async function expectMenuInsideWindow(page: Page) {
@@ -167,7 +169,7 @@ test("idle agents per workspace lists only workspaces with their own time", asyn
     for (const title of ["Worktrees of Orbit", "Worktrees of Harbor", "Worktrees of Meadow"]) {
       await expect(menu(page).getByText(title, { exact: true })).toBeVisible();
     }
-    expect(await menu(page).locator(".rv-menu__list").evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
+    expect(await menu(page).locator(".pick-menu__list").evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
     await expect(page.getByRole("textbox", { name: "Filter workspaces" })).toBeFocused();
     await expectMenuInsideWindow(page);
     // Up from the first row is the last: it scrolls into view, the filter stays.
@@ -201,12 +203,13 @@ test("idle agents per workspace lists only workspaces with their own time", asyn
     await expect(menu(page).getByRole("option")).toHaveCount(1);
     await menu(page).getByRole("option", { name: "meadow-task-5" }).click();
     await expect(menu(page)).toHaveCount(0);
-    await expect(trigger(block, "meadow-task-5")).toBeFocused();
+    // The open dropdown has the keyboard, on its current choice.
+    await expect(choice(page, "Default (30 min)")).toBeFocused();
     await expect(trigger(block, "meadow-task-5")).toHaveAttribute("aria-expanded", "true");
     // Still at Default: nothing stored yet, nor a moment later.
     await page.waitForTimeout(500);
     expect(await storedTimes(fixture)).toEqual(before);
-    await block.getByRole("option", { name: "Never", exact: true }).click();
+    await choice(page, "Never").click();
     await expect.poll(() => storedTimes(fixture)).toEqual({ ...before, [worktreeId("meadow", 5)]: 0 });
 
     // Keyboard: open the menu, filter, arrow down past the project, Enter.
@@ -218,12 +221,11 @@ test("idle agents per workspace lists only workspaces with their own time", asyn
     await expect(menu(page).getByRole("option")).toHaveCount(8);
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
-    await expect(trigger(block, "meadow-task-1")).toBeFocused();
+    await expect(choice(page, "Default (30 min)")).toBeFocused();
     await expect(trigger(block, "meadow-task-1")).toHaveAttribute("aria-expanded", "true");
-    // Tab walks the open list: Default, Never, After 15 min.
-    await page.keyboard.press("Tab");
-    await page.keyboard.press("Tab");
-    await page.keyboard.press("Tab");
+    // Down walks the open list: Default, Never, After 15 min.
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await expect.poll(() => storedTimes(fixture)).toEqual({
       ...before,
@@ -236,8 +238,9 @@ test("idle agents per workspace lists only workspaces with their own time", asyn
     // to Add a workspace.
     await trigger(block, "Harbor").focus();
     await page.keyboard.press("Enter");
-    await page.keyboard.press("Tab");
-    await expect(block.getByRole("option", { name: "Default (30 min)" })).toBeFocused();
+    await expect(choice(page, "Never")).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(choice(page, "Default (30 min)")).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(trigger(block, "Harbor")).toHaveCount(0);
     await expect(block.getByRole("button", { name: "Add a workspace" })).toBeFocused();
@@ -250,7 +253,7 @@ test("idle agents per workspace lists only workspaces with their own time", asyn
 
     // Mouse: Default from the dropdown, and the remove button.
     await trigger(block, "meadow-task-1").click();
-    await block.getByRole("option", { name: "Default (30 min)" }).click();
+    await choice(page, "Default (30 min)").click();
     await expect(trigger(block, "meadow-task-1")).toHaveCount(0);
     await block.getByRole("button", { name: "Remove orbit-task-3" }).click();
     await expect(trigger(block, "orbit-task-3")).toHaveCount(0);
@@ -292,7 +295,7 @@ test("idle agents per workspace pictures", async () => {
   const dir = process.env.IDLE_SHOTS;
   test.skip(!dir, "set IDLE_SHOTS=<dir> to render the pictures");
   test.setTimeout(120_000);
-  const theme = process.env.IDLE_THEME ?? "codara-classic";
+  const theme = process.env.IDLE_THEME ?? "graphite";
   const width = Number(process.env.IDLE_WIDTH ?? 1280);
   const set = `${theme}-${width}`;
   await mkdir(dir!, { recursive: true });

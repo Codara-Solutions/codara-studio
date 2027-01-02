@@ -20,8 +20,9 @@ import {
   type LaneFile,
   type LaneFileStatus,
 } from "@shared/source-lanes";
+import type { GitDiff } from "@shared/types";
 import { errorText, runGit } from "./git-exec";
-import { isSafeRefName, parseNameStatusZ, parseNumstatZ } from "./review/review-diff";
+import { parseDiff, readUntrackedAsDiff } from "./git-ops";
 
 const MAX_PARALLEL = 3;
 /** Untracked files whose lines are counted. The rest still list, with no count, as uncounted. */
@@ -38,6 +39,70 @@ export interface LaneBaseDeps {
 
 const GIT_C = ["--no-optional-locks", "-c", "core.quotePath=false", "-c", "diff.relative=false"];
 const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "-M"];
+
+const REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/+@-]*$/;
+
+/** Whether a base name is safe to hand to git as a revision. */
+export function isSafeRefName(name: string): boolean {
+  return REF_RE.test(name) && !name.includes("..") && !name.endsWith("/") && !name.endsWith(".lock") && name.length <= 250;
+}
+
+export interface NumstatEntry {
+  path: string;
+  oldPath?: string;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+}
+
+/** `git diff --numstat -z` output; renames carry both paths. */
+export function parseNumstatZ(stdout: string): NumstatEntry[] {
+  const tokens = stdout.split("\0");
+  const out: NumstatEntry[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const match = /^(-|\d+)\t(-|\d+)\t(.*)$/s.exec(tokens[i] ?? "");
+    if (!match) continue;
+    const binary = match[1] === "-" || match[2] === "-";
+    let path = match[3];
+    let oldPath: string | undefined;
+    if (!path) {
+      oldPath = tokens[i + 1] ?? "";
+      path = tokens[i + 2] ?? "";
+      i += 2;
+    }
+    if (!path) continue;
+    out.push({
+      path,
+      ...(oldPath && oldPath !== path ? { oldPath } : {}),
+      additions: binary ? 0 : Number(match[1]),
+      deletions: binary ? 0 : Number(match[2]),
+      binary,
+    });
+  }
+  return out;
+}
+
+/** `git diff --name-status -z` output, keyed by the new path. */
+export function parseNameStatusZ(stdout: string): Map<string, LaneFileStatus> {
+  const tokens = stdout.split("\0");
+  const out = new Map<string, LaneFileStatus>();
+  for (let i = 0; i < tokens.length; i++) {
+    const code = tokens[i];
+    if (!code || !/^[A-Z]\d*$/.test(code)) continue;
+    const letter = code[0];
+    if (letter === "R" || letter === "C") {
+      const path = tokens[i + 2] ?? "";
+      i += 2;
+      if (path) out.set(path, letter === "R" ? "renamed" : "modified");
+      continue;
+    }
+    const path = tokens[i + 1] ?? "";
+    i += 1;
+    if (!path) continue;
+    out.set(path, letter === "A" ? "added" : letter === "D" ? "deleted" : "modified");
+  }
+  return out;
+}
 
 async function text(cwd: string, args: string[]): Promise<string> {
   return runGit(cwd, [...GIT_C, ...args]).then((result) => result.stdout);
@@ -70,6 +135,26 @@ async function resolveCompare(cwd: string, deps: LaneBaseDeps): Promise<{ commit
   return { commit: head, base: null };
 }
 
+/** One changed file of a checkout, compared the way its counts are (computeLaneChanges). */
+export async function readLaneFileDiff(cwd: string, path: string, deps: LaneBaseDeps = {}): Promise<GitDiff> {
+  if (isRemotePath(cwd)) return { path, binary: false, lines: [], error: "Lanes read local checkouts only." };
+  try {
+    const compare = await resolveCompare(cwd, deps);
+    const spec = `:(top,literal)${path}`;
+    const raw = compare ? await text(cwd, ["diff", ...DIFF_FLAGS, compare.commit, "--", spec]) : "";
+    if (raw.trim()) return parseDiff(path, raw);
+    // Untracked files are listed from the folder itself (ls-files), not from the top.
+    const loose = await text(cwd, ["ls-files", "--others", "--exclude-standard", "-z", "--", `:(literal)${path}`]);
+    if (!loose) return { path, binary: false, lines: [] };
+    const info = await lstat(join(cwd, path));
+    if (!info.isFile()) return { path, binary: false, lines: [] };
+    if (info.size > MAX_COUNTED_BYTES) return { path, binary: false, lines: [], error: "This file is too big to show here." };
+    return await readUntrackedAsDiff(cwd, path);
+  } catch (cause) {
+    return { path, binary: false, lines: [], error: errorText(cause) };
+  }
+}
+
 /** null: not a text file, so no lines, as git counts a binary file. "unread": too big to read. */
 async function countLines(path: string): Promise<number | "unread" | null> {
   // A link is shown by its name and never followed out of the worktree.
@@ -90,11 +175,6 @@ async function countLines(path: string): Promise<number | "unread" | null> {
   }
 }
 
-function fileStatus(status: string | undefined): LaneFileStatus {
-  if (status === "added" || status === "deleted" || status === "renamed") return status;
-  return "modified";
-}
-
 export async function computeLaneChanges(cwd: string, deps: LaneBaseDeps = {}): Promise<LaneChanges> {
   const empty: LaneChanges = { base: null, additions: 0, deletions: 0, fileCount: 0, size: emptyLaneSize(), files: [] };
   if (isRemotePath(cwd)) return { ...empty, error: "Lanes read local checkouts only." };
@@ -108,7 +188,7 @@ export async function computeLaneChanges(cwd: string, deps: LaneBaseDeps = {}): 
       ]);
       const statusByPath = parseNameStatusZ(statuses);
       for (const entry of parseNumstatZ(numstat)) {
-        files.push({ ...entry, status: fileStatus(statusByPath.get(entry.path)) });
+        files.push({ ...entry, status: statusByPath.get(entry.path) ?? "modified" });
       }
     }
     const allUntracked = (await text(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]))

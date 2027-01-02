@@ -4,7 +4,7 @@ import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } fro
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
-test("the default Cora manager runs through Pi and can explain work on the persisted whiteboard", async () => {
+test("the default Cora manager runs through Pi and can work the persisted board", async () => {
   test.setTimeout(240_000);
   test.skip(
     process.env.CODARA_E2E_PI_MANAGER_LIVE !== "1",
@@ -67,7 +67,7 @@ test("the default Cora manager runs through Pi and can explain work on the persi
         chatMode: "auto",
         initialUserNote: [
           "Read README.md.",
-          "Use codara_whiteboard_update to create a board titled 'Pi manager proof' with two connected nodes titled 'Cora' and 'Verified answer'.",
+          "Use codara_board_update to add one idea card titled 'Pi manager proof' to this chat's board.",
           "Then include the marker CORA_PI_MANAGER_OK in your concise answer.",
           "Do not create workers or modify workspace files.",
         ].join(" "),
@@ -92,10 +92,7 @@ test("the default Cora manager runs through Pi and can explain work on the persi
     expect(finished.humanMessages.some((message: any) =>
       message.author === "spark" && message.message.includes("CORA_PI_MANAGER_OK"),
     )).toBe(true);
-    expect(finished.whiteboard?.title).toBe("Pi manager proof");
-    expect(finished.whiteboard?.nodes?.map((node: any) => node.title)).toEqual(
-      expect.arrayContaining(["Cora", "Verified answer"]),
-    );
+    expect(finished.board?.cards?.map((card: any) => card.title)).toContain("Pi manager proof");
     const events = await readEvents(userDataDir, runId);
     expect(events.some((event: any) =>
       event.type === "chat.tool_use" && event.payload?.toolName === "codara_complete",
@@ -103,11 +100,6 @@ test("the default Cora manager runs through Pi and can explain work on the persi
     expect(events.some((event: any) =>
       event.type === "chat.tool_result" && event.payload?.isError === true,
     )).toBe(false);
-
-    await page.getByRole("tab", { name: "Whiteboard", exact: true }).dispatchEvent("click");
-    const whiteboard = page.getByTestId("cora-whiteboard-surface");
-    await expect(whiteboard.getByRole("heading", { name: "Pi manager proof" })).toBeVisible();
-    await expect(whiteboard.getByText("Verified answer", { exact: true })).toBeVisible();
   } finally {
     await app?.close();
     await rm(root, { recursive: true, force: true });

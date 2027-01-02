@@ -11,7 +11,7 @@
 //   1. A direct chat gets the user's global rules file (the one the manager
 //      gets), the project instruction files of its working folder (Pi's own
 //      loader, not switched off), and the Cora manager's MCP servers.
-//   2. A delegated worker, a workflow agent and an imported pull request
+//   2. A delegated worker and an imported pull request
 //      launch as before: no rules file, the Pi worker MCP list (or none).
 //   3. The Capability Center's disable list still removes a server from a
 //      direct chat; with every server turned off no roster is written.
@@ -19,7 +19,7 @@
 //      framed for a lane without subagents, and nowhere else; the manager's
 //      framing is unchanged.
 //   5. Run-store marks each kind of run the way the launcher reads it
-//      (piWorkerDirectTaskOption): a workflow agent is never a direct chat.
+//      (piWorkerDirectTaskOption).
 //   6. A direct chat's MCP list is live, like the manager's: a server
 //      switched off in Settings while the chat runs is removed from the
 //      roster file that chat's Pi process already reads (its bridge re-reads
@@ -210,19 +210,10 @@ async function main() {
   assert.equal(isLive(delegated), false, "a delegated worker's roster is fixed for its task");
   assert.equal(delegated.args.includes("--no-context-files"), false, "a delegated worker already loaded project files");
 
-  const workflow = kept(await launch(plans, directTask({ workflow: true })));
-  assert.equal(workflow.env.CODARA_PI_DIRECT_TASK, "1");
-  assert.equal(workflow.env.CODARA_PI_USER_RULES_PATH, undefined, "a workflow agent answers a script, not the user");
-  assert.deepEqual(roster(workflow), { audience: "worker", servers: ["files"] });
-
   const imported = kept(await launch(plans, { ...directTask(), projectPolicyMode: "untrusted-pull-request" }));
   assert.equal(imported.env.CODARA_PI_USER_RULES_PATH, undefined);
   assert.equal(roster(imported), null, "an imported pull request gets no MCP servers");
   assert.ok(imported.args.includes("--no-context-files"));
-
-  const loom = kept(await launch(plans, { ...directTask(), automation: { automationId: "auto-1" } }));
-  assert.equal(loom.env.CODARA_PI_USER_RULES_PATH, undefined, "a loom worker is not a direct chat");
-  assert.equal(roster(loom).audience, "worker");
 
   // A delegated worker's plan differs from before only in values that are
   // per launch (ids, file names); its keys and flags are the old set.
@@ -319,28 +310,18 @@ async function main() {
   assert.doesNotMatch(withRules, /codara_spawn_workers/, "no manager tool is promised to a direct chat");
   assert.ok(withRules.startsWith(withoutRules), "the rules are appended; the rest of the prompt is unchanged");
   assert.doesNotMatch(withoutRules, /user-rules/);
-  // Even if the variable leaked into one, a delegated worker or a workflow
-  // agent never adds the rules.
+  // Even if the variable leaked into one, a delegated worker never adds the
+  // rules.
   assert.doesNotMatch(await promptFor({ CODARA_PI_USER_RULES_PATH: RULES_FILE }), /user-rules/);
-  assert.doesNotMatch(
-    await promptFor({ ...chatEnv, CODARA_PI_WORKFLOW: "1", CODARA_PI_USER_RULES_PATH: RULES_FILE }),
-    /user-rules/,
-  );
 
   // 5. What run-store hands the launcher for each kind of run.
   const direct5 = await bundleExtensionModule(path.join(ROOT, "src", "main", "orchestration", "direct-execution.ts"));
-  const option = (run, task = {}) => direct5.piWorkerDirectTaskOption(run, task, "/attempt/final-report.json");
+  const option = (run) => direct5.piWorkerDirectTaskOption(run, "/attempt/final-report.json");
   assert.deepEqual(option({ executionMode: "direct" }), { finalReportPath: "/attempt/final-report.json" }, "a direct chat");
   assert.equal(option({ executionMode: "managed" }), undefined, "a worker the manager delegated to");
   assert.equal(option({}), undefined, "a run with no mode is managed");
-  assert.equal(option({ executionMode: "direct", automationId: "auto-1" }), undefined, "a loom run");
-  assert.deepEqual(
-    option({ executionMode: "direct" }, { workflowCall: { key: "k" } }),
-    { finalReportPath: "/attempt/final-report.json", workflow: true },
-    "a workflow agent is marked, so it launches like a delegated worker",
-  );
   const runStoreSource = fs.readFileSync(path.join(ROOT, "src", "main", "orchestration", "run-store.ts"), "utf8");
-  assert.match(runStoreSource, /directTask: piWorkerDirectTaskOption\(run, task, paths\.finalReportJson\),/);
+  assert.match(runStoreSource, /directTask: piWorkerDirectTaskOption\(run, paths\.finalReportJson\),/);
 
   // The manager's framing is byte for byte what it was.
   const rules = await bundleExtensionModule(path.join(ROOT, "resources", "pi-cora", "user-rules.ts"));

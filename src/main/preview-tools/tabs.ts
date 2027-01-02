@@ -3,7 +3,7 @@
 // rules are in ../tab-actions.ts; the tabs themselves live in the renderer,
 // reached through the terminal bridge's "tabs" and "tabAct" ops.
 
-import { groupLink, parseTabLink, tabLink, type TabLinkRef } from "@shared/tab-links";
+import { groupLink, parseTabLink, tabLink, tabLinkIn, type TabLinkRef } from "@shared/tab-links";
 import type { TabActionApprovalTab, TabActionKind } from "@shared/tab-actions";
 import { hasCrossWorkspaceGrant } from "../cross-workspace-ipc";
 import { askTabActionApproval, hasTabActionGrant } from "../tab-action-ipc";
@@ -27,7 +27,7 @@ const TAB_ACTION_MAX_CARDS = 3;
 // A codara:// link, or a tab id from codara_terminal_list or
 // codara_preview_list, which means a tab of the caller's own workspace.
 function readTarget(raw: unknown, workspaceId: string): TabLinkRef {
-  const ref = parseTabLink(raw);
+  const ref = parseTabLink(tabLinkIn(raw));
   if (ref) return ref;
   const text = typeof raw === "string" ? raw.trim().replace(/^preview:/, "") : "";
   if (BARE_ID.test(text)) return { kind: "tab", workspaceId, id: text };

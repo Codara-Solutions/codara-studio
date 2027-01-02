@@ -7,25 +7,25 @@
 
 :root {
   color-scheme: dark;
+  --theme-accent: #818cf0;
 
-  /* Surfaces — warm-tinted neutrals (h ≈ 85, very low chroma) */
-  --bg: #0e0d0b;
-  --terminal-bg: var(--bg);
-  --panel: #171513;
-  --panel-2: #201e1b;
-  --panel-3: #292724;
+  --bg: #181818;
+  --terminal-bg: #1c1d20;
+  --panel: #131313;
+  --panel-2: #242424;
+  --panel-3: #303030;
 
   /* Even the quietest text needs 4.5:1 on the raised face (--panel-3).
      Keep these and the panel colors in hex for workspace accent resolution. */
-  --ink: #f4f3f1;
-  --ink-dim: #bdbcb8;
-  --muted: #9e9c95;
-  --muted-2: #908e88;
+  --ink: #f0f0f0;
+  --ink-dim: #bdbdbd;
+  --muted: #ababab;
+  --muted-2: #a4a4a4;
 
   /* Rules */
-  --rule: #34332f;
-  --rule-strong: #5a5853;
-  --rule-soft: #242320;
+  --rule: #303030;
+  --rule-strong: #444444;
+  --rule-soft: #292929;
 
   /* Workspace accent — the exact selected hex at runtime. `--accent-text` is
      the same identity adjusted only when a small foreground needs contrast;
@@ -54,17 +54,16 @@
   --agent-tab-accent: oklch(0.78 0.15 65);
 
   /* Status */
-  --danger: oklch(0.70 0.20 25);
+  --danger: #ed8585;
   --danger-soft: color-mix(in oklch, var(--danger) 16%, transparent);
-  --ok: oklch(0.78 0.16 145);
+  --ok: #74be99;
   --ok-soft: color-mix(in oklch, var(--ok) 14%, transparent);
-  --info: oklch(0.78 0.13 235);
+  --info: #85b7e5;
   --info-soft: color-mix(in oklch, var(--info) 14%, transparent);
-  --warn: oklch(0.80 0.16 80);
-  /* Automation family accent — a violet distinct from every tone AND from the
-     workspace --accent, so automation.* notifications (finished/failed/needs-
-     you) read as their own group. Named dark themes inherit this base value;
-     the light palettes re-tint it darker below (as they do the tone tokens). */
+  --warn: #dcaf70;
+  /* The violet of the "In review" workspace status, distinct from every tone
+     and from the workspace --accent. Named dark themes inherit this value; the
+     light palettes re-tint it darker below, as they do the tone tokens. */
   --automation: oklch(0.72 0.18 300);
   /* System activity: one fixed hue per metric (never the workspace accent,
      so CPU is the same blue in every project). Chosen as a set: adjacent
@@ -102,10 +101,12 @@
   /* Tab strip */
   --tabbar-h: 36px;
   --tab-radius: 9px;
-  --tab-selected: color-mix(in oklab, var(--ink) 14%, var(--panel));
+  /* The open tab is one shape with what it shows. */
+  --tab-selected: var(--bg);
   --tab-pad-x: 9px;
   /* The drag slot and every tab keep the same hit box. */
   --tab-h: 28px;
+  --tab-reach: 3px;
 
   /* Tab group colors, Chrome's nine. Each is the group label's text and the
      line under the group, so dark themes take the light tones (at
@@ -130,33 +131,26 @@
   --motion-lift: 275ms;
   --ease-lift: cubic-bezier(0.25, 1.3, 0.35, 1);
 
-  /* Surface treatments. Neutral-led blends use OKLab, not OKLCH. Dracula's
-     low-chroma purple panels and warm near-white ink sit on opposite sides of
+  /* Surface treatments. Neutral-led blends use OKLab, not OKLCH.
+     Low-chroma panels and a near-white ink can sit on opposite sides of
      the OKLCH hue seam; Chromium interpolates them through red (and does the
      same for a neutral mixed with transparent). Cartesian OKLab keeps neutral
      elevation neutral. Semantic hue-led blends below still use OKLCH so
      workspace/status accents retain their intended chroma. */
-  --hover: color-mix(in oklab, var(--ink) 5%, transparent);
-  --hover-strong: color-mix(in oklab, var(--ink) 9%, transparent);
+  --hover: color-mix(in oklab, var(--ink) 4%, transparent);
+  --hover-strong: color-mix(in oklab, var(--ink) 7%, transparent);
   --focus-ring: 0 0 0 1px var(--accent-text),
                 0 0 0 3px color-mix(in oklab, var(--accent-text) 14%, transparent);
-  --shadow-1: 0 1px 0 oklch(1 0 0 / 0.02), 0 8px 22px rgba(0, 0, 0, 0.28);
-  --shadow-2: 0 1px 0 oklch(1 0 0 / 0.03), 0 18px 44px rgba(0, 0, 0, 0.36);
+  --shadow-1: 0 3px 8px rgb(0 0 0 / 0.13);
+  --shadow-2: 0 18px 44px rgb(0 0 0 / 0.6);
   --shadow-glow: 0 0 0 1px var(--accent-edge),
                  0 0 28px var(--accent-glow);
 
-  /* Depth — the two inline-baked literals captured as tokens so components
-     stop hardcoding white/black (which smudge on light themes).
-       --lift-hi : the 1px top inset highlight that lifts a raised band; use as
-                   a box-shadow value, e.g. box-shadow: var(--lift-hi).
-       --well    : the soft recessed cast under a header / inside a well; use as
-                   a box-shadow value, e.g. box-shadow: var(--well).
-     Dark default mirrors the existing inset 0 1px 0 rgba(255,255,255,0.03)
-     highlight and a black-tinted inner recess. Each light theme re-tints both
-     (a 3% white highlight vanishes on bright paper; black wells read as soot),
-     exactly as --shadow-1/-2 are re-tinted per light palette. */
-  --lift-hi: inset 0 1px 0 oklch(1 0 0 / 0.05);
-  --well: inset 0 1px 2px oklch(0 0 0 / 0.22);
+  /* Depth. Graphite is flat, so the highlight (--lift-hi), the recess (--well)
+     and the soft drops below are empty. They stay tokens that can be joined in
+     a single comma-separated box-shadow value. */
+  --lift-hi: inset 0 0 transparent;
+  --well: inset 0 0 transparent;
 
   /* Shape stays constant when the palette changes. */
   --radius-control: 6px;
@@ -186,12 +180,12 @@
                          ends, inset from the edge and from the top and
                          bottom, so it never bends around a rounded corner.
                          The current row of a list is a tint, not a bar. */
-  --group-surface: color-mix(in oklab, var(--ink) 4%, var(--panel));
-  --group-shadow: inset 0 1px 0 rgb(255 255 255 / 0.035), 0 1px 4px rgb(0 0 0 / 0.18);
+  --group-surface: var(--panel);
+  --group-shadow: 0 0 transparent;
   --group-hair: color-mix(in oklab, var(--ink) 9%, transparent);
   --group-veil: color-mix(in oklab, var(--ink) 4%, transparent);
-  --raise-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
-  --pane-focus-edge: color-mix(in oklab, var(--accent-text) 45%, transparent);
+  --raise-shadow: 0 0 transparent;
+  --pane-focus-edge: var(--rule-strong);
   --segment-track: color-mix(in oklab, var(--bg) 88%, #000);
   --segment-face: var(--panel-3);
   --mark-width: 3px;
@@ -241,14 +235,11 @@
      their edges with a prism fringe (--glass-lens). Picked in October 2026
      from five candidates (the earlier milky look, liquid, clear, frosted and
      crystal) compared on the real surfaces. */
-  /* --glass-veil-scale / --glass-blur-scale are user tuning knobs (Settings →
-     Appearance), set on <html> by ThemeProvider as factors of 1; the lens
-     bend/chroma knobs live on the SVG filter's scale attributes. */
-  --glass-bg-strong: color-mix(in oklab, var(--bg) min(calc(32% * var(--glass-veil-scale, 1)), 98%), transparent);
-  --glass-bg-faint: color-mix(in oklab, var(--bg) min(calc(25% * var(--glass-veil-scale, 1)), 98%), transparent);
-  --glass-blur: calc(3px * var(--glass-blur-scale, 1));
-  --glass-blur-strong: calc(10px * var(--glass-blur-scale, 1));
-  --glass-blur-faint: calc(3px * var(--glass-blur-scale, 1));
+  --glass-bg-strong: color-mix(in oklab, var(--bg) 32%, transparent);
+  --glass-bg-faint: color-mix(in oklab, var(--bg) 25%, transparent);
+  --glass-blur: 3px;
+  --glass-blur-strong: 10px;
+  --glass-blur-faint: 3px;
   --glass-saturate: 1.4;
   /* Rim lit from the top left: a bright 1px line on the top and left edges,
      a fainter violet one on the bottom and right, and a cool hairline all
@@ -285,11 +276,11 @@
        --modal-scrim: the one dim behind every modal dialog, per theme, with
          glass on or off. --palette-scrim is the lighter dim behind palettes
          (Quick Open, the run switcher, search), which stay in context. */
-  --glass-bg-read: color-mix(in oklab, var(--bg) min(calc(60% * var(--glass-veil-scale, 1)), 98%), transparent);
-  --glass-blur-read: calc(14px * var(--glass-blur-scale, 1));
+  --glass-bg-read: color-mix(in oklab, var(--bg) 60%, transparent);
+  --glass-blur-read: 14px;
   --glass-saturate-read: 1.25;
-  --glass-bg-menu: color-mix(in oklab, var(--bg) min(calc(36% * var(--glass-veil-scale, 1)), 98%), transparent);
-  --glass-blur-menu: calc(8px * var(--glass-blur-scale, 1));
+  --glass-bg-menu: color-mix(in oklab, var(--bg) 36%, transparent);
+  --glass-blur-menu: 8px;
   --modal-scrim: rgb(0 0 0 / 0.45);
   --palette-scrim: rgb(0 0 0 / 0.24);
   --glass-specular: linear-gradient(135deg, oklch(1 0 0 / 0.08), transparent 35%, transparent 70%, oklch(0.8 0.1 300 / 0.04));
@@ -302,7 +293,7 @@
   --glass-tone-menu: 0.7;
   --glass-tone-read: 0.62;
   --glass-tone-panel: 0.6;
-  --glass-bg-panel: color-mix(in oklab, var(--panel-2) min(calc(52% * var(--glass-veil-scale, 1)), 98%), transparent);
+  --glass-bg-panel: color-mix(in oklab, var(--panel-2) 52%, transparent);
 }
 
 /* Light glass: higher fill opacity (thin white glass goes milky, not smoky),
@@ -310,8 +301,8 @@
    much softer shadows — mirrors how --lift-hi / --shadow-1 are re-tinted per
    light palette. */
 :root[data-theme-mode="light"] {
-  --glass-bg-strong: color-mix(in oklab, var(--panel) min(calc(42% * var(--glass-veil-scale, 1)), 98%), transparent);
-  --glass-bg-faint: color-mix(in oklab, var(--panel) min(calc(28% * var(--glass-veil-scale, 1)), 98%), transparent);
+  --glass-bg-strong: color-mix(in oklab, var(--panel) 42%, transparent);
+  --glass-bg-faint: color-mix(in oklab, var(--panel) 28%, transparent);
   --glass-edge-hi: inset 1px 1px 0 oklch(1 0 0 / 0.92), inset -1px -1px 0 oklch(0.85 0.08 280 / 0.16);
   --glass-edge-lo: inset 0 0 0 1px oklch(1 0 0 / 0.35);
   --glass-bloom: inset 0 0 28px rgb(255 255 255 / 0.28);
@@ -319,34 +310,28 @@
   --glass-border: color-mix(in oklab, var(--ink) 12%, transparent);
   --glass-shadow: 0 18px 48px color-mix(in oklab, var(--ink) 13%, transparent),
                   0 3px 10px color-mix(in oklab, var(--ink) 7%, transparent);
-  --glass-bg-read: color-mix(in oklab, var(--panel) min(calc(74% * var(--glass-veil-scale, 1)), 98%), transparent);
-  --glass-bg-menu: color-mix(in oklab, var(--panel) min(calc(52% * var(--glass-veil-scale, 1)), 98%), transparent);
+  --glass-bg-read: color-mix(in oklab, var(--panel) 74%, transparent);
+  --glass-bg-menu: color-mix(in oklab, var(--panel) 52%, transparent);
   --modal-scrim: rgb(30 28 24 / 0.18);
   --palette-scrim: rgb(30 28 24 / 0.07);
   --glass-specular: linear-gradient(135deg, oklch(1 0 0 / 0.5), transparent 40%, transparent 72%, oklch(0.9 0.06 300 / 0.2));
   --glass-tone-menu: 1.12;
   --glass-tone-read: 1.12;
   --glass-tone-panel: 1.15;
-  --glass-bg-panel: color-mix(in oklab, var(--panel) min(calc(64% * var(--glass-veil-scale, 1)), 98%), transparent);
+  --glass-bg-panel: color-mix(in oklab, var(--panel) 64%, transparent);
 }
 
-/* Soft depth on paper: a group is a lighter paper card with an ink-tinted
-   drop, never a black-tinted one, which reads as soot on a bright surface. */
+/* On white a group is a lighter card than the panel it sits on. */
 :root[data-theme-mode="light"] {
-  --group-surface: color-mix(in oklab, var(--panel) 55%, #fff);
   --group-veil: oklch(1 0 0 / 0.5);
-  --group-shadow: var(--lift-hi), 0 1px 3px color-mix(in oklab, var(--ink) 10%, transparent);
-  --raise-shadow: 0 1px 4px color-mix(in oklab, var(--ink) 14%, transparent);
   --segment-track: var(--panel-2);
-  --segment-face: var(--group-surface);
+  --segment-face: #fff;
 }
 
 /* On a dark palette a group is a step lighter than the panel, so the
    faintest grey tier would read fainter there than on the bare panel: inside
-   a group it takes a lighter value that clears 4.5:1. Only the parts on a
-   surface: the checkout lane's details (Changes, History) sit on the panel. */
-:root:not([data-theme-mode="light"])
-  :is(.spark-workspace-folder, .lane:not([data-own]), .lane[data-own] > .lane-head, .scm-own-commit) {
+   a group it takes a lighter value that clears 4.5:1. */
+:root:not([data-theme-mode="light"]) .spark-workspace-folder {
   --muted-2: color-mix(in oklab, var(--muted) 55%, var(--ink));
 }
 
@@ -379,107 +364,11 @@
   --tab-group-orange: #b3530a;
 }
 
-:root[data-theme="codara-classic"] {
-  color-scheme: dark;
-}
-
-:root[data-theme="catppuccin-mocha"] {
-  color-scheme: dark;
-
-  --bg: #1e1e2e;
-  --panel: #242437;
-  --panel-2: #313244;
-  --panel-3: #3d3f53;
-
-  --ink: #dbe2fb;
-  --ink-dim: #c1c9e6;
-  --muted: #b1b8d2;
-  --muted-2: #a7aec8;
-
-  --rule: #45475a;
-  --rule-strong: #585b70;
-  --rule-soft: #313244;
-
-  --danger: #f38ba8;
-  --ok: #a6e3a1;
-  --info: #89b4fa;
-  --warn: #f9e2af;
-}
-
-:root[data-theme="dracula"] {
-  color-scheme: dark;
-
-  --bg: #242635;
-  --panel: #161821;
-  --panel-2: #35394e;
-  --panel-3: #424860;
-
-  --ink: #f6f7fc;
-  --ink-dim: #cdd3e7;
-  --muted: #b9c0da;
-  --muted-2: #b0b8d3;
-
-  --rule: #41465d;
-  --rule-strong: #656e91;
-  --rule-soft: #303447;
-
-  --danger: #ff7988;
-  --ok: #60d8a0;
-  --info: #8ebeff;
-  --warn: #e5ca78;
-}
-
-:root[data-theme="one-dark"] {
-  color-scheme: dark;
-
-  --bg: #282c34;
-  --panel: #21252b;
-  --panel-2: #2c313a;
-  --panel-3: #353b45;
-
-  --ink: #d6dae2;
-  --ink-dim: #bcc3ce;
-  --muted: #abb3c0;
-  --muted-2: #9ea6b4;
-
-  --rule: #3e4451;
-  --rule-strong: #5c6370;
-  --rule-soft: #2c313a;
-
-  --danger: #eb7f88;
-  --ok: #98c379;
-  --info: #61afef;
-  --warn: #e5c07b;
-}
-
-/* Graphite reserves the stepped rail surface for workspace folders.
-   The rest of the navigation sits directly on its panel. */
-:root[data-theme="graphite"] {
-  color-scheme: dark;
-  --theme-accent: #818cf0;
-
-  --bg: #181818;
-  --terminal-bg: #1c1d20;
-  --panel: #131313;
-  --panel-2: #242424;
-  --panel-3: #303030;
-  --ink: #f0f0f0;
-  --ink-dim: #bdbdbd;
-  --muted: #ababab;
-  --muted-2: #a4a4a4;
-  --ok: #74be99;
-  --danger: #ed8585;
-  --info: #85b7e5;
-  --warn: #dcaf70;
-
-  --rule: #303030;
-  --rule-strong: #444444;
-  --rule-soft: #292929;
-  --hover: color-mix(in oklab, var(--ink) 4%, transparent);
-  --hover-strong: color-mix(in oklab, var(--ink) 7%, transparent);
-
-  --tab-selected: #393939;
-  --group-surface: var(--panel);
+/* The two themes, charcoal Graphite and its white opposite, Graphite Light, in
+   the phone app's white. :root holds the dark one, and this what only it needs:
+   workspace folders a step up from the navigation, the message field and the
+   controls over a terminal. */
+:root:not([data-theme-mode="light"]) {
   --workspace-folder: #1e1e1e;
   --chat-field: #353535;
   --pane-badge: #292a2e;
@@ -487,16 +376,7 @@
   --pane-tools: #33343a;
   --pane-tools-edge: #4c4e55;
   --pane-badge-hover: #37383e;
-  --pane-focus-edge: var(--rule-strong);
-  --shadow-1: 0 3px 8px rgb(0 0 0 / 0.13);
-  --shadow-2: 0 18px 44px rgb(0 0 0 / 0.6);
-  /* These can be joined in a single comma-separated box-shadow value. */
-  --lift-hi: inset 0 0 transparent;
-  --well: inset 0 0 transparent;
-  --raise-shadow: 0 0 transparent;
-  --group-shadow: 0 0 transparent;
 }
-
 /* Keep the permanent controls on the same surface as the sidebars. */
 .spark-segmented.rail-view-switch__track {
   border-color: transparent;
@@ -521,19 +401,7 @@
   background: transparent;
   border-color: transparent;
 }
-:root .pane-chat-editor {
-  border-radius: 20px;
-  background: var(--chat-field, var(--panel-2));
-  box-shadow: none;
-}
-:root .pane-chat-editor:not(:focus-within) { border-color: var(--rule-strong); }
-:root .pane-chat-editor:focus-within { border-color: var(--muted-2); }
-:root .pane-chat-editor textarea::placeholder { color: var(--ink-dim); }
-:root .pane-chat-prompt {
-  border-radius: 16px;
-  background: var(--panel-3);
-}
-:root .spark-pane-controls :is(.spark-pane-agent-status, .pane-delegates summary, .spark-pane-toolbar) {
+:root .spark-pane-controls :is(.spark-pane-agent-status, .pane-subagents summary, .spark-pane-toolbar) {
   border-radius: var(--radius-control);
   background: var(--pane-badge, var(--panel-2));
   border-color: var(--pane-badge-edge, var(--rule-strong));
@@ -543,166 +411,44 @@
   background: var(--pane-tools, var(--panel-2));
   border-color: var(--pane-tools-edge, var(--rule-strong));
 }
-:root .spark-pane-controls :is(.pane-delegates summary:hover, .pane-delegates[open] summary) {
+:root .spark-pane-controls :is(.pane-subagents summary:hover, .pane-subagents[open] summary) {
   background: var(--pane-badge-hover, var(--panel-3));
 }
-:root[data-theme="graphite"] :is(.settings-dialog-surface, .agent-capabilities-surface, .st-acct-picker, .st-acct-menu) {
+:root:not([data-theme-mode="light"]) :is(.settings-dialog-surface, .agent-capabilities-surface, .st-acct-picker, .st-acct-menu) {
   --st-faint: var(--muted);
 }
 
-/* ── Light palettes ─────────────────────────────────────────────────────────
-   Each light theme re-tints --hover and rebuilds the shadow tokens: the dark
-   defaults bake in white inner highlights + heavy black drop shadows that read
-   as smudges on a bright surface. Drop shadows are tinted with the theme's own
-   ink so elevation stays in-key. --accent rides on top as the workspace color
-   (set at runtime), exactly as in the dark palettes. */
-
-:root[data-theme="codara-daylight"] {
+/* Graphite Light. Drop shadows are tinted with its own ink, and the violet, the
+   amber and the agents' colours are darker to stay readable on white. */
+:root[data-theme-mode="light"] {
   color-scheme: light;
+  --theme-accent: #4f5bd5;
 
-  /* Warm paper-white — the daylight sibling of Codara Classic (h ≈ 85). */
-  --bg: #faf9f5;
-  --panel: #f3f0e9;
-  --panel-2: #eae7dd;
-  --panel-3: #ddd9cc;
-
-  --ink: #211f1a;
-  --ink-dim: #4a473f;
-  --muted: #58554a;
-  --muted-2: #635f54;
-
-  --rule: #dcd7c9;
-  --rule-strong: #c2bcab;
-  --rule-soft: #ece9e0;
-
-  --danger: #c0392b;
-  --ok: #3e7330;
-  --info: #2e6f9e;
-  --warn: #925c07;
-
-  --hover: color-mix(in oklab, var(--ink) 5%, transparent);
-  --hover-strong: color-mix(in oklab, var(--ink) 9%, transparent);
-  --shadow-1: 0 1px 0 rgba(255, 255, 255, 0.7), 0 8px 24px rgba(33, 31, 26, 0.1);
-  --shadow-2: 0 1px 0 rgba(255, 255, 255, 0.8), 0 18px 48px rgba(33, 31, 26, 0.16);
-  --lift-hi: inset 0 1px 0 oklch(1 0 0 / 0.7);
-  --well: inset 0 1px 2px color-mix(in oklab, var(--ink) 12%, transparent);
-  /* Re-tint the seam + press on bright paper: a 6% ink inset vanishes here,
-     so lean a touch stronger (as --lift-hi flips white→ink). */
-  --tab-active-hi: inset 0 1px 0 color-mix(in oklab, var(--ink) 9%, transparent);
-  --press: color-mix(in oklab, var(--ink) 10%, transparent);
-}
-
-:root[data-theme="github-light"] {
-  color-scheme: light;
-
-  /* Crisp neutral white — GitHub Primer light tokens. */
   --bg: #ffffff;
-  --panel: #f6f8fa;
-  --panel-2: #eaeef2;
-  --panel-3: #dae0e6;
+  --panel: #f4f4f6;
+  --panel-2: #e9e9ed;
+  --panel-3: #dcdde3;
 
-  --ink: #1f2328;
-  --ink-dim: #424a53;
-  --muted: #505863;
-  --muted-2: #59626c;
+  --ink: #111214;
+  --ink-dim: #3e4046;
+  --muted: #575961;
+  --muted-2: #5d5f67;
 
-  --rule: #d1d9e0;
-  --rule-strong: #afb8c1;
-  --rule-soft: #eaeef2;
+  --rule: #dedfe4;
+  --rule-strong: #a3a5ae;
+  --rule-soft: #e4e5e9;
 
-  --danger: #cf222e;
-  --ok: #1a7f37;
-  --info: #0969da;
-  --warn: #9a6700;
+  --danger: #c22f2b;
+  --ok: #0f7a50;
+  --info: #1f5fc4;
+  --warn: #ab5a00;
 
-  --hover: color-mix(in oklab, var(--ink) 5%, transparent);
   --hover-strong: color-mix(in oklab, var(--ink) 8%, transparent);
-  --shadow-1: 0 1px 0 rgba(255, 255, 255, 0.9), 0 8px 24px rgba(31, 35, 40, 0.08);
-  --shadow-2: 0 1px 0 rgba(255, 255, 255, 0.95), 0 18px 48px rgba(31, 35, 40, 0.12);
-  --lift-hi: inset 0 1px 0 oklch(1 0 0 / 0.85);
-  --well: inset 0 1px 2px color-mix(in oklab, var(--ink) 10%, transparent);
-  --tab-active-hi: inset 0 1px 0 color-mix(in oklab, var(--ink) 9%, transparent);
-  --press: color-mix(in oklab, var(--ink) 9%, transparent);
-}
-
-:root[data-theme="rose-pine-dawn"] {
-  color-scheme: light;
-
-  /* Warm rose paper — Rosé Pine Dawn. No true green: foam carries "ok". */
-  --bg: #faf4ed;
-  --panel: #f4ece2;
-  --panel-2: #f2e9e1;
-  --panel-3: #e4ddd5;
-
-  --ink: #403b5f;
-  --ink-dim: #514d69;
-  --muted: #5b5771;
-  --muted-2: #605c74;
-
-  --rule: #dfdad9;
-  --rule-strong: #cecacd;
-  --rule-soft: #f4ede8;
-
-  --danger: #9c4864;
-  --ok: #336c77;
-  --info: #286983;
-  --warn: #945812;
-
-  --hover: color-mix(in oklab, var(--ink) 6%, transparent);
-  --hover-strong: color-mix(in oklab, var(--ink) 10%, transparent);
-  --shadow-1: 0 1px 0 rgba(255, 255, 255, 0.7), 0 8px 24px rgba(87, 82, 121, 0.1);
-  --shadow-2: 0 1px 0 rgba(255, 255, 255, 0.8), 0 18px 48px rgba(87, 82, 121, 0.16);
-  --lift-hi: inset 0 1px 0 oklch(1 0 0 / 0.7);
-  --well: inset 0 1px 2px color-mix(in oklab, var(--ink) 11%, transparent);
-  --tab-active-hi: inset 0 1px 0 color-mix(in oklab, var(--ink) 9%, transparent);
   --press: color-mix(in oklab, var(--ink) 10%, transparent);
-}
+  --shadow-1: 0 8px 24px rgb(17 18 20 / 0.08);
+  --shadow-2: 0 18px 48px rgb(17 18 20 / 0.12);
 
-:root[data-theme="catppuccin-latte"] {
-  color-scheme: light;
-
-  /* Cool pastel — Catppuccin Latte, the light sibling of Mocha. Base nudged
-     a touch brighter than canonical so panels read with more depth. */
-  --bg: #f3f5f8;
-  --panel: #e9ecf1;
-  --panel-2: #dce0e8;
-  --panel-3: #d2d7e1;
-
-  --ink: #353951;
-  --ink-dim: #454964;
-  --muted: #50546e;
-  --muted-2: #585c72;
-
-  --rule: #bcc0cc;
-  --rule-strong: #acb0be;
-  --rule-soft: #e6e9ef;
-
-  --danger: #d20f39;
-  --ok: #307321;
-  --info: #1e66f5;
-  --warn: #915608;
-
-  --hover: color-mix(in oklab, var(--ink) 6%, transparent);
-  --hover-strong: color-mix(in oklab, var(--ink) 10%, transparent);
-  --shadow-1: 0 1px 0 rgba(255, 255, 255, 0.78), 0 8px 24px rgba(76, 79, 105, 0.12);
-  --shadow-2: 0 1px 0 rgba(255, 255, 255, 0.88), 0 18px 48px rgba(76, 79, 105, 0.18);
-  --lift-hi: inset 0 1px 0 oklch(1 0 0 / 0.78);
-  --well: inset 0 1px 2px color-mix(in oklab, var(--ink) 11%, transparent);
-  --tab-active-hi: inset 0 1px 0 color-mix(in oklab, var(--ink) 9%, transparent);
-  --press: color-mix(in oklab, var(--ink) 10%, transparent);
-}
-
-/* Light palettes need a darker violet for the automation family so the stripe +
-   glyph keep contrast on bright paper (the base 0.72 violet is tuned for dark
-   backgrounds). One rule for all four; :root[data-theme] outranks the base
-   :root by specificity, so source order is irrelevant. */
-:root[data-theme="codara-daylight"],
-:root[data-theme="github-light"],
-:root[data-theme="rose-pine-dawn"],
-:root[data-theme="catppuccin-latte"] {
   --automation: oklch(0.55 0.20 300);
-  /* Bright paper needs a darker amber so the agent-tab edge + glyph keep
-     contrast (the base 0.78 amber is tuned for dark backgrounds). */
   --agent-tab-accent: oklch(0.62 0.16 60);
   --agent-claude: oklch(0.58 0.17 50);
   --agent-codex: oklch(0.50 0.13 175);
@@ -786,13 +532,6 @@ a { color: inherit; }
 @keyframes spark-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.7); }
-}
-
-/* The run canvas' single live indicator: an opacity-only pulse — no scale,
-   no glow. (spark-pulse keeps its scale for its non-runs consumers.) */
-@keyframes runs-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
 }
 
 @keyframes spark-fade-in {
@@ -937,7 +676,7 @@ a { color: inherit; }
 }
 
 .spark-tabbar--drop-active .window-drag,
-.spark-tabbar:has(.spark-tabbar-scroll--reordering) .window-drag {
+.spark-tabbar:has([data-reordering]) .window-drag {
   -webkit-app-region: no-drag;
 }
 
@@ -969,15 +708,17 @@ a { color: inherit; }
   overflow-y: hidden;
   scrollbar-width: none;
   /* Room for the curved feet at both ends of a scrolled strip. */
-  padding-inline: 8px;
-  margin-inline: -8px;
+  padding: 0 8px var(--tab-reach);
+  margin: 0 -8px calc(-1 * var(--tab-reach));
   scroll-padding-inline: 10px;
   align-self: stretch;
-  /* Containing block for the reorder ghost slot, which is positioned in strip
-     CONTENT coordinates so it scrolls with the tabs. */
+  /* A drag would otherwise select the labels it starts on. */
+  user-select: none;
+  /* Tabs and group lines measure their offsetLeft against it. */
   position: relative;
-  /* Keep the active tab and reorder preview inside the strip. */
-  isolation: isolate;
+  /* The open tab reaches over the gap and focus outline (z 20) of the pane
+     below. On the bar itself this would put the tab menus under the panes. */
+  z-index: 21;
 }
 
 .spark-tabbar-scroll--overflow-left {
@@ -1056,6 +797,10 @@ a { color: inherit; }
   color: var(--ink);
 }
 
+.spark-tab[data-tab-kind="terminal"] {
+  --tab-selected: var(--terminal-bg);
+}
+
 .spark-tab--active {
   z-index: 2;
   background: var(--tab-selected);
@@ -1068,12 +813,13 @@ a { color: inherit; }
   content: "";
   position: absolute;
   pointer-events: none;
-  inset: auto -9px -5px;
-  height: 8px;
+  inset: auto -9px calc(-5px - var(--tab-reach));
+  height: calc(8px + var(--tab-reach));
   background:
-    radial-gradient(circle at top left, transparent 7.5px, var(--tab-selected) 8px) left / 8px 8px no-repeat,
-    radial-gradient(circle at top right, transparent 7.5px, var(--tab-selected) 8px) right / 8px 8px no-repeat,
-    linear-gradient(var(--tab-selected) 0 0) bottom / calc(100% - 16px) 4px no-repeat;
+    radial-gradient(circle at top left, transparent 7.5px, var(--tab-selected) 8px) left bottom 1px / 8px 8px no-repeat,
+    radial-gradient(circle at top right, transparent 7.5px, var(--tab-selected) 8px) right bottom 1px / 8px 8px no-repeat,
+    linear-gradient(var(--tab-selected) 0 0) bottom / calc(100% - 16px) calc(4px + var(--tab-reach)) no-repeat,
+    linear-gradient(var(--tab-selected) 0 0) bottom / 100% 1px no-repeat;
 }
 
 .spark-tab:not(.spark-tab--active, :hover):has(+ .spark-tab:not(.spark-tab--active, :hover))::after {
@@ -1086,14 +832,53 @@ a { color: inherit; }
   background: color-mix(in oklab, var(--ink) 23%, transparent);
 }
 
-.spark-tab--dragging {
+/* The tab in hand passes over its neighbours, so it is never see-through. */
+[data-dragging="strip"] {
+  z-index: 3;
+  box-shadow: 0 1px 5px rgb(0 0 0 / 0.28);
+}
+
+.spark-tab[data-dragging="strip"]:not(.spark-tab--active) {
+  background: color-mix(in oklab, var(--ink) 9%, var(--panel));
+  color: var(--ink);
+}
+
+.spark-tab[data-dragging="strip"]:not(.spark-tab--active)::after {
+  content: none;
+}
+
+.spark-tab-group-chip[data-dragging="strip"] {
+  background: color-mix(in oklab, var(--tab-group-color) 14%, var(--panel));
+}
+
+[data-dragging="out"] {
   opacity: 0.45;
 }
 
-/* Once another item takes the original space, only the native drag
-   image should show the source. Keep its layout box for hit testing. */
-.spark-tab-reorder-ghost--visible ~ .spark-tab--dragging {
-  opacity: 0;
+/* What the pointer carries once a tab leaves the strip. */
+:is([data-tab-held], [data-secret-held]) :is(webview, iframe) {
+  pointer-events: none !important;
+}
+
+.spark-tab-drag-chip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 10000;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  height: var(--tab-h);
+  padding: 0 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--accent-edge);
+  border-radius: var(--tab-radius);
+  background: var(--panel-2);
+  box-shadow: var(--shadow-1);
+  color: var(--ink);
+  font: 500 12px var(--font-sans);
+  pointer-events: none;
 }
 
 .spark-tab--drop-target {
@@ -1103,16 +888,13 @@ a { color: inherit; }
 
 .spark-tab-group-line {
   position: absolute;
-  bottom: 0;
+  bottom: var(--tab-reach);
   z-index: 3;
   height: 2px;
   border-radius: 2px;
   background: color-mix(in oklab, var(--tab-group-color) 76%, var(--panel));
   pointer-events: none;
-  transition: opacity var(--motion-fast) var(--ease-out);
-}
-.spark-tabbar-scroll--reordering .spark-tab-group-line {
-  opacity: 0;
+  transform-origin: left;
 }
 .spark-tab[data-tab-group][data-group-last="true"],
 .spark-tab-group-chip[data-collapsed="true"] {
@@ -1215,12 +997,6 @@ a { color: inherit; }
   flex: 0 0 auto;
   opacity: 0.7;
   font-variant-numeric: tabular-nums;
-}
-
-/* A tab landing in a group shows the group's color in its slot. */
-.spark-tab-reorder-ghost[data-group-color] {
-  border-color: var(--tab-group-color);
-  background: color-mix(in oklab, var(--tab-group-color) 18%, transparent);
 }
 
 .spark-tab-group-dot {
@@ -1359,69 +1135,19 @@ a { color: inherit; }
   contain-intrinsic-size: auto 720px;
 }
 
-/* Reorder ghost slot: the macOS-style drop preview. A placeholder chip the
-   exact size and shape of the tab in flight, sitting in the hole its
-   neighbours slid apart to open — the destination is shown as a SLOT the tab
-   drops into, not as a line between two things. One per strip, owned by the
-   strip, so there is never a choice to make between "after tab N" and "before
-   tab N+1" for what is one destination.
-   Width + x come from the plan (inline, content-space); it is kept mounted for
-   the whole gesture and merely faded out on a home drop, so it glides between
-   destinations instead of blinking. Painted first in DOM order, so the sliding
-   tabs pass over it. */
-.spark-tab-reorder-ghost {
-  position: absolute;
-  /* Centred on the scroller exactly the way flexbox centres the chips — the
-     inline transform carries the matching translateY(-50%). Deriving the inset
-     arithmetically instead would land half a pixel high, because the bar's 1px
-     bottom border makes the content box an odd height. */
-  top: 50%;
-  left: 0;
-  height: var(--tab-h);
-  border: 1px solid var(--accent-edge);
-  border-radius: var(--tab-radius);
-  background: var(--accent-soft);
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity var(--motion-fast) var(--ease-out),
-    transform var(--motion) var(--ease-out-fast);
-}
-
-.spark-tab-reorder-ghost--visible {
-  opacity: 1;
-}
-
-/* Remove the preview transforms in the same commit as the reorder.
-   useReorderMotion bridges the remaining distance with translate. */
-.spark-tabbar-scroll--reordering .spark-tab-group-chip,
-.spark-tabbar-scroll--reordering .spark-tab {
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out),
-    box-shadow var(--motion-fast) var(--ease-out),
-    opacity var(--motion-fast) var(--ease-out),
-    transform var(--motion) var(--ease-out-fast);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spark-tabbar-scroll--reordering .spark-tab-group-chip,
-  .spark-tabbar-scroll--reordering .spark-tab {
+/* While a tab is dragged its neighbours slide by transform; the tab in hand
+   follows the pointer with no lag. The transforms clear in the same frame as
+   the order commits, and useTabDrag bridges what distance is left. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-reordering] :is(.spark-tab, .spark-tab-group-chip, .spark-tab-group-line):not([data-dragging]) {
     transition:
       background var(--motion-fast) var(--ease-out),
       color var(--motion-fast) var(--ease-out),
-      box-shadow var(--motion-fast) var(--ease-out),
-      opacity var(--motion-fast) var(--ease-out);
-  }
-
-  /* The ghost still fades — only its travel is dropped. */
-  .spark-tab-reorder-ghost {
-    transition: opacity var(--motion-fast) var(--ease-out);
+      transform var(--motion) var(--ease-out-fast);
   }
 }
 
-/* Workspace rail reorder ghost: the vertical twin of the tab strip's slot
-   above. A placeholder the exact height of the row or folder card in flight,
+/* Workspace rail reorder ghost: a placeholder the exact height of the row or folder card in flight,
    sitting in the hole its neighbours slid apart to open. Full-bleed across its
    list, rounded at the surface rung so it reads as the same kind of object as
    the rows it sits among.
@@ -1580,8 +1306,7 @@ a { color: inherit; }
 }
 
 @container tabbar (max-width: 480px) {
-  .spark-tabbar-session span,
-  .tab-strip-automations__open .automation-label {
+  .spark-tabbar-session span {
     display: none;
   }
 
@@ -1704,7 +1429,7 @@ a { color: inherit; }
 @media (prefers-reduced-motion: no-preference) {
   .spark-pane-toolbar { transition: opacity var(--motion-fast) var(--ease-out); }
 }
-.spark-pane-toolbar:is(:hover, :has(:focus-visible, [data-feature-tour-target]), [data-menu-open="true"]) {
+.spark-pane-toolbar:is(:hover, :has(:focus-visible, [data-pointer-target]), [data-menu-open="true"]) {
   opacity: 1;
   --pane-tools-opacity: 1;
   --pane-tools-events: auto;
@@ -1716,7 +1441,7 @@ a { color: inherit; }
 @container pane-controls (width < 275px) {
   .spark-pane-agent-status { padding-inline: 5px; gap: 4px; }
   .spark-pane-agent-status .spark-pane-state { display: none; }
-  .spark-pane-controls .pane-delegates summary { padding-inline: 4px; }
+  .spark-pane-controls .pane-subagents summary { padding-inline: 4px; }
 }
 @container pane-controls (width < 400px) {
   .spark-pane-agent-status ~ .spark-pane-toolbar .spark-pane-tools {
@@ -1757,7 +1482,13 @@ a { color: inherit; }
   width: 100%;
   min-width: 0;
 }
-.xterm-host .xterm-viewport::-webkit-scrollbar { width: 8px; }
+.xterm-host .xterm-scrollable-element { background: transparent !important; }
+.xterm-host .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  left: auto !important;
+  right: 1px;
+  width: 7px !important;
+  border-radius: 4px;
+}
 .xterm .xterm-screen { background: transparent; }
 
 .codara-terminal-session {
@@ -1810,19 +1541,6 @@ a { color: inherit; }
   pointer-events: auto;
 }
 
-/* Docked into the inner tab strip's right-hand slot: the strip provides the
-   surface, so the floating card chrome comes off and the buttons sit flush
-   with the Chat / Runs pills instead of covering a pane title. */
-.cora-worker-terminal-controls.is-docked {
-  position: static;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  gap: 4px;
-}
-
 .cora-worker-terminal-control {
   min-height: 24px;
   padding: 0 8px;
@@ -1865,12 +1583,6 @@ a { color: inherit; }
   background: color-mix(in oklch, var(--warn) 8%, transparent);
 }
 
-.cora-worker-terminal-control-divider {
-  width: 1px;
-  height: 14px;
-  background: var(--rule-soft);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .cora-worker-terminal-veil {
     animation: none;
@@ -1894,82 +1606,6 @@ a { color: inherit; }
    once it ends, so the card samples the real workbench. */
 .spark-fade-in:has(> .spark-overlay-surface, > .spark-toast) {
   animation-fill-mode: backwards;
-}
-
-/* Travelling dash on a live run-graph wire — see GraphWires.tsx. Slow and
-   glow-free: the dash locates the live path without reading arcade. */
-.spark-wire-flow {
-  stroke-dasharray: 18 220;
-  stroke-dashoffset: 238;
-  animation: spark-wire-flow 2.6s linear infinite;
-}
-
-/* The retry edge: a run-graph wire whose target is blocked or failed. Short
-   dashes flowing BACKWARD along the path, so a rework loop reads as work
-   travelling back upstream rather than onward. The dash pattern is inline on
-   the path (GraphWires.tsx) so a paused run keeps the dashed silhouette with
-   the animation withheld — a held run may never show anything moving. */
-@keyframes spark-wire-retry {
-  to { stroke-dashoffset: -16; }
-}
-.spark-wire-retry {
-  animation: spark-wire-retry 0.9s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .spark-wire-retry { animation: none; }
-}
-
-/* Run-graph card spinner: the 14px arc that replaces a wordy "Running" chip on
-   a live step / worker card. Two lit border sides on a transparent ring, so
-   only the rotation says it is turning. */
-.runs-arc-spin {
-  animation: spark-spin 0.7s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .runs-arc-spin { animation: none; }
-}
-
-/* Indeterminate fill for a run-graph progress rail — a worker card has no
-   done/total to measure itself against, so its rail sweeps instead of filling.
-   Under reduced motion it settles to a plain accent rail: still clearly the
-   live lane, just not travelling. */
-.runs-track-live {
-  background: linear-gradient(
-    90deg,
-    color-mix(in oklch, var(--accent) 16%, transparent) 0%,
-    var(--accent) 45%,
-    color-mix(in oklch, var(--accent) 16%, transparent) 100%
-  );
-  background-size: 220% 100%;
-  animation: spark-shimmer 1.7s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .runs-track-live {
-    animation: none;
-    background: color-mix(in oklch, var(--accent) 62%, transparent);
-  }
-}
-
-@media (max-width: 940px) {
-  .runs-header {
-    grid-template-columns: minmax(0, 1fr) !important;
-    gap: 12px !important;
-  }
-
-  .runs-stats {
-    grid-template-columns: repeat(5, minmax(70px, 1fr)) !important;
-  }
-}
-
-/* Workspace-rail activity ring: a comet arc that orbits the workspace color
-   dot while something inside (agent turn, live run, loom pass) is working.
-   The asymmetric arc — not the recolored dot — is what makes rotation
-   legible at 12px. Collapses to a static 3/4 ring under reduced motion. */
-.spark-activity-spin {
-  animation: spark-spin 0.9s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .spark-activity-spin { animation: none; }
 }
 
 /* A lift belongs to the item being handled. Keep the terminal, editor
@@ -2003,12 +1639,11 @@ a { color: inherit; }
 
   /* The slot and its neighbours track quick changes of direction
      without overshooting. The spring belongs to the release. */
-  .spark-tabbar-scroll--reordering,
+  [data-reordering],
   .spark-workspace-list--reordering {
     --motion: 165ms;
     --ease-out-fast: cubic-bezier(.18, .72, .24, 1);
   }
-  .spark-tab-reorder-ghost--visible,
   .spark-workspace-reorder-ghost--visible {
     animation: studio-slot var(--motion-lift) var(--ease-lift);
   }
@@ -2050,17 +1685,17 @@ a { color: inherit; }
     animation: studio-reveal var(--motion-lift) var(--ease-lift) backwards;
   }
 
-  :is(.tab-strip-menu, .spark-tabbar-picker, .nc-panel, .spark-pane-controls .pane-delegates > ul) {
+  :is(.tab-strip-menu, .spark-tabbar-picker, .nc-panel, .spark-pane-controls .pane-subagents > ul) {
     --reveal-from: -2px;
     transform-origin: center top;
   }
-  :is(.pane-command-menu, .pane-chat .pane-delegates > ul, .keep-awake-popover, .usage-pop, .system-activity) {
+  :is(.keep-awake-popover, .usage-pop, .system-activity) {
     --reveal-from: 2px;
     transform-origin: center bottom;
   }
-  .tab-strip-menu, .spark-tabbar-picker, .nc-panel[role], .pane-delegates > ul,
-  .pane-command-menu, .spark-menu.keep-awake-popover, .usage-pop, .system-activity,
-  .result-request-menu, .pane-chat-notice, .pane-chat-latest {
+  .tab-strip-menu, .spark-tabbar-picker, .nc-panel[role], .pane-subagents > ul,
+  .spark-menu.keep-awake-popover, .usage-pop, .system-activity,
+  .result-request-menu {
     animation: studio-reveal var(--motion) var(--ease-out) backwards;
   }
 }
@@ -2079,794 +1714,11 @@ a { color: inherit; }
   }
 }
 
-/* ── Automations ── the live machine ─────────────────────────────────────── */
-
-/* LiveRunHero: the running automation as an instrument. Accent-edged panel,
-   power wire across the top (spark-wire-flow), comet-arc readout, live feed. */
-.loom-hero {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--accent-edge);
-  border-radius: var(--radius-surface);
-  background: color-mix(in oklch, var(--accent) 4%, var(--panel));
-  box-shadow: var(--lift-hi), 0 0 24px color-mix(in oklch, var(--accent) 10%, transparent);
-  overflow: hidden;
-}
-.loom-hero.is-blocked {
-  border-color: color-mix(in oklch, var(--danger) 45%, transparent);
-  background: color-mix(in oklch, var(--danger) 4%, var(--panel));
-  box-shadow: var(--lift-hi), 0 0 24px color-mix(in oklch, var(--danger) 12%, transparent);
-}
-.loom-hero__wire { display: block; width: 100%; flex: 0 0 auto; }
-.loom-hero__readout {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  padding: 10px 14px 8px;
-}
-.loom-hero__glyph {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  flex: 0 0 16px;
-}
-.loom-hero__pass {
-  font-size: 12.5px;
-  font-weight: 650;
-  color: var(--ink);
-  white-space: nowrap;
-}
-.loom-hero__meta {
-  font-size: 10.5px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.loom-hero__chips {
-  display: flex;
-  gap: 6px;
-  padding: 0 14px 8px;
-  overflow-x: auto;
-}
-.loom-hero__chip {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 22px;
-  padding: 0 9px;
-  flex: 0 0 auto;
-  border-radius: 999px;
-  border: 1px solid var(--rule-soft);
-  background: var(--panel-2);
-  color: var(--ink-dim);
-  font-family: var(--font-sans);
-  font-size: 10.5px;
-  cursor: default;
-  transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
-}
-.loom-hero__chip:hover { background: var(--hover); }
-.loom-hero__chip:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.loom-hero__chip.is-current {
-  border-color: color-mix(in oklch, var(--accent) 45%, transparent);
-  background: var(--accent-soft);
-  color: var(--ink);
-}
-.loom-hero__feed {
-  height: 218px;
-  margin: 0 8px 8px;
-  padding: 10px 12px;
-  overflow-y: auto;
-  border-radius: var(--radius-control);
-  background: var(--bg);
-  box-shadow: var(--well);
-  color: var(--ink-dim);
-  font-size: 11px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  word-break: break-word;
-  /* New output materializes out of a soft top fade — reads as a stream, not a
-     wall. Pure mask, no motion. */
-  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 18px);
-  mask-image: linear-gradient(180deg, transparent 0, #000 18px);
-}
-.loom-hero__feed--empty {
-  display: grid;
-  place-items: center;
-  color: var(--muted-2);
-  -webkit-mask-image: none;
-  mask-image: none;
-}
-.loom-hero__question {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0 8px 8px;
-  padding: 8px 10px;
-  border-radius: var(--radius-control);
-  border: 1px solid color-mix(in oklch, var(--danger) 30%, transparent);
-  background: var(--danger-soft);
-}
-
-/* Jump strip: another automation went live while you look elsewhere. */
-/* A hidden Automations tab must not keep the compositor busy (same regime as
-   the [aria-hidden] .loom-flow rules). */
-[aria-hidden="true"] .loom-hero .spark-wire-flow,
-[aria-hidden="true"] .automation-dot.is-running,
-[aria-hidden="true"] .loom-hero .spark-activity-spin {
-  animation-play-state: paused;
-}
-
-/* ── Automations ── the inbox ───────────────────────────────────────────────
-   Colour is for state only: a danger or info word and dot, a danger tick. Rows
-   have no box; only the open one gets a surface. Tone text mixes in ink so it
-   reads at 4.5:1 on every theme. */
-.automation-page { container: automation-page / inline-size; }
-.automation-rail {
-  --automation-danger-text: color-mix(in oklab, var(--danger) 70%, var(--ink));
-  --automation-info-text: color-mix(in oklab, var(--info) 70%, var(--ink));
-  flex: 0 0 330px;
-  width: 330px;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--panel);
-  border-right: 1px solid var(--rule);
-}
-.automation-rail__head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 11px 10px;
-}
-.automation-rail__list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 2px 6px 10px;
-}
-.automation-group {
-  display: flex;
-  gap: 6px;
-  padding: 12px 10px 3px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--ink-dim);
-}
-.automation-group__count {
-  font-weight: 400;
-  color: var(--glass-muted);
-}
-.automation-quiet {
-  font-size: 11px;
-  color: var(--glass-muted);
-}
-.automation-dot {
-  display: inline-block;
-  flex: 0 0 7px;
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--glass-muted);
-}
-.automation-dot.is-needs,
-.automation-dot.is-failed {
-  background: var(--danger);
-}
-.automation-dot.is-running {
-  background: var(--info);
-  animation: spark-pulse 1.6s ease-in-out infinite;
-}
-.automation-dot.is-paused,
-.automation-dot.is-skipped {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--glass-muted);
-}
-@media (prefers-reduced-motion: reduce) {
-  .automation-dot.is-running { animation: none; }
-}
-.automation-row {
-  appearance: none;
-  position: relative;
-  width: 100%;
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 8px 10px 7px;
-  border: 0;
-  border-radius: var(--radius-surface);
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: default;
-}
-.automation-row:hover { background: var(--hover); }
-.automation-row[aria-current="true"] { background: var(--hover-strong); }
-.automation-row:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.automation-row > .automation-dot { margin-top: 6px; }
-.automation-row__main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.automation-row__name {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-.automation-row__title {
-  flex: 1;
-  min-width: 0;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.automation-row__word {
-  flex: 0 0 auto;
-  font-size: 11px;
-  font-weight: 500;
-}
-.automation-row__word.is-danger { color: var(--automation-danger-text); }
-.automation-row__word.is-info { color: var(--automation-info-text); }
-.automation-row__word.is-quiet { color: var(--glass-muted); font-weight: 400; }
-.automation-row__sub {
-  font-size: 11px;
-  color: var(--ink-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* Sits over the status word and takes its place, so showing it never moves the
-   row. It stays in the tab order while invisible; focus reveals it. */
-.automation-row__toggle {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  padding: 1px 6px;
-  border-radius: var(--radius-control);
-  background: var(--panel-2);
-  font-size: 11px;
-  color: var(--ink);
-  opacity: 0;
-  pointer-events: none;
-}
-.automation-row:hover .automation-row__toggle,
-.automation-row__toggle:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
-}
-.automation-row__toggle:hover { background: var(--hover-strong); }
-.automation-row__toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.automation-row:hover .automation-row__word,
-.automation-row:has(.automation-row__toggle:focus-visible) .automation-row__word {
-  visibility: hidden;
-}
-
-.automation-ticks {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 14px;
-  margin-top: 2px;
-}
-.automation-ticks i {
-  display: block;
-  width: 3px;
-  height: 12px;
-  border-radius: 1px;
-  background: var(--rule-strong);
-}
-.automation-ticks i.is-failed { background: var(--danger); }
-.automation-ticks i.is-needs { background: color-mix(in oklch, var(--danger) 55%, transparent); }
-.automation-ticks i.is-running { background: var(--info); }
-.automation-ticks i.is-skipped { height: 5px; background: var(--rule); }
-.automation-ticks.is-large { height: 22px; gap: 3px; margin-top: 0; }
-.automation-ticks.is-large i { width: 7px; height: 20px; border-radius: 2px; }
-.automation-ticks.is-large i.is-skipped { height: 7px; }
-
-.automation-head {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  padding: 14px 16px 12px;
-  background: var(--bg);
-  border-bottom: 1px solid var(--rule-soft);
-}
-.automation-head__main {
-  flex: 1 1 320px;
-  min-width: 0;
-}
-.automation-head__title {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-}
-.automation-head__name {
-  min-width: 0;
-  font-size: 15px;
-  font-weight: 650;
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.automation-sentence {
-  margin: 4px 0 0;
-  max-width: 72ch;
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--ink-dim);
-}
-.automation-sentence b {
-  font-weight: 500;
-  color: var(--ink);
-}
-.automation-actions {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.automation-result {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 12px 14px;
-  border-radius: var(--radius-surface);
-  background: var(--panel-2);
-  border: 1px solid var(--rule);
-}
-/* A bar beside the text (.edge-mark), not a stripe around the corner. */
-.automation-result { position: relative; }
-.automation-result.is-failed { --mark-color: var(--danger); --mark-inset: 12px; }
-.automation-result__headline {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink);
-}
-.automation-result__body {
-  max-width: 78ch;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--ink-dim);
-  white-space: pre-wrap;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 6;
-  overflow: hidden;
-}
-.automation-ask {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 8px;
-  padding: 9px 11px;
-  border-radius: var(--radius-control);
-  border: 1px solid color-mix(in oklch, var(--danger) 30%, transparent);
-  background: var(--danger-soft);
-  font-size: 12px;
-  color: var(--ink);
-}
-.automation-ask__row { display: flex; gap: 6px; }
-.automation-facts {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 9px;
-}
-/* The stored dollars beside a euro amount: small, muted, never the headline. */
-.automation-money-usd {
-  font-size: 0.82em;
-  color: var(--muted-2);
-  margin-left: 0.3em;
-  font-weight: 400;
-  white-space: nowrap;
-}
-
-.automation-chip {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 7px;
-  border-radius: 6px;
-  background: var(--hover);
-  font-size: 11px;
-  color: var(--ink-dim);
-  white-space: nowrap;
-}
-.automation-health {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--rule-soft);
-}
-.automation-health__bar {
-  display: flex;
-  align-items: flex-end;
-  gap: 10px;
-}
-.automation-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  font-size: 11.5px;
-  color: var(--ink-dim);
-}
-.automation-runs__when {
-  flex: 0 0 auto;
-  font-size: 10.5px;
-  color: var(--ink-dim);
-}
-.automation-runs__text {
-  flex: 1;
-  min-width: 0;
-  font-size: 11.5px;
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.automation-runs__meta {
-  flex: 0 0 auto;
-  font-size: 10.5px;
-  color: var(--glass-muted);
-}
-/* A single reading column keeps the schedule and cost previews next to
-   the values that determine them, including in a docked window. */
-.automation-builder {
-  --automation-danger-text: color-mix(in oklab, var(--danger) 70%, var(--ink));
-  container: automation-editor / inline-size;
-  height: 100%;
-  min-height: 0;
-  overflow: auto;
-  background: var(--bg);
-}
-.automation-builder__main {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  max-width: 860px;
-  margin: 0 auto;
-  padding: clamp(18px, 4cqi, 42px) clamp(14px, 4cqi, 40px);
-}
-.automation-builder__eyebrow { font-size: 12px; color: var(--ink-dim); }
-.automation-builder__eyebrow span { margin-inline: 5px; color: var(--muted); }
-.automation-builder .automation-builder__name {
-  width: 100%; height: 38px; margin-top: -12px; padding: 0;
-  font-size: 22px; font-weight: 600; letter-spacing: -0.025em;
-  color: var(--ink); background: transparent; border: 0; box-shadow: none;
-}
-.automation-builder__task {
-  padding: 15px; border-radius: 15px; background: var(--panel-2);
-  box-shadow: inset 0 0 0 1px var(--rule-soft);
-}
-.automation-builder__task:focus-within { box-shadow: inset 0 0 0 1px var(--rule); }
-.automation-builder__task .automation-builder__prompt {
-  display: block; width: 100%; height: auto; min-height: 84px; padding: 0;
-  margin: 0 0 14px; background: transparent; border: 0; outline: 0; box-shadow: none;
-  font: inherit; font-size: 14px; line-height: 1.55; resize: vertical;
-}
-.automation-worker { display: grid; min-width: 0; gap: 9px; container: worker / inline-size; }
-.automation-worker__controls {
-  display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, .9fr);
-}
-.automation-worker .spark-select { text-align: left; text-overflow: ellipsis; height: 30px; }
-.automation-builder__task .spark-eyebrow { color: var(--ink-dim); text-transform: none; letter-spacing: normal; font-size: 11px; }
-.automation-worker__status { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
-.automation-worker__status button { flex-shrink: 0; font-size: 11.5px; height: 22px; }
-.automation-worker .automation-model-trigger { position: relative; overflow: hidden; white-space: nowrap; padding-right: 22px; }
-.automation-model-trigger::after {
-  content: ""; position: absolute; right: 9px; top: 10px; height: 5px; width: 5px;
-  border: solid var(--ink-dim); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
-}
-.spark-menu.automation-models {
-  width: min(360px, calc(100vw - 24px)); display: flex; flex-direction: column;
-  max-height: min(420px, var(--anchored-menu-room, 45vh)); padding: 7px; gap: 5px;
-}
-.automation-models input { flex-shrink: 0; width: 100%; height: 32px; }
-.automation-models [role="listbox"] { overflow: auto; overscroll-behavior: contain; }
-.automation-models .automation-provider, .automation-models .automation-quiet { padding: 8px; font-size: 11px; color: var(--ink-dim); }
-.automation-models .automation-provider { font-weight: 600; padding-top: 12px; }
 /* A white page can sit directly below the tab strip even in dark themes. */
 html:not([data-glass="off"]) .spark-menu.tab-search,
 html:not([data-glass="off"]) .spark-tabbar-picker.spark-glass,
-html:not([data-glass="off"]) .spark-menu.automation-models,
 html:not([data-glass="off"]) .spark-menu.st-select-menu {
   background-color: color-mix(in srgb, var(--panel-2) 85%, transparent);
-}
-.automation-google-hint {
-  padding: 8px;
-  display: grid;
-  gap: 8px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--ink-dim);
-  overflow: auto;
-}
-.automation-google-hint button { justify-self: start; color: var(--accent-text); }
-.automation-models [role="option"] {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 6px; width: 100%; padding: 8px;
-  text-align: left; border: 0; font: inherit; font-size: 13px; color: var(--ink); border-radius: 7px;
-  background: transparent; cursor: pointer;
-}
-.automation-models [role="option"]:is(:hover, :focus, [aria-selected="true"]) { background: color-mix(in srgb, var(--ink) 9%, transparent); }
-.automation-models [role="option"]:focus-visible { outline-offset: -2px; }
-.automation-models small { grid-column: 1; color: var(--ink-dim); font-size: 11px; }
-.automation-models :is(small, span, .automation-provider) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.automation-builder__plan { display: grid; gap: 22px; }
-.automation-builder__part { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 7px 12px; }
-.automation-builder__part > * { grid-column: 2; }
-.automation-builder__part h3 { grid-column: 1; grid-row: 1; margin: 0; padding-top: 6px; font-size: 13px; font-weight: 550; color: var(--ink); }
-.automation-builder__line, .automation-builder__line label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; color: var(--ink-dim); }
-.automation-builder__line label { gap: 5px; }
-.automation-builder .automation-builder__choice { width: auto; max-width: 100%; height: 30px; font-size: 12.5px; }
-.automation-builder .automation-builder__typed { height: 30px; padding: 0 8px; font-size: 12.5px; }
-.automation-builder__preview { color: var(--ink-dim); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
-.automation-builder__preview p { margin: 0; }
-.automation-builder__preview b { font-weight: 550; color: var(--ink); }
-.automation-builder__times { display: flex; gap: 4px 12px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
-.automation-builder__times span { color: var(--muted); }
-.automation-builder__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 4px; }
-.automation-builder__foot .spark-btn { height: 32px; padding: 0 13px; }
-.automation-builder__problem { font-size: 12px; color: var(--ink-dim); }
-.automation-builder__preview .is-open b { color: var(--automation-danger-text); }
-.automation-builder__presets { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; }
-.automation-builder__presets-title { font-size: 12px; font-weight: 550; color: var(--ink-dim); }
-.automation-builder__preset-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr)); gap: 3px 12px; }
-.automation-builder__preset-list .spark-btn {
-  height: 29px; justify-content: space-between; padding-inline: 7px; color: var(--ink-dim);
-  font-size: 12px; font-weight: 450; background: transparent; border: 0; box-shadow: none;
-}
-.automation-builder__preset-list button span { color: var(--muted); }
-.automation-builder__preset-list button:is(:hover, :focus-visible) { color: var(--ink); background: var(--panel-2); }
-@container worker (max-width: 438px) {
-  .automation-worker__controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .automation-worker__controls > label:nth-child(2) { grid-row: 2; grid-column: 1 / -1; }
-  .automation-worker__status { flex-wrap: wrap; }
-}
-@container automation-editor (max-width: 610px) {
-  .automation-builder__part { grid-template-columns: minmax(0, 1fr); }
-  .automation-builder__part > * { grid-column: 1; }
-  .automation-builder__plan { gap: 10px; }
-  .automation-builder__problem { order: -1; flex-basis: 100%; }
-}
-@container automation-page (max-width: 900px) {
-  .automation-rail { flex-basis: 226px; width: 226px; }
-  .automation-runs__badge { display: none; }
-}
-
-/* ── Automations ── zero-state invitation ───────────────────────────────── */
-
-.automations-empty {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 32px 24px;
-  text-align: center;
-}
-.automations-empty__mark {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  margin-bottom: 4px;
-  border: 1px solid color-mix(in oklch, var(--warn) 30%, var(--rule-soft));
-  border-radius: var(--radius-surface, 10px);
-  background: color-mix(in oklch, var(--warn) 8%, var(--panel-2));
-}
-.automations-empty__title {
-  margin: 0;
-  max-width: 30ch;
-  color: var(--ink);
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.012em;
-}
-.automations-empty__body {
-  margin: 0;
-  max-width: 54ch;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.6;
-}
-.automations-empty__actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 8px;
-}
-.automations-empty__alt {
-  color: var(--muted-2);
-  font-size: 11px;
-}
-.automations-empty__anatomy {
-  margin: 14px 0 0;
-  color: var(--muted-2);
-  font-size: 10px;
-  letter-spacing: 0.05em;
-}
-
-/* Prompt-variable chips explain themselves on hover and keyboard focus. The
-   tooltip is a real DOM node (not only a native title) so it appears promptly,
-   matches the app, and is announced through aria-describedby. */
-.automation-variable-chip {
-  position: relative;
-  display: inline-flex;
-}
-
-.automation-variable-chip > button {
-  cursor: pointer;
-}
-
-.automation-variable-chip__tooltip {
-  position: absolute;
-  z-index: 80;
-  top: calc(100% + 8px);
-  left: 0;
-  width: min(260px, calc(100vw - 40px));
-  display: grid;
-  gap: 5px;
-  padding: 9px 10px;
-  border: 1px solid color-mix(in oklch, var(--accent) 28%, var(--rule));
-  border-radius: var(--radius-control);
-  background: color-mix(in oklab, var(--panel-2) 96%, transparent);
-  box-shadow: var(--shadow-popover);
-  color: var(--ink);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.4;
-  letter-spacing: normal;
-  text-transform: none;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateY(-3px);
-  transition:
-    opacity 120ms ease,
-    transform 120ms ease,
-    visibility 0s linear 120ms;
-}
-
-.automation-variable-chip:nth-last-child(-n + 2) .automation-variable-chip__tooltip {
-  right: 0;
-  left: auto;
-}
-
-.automation-variable-chip:hover .automation-variable-chip__tooltip,
-.automation-variable-chip:focus-within .automation-variable-chip__tooltip {
-  opacity: 1;
-  visibility: visible;
-  transform: translateY(0);
-  transition-delay: 0s;
-}
-
-.automation-variable-chip__token {
-  color: var(--accent-text);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.automation-variable-chip__action {
-  color: var(--muted);
-  font-size: 10px;
-}
-.loom-template-band {
-  flex: 0 0 auto;
-  border-bottom: 1px solid var(--rule-soft);
-  background: var(--panel);
-}
-.loom-template-band__toggle {
-  appearance: none;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  padding: 7px 16px 4px;
-  border: none;
-  background: transparent;
-  color: var(--ink-dim);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 650;
-  text-align: left;
-  cursor: default;
-}
-.loom-template-band__toggle:hover { color: var(--ink); }
-.loom-template-band__hint {
-  color: var(--muted-2);
-  font-size: 10px;
-  font-weight: 450;
-}
-.loom-template-list {
-  display: flex;
-  gap: 8px;
-  padding: 7px 16px 12px;
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-.loom-template-card {
-  display: flex;
-  flex: 0 0 218px;
-  min-height: 96px;
-  flex-direction: column;
-  gap: 5px;
-  padding: 10px 11px;
-  border: 1px solid var(--rule-soft);
-  border-radius: var(--radius-surface, 10px);
-  background: color-mix(in oklab, var(--ink) 2%, var(--panel));
-  box-shadow: var(--lift-hi);
-  color: var(--ink);
-  font-family: var(--font-sans);
-  text-align: left;
-  cursor: default;
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out),
-    transform var(--motion-fast) var(--ease-out);
-}
-.loom-template-card:hover {
-  border-color: var(--accent-edge);
-  background: color-mix(in oklch, var(--accent) 7%, var(--panel));
-  transform: translateY(-1px);
-}
-.loom-template-card__topline {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.loom-template-card__icon {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  flex: 0 0 22px;
-  border: 1px solid var(--accent-edge);
-  border-radius: 6px;
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  font-family: var(--font-mono);
-  font-size: 11px;
-}
-.loom-template-card__title {
-  color: var(--ink);
-  font-size: 11.5px;
-  font-weight: 700;
-}
-.loom-template-card__blurb {
-  flex: 1;
-  color: var(--muted);
-  font-size: 10px;
-  line-height: 1.35;
-}
-.loom-template-card__meta {
-  overflow: hidden;
-  color: var(--muted-2);
-  font-size: 8.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Read by assistive tech, never painted. !important because the elements
@@ -2887,30 +1739,6 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   font-variant-numeric: normal;
 }
 
-/* The header's copy-id control: a glyph at rest that names itself on hover. */
-.run-id-chip--labelled {
-  width: auto !important;
-  min-width: var(--spark-icon-btn-size);
-  gap: 0;
-  padding: 0 5px !important;
-}
-.run-id-chip__label {
-  max-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  font: 500 11px/1 var(--font-sans);
-  opacity: 0;
-  transition:
-    max-width var(--motion) var(--ease-out),
-    opacity var(--motion-fast) var(--ease-out),
-    margin var(--motion) var(--ease-out);
-}
-.run-id-chip--labelled:hover .run-id-chip__label,
-.run-id-chip--labelled:focus-visible .run-id-chip__label {
-  max-width: 90px;
-  margin-left: 5px;
-  opacity: 1;
-}
 
 /* T3 Code's limit: a long message shows 176px, fading out over the last 28. */
 .cora-user-md.is-collapsed {
@@ -3053,6 +1881,25 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
 .cora-md > pre {
   margin: 10px 0 12px;
 }
+/* A tab or an agent an answer or a message names. */
+.cora-tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: color-mix(in oklab, var(--accent) 16%, transparent);
+  color: var(--ink);
+  text-decoration: none;
+  vertical-align: bottom;
+}
+.cora-tab-chip:hover { background: color-mix(in oklab, var(--accent) 24%, transparent); }
+.cora-tab-chip > span:not(.ce-mark) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cora-tab-chip > .ce-mark { display: inline-grid; flex: none; line-height: 0; }
+.cora-tab-chip.is-closed { background: var(--hover-strong); color: var(--ink-dim); cursor: default; }
+.cora-tab-chip > small { flex: none; font-size: 11px; color: var(--ink-dim); }
 .cora-md > :first-child { margin-top: 0; }
 .cora-md > :last-child { margin-bottom: 0; }
 .cora-md strong { font-weight: 650; }
@@ -3861,7 +2708,7 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   /* These dialog surfaces use plain blur above. Their entry motion can
      run on the card, keeping the scrim and the rest of the window still. */
   html:not([data-glass="off"]) .spark-glass,
-  html:not([data-glass="off"]) .spark-glass--strong:not(:where(.spark-overlay-surface:is(.ss-dialog, .session-dialog, .session-results, .pane-command-menu))),
+  html:not([data-glass="off"]) .spark-glass--strong:not(:where(.spark-overlay-surface:is(.ss-dialog, .session-dialog, .session-results))),
   html:not([data-glass="off"]) .spark-menu {
     animation: none !important;
   }
@@ -3949,17 +2796,6 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   :root[data-theme-mode="light"]:not([data-glass="off"]) .settings-dialog-surface,
   :root[data-theme-mode="light"]:not([data-glass="off"]) .agent-capabilities-surface {
     box-shadow: var(--glass-edge-hi), var(--glass-edge-lo), 0 28px 80px oklch(0 0 0 / 0.18), 0 2px 10px oklch(0 0 0 / 0.08);
-  }
-  /* Two small layers that animate in, so they frost without the lens (it
-     cannot composite during an opacity or transform animation): the
-     automation variable tooltip at the menu tier, and the workspace switch
-     badge at the read tier under its own accent tint. */
-  html:not([data-glass="off"]) .automation-variable-chip__tooltip {
-    background-color: var(--glass-bg-menu);
-    background-image: var(--glass-sheen);
-    -webkit-backdrop-filter: blur(var(--glass-blur-menu)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-menu));
-    backdrop-filter: blur(var(--glass-blur-menu)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-menu));
-    box-shadow: var(--glass-edge-hi), var(--glass-edge-lo), var(--glass-bloom), var(--glass-shadow);
   }
   html:not([data-glass="off"]) .spark-workspace-switch-hud {
     background-color: color-mix(in oklab, var(--hud-accent) 14%, var(--glass-bg-read));
@@ -4211,1113 +3047,6 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   background: var(--rule-soft);
 }
 
-/* ── Loom node-flow canvas (@xyflow/react) ────────────────────────────────────
-   Retint ReactFlow's default chrome to Codara's dark palette. The default
-   style.css is imported once by the editor; these scoped rules override it so
-   no n8n purple ships. Everything is scoped under .loom-flow. */
-.loom-flow {
-  --xy-background-color: var(--bg);
-  --xy-edge-stroke: var(--rule-strong);
-  --xy-edge-stroke-selected: var(--accent);
-  --xy-connectionline-stroke: var(--accent);
-  --xy-attribution-background-color: transparent;
-}
-.loom-flow .react-flow__attribution {
-  display: none;
-}
-.loom-flow .react-flow__background {
-  background: var(--bg);
-}
-/* Controls + minimap surfaces match the panel ladder. */
-.loom-flow .react-flow__controls {
-  box-shadow: var(--shadow-1);
-  border-radius: var(--radius-control);
-  overflow: hidden;
-}
-.loom-flow .react-flow__controls-button {
-  background: var(--panel-2);
-  border-bottom: 1px solid var(--rule-soft);
-  color: var(--ink-dim);
-  width: 24px;
-  height: 24px;
-}
-.loom-flow .react-flow__controls-button:hover {
-  background: var(--panel-3);
-}
-.loom-flow .react-flow__controls-button svg {
-  fill: var(--ink-dim);
-}
-.loom-flow .react-flow__minimap {
-  background: var(--panel);
-  border: 1px solid var(--rule-soft);
-  border-radius: var(--radius-control);
-}
-.loom-flow .react-flow__minimap-mask {
-  fill: color-mix(in oklab, var(--bg) 62%, transparent);
-}
-/* Selected edge / connection-in-progress use the accent, never purple. */
-.loom-flow .react-flow__edge-path {
-  stroke: var(--rule-strong);
-}
-.loom-flow .react-flow__edge.selected .react-flow__edge-path,
-.loom-flow .react-flow__edge:focus .react-flow__edge-path {
-  stroke: var(--accent);
-}
-.loom-flow .react-flow__connectionline path {
-  stroke: var(--accent);
-}
-.loom-flow .react-flow__handle {
-  border-radius: 50%;
-}
-.loom-flow .react-flow__handle.connectionindicator:hover {
-  background: var(--accent);
-  border-color: var(--accent-edge);
-}
-/* Node selection ring is drawn by the node itself; suppress the default. */
-.loom-flow .react-flow__node.selected {
-  outline: none;
-}
-.loom-flow .react-flow__node:focus,
-.loom-flow .react-flow__node:focus-visible {
-  outline: none;
-}
-/* Loom node card base + hover. The unselected border/shadow live here (NOT
-   inline) so :hover can lift them; the selected ring is applied inline and
-   always wins. Backgrounds stay on the panel ladder. */
-.loom-flow .loom-node {
-  background: var(--panel);
-  border: 1px solid var(--rule-soft);
-  box-shadow: var(--shadow-1);
-  transition:
-    border-color var(--motion-fast) var(--ease-out),
-    box-shadow var(--motion-fast) var(--ease-out),
-    background var(--motion-fast) var(--ease-out);
-}
-.loom-flow .react-flow__node:hover .loom-node {
-  border-color: var(--rule-strong);
-  box-shadow: var(--lift-hi), var(--shadow-2);
-}
-/* Source handles read clearly against the canvas; accent on hover. */
-.loom-flow .react-flow__handle:hover {
-  background: var(--accent);
-  border-color: var(--accent-edge);
-}
-/* Cross-tab / cross-sub-tab bleed guard. The editor is kept MOUNTED while
-   hidden (Workers sub-tab, or another top-level tab active) so ReactFlow keeps
-   its measured canvas — we hide it via an inherited visibility:hidden on an
-   ancestor wrapper (AutomationsStack per-tab wrapper; AutomationsHub editor
-   wrapper), both of which also set aria-hidden="true" in lockstep. The catch:
-   ReactFlow writes an INLINE visibility:visible on each measured .react-flow__node
-   (and the edge-label group) with NO !important, and visibility is the one
-   inherited property a descendant can flip back on — so the node (and everything
-   nested in it: handles, the loom-node card, the '+' PlusButtons) re-paints
-   over the hidden tab. An author rule marked !important outranks a non-important
-   inline style in the cascade, so this force-hides every RF visual sub-element
-   whenever any ancestor is aria-hidden. Scoped under .loom-flow — worn by BOTH
-   ReactFlow instances (the node-flow editor and the read-only LiveBoard canvas,
-   whose overlay wrapper sets aria-hidden in the same lockstep) so unrelated UI
-   is untouched. It is INACTIVE in the legitimate visible state (active tab +
-   looms sub-tab), where no ancestor is aria-hidden. */
-[aria-hidden="true"] .loom-flow .react-flow__node,
-[aria-hidden="true"] .loom-flow .react-flow__handle,
-[aria-hidden="true"] .loom-flow .react-flow__edges,
-[aria-hidden="true"] .loom-flow .react-flow__edge,
-[aria-hidden="true"] .loom-flow .react-flow__edge-textwrapper,
-[aria-hidden="true"] .loom-flow .react-flow__panel,
-[aria-hidden="true"] .loom-flow .react-flow__controls,
-[aria-hidden="true"] .loom-flow .react-flow__minimap,
-[aria-hidden="true"] .loom-flow .react-flow__attribution,
-[aria-hidden="true"] .loom-flow .loom-node {
-  visibility: hidden !important;
-}
-
-/* ── Loom silhouettes ─────────────────────────────────────────────────────
-   Shared shape language for every loom surface (editor canvas, LiveBoard,
-   run graph, mini flow): the SILHOUETTE tells the role.
-     · trigger → a disc (power source: energy enters here)
-     · worker  → a soft card wearing its engine's color
-     · guard   → a rounded diamond (a decision)
-     · merge   → a capsule (branches flow back together)
-   Engine identity: claude wears coral, codex wears cyan — on medallions,
-   worker port rails, and run-graph worker cards. Tokens re-tint for light
-   below, mirroring the --lift-hi convention. */
-:root {
-  --engine-claude: oklch(0.7 0.09 45);
-  --engine-codex: oklch(0.72 0.07 220);
-}
-:root[data-theme-mode="light"] {
-  --engine-claude: oklch(0.55 0.1 45);
-  --engine-codex: oklch(0.48 0.08 225);
-}
-/* Role icon tile. Tone arrives via --md-tone (set inline per role / engine);
-   everything else derives from it so one rule serves all roles. Deliberately
-   flat and quiet — the tile identifies, it does not decorate. */
-.loom-medallion {
-  --md-tone: var(--accent);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  color: var(--md-tone);
-  background: color-mix(in oklch, var(--md-tone) 9%, var(--panel-2));
-  border: 1px solid color-mix(in oklch, var(--md-tone) 22%, var(--rule-soft));
-}
-
-/* ── Cora whiteboard ───────────────────────────────────────────────────────
-   The board is a React Flow infinite document surface. Its chrome follows the
-   app's restrained flat language: opaque panels, 1px rules, accent reserved
-   for selection. Kind identity lives in one small icon + label per card. */
-.cora-whiteboard-surface {
-  height: 100%;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  position: relative;
-  overflow: hidden;
-  color: var(--ink);
-  background: var(--bg);
-  container-type: inline-size;
-}
-
-/* React Flow promotes nodes to visible layers, even in a hidden editor. */
-[aria-hidden="true"] .cora-whiteboard-surface,
-[aria-hidden="true"] .cora-whiteboard-surface * {
-  visibility: hidden !important;
-  pointer-events: none !important;
-}
-
-/* ── Header: one quiet row — title/summary, save state, actions ─────────── */
-
-.cora-whiteboard-header {
-  flex: 0 0 auto;
-  min-height: 46px;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--rule);
-  background: var(--panel);
-}
-
-.cora-whiteboard-header__heading {
-  min-width: 0;
-  flex: 1;
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.cora-whiteboard-header__heading h2 {
-  margin: 0;
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ink);
-  font-family: var(--font-sans);
-  font-size: 13.5px;
-  font-weight: 640;
-  letter-spacing: -.005em;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cora-whiteboard-header__heading p {
-  margin: 0;
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 11.5px;
-  line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cora-whiteboard-header__status {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.cora-whiteboard-header__dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--ok);
-}
-
-.cora-whiteboard-header__dot.is-saving {
-  background: var(--accent);
-}
-
-/* File boards (.coraboard editor): pending manual Ctrl+S. Accent, not danger —
-   unsaved is attention, not a failure. */
-.cora-whiteboard-header__dot.is-unsaved {
-  background: var(--accent);
-}
-
-.cora-whiteboard-header__dot.is-error {
-  background: var(--danger);
-}
-
-.cora-whiteboard-header__state {
-  color: var(--ink-dim);
-  font-weight: 550;
-}
-
-.cora-whiteboard-header__state.is-error {
-  color: var(--danger);
-}
-
-.cora-whiteboard-header__facts {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.cora-whiteboard-header__actions {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.cora-whiteboard-header__actions button,
-.cora-board-editor__toolbar button,
-.cora-board-inspector button,
-.cora-board-editor__empty button {
-  border: 1px solid var(--rule);
-  border-radius: 7px;
-  color: var(--ink-dim);
-  background: var(--panel);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 550;
-  cursor: default;
-  transition:
-    color var(--motion-fast) var(--ease-out),
-    background var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out);
-}
-
-.cora-whiteboard-header__actions button {
-  height: 26px;
-  padding: 0 10px;
-}
-
-.cora-whiteboard-header__actions button:hover,
-.cora-board-editor__toolbar button:hover:not(:disabled),
-.cora-board-inspector button:hover,
-.cora-board-editor__empty button:hover {
-  color: var(--ink);
-  border-color: var(--rule-strong);
-  background: var(--hover);
-}
-
-.cora-whiteboard-surface__canvas {
-  flex: 1;
-  min-height: 0;
-  position: relative;
-}
-
-/* ── Editor shell ────────────────────────────────────────────────────────── */
-
-.cora-board-editor {
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  position: relative;
-  overflow: hidden;
-  background: var(--bg);
-  /* Categorical kind palette. Structural kinds get distinct hues; semantic
-     state colors stay reserved for condition/decision/risk. */
-  --wb-topic: var(--accent);
-  --wb-group: var(--muted-2);
-  --wb-file: oklch(66% 0.125 255);
-  --wb-symbol: oklch(66% 0.125 300);
-  --wb-flow: var(--ok);
-  --wb-condition: var(--warn);
-  --wb-decision: var(--warn);
-  --wb-risk: var(--danger);
-  --wb-note: var(--muted);
-  --wb-edge: color-mix(in oklab, var(--muted) 78%, transparent);
-}
-
-/* The fixed-hue kinds re-tint for light like the engine tones above — the
-   66%-lightness dark values wash out on a light canvas. */
-:root[data-theme-mode="light"] .cora-board-editor {
-  --wb-file: oklch(50% 0.13 255);
-  --wb-symbol: oklch(48% 0.13 300);
-}
-
-.cora-board-editor__flow {
-  position: absolute;
-  inset: 0;
-}
-
-.cora-board-editor .react-flow {
-  background: transparent;
-}
-
-.cora-board-editor .react-flow__pane {
-  cursor: grab;
-}
-
-/* Hold-to-pan: Ctrl/Space turns every surface into a hand tool. */
-.cora-board-editor.is-pan-mode .react-flow__pane,
-.cora-board-editor.is-pan-mode .react-flow__node {
-  cursor: grab;
-}
-
-.cora-board-editor .react-flow__pane.dragging {
-  cursor: grabbing;
-}
-
-/* ── Toolbar ─────────────────────────────────────────────────────────────── */
-
-.cora-board-editor__toolbar {
-  position: absolute;
-  z-index: 20;
-  top: 10px;
-  left: 50%;
-  height: 34px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  max-width: calc(100% - 24px);
-  padding: 0 5px;
-  border: 1px solid var(--rule);
-  border-radius: 9px;
-  background: var(--panel);
-  box-shadow: var(--shadow-1);
-  transform: translateX(-50%);
-}
-
-.cora-board-editor__toolbar button {
-  height: 25px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 8px;
-  border-color: transparent;
-  background: transparent;
-  white-space: nowrap;
-}
-
-.cora-board-editor__toolbar button:hover:not(:disabled) {
-  border-color: transparent;
-}
-
-.cora-board-editor__toolbar button:disabled {
-  cursor: default;
-  opacity: .4;
-}
-
-.cora-board-editor__separator {
-  width: 1px;
-  height: 15px;
-  margin: 0 2px;
-  background: var(--rule);
-  flex: 0 0 auto;
-}
-
-.cora-board-editor__search {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 25px;
-  padding: 0 7px;
-  border: 1px solid var(--rule);
-  border-radius: 7px;
-  color: var(--muted);
-  background: var(--bg);
-}
-
-.cora-board-editor__search:focus-within {
-  border-color: var(--accent);
-  color: var(--ink-dim);
-}
-
-.cora-board-editor__search input {
-  width: 108px;
-  border: 0;
-  outline: none;
-  color: var(--ink);
-  background: transparent;
-  font-family: var(--font-sans);
-  font-size: 11px;
-}
-
-.cora-board-editor__search input::placeholder {
-  color: var(--muted);
-}
-
-.cora-board-editor__search-count {
-  color: var(--muted);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-}
-
-.cora-board-editor__search button {
-  height: 16px;
-  width: 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  color: var(--muted);
-  background: transparent;
-  font-size: 12px;
-  line-height: 1;
-}
-
-.cora-board-editor__search button:hover {
-  color: var(--ink);
-  background: var(--hover);
-}
-
-/* ── Cards ───────────────────────────────────────────────────────────────── */
-
-.cora-board-card {
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  padding: 10px 12px 11px;
-  overflow: hidden;
-  border: 1px solid var(--rule);
-  border-radius: 9px;
-  color: var(--ink);
-  background: var(--panel);
-  box-shadow: var(--shadow-1);
-  transition: border-color 120ms ease, box-shadow 120ms ease;
-}
-
-/* The kind hue lives in a 3px inset bar on the left edge plus the header
-   icon/label — cards themselves stay neutral so dense boards read calmly. */
-.cora-board-card::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  background: color-mix(in oklab, var(--board-tone) 78%, transparent);
-}
-
-.cora-board-card.is-selected {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1.5px var(--accent), var(--shadow-1);
-}
-
-.cora-board-card__head {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-bottom: 6px;
-  color: color-mix(in oklab, var(--board-tone) 84%, var(--ink));
-  font-family: var(--font-sans);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: .03em;
-}
-
-.cora-board-card__icon {
-  display: inline-flex;
-  flex: 0 0 auto;
-}
-
-.cora-board-card__title {
-  overflow: hidden;
-  display: -webkit-box;
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 620;
-  line-height: 1.3;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  word-break: break-word;
-}
-
-.cora-board-card__body {
-  display: -webkit-box;
-  margin-top: 5px;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.45;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-}
-
-/* Topic cards are hubs: slightly larger title, centered. */
-.cora-board-card.kind-topic {
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  border-color: color-mix(in oklab, var(--board-tone) 34%, var(--rule));
-}
-
-.cora-board-card.kind-topic .cora-board-card__title {
-  font-size: 14.5px;
-}
-
-/* Risk cards carry a soft danger tint — the one allowed card tint. */
-.cora-board-card.kind-risk {
-  background: color-mix(in oklab, var(--danger) 4%, var(--panel));
-}
-
-/* Groups are background containers, not cards: tinted wash, dashed rule,
-   label pinned top-left, no shadow, no body. */
-.cora-board-card.kind-group {
-  padding: 12px 14px;
-  border: 1px dashed color-mix(in oklab, var(--board-tone) 46%, var(--rule));
-  border-radius: 12px;
-  background: color-mix(in oklab, var(--board-tone) 5%, transparent);
-  box-shadow: none;
-}
-
-.cora-board-card.kind-group::before {
-  display: none;
-}
-
-.cora-board-card.kind-group .cora-board-card__head {
-  margin-bottom: 3px;
-}
-
-.cora-board-card.kind-group .cora-board-card__title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-dim);
-  -webkit-line-clamp: 1;
-}
-
-/* Focus + search emphasis. */
-.cora-board-editor .react-flow__node.is-dim {
-  opacity: .22;
-  transition: opacity 140ms ease;
-}
-
-.cora-board-editor .react-flow__node.is-hit .cora-board-card {
-  border-color: color-mix(in oklab, var(--accent) 55%, var(--rule));
-}
-
-.cora-board-editor .react-flow__edge.is-dim {
-  opacity: .14;
-}
-
-.cora-board-editor .react-flow__edge.is-related .react-flow__edge-path {
-  stroke-width: 2px;
-}
-
-/* Handles stay invisible until the card is hovered or selected. */
-.cora-board-card .react-flow__handle {
-  z-index: 4;
-  width: 7px;
-  height: 7px;
-  border: 1px solid var(--panel);
-  background: var(--muted);
-  opacity: 0;
-  transition: opacity 100ms ease;
-}
-
-.cora-board-card:hover .react-flow__handle,
-.cora-board-card.is-selected .react-flow__handle {
-  opacity: .9;
-}
-
-.is-readonly .cora-board-card .react-flow__handle {
-  opacity: 0 !important;
-}
-
-.cora-board-card .react-flow__resize-control {
-  z-index: 5;
-}
-
-/* ── Edges ───────────────────────────────────────────────────────────────── */
-
-.cora-board-editor .react-flow__edge.selected .react-flow__edge-path {
-  stroke: var(--accent);
-  stroke-width: 2px;
-}
-
-/* ── Multi-selection ─────────────────────────────────────────────────────── */
-
-/* Shift+drag rubber band. */
-.cora-board-editor .react-flow__selection {
-  border: 1px solid var(--accent);
-  border-radius: 2px;
-  background: color-mix(in oklab, var(--accent) 8%, transparent);
-}
-
-/* Committed multi-selection rect (draggable as one unit). */
-.cora-board-editor .react-flow__nodesselection-rect {
-  border: 1px dashed color-mix(in oklab, var(--accent) 55%, transparent);
-  border-radius: 4px;
-  background: transparent;
-}
-
-/* Snap alignment guides while dragging; coordinates are wrapper-local. */
-.cora-board-guides {
-  position: absolute;
-  inset: 0;
-  z-index: 12;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
-.cora-board-guides line {
-  stroke: var(--accent);
-  stroke-width: 1;
-  /* Dashed so the transient snap guide never reads as a selection edge. */
-  stroke-dasharray: 4 3;
-}
-
-/* Zoom-adaptive detail. Mid distance: body prose is subpixel-illegible, so it
-   steps back and the title carries the card; heads and edge labels remain. */
-.cora-board-editor[data-zoom="mid"] .cora-board-card__body {
-  display: none;
-}
-
-.cora-board-editor[data-zoom="mid"] .cora-board-card__title {
-  -webkit-line-clamp: 4;
-}
-
-.cora-board-editor[data-zoom="mid"] .cora-board-card.kind-group .cora-board-card__title {
-  -webkit-line-clamp: 1;
-}
-
-/* Far out, bodies, heads, and edge labels only add noise. */
-.cora-board-editor[data-zoom="far"] .cora-board-card__body,
-.cora-board-editor[data-zoom="far"] .cora-board-card__head,
-.cora-board-editor[data-zoom="far"] .react-flow__edge-textbg,
-.cora-board-editor[data-zoom="far"] .react-flow__edge-text {
-  display: none;
-}
-
-.cora-board-editor[data-zoom="far"] .cora-board-card__title {
-  font-size: 16px;
-  -webkit-line-clamp: 3;
-}
-
-.cora-board-editor[data-zoom="far"] .cora-board-card.kind-group .cora-board-card__title {
-  font-size: 15px;
-}
-
-/* ── Controls + minimap ──────────────────────────────────────────────────── */
-
-.cora-board-editor .react-flow__controls,
-.cora-board-editor .react-flow__minimap {
-  overflow: hidden;
-  border: 1px solid var(--rule);
-  border-radius: 9px;
-  background: var(--panel);
-  box-shadow: var(--shadow-1);
-}
-
-.cora-board-editor .react-flow__controls-button {
-  border-bottom-color: var(--rule-soft);
-  color: var(--ink-dim);
-  background: transparent;
-}
-
-.cora-board-editor .react-flow__controls-button:hover {
-  color: var(--ink);
-  background: var(--hover);
-}
-
-.cora-board-editor .react-flow__controls-button svg {
-  fill: currentColor;
-}
-
-.cora-board-editor .react-flow__minimap {
-  right: 12px;
-  bottom: 12px;
-  width: 164px;
-  height: 104px;
-  transition: right 140ms ease;
-}
-
-.cora-board-editor:has(> .cora-board-inspector) .react-flow__minimap {
-  right: 312px;
-}
-
-.cora-board-editor .react-flow__minimap-node {
-  opacity: .85;
-}
-
-/* ── Inspector ───────────────────────────────────────────────────────────── */
-
-.cora-board-inspector {
-  position: absolute;
-  z-index: 21;
-  /* Below the toolbar row so the two never overlap in narrow windows. */
-  top: 54px;
-  right: 12px;
-  width: 288px;
-  max-height: calc(100% - 64px);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 11px 12px 12px;
-  overflow: auto;
-  border: 1px solid var(--rule);
-  border-radius: 10px;
-  background: var(--panel);
-  box-shadow: var(--shadow-2);
-}
-
-.cora-board-inspector__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.cora-board-inspector__header > span {
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 620;
-}
-
-.cora-board-inspector__header > div {
-  display: inline-flex;
-  gap: 5px;
-}
-
-.cora-board-inspector__header button {
-  height: 22px;
-  padding: 0 8px;
-  font-size: 10.5px;
-}
-
-.cora-board-inspector__header button:last-child {
-  width: 22px;
-  padding: 0;
-  font-size: 13px;
-  line-height: 1;
-}
-
-.cora-board-inspector label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.cora-board-inspector label > span,
-.cora-board-kind-field > span {
-  color: var(--muted);
-  font-family: var(--font-sans);
-  font-size: 10.5px;
-  font-weight: 570;
-}
-
-.cora-board-inspector input,
-.cora-board-inspector textarea,
-.cora-board-inspector select {
-  box-sizing: border-box;
-  width: 100%;
-  padding: 6px 8px;
-  border: 1px solid var(--rule);
-  border-radius: 7px;
-  color: var(--ink);
-  background: var(--bg);
-  font-family: var(--font-sans);
-  font-size: 11.5px;
-  line-height: 1.4;
-}
-
-.cora-board-inspector input:focus-visible,
-.cora-board-inspector textarea:focus-visible,
-.cora-board-inspector select:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: 0;
-  border-color: var(--accent);
-}
-
-.cora-board-inspector textarea {
-  resize: vertical;
-  min-height: 64px;
-}
-
-.cora-board-kind-field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.cora-board-kind-picker {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-}
-
-.cora-board-kind-picker button {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 7px;
-  border: 1px solid var(--rule);
-  border-radius: 7px;
-  background: var(--bg);
-  font-size: 10.5px;
-}
-
-.cora-board-kind-picker button i {
-  display: inline-flex;
-  flex: 0 0 auto;
-  color: var(--muted);
-}
-
-.cora-board-kind-picker button i.kind-topic { color: var(--wb-topic); }
-.cora-board-kind-picker button i.kind-group { color: var(--wb-group); }
-.cora-board-kind-picker button i.kind-file { color: var(--wb-file); }
-.cora-board-kind-picker button i.kind-symbol { color: var(--wb-symbol); }
-.cora-board-kind-picker button i.kind-flow { color: var(--wb-flow); }
-.cora-board-kind-picker button i.kind-condition { color: var(--wb-condition); }
-.cora-board-kind-picker button i.kind-decision { color: var(--wb-decision); }
-.cora-board-kind-picker button i.kind-risk { color: var(--wb-risk); }
-.cora-board-kind-picker button i.kind-note { color: var(--wb-note); }
-
-.cora-board-kind-picker button.is-active {
-  border-color: var(--accent);
-  color: var(--ink);
-  background: var(--accent-soft);
-}
-
-.cora-board-tone-picker {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 4px;
-}
-
-.cora-board-tone-picker button {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  padding: 5px 2px 4px;
-  border: 1px solid var(--rule);
-  border-radius: 7px;
-  background: var(--bg);
-  font-size: 10px;
-  color: var(--muted);
-}
-
-.cora-board-tone-picker button i {
-  width: 12px;
-  height: 12px;
-  border-radius: 999px;
-}
-
-.cora-board-tone-picker button.is-active {
-  border-color: var(--accent);
-  color: var(--ink);
-}
-
-.cora-board-inspector__action {
-  height: 26px;
-  padding: 0 10px;
-}
-
-.cora-board-inspector__meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  overflow: hidden;
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  white-space: nowrap;
-}
-
-.cora-board-inspector__meta > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* ── Selection toolbar ───────────────────────────────────────────────────── */
-/* Replaces the single-card inspector when 2+ cards are selected. */
-
-.cora-board-selection {
-  position: absolute;
-  z-index: 21;
-  top: 54px;
-  right: 12px;
-  height: 34px;
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 0 6px;
-  border: 1px solid var(--rule);
-  border-radius: 9px;
-  background: var(--panel);
-  box-shadow: var(--shadow-2);
-}
-
-.cora-board-selection__count {
-  padding: 0 5px 0 3px;
-  color: var(--muted);
-  font-family: var(--font-sans);
-  font-size: 10.5px;
-  font-weight: 570;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.cora-board-selection button {
-  width: 24px;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  color: var(--ink-dim);
-  background: transparent;
-  cursor: default;
-  transition:
-    color var(--motion-fast) var(--ease-out),
-    background var(--motion-fast) var(--ease-out);
-}
-
-.cora-board-selection button:hover:not(:disabled) {
-  color: var(--ink);
-  background: var(--hover);
-}
-
-.cora-board-selection button:disabled {
-  opacity: .4;
-}
-
-/* ── Empty state ─────────────────────────────────────────────────────────── */
-
-.cora-board-editor__empty {
-  position: absolute;
-  z-index: 15;
-  left: 50%;
-  top: 44%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 22px 28px;
-  border: 1px dashed var(--rule-strong);
-  border-radius: 12px;
-  background: var(--panel);
-  text-align: center;
-  transform: translate(-50%, -50%);
-}
-
-.cora-board-editor__empty strong {
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 620;
-}
-
-.cora-board-editor__empty span {
-  color: var(--muted);
-  font-size: 11.5px;
-}
-
-.cora-board-editor__empty button {
-  margin-top: 8px;
-  height: 27px;
-  padding: 0 12px;
-}
-
-/* ── Save notice ─────────────────────────────────────────────────────────── */
-
-.cora-whiteboard-notice {
-  position: absolute;
-  z-index: 30;
-  left: 50%;
-  bottom: 14px;
-  max-width: min(560px, calc(100% - 28px));
-  overflow: hidden;
-  padding: 7px 12px;
-  border: 1px solid var(--rule-strong);
-  border-radius: 8px;
-  color: var(--ink-dim);
-  background: var(--panel);
-  box-shadow: var(--shadow-2);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transform: translateX(-50%);
-  cursor: default;
-}
-
-.cora-whiteboard-notice.is-error {
-  border-color: color-mix(in oklab, var(--danger) 45%, var(--rule-strong));
-  color: var(--danger);
-}
-
-/* ── File boards (.coraboard editor tabs + untitled drafts) ──────────────────
-   The editable file surface reuses the .cora-whiteboard-surface shell and
-   .cora-whiteboard-header family wholesale; only load/error states remain. */
-
-.cora-whiteboard-file-error,
-.cora-whiteboard-file-loading {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.cora-whiteboard-file-error strong {
-  color: var(--ink);
-  font-size: 13px;
-}
-
-/* ── Responsive ──────────────────────────────────────────────────────────── */
-
-@container (max-width: 760px) {
-  .cora-whiteboard-header__facts {
-    display: none;
-  }
-}
-
-/* Narrow surfaces: toolbar buttons collapse to icons (aria-labels keep their
-   accessible names) so the whole row always fits without clipping. */
-@container (max-width: 900px) {
-  .cora-board-editor__btn-label {
-    display: none;
-  }
-  .cora-board-editor__search input {
-    width: 84px;
-  }
-}
-
-@container (max-width: 610px) {
-  .cora-board-editor .react-flow__minimap {
-    display: none;
-  }
-  .cora-board-editor__search input {
-    width: 64px;
-  }
-  .cora-board-selection__count {
-    display: none;
-  }
-}
-
 /* ── Usage page ──────────────────────────────────────────────────────────────
    Two things the page cannot express as inline styles: a keyframed bar reveal
    and a row-hover tint. Everything else there is inline, in tokens. */
@@ -5348,36 +3077,120 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   .usage-bar { animation: none; }
 }
 
-/* Title-bar system activity. Three quiet live dials share one glass capsule;
-   the expanded surface keeps the numbers legible without making the 30px
-   chrome itself busy. */
+/* ── Status bar ────────────────────────────────────────────────────────────
+   DESIGN.md, "Status bar". The place takes what the other groups leave, so it
+   is also the bar's one flexible space. */
+.studio-status {
+  flex: 0 0 auto;
+  height: 24px;
+  display: flex;
+  align-items: stretch;
+  background: var(--panel);
+  color: var(--ink-dim);
+  font-size: 10px;
+}
+
+/* The path sits on a second, clipped line as soon as the name and branch
+   leave it less than its basis: it goes before either of them shrinks. */
+.studio-status__place {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  padding: 0 10px;
+  overflow: hidden;
+}
+
+.studio-status__ident {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  gap: 12px;
+}
+
 [data-status-field] {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
+  height: 24px;
   min-width: 0;
-  padding: 0 14px;
+}
+[data-status-field] > svg {
+  flex: 0 0 auto;
+}
+[data-status-field="WORKSPACE"],
+[data-status-field="BRANCH"] {
+  min-width: calc(var(--keep) * 1ch + 16px);
+}
+[data-status-field="WORKSPACE"] {
+  max-width: 200px;
+  color: var(--ink);
+  font-weight: 500;
+}
+[data-status-field="BRANCH"],
+[data-status-field="PATH"] {
+  font-family: var(--font-mono);
+}
+/* A long branch gives up all it can before the workspace name loses any. The
+   factor is this large because even a hundredth of a pixel off the name would
+   end it in an ellipsis. */
+[data-status-field="BRANCH"] {
+  flex-shrink: 100000;
+}
+[data-status-field="PATH"] {
+  flex: 1 1 150px;
+  max-width: max-content;
+  color: var(--muted);
+}
+
+.studio-status__dot {
+  flex: 0 0 6px;
+  height: 6px;
+  margin-right: 2px;
+  border-radius: 50%;
+}
+
+.studio-status__text {
+  min-width: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* The path gives way first: a squeezed shell or OS is a label with no value. */
-[data-status-field="SHELL"], [data-status-field="OS"] { flex-shrink: 0; }
-
-@media (max-width: 1480px) {
-  [data-status-field="SHELL"], [data-status-field="OS"] { display: none; }
+.studio-status__group {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 6px;
+}
+.studio-status__group:empty {
+  display: none;
+}
+.studio-status__group::before {
+  content: "";
+  height: 12px;
+  margin-right: 4px;
+  border-left: 1px solid var(--rule-strong);
 }
 
-@media (max-width: 1100px) {
-  [data-status-field="PATH"] { display: none; }
+.dev-update-item {
+  display: flex;
+  min-width: 0;
+  max-width: 320px;
+  padding: 0 6px;
+  font-weight: 500;
+  cursor: default;
 }
 
-@media (max-width: 960px) {
-  [data-status-field="BRANCH"] { display: none; }
-  [data-status-field="WORKSPACE"] { padding: 0 7px; }
-  [data-status-field="WORKSPACE"] > :first-child { display: none; }
-  .studio-status .status-chip__label { display: none; }
-  .studio-status .status-chip__value {
+@media (max-width: 1360px) {
+  .dev-update-item { max-width: 150px; }
+}
+
+@media (max-width: 1000px) {
+  .dev-update-item { max-width: 80px; }
+  .status-chip__value {
     max-width: 21ch;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -5388,41 +3201,16 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   position: relative;
   display: flex;
   align-items: center;
-  padding-left: 7px;
   -webkit-app-region: no-drag;
 }
 
 .system-meters-pill {
-  appearance: none;
   height: 20px;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 7px;
-  border: 1px solid color-mix(in oklab, var(--ink) 18%, transparent);
-  border-radius: 999px;
-  background:
-    linear-gradient(110deg, color-mix(in oklab, var(--accent) 7%, transparent), transparent 44%),
-    color-mix(in oklab, var(--panel-2) 58%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--ink) 7%, transparent);
   color: var(--muted);
   font-family: var(--font-mono);
   cursor: default;
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out),
-    box-shadow var(--motion-fast) var(--ease-out);
-}
-
-.system-meters-pill:hover,
-.system-meters-pill[data-open] {
-  border-color: color-mix(in oklab, var(--accent) 42%, var(--rule));
-  background:
-    linear-gradient(110deg, color-mix(in oklab, var(--accent) 13%, transparent), transparent 52%),
-    var(--hover);
-  box-shadow:
-    inset 0 1px 0 color-mix(in oklab, var(--ink) 10%, transparent),
-    0 0 12px color-mix(in oklab, var(--accent) 11%, transparent);
 }
 
 /* Each meter is its own button: pressing one opens what uses it. */
@@ -5431,10 +3219,9 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   align-self: stretch;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  min-width: 42px;
+  gap: 4px;
   margin: 0;
-  padding: 0;
+  padding: 0 5px;
   border: 0;
   border-radius: 999px;
   background: none;
@@ -5442,11 +3229,17 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   font: inherit;
   white-space: nowrap;
   cursor: default;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.system-meter-mini:hover,
+.system-meter-mini[aria-expanded="true"] {
+  background: var(--hover);
 }
 
 .system-meter-mini:focus-visible {
   outline: 1px solid var(--accent);
-  outline-offset: 1px;
+  outline-offset: -1px;
 }
 
 .system-meter-mini:hover .system-meter-mini-label,
@@ -5455,25 +3248,9 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
   color: var(--ink);
 }
 
-.system-meter-mini + .system-meter-mini {
-  position: relative;
-  padding-left: 7px;
-}
-
-.system-meter-mini + .system-meter-mini::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  width: 1px;
-  height: 9px;
-  background: var(--rule-soft);
-}
-
 .system-meter-mini-label {
   color: var(--muted);
-  font-size: 7.5px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
+  font-size: 9px;
 }
 
 /* Figures stay in ink and the rings carry each metric's hue: a light hue
@@ -5481,11 +3258,9 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
    colour while memory runs low, beside a ring of the same colour. */
 .system-meter-mini-value {
   color: var(--ink-dim);
-  min-width: 17px;
-  font-size: 9px;
-  font-weight: 700;
+  min-width: 2ch;
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.04em;
   text-align: right;
 }
 .system-meters-pill[data-memory-level="low"] [data-metric="ram"] .system-meter-mini-value {
@@ -5498,21 +3273,19 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
 /* The popover itself is lazy: its sheet is
    components/system-activity/system-activity.css. */
 
-@media (max-width: 1320px) {
-  .system-meter-mini {
-    min-width: 27px;
-  }
-
-  .system-meter-mini-label {
-    display: none;
-  }
+/* The popover any meter opens still has a tab for the ones hidden here. */
+@media (max-width: 1240px) {
+  .system-meter-mini[data-metric="gpu"] { display: none; }
 }
 
-@media (max-width: 700px) {
+@media (max-width: 1040px) {
+  .system-meter-mini[data-metric="swap"] { display: none; }
+}
+
+@media (max-width: 760px) {
   .studio-status .status-chip__label { display: inline; }
   .studio-status .status-chip__value { display: none; }
   .system-meter-mini-label, .system-meter-mini-value { display: none; }
-  .system-meter-mini { min-width: 16px; }
 }
 
 /* Docked panes: a preview/editor/chat tab borrowing a cell in a terminal
@@ -5539,166 +3312,6 @@ html:not([data-glass="off"]) .spark-menu.st-select-menu {
 .spark-dock-chrome__btn:hover,
 .spark-dock-chrome__btn:focus-visible {
   opacity: 1;
-}
-
-/* ── Loom add-node palette (n8n-style: search + grouped list) ────────────────── */
-.loom-palette {
-  display: flex;
-  flex-direction: column;
-  max-height: 440px;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-popover);
-  background: var(--panel-2);
-  box-shadow: var(--shadow-2);
-  overflow: hidden;
-}
-.loom-palette__head {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 8px 6px;
-  border-bottom: 1px solid var(--rule-soft);
-}
-.loom-palette__search {
-  height: 28px;
-  font-size: 12px;
-}
-.loom-palette__list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 4px;
-}
-.loom-palette__group + .loom-palette__group {
-  margin-top: 2px;
-}
-.loom-palette__group-label {
-  padding: 6px 8px 3px;
-  color: var(--muted-2);
-}
-.loom-palette__item {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  width: 100%;
-  padding: 6px 8px;
-  border: none;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--ink);
-  font-family: var(--font-sans);
-  text-align: left;
-  cursor: default;
-}
-.loom-palette__item.is-active {
-  background: var(--hover-strong);
-}
-.loom-palette__icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  flex: 0 0 auto;
-  border-radius: 6px;
-  border: 1px solid color-mix(in oklch, var(--pal-tone) 28%, transparent);
-  background: color-mix(in oklch, var(--pal-tone) 12%, var(--panel-3));
-}
-.loom-palette__text {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-.loom-palette__title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink);
-}
-.loom-palette__blurb {
-  font-size: 10.5px;
-  line-height: 1.4;
-  color: var(--muted);
-}
-.loom-palette__empty {
-  padding: 14px 10px;
-  font-size: 11.5px;
-  color: var(--muted);
-  text-align: center;
-}
-.loom-palette__foot {
-  display: flex;
-  gap: 12px;
-  padding: 6px 10px;
-  border-top: 1px solid var(--rule-soft);
-  font-size: 9.5px;
-  color: var(--muted-2);
-}
-
-/* ── Loom step console (Run step / Last output) ──────────────────────────────── */
-.loom-console {
-  border: 1px solid var(--rule-soft);
-  border-radius: var(--radius-control);
-  background: color-mix(in oklab, var(--bg) 80%, var(--panel));
-  box-shadow: var(--well);
-  overflow: hidden;
-}
-.loom-console__out {
-  margin: 0;
-  padding: 8px 10px;
-  max-height: 240px;
-  overflow: auto;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--ink-dim);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.loom-console__out.is-err {
-  color: color-mix(in oklch, var(--danger) 80%, var(--ink-dim));
-}
-.loom-console__rule {
-  padding: 4px 10px;
-  border-top: 1px solid var(--rule-soft);
-  border-bottom: 1px solid var(--rule-soft);
-  color: var(--muted-2);
-}
-
-.cora-board-card__evidence {
-  margin-top: auto;
-  padding-top: 7px;
-  color: var(--ink-dim);
-  font-size: 10px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.cora-board-editor[data-zoom="far"] .cora-board-card__evidence {
-  display: none;
-}
-
-.cora-whiteboard-review {
-  color: var(--ink-dim);
-  font-size: 11px;
-}
-
-@container (max-width: 900px) {
-  .cora-whiteboard-header {
-    flex-wrap: wrap;
-    gap: 8px 12px;
-  }
-  .cora-whiteboard-header__heading {
-    flex-basis: 100%;
-  }
-  .cora-whiteboard-header__heading h2 {
-    flex-shrink: 0;
-    max-width: 55%;
-  }
-  .cora-whiteboard-header__actions {
-    margin-left: auto;
-  }
 }
 
 /* ── Workspace switch HUD ────────────────────────────────────────────────────
@@ -7301,8 +4914,7 @@ button.spark-badge.agent-cli-mark:focus-visible {
   border-top: 1px solid var(--st-line);
 }
 button.st-list__row:hover,
-.st-session:hover,
-.st-run:hover {
+.st-session:hover {
   background: var(--st-hover);
 }
 .st-list__row:focus-visible {
@@ -7326,7 +4938,6 @@ button.st-list__row:hover,
 .st-choice__text,
 .st-result__text,
 .st-session__text,
-.st-run__text,
 .st-device__text {
   display: flex;
   flex: 1 1 auto;
@@ -7337,7 +4948,6 @@ button.st-list__row:hover,
 .st-choice__title,
 .st-result__title,
 .st-session__title,
-.st-run__title,
 .st-device__name {
   overflow: hidden;
   color: var(--ink);
@@ -7411,8 +5021,7 @@ button.st-list__row:hover,
 }
 .st-session__mark.is-claude { color: var(--agent-claude); }
 .st-session__mark.is-codex { color: var(--agent-codex); }
-.st-session__meta,
-.st-run__meta {
+.st-session__meta {
   display: flex;
   gap: 6px;
   min-width: 0;
@@ -7421,8 +5030,7 @@ button.st-list__row:hover,
   font-size: 12px;
   white-space: nowrap;
 }
-.st-session__meta > span,
-.st-run__meta > span {
+.st-session__meta > span {
   flex: none;
 }
 .st-session__meta > span:first-child {
@@ -7434,31 +5042,6 @@ button.st-list__row:hover,
 .st-session__id {
   font-family: var(--font-mono);
   font-size: 11.5px;
-}
-.st-run__dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-.st-run__dot.is-live {
-  animation: st-pulse 1.6s ease-in-out infinite;
-}
-@keyframes st-pulse {
-  50% {
-    opacity: 0.4;
-  }
-}
-.st-run__title-line {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-.st-run__status {
-  flex: none;
-  font-size: 12px;
-  font-weight: 500;
 }
 .st-results {
   display: flex;
@@ -8460,8 +6043,7 @@ button.st-list__row:hover,
 
 /* ── Notification center (the bell panel) ────────────────────────────────────
    One state vocabulary: --nc-tone on a row or icon is amber for "needs you",
-   red for "failed", green for "done", blue for "info", violet for automation
-   outcomes. Unread rows carry full-ink titles and a dot; read rows recede.
+   red for "failed", green for "done", blue for "info". Unread rows carry full-ink titles and a dot; read rows recede.
    Hover is CSS-only so a long history never re-renders on pointer moves, and
    rows below the fold skip layout and paint (content-visibility). */
 .nc-bell-badge {
@@ -9451,121 +7033,83 @@ button.st-list__row:hover,
 .nc-switch:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /* ── Usage in the status bar ───────────────────────────────────────────────
-   One meter per provider (UsageMeters.tsx) and the panel it opens
-   (UsagePanel.tsx). DESIGN.md, "Usage in the title bar": grey while fine,
-   colour only when a limit runs out before it resets. The panel is
-   .spark-menu, so it takes the menu glass tier; nothing inside it is glass. */
-.usage-hairlines {
+   One mark with its percentages per connected account (UsageMeters.tsx) and
+   the panel it opens (UsagePanel.tsx). DESIGN.md, "Usage in the status bar":
+   grey while fine, colour with a mark near a limit. The panel is .spark-menu,
+   so it takes the menu glass tier; nothing inside it is glass. */
+.usage-meters {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 0 6px;
 }
-.usage-hairline {
+.usage-meter {
   appearance: none;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   height: 20px;
-  padding: 0 5px;
+  padding: 0 6px;
   border: none;
   border-radius: 99px;
   background: transparent;
   color: var(--ink-dim);
   font: inherit;
+  font-size: 10px;
+  white-space: nowrap;
   cursor: default;
   transition: background var(--motion-fast) var(--ease-out);
 }
-.usage-hairline:hover,
-.usage-hairline.is-open {
+.usage-meter:hover,
+.usage-meter.is-open {
   background: var(--hover);
 }
-.usage-hairline:focus-visible {
+.usage-meter:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
-.usage-hairline.is-risk {
-  color: var(--danger);
-}
-.usage-hairline__mark {
+.usage-meter__mark {
   display: flex;
   align-items: center;
+  margin-right: -2px;
 }
-.usage-hairline__body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.usage-hairline__text {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 10px;
-  line-height: 12px;
-  white-space: nowrap;
-}
-.usage-hairline__name {
-  font-weight: 500;
-}
-.usage-hairline__value {
-  min-width: 3ch;
+/* ChatGPT's and Grok's marks have no colour of their own, so they stay in ink. */
+:is(.usage-meter__mark, .usage-prov__mark) {
   color: var(--ink);
+}
+[data-provider="anthropic"] :is(.usage-meter__mark, .usage-prov__mark) {
+  color: var(--agent-claude);
+}
+[data-provider="antigravity"] :is(.usage-meter__mark, .usage-prov__mark) {
+  color: var(--agent-antigravity);
+}
+.usage-meter__limit {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+}
+.usage-meter__limit small {
+  color: var(--muted);
+  font-size: 9px;
+}
+.usage-meter__value {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  text-align: right;
 }
-.usage-hairline.is-risk .usage-hairline__value {
-  color: inherit;
+.usage-meter__limit .usage-meter__value {
+  color: var(--ink);
 }
-.usage-hairline:is([data-state="loading"], [data-state="none"], [data-state="connect"], [data-state="retrying"], [data-state="stale"]) .usage-hairline__value {
+.usage-meter[data-state="stale"] .usage-meter__value {
   color: var(--ink-dim);
 }
-.usage-hairline[data-state="reconnect"] .usage-hairline__value {
+.usage-meter[data-state="reconnect"] .usage-meter__value,
+.usage-meter__limit[data-level="near"] :is(.usage-meter__value, .usage-meter__alert) {
   color: var(--warn);
 }
-.usage-hairline__track {
-  position: relative;
-  display: block;
-  height: 3px;
-  border-radius: 2px;
-  overflow: hidden;
-  background: color-mix(in oklab, var(--ink) 20%, transparent);
+.usage-meter__limit[data-level="full"] :is(.usage-meter__value, .usage-meter__alert) {
+  color: var(--danger);
 }
-/* An empty solid track is a real 0%; without a reading the track is dashed. */
-.usage-hairline:not([data-state="limit"], [data-state="stale"]) .usage-hairline__track {
-  height: 1px;
-  margin: 1px 0;
-  border-radius: 0;
-  background: repeating-linear-gradient(90deg, color-mix(in oklab, var(--ink) 38%, transparent) 0 3px, transparent 3px 6px);
-}
-.usage-hairline__track > i {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  border-radius: 2px;
-  background: currentColor;
-}
-.usage-hairline[data-state="stale"] .usage-hairline__used {
-  opacity: 0.55;
-}
-.usage-hairline__ahead {
-  opacity: 0.3;
-}
-.usage-hairline.is-risk .usage-hairline__ahead {
-  opacity: 0.4;
-}
-@media (max-width: 1240px) {
-  .usage-hairline__name {
-    display: none;
-  }
-  .usage-hairline__text {
-    justify-content: flex-start;
-  }
-  .usage-hairline__track {
-    min-width: 26px;
-  }
+.usage-meter__alert {
+  align-self: center;
 }
 
 .usage-pop {
@@ -9637,119 +7181,57 @@ button.st-list__row:hover,
   font-size: 11px;
 }
 
-/* One limit: label, now, arrow, at reset, then the dot-and-circle track. */
+/* One limit: its name, when it resets, how much is used, and a thin meter. */
 .usage-limit {
   display: grid;
-  grid-template-columns: 1fr 54px 16px 108px;
+  grid-template-columns: 1fr auto 44px;
   align-items: baseline;
-}
-.usage-limit--head {
-  margin-bottom: -6px;
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-.usage-limit--head .usage-limit__now,
-.usage-limit--head .usage-limit__end {
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: 0.05em;
-  color: var(--muted);
-}
-.usage-limit__lab {
+  row-gap: 5px;
   font-size: 12px;
 }
-.usage-prov[data-provider="antigravity"] .usage-limit__lab {
+.usage-limit__lab {
   overflow-wrap: anywhere;
-  text-wrap: balance;
 }
-.usage-limit__lab small,
-.usage-limit__end small {
-  display: block;
-  margin-top: 1px;
+.usage-limit__reset {
   color: var(--muted);
-  font-size: 10.5px;
-  font-weight: 400;
-  letter-spacing: 0;
+  font-size: 11px;
+}
+.usage-limit__reset b {
+  margin-right: 6px;
+  color: var(--ink-dim);
+  font-weight: 500;
 }
 .usage-limit__now {
   text-align: right;
-  font-size: 20px;
   font-weight: 600;
-  letter-spacing: -0.02em;
-}
-.usage-limit__arrow {
-  text-align: center;
-  color: var(--muted);
-  font-size: 12px;
-}
-.usage-limit__end {
-  text-align: right;
-  color: var(--ink-dim);
-  font-size: 20px;
-  font-weight: 450;
-  letter-spacing: -0.02em;
-}
-.usage-limit__end.is-danger {
-  color: var(--danger);
-  font-size: 14px;
-  font-weight: 600;
-  white-space: normal;
-}
-.usage-limit__end.is-danger small {
-  color: var(--danger);
-  opacity: 0.85;
-}
-.usage-limit__end.is-none {
-  align-self: center;
-  justify-self: end;
-  max-width: 84px;
-  text-wrap: balance;
-  color: var(--muted);
-  font-size: 10.5px;
-  font-weight: 400;
-  letter-spacing: 0;
-  line-height: 1.3;
 }
 .usage-limit__track {
   grid-column: 1 / -1;
-  position: relative;
-  height: 14px;
-  margin-top: 2px;
-}
-.usage-limit__track::before {
-  content: "";
-  position: absolute;
-  top: 6px;
-  right: 0;
-  left: 0;
-  height: 2px;
+  height: 3px;
   border-radius: 2px;
-  background: color-mix(in oklab, var(--ink) 10%, transparent);
-}
-.usage-limit__track > b {
-  position: absolute;
-  top: 6px;
-  left: 0;
-  height: 2px;
-  border-radius: 2px;
+  overflow: hidden;
+  background: color-mix(in oklab, var(--ink) 12%, transparent);
 }
 .usage-limit__track > i {
-  position: absolute;
-  top: 3px;
-  width: 8px;
-  height: 8px;
-  margin-left: -4px;
-  border-radius: 50%;
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--ink-dim);
 }
-.usage-limit__ring {
-  border: 1.5px solid;
-  background: var(--panel-2);
+.usage-limit[data-level="near"] :is(.usage-limit__now, .usage-limit__reset b) {
+  color: var(--warn);
+}
+.usage-limit[data-level="near"] .usage-limit__track > i {
+  background: var(--warn);
+}
+.usage-limit[data-level="full"] :is(.usage-limit__now, .usage-limit__reset b) {
+  color: var(--danger);
+}
+.usage-limit[data-level="full"] .usage-limit__track > i {
+  background: var(--danger);
 }
 
-/* Only while a limit runs out and another account has room. */
+/* Only while a limit is nearly used up and another account has room. */
 .usage-stale {
   display: flex;
   align-items: center;
@@ -9767,7 +7249,7 @@ button.st-list__row:hover,
   gap: 8px;
   padding: 7px 8px 7px 10px;
   border-radius: 8px;
-  background: var(--danger-soft);
+  background: color-mix(in oklab, var(--warn) 14%, transparent);
   font-size: 11.5px;
 }
 .usage-nudge__text {
@@ -10017,29 +7499,6 @@ button.st-list__row:hover,
   padding: 5px 8px;
   color: var(--ink-dim);
   font-size: 11.5px;
-}
-
-/* The usage forecast card in the Usage tab (components/usage/UsageForecast.tsx) */
-.usage-forecast__dot {
-  flex: 0 0 auto;
-  width: 6px;
-  height: 6px;
-  border-radius: 99px;
-  transform: translateY(-1px);
-}
-.usage-forecast__extra {
-  color: var(--muted);
-  font-size: 10.5px;
-  line-height: 1.35;
-}
-.usage-forecast__extra.is-nudge {
-  color: var(--warn);
-}
-.usage-forecast__confidence {
-  padding-left: 12px;
-  color: var(--muted);
-  font-size: 10px;
-  line-height: 1.35;
 }
 
 /* A relayed message waiting for Send or Dismiss: the exact text on an opaque

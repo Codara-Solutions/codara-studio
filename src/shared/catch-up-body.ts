@@ -182,8 +182,3 @@ export function splitCatchUpMarkdown(markdown: string): { head: string | null; r
       .trimEnd(),
   };
 }
-
-/** Report lines (each its own Markdown, steps indented under it) as one list. */
-export function catchUpListMarkdown(items: readonly string[]): string {
-  return items.map((item) => `- ${item.replace(/\n/g, "\n  ")}`).join("\n");
-}

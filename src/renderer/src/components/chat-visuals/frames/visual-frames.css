@@ -1,0 +1,58 @@
+/* The page sits on the chat's own background: no card, no border, no heading. */
+.visual-frame { position: relative; min-width: 0; color: var(--ink); font: 400 13px/1.5 var(--font-sans); }
+.visual-frame-page { position: relative; height: var(--visual-frame-height); }
+.visual-frame[data-bordered] .visual-frame-layer:not([data-full]) .visual-frame-page { border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; }
+/* A Terminal card draws its border around the page, whose square corners would cover it. */
+.chat-visual > .visual-frame .visual-frame-layer:not([data-full]) .visual-frame-page { border-radius: 0 0 11px 11px; overflow: hidden; }
+.visual-frame-page iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+.visual-frame-page[aria-busy] iframe { opacity: 0; }
+.visual-frame-page iframe.is-drawn { position: absolute; inset: 0; }
+.visual-frame-page iframe:not(.is-drawn) { position: relative; }
+/* A page keeps 8px free on each side. Where it has no border, its text lines up with the chat's. */
+:not(.chat-visual) > .visual-frame:not([data-bordered]) .visual-frame-layer:not([data-full]) .visual-frame-page iframe { width: calc(100% + 16px); max-width: none; margin-inline: -8px; }
+
+.visual-frame-layer[data-full] {
+  display: flex; flex-direction: column; position: fixed; inset: 44px 20px 20px; width: auto; height: auto; max-width: none; max-height: none;
+  margin: 0; padding: 0; overflow: hidden; color: var(--ink); background: var(--bg);
+  border: 1px solid var(--rule-strong); border-radius: 12px; box-shadow: var(--shadow-2);
+}
+.visual-frame-layer::backdrop { background: rgb(0 0 0 / 45%); }
+.visual-frame-layer[data-full] > header { display: flex; flex: none; align-items: center; gap: 4px; padding: 6px 8px 6px 16px; border-bottom: 1px solid var(--rule); }
+.visual-frame-layer[data-full] > header strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
+.visual-frame-layer[data-full] .visual-frame-page { flex: 1; min-height: 0; height: auto; padding: 8px; }
+
+.visual-frame-tools {
+  position: absolute; top: 6px; right: 6px; display: flex; padding: 2px; opacity: 0; transition: opacity .15s;
+  background: var(--panel-2); border: 1px solid var(--rule); border-radius: 9px;
+}
+.visual-frame:hover .visual-frame-tools, .visual-frame-tools:focus-within { opacity: 1; }
+@media (hover: none) { .visual-frame-tools { opacity: 1; } }
+.visual-frame-button {
+  display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
+  color: var(--muted); background: transparent; border: 0; border-radius: 7px; cursor: pointer;
+}
+.visual-frame-button:hover { color: var(--ink); background: var(--hover-strong); }
+.visual-frame button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.visual-frame-loading { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--muted); animation: visual-frame-wait .2s .4s backwards; }
+@keyframes visual-frame-wait { from { opacity: 0; } }
+
+.visual-frame :is(.visual-frame-notice, .visual-frame-question) button {
+  padding: 5px 12px; color: var(--ink); background: var(--panel-3); border: 1px solid var(--rule-strong); border-radius: 8px; font: inherit; cursor: pointer;
+}
+.visual-frame :is(.visual-frame-notice, .visual-frame-question) button:hover { background: var(--hover-strong); }
+.visual-frame-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; color: var(--ink-dim); border: 1px solid var(--rule); border-radius: 12px; }
+.visual-frame-notice p, .visual-frame-question p { margin: 0; }
+.visual-frame-layer[data-full] :is(.visual-frame-notice, .visual-frame-question) { margin: 12px 16px; }
+.visual-frame-question { margin-bottom: 8px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--rule-strong); border-radius: 12px; }
+.visual-frame-question p { font-weight: 500; overflow-wrap: anywhere; }
+.visual-frame-question pre { max-height: 160px; margin: 8px 0 0; overflow: auto; color: var(--ink-dim); font: 400 12px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.visual-frame-question > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.visual-frame-question > div [data-choice]:last-child { color: var(--on-accent); background: var(--accent); border-color: transparent; }
+.visual-frame-question > div [data-choice]:last-child:hover { background: color-mix(in oklab, var(--accent) 88%, var(--ink)); }
+.visual-frame-note { margin-top: 6px; color: var(--muted); font: 400 12px/1.5 var(--font-sans); }
+.visual-frame-note summary { width: fit-content; cursor: pointer; }
+.visual-frame-note summary:hover { color: var(--ink); }
+.visual-frame-note pre { max-height: 160px; margin: 6px 0 0; overflow: auto; font: 400 12px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.visual-frame-warning { margin: 0 0 6px; color: var(--muted); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { .visual-frame-tools { transition: none; } .visual-frame-loading { animation: none; } }

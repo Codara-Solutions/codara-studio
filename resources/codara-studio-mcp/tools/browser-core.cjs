@@ -7,14 +7,14 @@ const { PREVIEW_WAIT_MAX_MS } = require("./lib/limits.cjs");
 
 module.exports = {
   order: 10,
-  budget: 5340,
+  budget: 4540,
   tools: [
     {
       name: "codara_preview_list",
       rpc: "preview.list",
       annotations: { readOnly: true },
       description:
-        "Your workspace's browser tabs, then Chrome tabs the user shared (kind \"chrome\"): id, link, title, URL, group, isActive, isLastViewed. Map the user's words to a tabId; ask if unsure.",
+        "Your workspace's browser tabs, then tabs of their own browser the user shared. Map the user's words to a tabId; ask if unsure.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
     },
     {
@@ -23,13 +23,13 @@ module.exports = {
       annotations: { openWorld: true },
       step: { order: 10, properties: { group: { type: "string" } } },
       description:
-        "Load an http, https or file URL in tabId, or in this session's tab (opened if needed). Same URL: reloads only with reload.",
+        "Load an http(s) or file URL in tabId, or in this session's tab (opened if needed). The same URL reloads only with reload.",
       inputSchema: {
         type: "object",
         properties: {
           tabId: { type: "string" },
           url: { type: "string" },
-          group: { type: "string", description: "Tab group for the new tab, or for tabId (url then optional), named for your task." },
+          group: { type: "string", description: "Tab group, named for your task." },
           reload: { type: "boolean" },
         },
         additionalProperties: false,
@@ -40,7 +40,7 @@ module.exports = {
       rpc: "preview.close",
       annotations: { destructive: true, idempotent: true },
       description:
-        "Close tabId, or this session's tab, in your workspace, or a chrome: tab an agent opened or the user shared. A retry returns alreadyClosed.",
+        "Close tabId, or this session's tab. In the user's own browser, only a tab an agent opened or the user shared.",
       inputSchema: { type: "object", properties: { tabId: { type: "string" } }, additionalProperties: false },
     },
     {
@@ -49,7 +49,7 @@ module.exports = {
       annotations: { readOnly: true },
       step: { order: 70 },
       description:
-        "Read the page: @references (any tool's selector), labels, values, states, link targets. selector scopes it; since=<snapshotId> returns only the diff.",
+        "Read the page: @references (any tool's selector), labels, values, states, links. since=<snapshotId> returns only the diff.",
       inputSchema: {
         type: "object",
         properties: {
@@ -67,7 +67,7 @@ module.exports = {
       rpc: "preview.click",
       step: { order: 20, properties: { trusted: { type: "boolean" }, mouseAction: { type: "string" } } },
       description:
-        "Click an @reference or unique CSS selector. Use trusted:true for mouse events. Coordinates (CSS pixels), mouseAction or modifiers select mouse input too.",
+        "Click an @reference, unique CSS selector or x, y (CSS pixels). trusted:true is a real press, as are x, y, mouseAction and modifiers.",
       inputSchema: {
         type: "object",
         properties: {
@@ -87,7 +87,7 @@ module.exports = {
       rpc: "preview.type",
       step: { order: 30 },
       description:
-        "Type into an input, textarea or contentEditable (@reference or unique selector), or pick a native dropdown option by exact value. clearFirst empties it first.",
+        "Type into a field (@reference or unique selector), or pick a dropdown option by value or label.",
       inputSchema: {
         type: "object",
         required: ["selector", "text"],
@@ -126,7 +126,7 @@ module.exports = {
       annotations: { destructive: true, openWorld: true },
       step: { order: 50 },
       description:
-        "Run JavaScript in the page; returns the last expression's value as JSON. awaitPromise awaits an async one.",
+        "Run JavaScript in the page; returns the last expression's value as JSON.",
       inputSchema: {
         type: "object",
         required: ["code"],
@@ -154,7 +154,7 @@ module.exports = {
         },
       },
       description:
-        "Wait until all given conditions hold; a timeout says what it saw. selector (+state); fresh: only elements new or re-rendered with new text since your last action. text: contains it (or /regex/). url: exact, path, * glob, /regex/. navigation: committed since your last action. load. stableMs. hmr: dev-server update settled.",
+        "Wait until all given conditions hold. fresh: selector matches only elements new or re-rendered since your last action. text: substring or /regex/. url: exact, path, * glob or /regex/. navigation: committed since your last action. hmr: dev-server update settled.",
       inputSchema: {
         type: "object",
         properties: {
@@ -186,7 +186,7 @@ module.exports = {
         properties: {
           tabId: { type: "string" },
           query: { type: "string" },
-          limit: { type: "number", description: "Default 5." },
+          limit: { type: "number" },
         },
         additionalProperties: false,
       },

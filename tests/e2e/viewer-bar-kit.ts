@@ -1,4 +1,4 @@
-import { expect, type ElectronApplication, type Page } from "@playwright/test";
+import { expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -71,6 +71,21 @@ export async function studio(
 
 export const clipboardText = (app: ElectronApplication) => app.evaluate(({ clipboard }) => clipboard.readText());
 
+/** A tool on the shown bar: a zoom step, Find or Full screen. */
+export const barTool = (page: Page, name: string) =>
+  page.locator(".zoom-control__step:visible, .viewer-bar__tool:visible").and(page.getByRole("button", { name, exact: true }));
+
+/** Picks a level or a fit from the shown bar's zoom list. */
+export async function pickZoom(page: Page, name: string) {
+  await page.getByTestId("viewer-zoom-level").filter({ visible: true }).click();
+  const list = page.getByRole("menu", { name: "Zoom level" });
+  await list.getByRole("menuitemradio", { name, exact: true }).click();
+  await expect(list).toHaveCount(0);
+}
+
+/** The percent the level button stands for, also while it says Fit. */
+export const zoomLevel = async (chip: Locator) => Number(/(\d+)%/.exec((await chip.getAttribute("aria-label")) ?? "")?.[1]);
+
 export function bar(page: Page) {
   const view = page.locator(".viewer-bar__view:visible");
   const menu = page.getByRole("menu", { name: "View" });
@@ -79,6 +94,8 @@ export function bar(page: Page) {
     menu,
     chip: page.getByTestId("viewer-zoom-level").filter({ visible: true }),
     row: (name: string | RegExp) => menu.getByRole("menuitem", { name }),
+    /** A tool on the bar itself: a zoom step, Find or Full screen. */
+    tool: (name: string) => barTool(page, name),
     toggle: (name: string) => menu.getByRole("menuitemcheckbox", { name, exact: true }),
     sub: (name: string) => page.getByRole("menu", { name, exact: true }),
     async open() {
@@ -110,11 +127,11 @@ export function bar(page: Page) {
 }
 
 export async function setTheme(page: Page, mode: "dark" | "light") {
-  const id = mode === "light" ? "codara-daylight" : "codara-classic";
+  const id = mode === "light" ? "graphite-light" : "graphite";
   await page.evaluate(
     ([themeMode, themeId]) => {
       const root = document.documentElement;
-      root.classList.remove("light", "dark", "theme-codara-daylight", "theme-codara-classic");
+      root.classList.remove("light", "dark", "theme-graphite-light", "theme-graphite");
       root.classList.add(themeMode, `theme-${themeId}`);
       root.dataset.theme = themeId;
       root.dataset.themeMode = themeMode;
@@ -177,15 +194,12 @@ export async function fullScreen(page: Page) {
   const b = bar(page);
   const on = async () => (await b.view.boundingBox())!.x > 1300;
   expect(await on()).toBe(false);
-  await b.open();
-  await b.row("Full screen").click();
+  await b.tool("Full screen").click();
   await expect.poll(on).toBe(true);
-  await b.open();
-  await expect(b.row("Leave full screen")).toHaveAttribute("aria-keyshortcuts", "Escape");
-  await b.row("Leave full screen").click();
+  await expect(b.tool("Leave full screen")).toHaveAttribute("aria-keyshortcuts", "Escape");
+  await b.tool("Leave full screen").click();
   await expect.poll(on).toBe(false);
-  await b.open();
-  await b.row("Full screen").click();
+  await b.tool("Full screen").click();
   await expect.poll(on).toBe(true);
   await page.keyboard.press("Escape");
   await expect.poll(on).toBe(false);

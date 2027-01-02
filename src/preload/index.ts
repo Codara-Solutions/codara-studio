@@ -42,39 +42,33 @@ import type {
   StartGitHubPullRequestInput,
   StartGitHubPullRequestResult,
 } from "@shared/github";
-import type {
-  GitSplitExecuteResult,
-  GitSplitGroup,
-  GitSplitPlanResult,
-} from "@shared/git-split";
 import type { LaneChanges } from "@shared/source-lanes";
 import type { OpenInAppResult } from "@shared/open-in-app";
 import type { SourceRepoScan } from "@shared/source-repo";
 import type { PaneFolderAnswer } from "@shared/explorer-follow";
 import type { LaneCollisions } from "@shared/lane-collisions";
-import type { BrowserFullScreenRequest, BrowserTabMemory } from "@shared/browser-tabs";
-import type { MoneyRate } from "@shared/money";
+import type { BrowserFullScreenRequest, BrowserTabMemory, SiteIcon } from "@shared/browser-tabs";
 import type { NativeCliShellProfileLeftover } from "@shared/native-cli-shell-leftover";
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "@shared/agent-delivery";
-import type { PaneChatInfo, PaneChatInfoTarget } from "@shared/pane-chat-info";
-import type { PaneChatAction, PaneChatChild, PaneChatDelegate, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
-import type { PaneChatDiscovery, PaneChatDiscoveryTarget } from "@shared/pane-chat-discovery";
-import type { PaneChatFast, PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
-import type { PaneChatTask, PaneChatTaskStop } from "@shared/pane-chat-tasks";
+import type { PaneAgentChild, PaneAgentTarget, RemoteAgentBrief } from "@shared/pane-agent";
 import { agentBoardApi } from "./areas/agent-board";
+import type { SavedNotebook, SavedNotesCopy } from "@shared/saved-notes";
 import type { NotebookRunRequest, NotebookRunResult, NotebookSessionRequest } from "@shared/notebook-execution";
 import { catchUpApi } from "./areas/catch-up";
+import { chatVisualsApi } from "./areas/chat-visuals";
+import { chatVisualFramesApi } from "./areas/chat-visual-frames";
 import { sessionRelayApi } from "./areas/session-relay";
 import { captureApi } from "./areas/capture";
 import { chromeLinkApi } from "./areas/chrome-link";
 import { keepAwakeApi } from "./areas/keep-awake";
+import { tmuxApi } from "./areas/tmux";
+import { homeApi } from "./areas/home";
 import { gpuDrawingApi } from "./areas/gpu-drawing";
 import { devUpdateApi } from "./areas/dev-update";
 import { agentCliUpdatesApi } from "./areas/agent-cli-updates";
 import { gitFixApi } from "./areas/git-fix";
 import { diagnosticsApi } from "./areas/diagnostics";
-import { pointApi } from "./areas/point";
 import { reviewApi } from "./areas/review";
 import { featureTipsApi } from "./areas/feature-tips";
 import { guestSessionsApi } from "./areas/guest-sessions";
@@ -86,6 +80,8 @@ import { cosTasksApi } from "./areas/cos-tasks";
 import { skillOriginsApi } from "./areas/skill-origins";
 import { terminalScrollbackApi } from "./areas/terminal-scrollback";
 import { agentHibernationApi } from "./areas/agent-hibernation";
+import { chatHandoffApi } from "./areas/chat-handoff";
+import { chatStudioApi } from "./areas/chat-studio";
 import { antigravityApi } from "./areas/antigravity";
 import { worktreeCleanupApi } from "./areas/worktree-cleanup";
 import { crossWorkspaceApi } from "./areas/cross-workspace";
@@ -94,19 +90,14 @@ import { feedbackApi } from "./areas/feedback";
 import { worktreeSetupApi } from "./areas/worktree-setup";
 import { workerFeedApi } from "./areas/worker-feed";
 import { portsApi } from "./areas/ports";
-import { shareApi } from "./areas/share";
+import { chatEngineApi } from "./areas/chat-engine";
+import { computersApi } from "./areas/computers";
+import { simulatorApi } from "./areas/simulator";
+import type { MarkdownImageRequest } from "@shared/markdown-image";
 import type { SshKeyImportResult, SshKeyInfo } from "@shared/ssh-keys";
 import type { MachineAgentTools, MachineAttachment, MachineFolder, MachinesSnapshot } from "@shared/machines";
 import type { UsageSummary, UsageSummaryInput } from "@shared/usage-analytics";
-import type { UsageForecastReport } from "@shared/usage-forecast";
-import type {
-  SavedWorkflow,
-  SavedWorkflowSummary,
-  StartWorkflowRunInput,
-  WorkflowCaps,
-  WorkflowCheckResult,
-  WorkflowRunStatus,
-} from "@shared/workflow";
+import type { UsageDayInput, UsageDaySummary } from "@shared/usage-day";
 import type {
   AddRunMessageInput,
   AnswerRunQuestionInput,
@@ -137,12 +128,6 @@ import type {
   AppPreferences,
   AppSettings,
   AppState,
-  AutomationDetail,
-  AutomationWorkerInfo,
-  LoomStepResult,
-  TestStepInput,
-  AutomationPrecheckResult,
-  TestPrecheckInput,
   RunBoard,
   RunBoardChangedPayload,
   RunBoardUpdateInput,
@@ -150,7 +135,6 @@ import type {
   CreateEntryInput,
   CreateStepInput,
   CreateRunInput,
-  CreateScheduledJobInput,
   CreateWorkerTaskInput,
   DeleteWorkerSessionInput,
   DeleteWorkerSessionResult,
@@ -166,6 +150,7 @@ import type {
   FsFileContent,
   FsReadResult,
   FsWriteResult,
+  TextEncoding,
   GitBranchList,
   GitCommitDetailResult,
   GitCommitMessageResult,
@@ -196,10 +181,6 @@ import type {
   NotificationSoundKind,
   NotifyEvent,
   UpdateChatBackendInput,
-  UpdateCoraWhiteboardInput,
-  ExportCoraWhiteboardFileInput,
-  ExportFileDialogInput,
-  ImportedCoraWhiteboardFile,
   WorkerSessionSummary,
   PiSubscriptionAddAccountInput,
   PiRuntimeInstallEvent,
@@ -223,6 +204,8 @@ import type {
   PtyExitInfo,
   PtyResourceSnapshot,
   SystemResourceSnapshot,
+  SystemQuitRequest,
+  SystemQuitResult,
   SystemResourceSnapshotOptions,
   RenameRunInput,
   ResumeRunInput,
@@ -230,7 +213,6 @@ import type {
   LiveWorkerActivity,
   RunState,
   RuntimeState,
-  ScheduledJob,
   SearchHit,
   SearchOptions,
   SearchSummary,
@@ -243,10 +225,9 @@ import type {
   UiAttentionSnapshot,
   UndoToCheckpointInput,
   UndoToCheckpointResult,
-  UpdateScheduledJobInput,
-  WorkerReport,
   WorkerTaskEnvelope,
   AgentWorktreeEvent,
+  AgentEffortLevel,
 } from "@shared/types";
 
 type PtyDataHandler = (data: Uint8Array | string) => void;
@@ -320,6 +301,7 @@ interface AgentSessionStartRecord {
   cwd?: string;
   // "startup" | "resume" | "clear" | "compact" (SessionStart's `source`).
   source?: string;
+  unprompted?: boolean;
   timestamp: string;
 }
 
@@ -470,10 +452,8 @@ const api = {
     // this resolves promptly.
     summary: (input: UsageSummaryInput): Promise<UsageSummary> =>
       ipcRenderer.invoke("usage-analytics:summary", input),
-    // When each limit window runs out. Null while the usageForecast
-    // preference is off. The first read scans transcripts and takes seconds.
-    forecast: (): Promise<UsageForecastReport | null> =>
-      ipcRenderer.invoke("usage-forecast:read"),
+    day: (input: UsageDayInput): Promise<UsageDaySummary> =>
+      ipcRenderer.invoke("usage-analytics:day", input),
   },
   agents: {
     sync: (input?: { cwd?: string | null; dryRun?: boolean }): Promise<AgentSyncResult> =>
@@ -667,33 +647,16 @@ const api = {
   dialog: {
     openDirectory: (defaultPath?: string): Promise<string | null> =>
       ipcRenderer.invoke("dialog:openDirectory", defaultPath),    openSshKey: (): Promise<string | null> => ipcRenderer.invoke("dialog:openSshKey"),
-    exportWhiteboard: (input: ExportCoraWhiteboardFileInput): Promise<string | null> =>
-      ipcRenderer.invoke("dialog:exportWhiteboard", input),
-    importWhiteboard: (defaultPath?: string): Promise<ImportedCoraWhiteboardFile | null> =>
-      ipcRenderer.invoke("dialog:importWhiteboard", defaultPath),
-    // Generic dialog-based export for renderer-produced artifacts (board
-    // images, …): prompts for a destination and writes utf8 text or base64
-    // bytes. See dialog:exportFile in ipc.ts.
-    exportFile: (input: ExportFileDialogInput): Promise<string | null> =>
-      ipcRenderer.invoke("dialog:exportFile", input),
   },
   attachments: {
     savePastedImage: (input: { dataUrl: string; name?: string }): Promise<string> =>
       ipcRenderer.invoke("attachments:savePastedImage", input),
-  },
-  drawing: {
-    save: (input: { dataUrl: string }): Promise<string> =>
-      ipcRenderer.invoke("drawing:save", input),
   },
   fs: {
     list: (dir: string): Promise<FsEntry[]> => ipcRenderer.invoke("fs:list", dir),
     listFiles: (root: string): Promise<FileListResult> =>
       ipcRenderer.invoke("fs:listFiles", root),
     readText: (path: string): Promise<FsFileContent> => ipcRenderer.invoke("fs:readText", path),
-    // Trailing-window read for the live log tails, which poll a growing file
-    // and only render the last few tens of KB.
-    readTextTail: (path: string, maxBytes: number): Promise<FsFileContent> =>
-      ipcRenderer.invoke("fs:readTextTail", { path, maxBytes }),
     readEx: (path: string): Promise<FsReadResult> => ipcRenderer.invoke("fs:readEx", path),
     // Resolve a dropped File's absolute filesystem path. `File.path` was removed
     // under the sandbox in Electron 32; webUtils.getPathForFile is the supported
@@ -713,6 +676,9 @@ const api = {
     // True when the file is a secret by its name, a link on the way to it or
     // its real name: the editor then opens it as plain text only.
     isSecretFile: (path: string): Promise<boolean> => ipcRenderer.invoke("fs:isSecretFile", path),
+    /** A local picture of a Markdown preview; null when it may not or cannot be read. */
+    readMarkdownImage: (request: MarkdownImageRequest): Promise<Uint8Array | null> =>
+      ipcRenderer.invoke("fs:readMarkdownImage", request),
     // Quick Open's "Elsewhere on this computer": file names under the home
     // folder (a newer call cancels the previous one), and opening a result,
     // which lets the editor read that one file.
@@ -734,15 +700,18 @@ const api = {
       ipcRenderer.invoke("fs:sqlitePreview", path, table),
     readFileBytes: (path: string): Promise<Uint8Array> =>
       ipcRenderer.invoke("fs:readFileBytes", path),
-    // Editor save. `expectedMtimeMs` (autosave) makes the write conditional:
+    // Editor save. `expectedMtimeMs` makes the write conditional:
     // the main process refuses with kind:"conflict" if the file on disk
-    // changed since the buffer loaded. Omitted (manual save) = always write.
+    // changed since the buffer loaded. Omitted ("Keep my edits") = always write.
     writeText: (
       path: string,
       content: string,
-      opts?: { expectedMtimeMs?: number },
+      opts?: { expectedMtimeMs?: number; encoding?: TextEncoding },
     ): Promise<FsWriteResult> =>
-      ipcRenderer.invoke("fs:writeText", { path, content, expectedMtimeMs: opts?.expectedMtimeMs }),
+      ipcRenderer.invoke("fs:writeText", { path, content, ...opts }),
+    // The same save for a previewer that edits a binary file (Word, Excel).
+    writeBytes: (path: string, bytes: Uint8Array, opts?: { expectedMtimeMs?: number }): Promise<FsWriteResult> =>
+      ipcRenderer.invoke("fs:writeBytes", { path, bytes, ...opts }),
     renameFile: (input: RenameFileInput): Promise<FsEntry> =>
       ipcRenderer.invoke("fs:renameFile", input),
     deleteFile: (path: string): Promise<void> => ipcRenderer.invoke("fs:deleteFile", path),
@@ -917,12 +886,6 @@ const api = {
     commitFileDiff: (cwd: string, hash: string, path: string): Promise<GitDiff> =>
       ipcRenderer.invoke("git:commitFileDiff", { cwd, hash, path }),
 
-    // "Split into commits": AI plan + user-reviewed execution.
-    splitPlan: (cwd: string): Promise<GitSplitPlanResult> =>
-      ipcRenderer.invoke("git:splitPlan", { cwd }),
-    splitExecute: (cwd: string, groups: GitSplitGroup[]): Promise<GitSplitExecuteResult> =>
-      ipcRenderer.invoke("git:splitExecute", { cwd, groups }),
-
     // Per-file +added/−removed counts for the change lists (Hermes-style).
     diffStats: (cwd: string): Promise<GitDiffStats> =>
       ipcRenderer.invoke("git:diffStats", cwd),
@@ -930,6 +893,8 @@ const api = {
     // What each checkout changed since its base, for the agent lanes.
     laneChanges: (cwds: string[]): Promise<Record<string, LaneChanges>> =>
       ipcRenderer.invoke("git:laneChanges", cwds),
+    /** One file of a checkout against the point its branch left its base. */
+    laneFileDiff: (cwd: string, path: string): Promise<GitDiff> => ipcRenderer.invoke("git:laneFileDiff", cwd, path),
     laneCollisions: (cwds: string[]): Promise<LaneCollisions> => ipcRenderer.invoke("git:laneCollisions", cwds),
     // The repositories Source Control may show: the workspace's, the ones
     // inside it, and the ones these pane folders are in.
@@ -1003,15 +968,6 @@ const api = {
       ipcRenderer.invoke("orchestration:getRun", runId),
     readWorkerPrompt: (runId: string, attemptId: string): Promise<string> =>
       ipcRenderer.invoke("orchestration:readWorkerPrompt", { runId, attemptId }),
-    readWorkerLog: (
-      runId: string,
-      attemptId: string,
-    ): Promise<{ text: string; truncated: boolean } | null> =>
-      ipcRenderer.invoke("orchestration:readWorkerLog", { runId, attemptId }),
-    stopWorkerAttempt: (runId: string, attemptId: string): Promise<RunState> =>
-      ipcRenderer.invoke("orchestration:stopWorkerAttempt", { runId, attemptId }),
-    retryWorkerTask: (runId: string, workerTaskId: string): Promise<RunState> =>
-      ipcRenderer.invoke("orchestration:retryWorkerTask", { runId, workerTaskId }),
     listRuns: (workspaceId?: string): Promise<RunState[]> =>
       ipcRenderer.invoke("orchestration:listRuns", workspaceId),
     getLiveActivity: (workspaceId: string): Promise<LiveWorkerActivity[]> =>
@@ -1040,8 +996,6 @@ const api = {
       ipcRenderer.invoke("orchestration:markRunSeen", input),
     renameRun: (input: RenameRunInput): Promise<RunState> =>
       ipcRenderer.invoke("orchestration:renameRun", input),
-    updateWhiteboard: (input: UpdateCoraWhiteboardInput): Promise<RunState> =>
-      ipcRenderer.invoke("orchestration:updateWhiteboard", input),
     updateChatBackend: (input: UpdateChatBackendInput): Promise<RunState> =>
       ipcRenderer.invoke("orchestration:updateChatBackend", input),
     createStep: (input: CreateStepInput): Promise<RunState> =>
@@ -1052,11 +1006,8 @@ const api = {
       ipcRenderer.invoke("orchestration:prepareWorkerTask", input),
     launchWorkerAttempt: (input: LaunchWorkerAttemptInput): Promise<RunState> =>
       ipcRenderer.invoke("orchestration:launchWorkerAttempt", input),
-    readWorkerReport: (path: string): Promise<WorkerReport | null> =>
-      ipcRenderer.invoke("orchestration:readWorkerReport", path),
-    // refuseLive: refuse a run that is working or that a Loom still holds.
-    deleteRun: (runId: string, options?: { refuseLive?: boolean }): Promise<void> =>
-      ipcRenderer.invoke("orchestration:deleteRun", runId, options),
+    deleteRun: (runId: string): Promise<void> =>
+      ipcRenderer.invoke("orchestration:deleteRun", runId),
     // Main coalesces token-cadence stream events into one IPC message on
     // "orchestration:events-batch" (see event-log.ts broadcast). Fan it back out
     // one event at a time, in journal order, so subscribers keep the same
@@ -1087,97 +1038,23 @@ const api = {
     ): Promise<RunBoardUpdateResult> => ipcRenderer.invoke("board:update", input),
     onChanged: subscribe<RunBoardChangedPayload>("board:changed"),
   },
-  // Scheduler registry: cron-style jobs that enqueue autopilot runs on a
-  // schedule. Channels registered in main (T4); backed by the scheduler
-  // registry stub in orchestration/scheduler.ts.
-  scheduler: {
-    list: (): Promise<ScheduledJob[]> => ipcRenderer.invoke("scheduler:list"),
-    create: (input: CreateScheduledJobInput): Promise<ScheduledJob> =>
-      ipcRenderer.invoke("scheduler:create", input),
-    remove: (id: string): Promise<void> => ipcRenderer.invoke("scheduler:delete", id),
-    setEnabled: (id: string, enabled: boolean): Promise<ScheduledJob> =>
-      ipcRenderer.invoke("scheduler:setEnabled", { id, enabled }),
-    runNow: (id: string): Promise<RunState> => ipcRenderer.invoke("scheduler:runNow", id),
-    // Loop-aware controls (see automation-loop.ts).
-    update: (input: UpdateScheduledJobInput): Promise<ScheduledJob> =>
-      ipcRenderer.invoke("scheduler:update", input),
-    pause: (id: string): Promise<ScheduledJob | undefined> =>
-      ipcRenderer.invoke("scheduler:pause", id),
-    resume: (id: string): Promise<ScheduledJob | undefined> =>
-      ipcRenderer.invoke("scheduler:resume", id),
-    stop: (id: string): Promise<ScheduledJob | undefined> =>
-      ipcRenderer.invoke("scheduler:stop", id),
-    // History housekeeping: remove one recorded pass (live pass refused).
-    deleteHistoryEntry: (
-      jobId: string,
-      runId: string,
-      startedAt: string,
-    ): Promise<ScheduledJob | undefined> =>
-      ipcRenderer.invoke("scheduler:deleteHistoryEntry", { jobId, runId, startedAt }),
-    getDetail: (id: string): Promise<AutomationDetail | null> =>
-      ipcRenderer.invoke("scheduler:getDetail", id),
-    // Looms v2: live direct-worker inventory for the Hub's Workers sub-tab.
-    listActiveWorkers: (): Promise<AutomationWorkerInfo[]> =>
-      ipcRenderer.invoke("automations:listActiveWorkers"),
-    testStep: (input: TestStepInput): Promise<LoomStepResult> =>
-      ipcRenderer.invoke("automations:testStep", input),
-    testPrecheck: (input: TestPrecheckInput): Promise<AutomationPrecheckResult> =>
-      ipcRenderer.invoke("automations:testPrecheck", input),
-  },
-  money: {
-    rate: (): Promise<MoneyRate> => ipcRenderer.invoke("money:rate"),
-  },
-  // Workflows: saved scripts and their runs (src/main/orchestration/workflow-driver.ts).
-  workflows: {
-    list: (cwd?: string): Promise<SavedWorkflowSummary[]> => ipcRenderer.invoke("workflows:list", cwd),
-    get: (ref: string, cwd?: string): Promise<SavedWorkflow | null> =>
-      ipcRenderer.invoke("workflows:get", { ref, cwd }),
-    check: (input: {
-      workflow?: string;
-      source?: string;
-      args?: unknown;
-      caps?: Partial<WorkflowCaps>;
-      cwd?: string;
-    }): Promise<WorkflowCheckResult> => ipcRenderer.invoke("workflows:check", input),
-    start: (input: StartWorkflowRunInput): Promise<RunState> => ipcRenderer.invoke("workflows:start", input),
-    status: (runId: string): Promise<WorkflowRunStatus> => ipcRenderer.invoke("workflows:status", runId),
-    listRuns: (workspaceId?: string): Promise<RunState[]> => ipcRenderer.invoke("workflows:listRuns", workspaceId),
-    stop: (runId: string): Promise<void> => ipcRenderer.invoke("workflows:stop", runId),
-    resume: (runId: string, useLatestScript = false): Promise<void> =>
-      ipcRenderer.invoke("workflows:resume", { runId, useLatestScript }),
-    cancel: (runId: string): Promise<void> => ipcRenderer.invoke("workflows:cancel", runId),
-    skip: (runId: string, seq: number): Promise<boolean> => ipcRenderer.invoke("workflows:skip", { runId, seq }),
-    save: (input: {
-      sourceText: string;
-      scope: "user" | "project";
-      cwd?: string;
-      overwrite?: boolean;
-    }): Promise<SavedWorkflowSummary> => ipcRenderer.invoke("workflows:save", input),
-    remove: (ref: string, cwd?: string): Promise<boolean> => ipcRenderer.invoke("workflows:delete", { ref, cwd }),
-  },
   // Send to an agent of any runtime, a Cora chat, or the workspace inbox
   // (src/main/agent-delivery.ts).
   agentDelivery: {
     deliver: (request: AgentDeliveryRequest): Promise<AgentDeliveryResult> =>
       ipcRenderer.invoke("agent:deliver", request),
   },
-  paneChat: {
-    onAnswer: subscribe<import("@shared/inline-answer").PaneAnswer>("paneChat:answer"),
-    children: (target: PaneChatTarget): Promise<PaneChatChild[]> => ipcRenderer.invoke("paneChat:children", target),
-    inspectChild: (target: PaneChatTarget, id: string): Promise<string[]> => ipcRenderer.invoke("paneChat:inspectChild", target, id),
-    delegateDefaults: (runtime: PaneChatDelegate["runtime"]): Promise<Pick<PaneChatDelegate, "model" | "effort">> =>
-      ipcRenderer.invoke("paneChat:delegateDefaults", runtime),
-    delegateIdentity: (target: PaneChatTarget): Promise<string | null> => ipcRenderer.invoke("paneChat:delegateIdentity", target),
-    delegate: (input: PaneChatDelegate): Promise<string | null> => ipcRenderer.invoke("paneChat:delegate", input),
-    info: (target: PaneChatInfoTarget): Promise<PaneChatInfo | null> => ipcRenderer.invoke("paneChat:info", target),
-    read: (target: PaneChatTarget): Promise<PaneChatSnapshot> => ipcRenderer.invoke("paneChat:read", target),
-    act: (action: PaneChatAction): Promise<string | null> => ipcRenderer.invoke("paneChat:act", action),
-    discover: (target: PaneChatDiscoveryTarget): Promise<PaneChatDiscovery> => ipcRenderer.invoke("paneChat:discover", target),
-    models: (target: PaneChatModelTarget): Promise<PaneChatModels> => ipcRenderer.invoke("paneChat:models", target),
-    toggleFast: (target: PaneChatModelTarget): Promise<PaneChatFast> => ipcRenderer.invoke("paneChat:toggleFast", target),
-    applyModel: (change: PaneChatModelChange): Promise<string | null> => ipcRenderer.invoke("paneChat:applyModel", change),
-    tasks: (target: PaneChatInfoTarget): Promise<PaneChatTask[]> => ipcRenderer.invoke("paneChat:tasks", target),
-    stopTask: (target: PaneChatTaskStop): Promise<string | null> => ipcRenderer.invoke("paneChat:stopTask", target),
+  paneAgent: {
+    onAnswer: subscribe<import("@shared/inline-answer").PaneAnswer>("paneAgent:answer"),
+    children: (target: PaneAgentTarget): Promise<PaneAgentChild[]> => ipcRenderer.invoke("paneAgent:children", target),
+    inspectChild: (target: PaneAgentTarget, id: string): Promise<string[]> => ipcRenderer.invoke("paneAgent:inspectChild", target, id),
+    delegateDefaults: (runtime: import("@shared/agent-sessions").AgentSessionRuntime): Promise<{ model?: string; effort?: AgentEffortLevel; permissionMode?: string }> =>
+      ipcRenderer.invoke("paneAgent:delegateDefaults", runtime),
+    reply: (target: PaneAgentTarget, text: string): Promise<string | null> => ipcRenderer.invoke("paneAgent:reply", target, text),
+    /** Now, or as soon as the agent waits at an empty prompt. */
+    give: (paneId: string, text: string): Promise<"sent" | "queued"> => ipcRenderer.invoke("paneAgent:give", paneId, text),
+    remoteBrief: (target: Pick<PaneAgentTarget, "paneId" | "runtime">): Promise<RemoteAgentBrief | null> =>
+      ipcRenderer.invoke("paneAgent:remoteBrief", target),
   },
   pty: {
     spawn: (args: {
@@ -1269,6 +1146,8 @@ const api = {
   system: {
     resourceSnapshot: (options?: SystemResourceSnapshotOptions): Promise<SystemResourceSnapshot> =>
       ipcRenderer.invoke("system:resourceSnapshot", { detail: options?.detail === true, focus: options?.focus }),
+    /** Asks another app to quit the normal way. Main checks the target again before it acts. */
+    quitApp: (request: SystemQuitRequest): Promise<SystemQuitResult> => ipcRenderer.invoke("system:quitApp", request),
   },
   // Manual Claude/Codex terminal-pane session restore. Capture a launched
   // session's id, probe whether it still exists before resuming, and pre-seed
@@ -1368,6 +1247,7 @@ const api = {
         remote?: boolean;
         catchUpSession?: import("@shared/catch-up").CatchUpSession | null;
         runtimeHint?: "claude" | "codex" | "grok" | "pi" | "omp" | "antigravity" | null;
+        engineChat?: { runtime: import("@shared/agent-sessions").AgentSessionRuntime; sessionId: string | null } | null;
       }>;
     }): Promise<TerminalAgentStatePayload[]> => ipcRenderer.invoke("terminalNotify:sync", input),
     // Level-triggered recovery for renderer reload/cold hydration. Live events
@@ -1392,7 +1272,13 @@ const api = {
     run: (request: NotebookRunRequest): Promise<NotebookRunResult> => ipcRenderer.invoke("notebook:run", request),
     stop: (request: NotebookSessionRequest): Promise<void> => ipcRenderer.invoke("notebook:stop", request),
   },
+  savedNotes: {
+    pending: (): Promise<boolean> => ipcRenderer.invoke("saved-notes:pending"),
+    copy: (notebooks: SavedNotebook[]): Promise<SavedNotesCopy | null> => ipcRenderer.invoke("saved-notes:copy", notebooks),
+  },
   catchUp: catchUpApi,
+  chatVisuals: chatVisualsApi,
+  chatVisualFrames: chatVisualFramesApi,
   sessionRelay: sessionRelayApi,
   windowControls: {
     minimize: (): Promise<void> => ipcRenderer.invoke("window:minimize"),
@@ -1404,10 +1290,6 @@ const api = {
     setTitleBarTheme: (theme: { color: string; symbolColor: string }): Promise<void> =>
       ipcRenderer.invoke("window:setTitleBarTheme", theme),
     onStateChanged: subscribe<Parameters<WindowStateHandler>[0]>("window:state-changed"),
-    // Fired by the tray menu's "Open Automations" item and the global
-    // CommandOrControl+Shift+A accelerator so the renderer can switch to the
-    // Automations view. Returns an unsubscribe function.
-    onOpenAutomations: subscribeSignal("window:open-automations"),
     // Fired for the desktop command socket. The handler says whether the
     // command ran, which main relays to the caller outside Studio.
     onDesktopNewTerminal: (handler: () => boolean): (() => void) => {
@@ -1621,6 +1503,17 @@ const api = {
     /** Tells main a tab went full screen, so Escape in its page leaves and "display" fills the screen. */
     fullScreen: (request: BrowserFullScreenRequest): Promise<boolean> =>
       ipcRenderer.invoke("preview-bridge:full-screen", request),
+    /** The icon of the site a tab shows, from the addresses its page named; null when none can be used. */
+    siteIcon: (request: { webContentsId: number; url: string; icons: string[] }): Promise<SiteIcon | null> =>
+      ipcRenderer.invoke("preview-bridge:site-icon", request),
+    /** The icon addresses a tab's page names, before the page has loaded. */
+    pageIcons: (webContentsId: number): Promise<string[]> => ipcRenderer.invoke("preview-bridge:page-icons", webContentsId),
+    /** Lets Chromium slow a tab's page while it is hidden, or not. */
+    throttleTab: (request: { webContentsId: number; on: boolean }): Promise<void> =>
+      ipcRenderer.invoke("preview-bridge:throttle-tab", request),
+    /** Main keeps the tab's history while it sleeps; without a page, main forgets it. */
+    parkTab: (request: { tabId: string; webContentsId: number | null }): Promise<boolean> =>
+      ipcRenderer.invoke("preview-bridge:park-tab", request),
   },
   // codara-studio MCP terminal bridge: main forwards terminal.create requests
   // here, the renderer mints an agent-tinted terminal tab via useTabs and sends
@@ -1662,19 +1555,6 @@ const api = {
       version?: string;
       message?: string;
     }> => ipcRenderer.invoke("updater:check"),
-  },
-  inlineAi: {
-    complete: (req: {
-      prefix: string;
-      suffix: string;
-      filename: string | null;
-      language: string | null;
-      modelId: string;
-      requestId: string;
-    }): Promise<{ text: string; error: string | null }> =>
-      ipcRenderer.invoke("inline-ai:complete", req),
-    abort: (requestId: string): Promise<void> =>
-      ipcRenderer.invoke("inline-ai:abort", requestId),
   },
   search: {
     /**
@@ -1751,23 +1631,27 @@ const api = {
   gitFix: gitFixApi,
   diagnostics: diagnosticsApi,
   agentHibernation: agentHibernationApi,
+  chatHandoff: chatHandoffApi,
+  chatStudio: chatStudioApi,
   antigravity: antigravityApi,
   worktreeSetup: worktreeSetupApi,
   workerFeed: workerFeedApi,
-  share: shareApi,
   chromeLink: chromeLinkApi,
   keepAwake: keepAwakeApi,
+  home: homeApi,
   gpuDrawing: gpuDrawingApi,
   devUpdate: devUpdateApi,
   agentCliUpdates: agentCliUpdatesApi,
   capture: captureApi,
-  point: pointApi,
   workspaceStatus: workspaceStatusApi,
   pullRequestWatch: pullRequestWatchApi,
   cosTasks: cosTasksApi,
   review: reviewApi,
   terminalScrollback: terminalScrollbackApi,
   worktreeCleanup: worktreeCleanupApi,
+  chatEngine: chatEngineApi,
+  computers: computersApi,
+  simulator: simulatorApi,
   crossWorkspace: crossWorkspaceApi,
   tabActions: tabActionsApi,
   featureTips: featureTipsApi,
@@ -1775,6 +1659,7 @@ const api = {
   sessionSearch: sessionSearchApi,
   guestSessions: guestSessionsApi,
   feedback: feedbackApi,
+  tmux: tmuxApi,
 };
 
 function isBrowserUrl(url: string): boolean {

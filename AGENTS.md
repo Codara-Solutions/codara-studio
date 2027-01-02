@@ -26,7 +26,7 @@ of suites by area). `CONTRIBUTING.md` covers setup and pull requests.
   all four).
 - Run the unit suites relevant to what you touched with
   `npm test -- <regex>` (the registry globs `scripts/test-*.{cjs,mjs}`), for
-  example `npm test -- step-lifecycle` or `npm test -- loom-steps` for
+  example `npm test -- step-lifecycle` or `npm test -- direct-worker` for
   orchestration changes and `npm test -- terminal-agent-notify` for the
   terminal notifier. `npm run test:changed` picks the suites that can see
   your changes since `origin/main` for you; use it while you iterate.
@@ -36,6 +36,9 @@ of suites by area). `CONTRIBUTING.md` covers setup and pull requests.
   memory-hungry suite needs. A few
   suites need a build or extra tools first (`test-agent-socket` needs
   `npm run build`); `scripts/README.md` lists them.
+- In a test, wait for the state the next step needs (`waitUntil` in
+  `scripts/wait-until.cjs`, `expect.poll` in Playwright), never for a fixed
+  time: a busy machine is slower than yours.
 - Tests that need a real subscription or network are the `smoke:*` scripts
   and are not part of the registry.
 
@@ -85,10 +88,9 @@ of suites by area). `CONTRIBUTING.md` covers setup and pull requests.
   `hook-watcher.ts`, terminal-agent notifications in
   `terminal-agent-notify.ts` and `notify/`, phone remote access in
   `remote-access/`, SSH workspaces in `remote/`.
-- Orchestration (Cora runs, steps, workers, automations, looms, accounts) is
+- Orchestration (Cora runs, steps, workers, accounts) is
   under `src/main/orchestration/`. `run-store.ts` is the run state machine;
-  steps-only pass streaming spans `loom-steps.ts`, `loom-resolve.ts`,
-  `run-store.ts`, and `automation-loop.ts`; accounts span
+  accounts span
   `unified-accounts.ts`, `credential-mirror.ts`, the adapters in
   `account-adapters/`, the `*-cli-account-profiles.ts` files,
   `claude-cli-live-login.ts` and `claude-login-keeper.ts` (Claude's live
@@ -103,9 +105,7 @@ of suites by area). `CONTRIBUTING.md` covers setup and pull requests.
   in terminal output and is shared by main and renderer.
 - The React UI is `src/renderer/src/`: `App.tsx` composes everything, tabs in
   `tabs/`, terminals in `components/Terminal/`, Cora chat in
-  `components/chat/`, the automations hub in `components/automations/`, runs
-  in `components/runs/`, the board and whiteboard in `components/board/` and
-  `components/whiteboard/`, keybindings in `shortcuts/`.
+  `components/chat/`, keybindings in `shortcuts/`.
 - Shipped resources: the MCP server `resources/codara-studio-mcp/server.js`,
   the Claude hook `resources/claude-hooks/codara-hook.py`, the Pi extension
   that implements Cora in `resources/pi-cora/`, shell integration in

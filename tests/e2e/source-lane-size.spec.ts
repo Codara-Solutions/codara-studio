@@ -7,7 +7,7 @@ import { delimiter, join } from "node:path";
 
 // A Source Control lane's size (DESIGN.md, "Source Control", "Branch size
 // split"): a branch that adds 10 lines of code, 20 of tests and 5 in a
-// lockfile shows +10 with the mark, and pointing at the number or focusing it
+// lockfile shows +10 with the mark once unfolded, and pointing at the number or focusing it
 // opens the split. LANE_SIZE_SHOTS=<dir> also saves the panel with the box open.
 
 const lines = (count: number, word: string) => Array.from({ length: count }, (_, index) => `${word} ${index}`).join("\n") + "\n";
@@ -67,7 +67,7 @@ async function prepare() {
       ],
     }),
   );
-  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "dracula" }));
+  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "graphite" }));
   return {
     root,
     env: {
@@ -99,18 +99,15 @@ test("a lane shows its lines of code and opens the split on hover and on focus",
     app = await electron.launch({ args: ["."], env: fixture.env });
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
-    await page.locator("#source-control-tab-agents").click({ timeout: 45_000 });
     const lane = page.locator('[data-testid="source-lane"][data-lane-branch="feat/size"]');
-    const size = lane.getByTestId("source-lane-size");
+    await lane.getByTestId("source-lane-row").click({ timeout: 45_000 });
+    const detail = page.getByTestId("source-lane-detail");
+    const size = detail.getByTestId("source-lane-size");
     const box = page.getByTestId("source-lane-size-box");
 
-    await test.step("the row shows the code's +10 with the mark", async () => {
+    await test.step("the unfolded branch shows the code's +10 with the mark", async () => {
       await expect(size).toHaveText("+10*", { timeout: 45_000 });
       await expect(size.locator(".lane-size-mark")).toHaveText("*");
-      // The number sits exactly over the hidden copy that holds its place in the row.
-      const [shown, held] = await Promise.all([size.boundingBox(), lane.locator(".lane-size-spacer").boundingBox()]);
-      expect(Math.abs(shown!.x - held!.x)).toBeLessThan(1);
-      expect(Math.abs(shown!.y - held!.y)).toBeLessThan(1);
     });
 
     await test.step("pointing at it opens the split", async () => {
@@ -123,14 +120,14 @@ test("a lane shows its lines of code and opens the split on hover and on focus",
       if (dir) {
         const panel = page.getByRole("tablist", { name: "Source Control views" }).locator("..");
         const clip = await panel.boundingBox();
-        await page.screenshot({ path: join(dir, "lane-size-dracula.png"), clip: { x: clip!.x, y: clip!.y, width: clip!.width, height: 260 } });
+        await page.screenshot({ path: join(dir, "lane-size-graphite.png"), clip: { x: clip!.x, y: clip!.y, width: clip!.width, height: 260 } });
       }
       await page.mouse.move(0, 0);
       await expect(box).toHaveCount(0);
     });
 
     await test.step("keyboard focus opens it too, Escape closes it", async () => {
-      await lane.getByRole("button", { expanded: false }).first().focus();
+      await lane.getByTestId("source-lane-row").focus();
       await page.keyboard.press("Tab");
       await expect(size).toBeFocused();
       await expect(box).toBeVisible();
@@ -145,7 +142,7 @@ test("a lane shows its lines of code and opens the split on hover and on focus",
       await expect(box).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(box).toHaveCount(0);
-      await expect(lane.getByTestId("source-lane-file")).toHaveCount(0);
+      await expect(lane.getByTestId("source-lane-row")).toHaveAttribute("aria-expanded", "true");
     });
   } finally {
     await app?.close().catch(() => undefined);

@@ -1,7 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MCP_SERVER } from "./in-pane-mcp";
@@ -67,19 +67,19 @@ const SIZES = [
 // Each state at both widths, on a dark and a light theme.
 async function shots(page: Page, name: string): Promise<void> {
   const dir = process.env.FEEDBACK_SHOTS;
-  for (const theme of ["codara-classic", "codara-daylight"] as const) {
+  for (const theme of ["graphite", "graphite-light"] as const) {
     await page.evaluate((value) => window.spark.preferences.set("theme", value), theme);
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
     for (const size of SIZES) {
       await page.setViewportSize({ width: size.width, height: size.height });
       await page.waitForTimeout(150);
-      const file = `${name}-${size.name}-${theme === "codara-classic" ? "dark" : "light"}.png`;
+      const file = `${name}-${size.name}-${theme === "graphite" ? "dark" : "light"}.png`;
       const path = dir ? join(dir, file) : test.info().outputPath(file);
       await takeScreenshot(page, { path });
       await test.info().attach(file, { path, contentType: "image/png" });
     }
   }
-  await page.evaluate(() => window.spark.preferences.set("theme", "codara-classic"));
+  await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
 }
 
 // The codara-studio MCP server over stdio, as an agent CLI launches it.
@@ -155,7 +155,7 @@ test("a person sends feedback from Settings and sees each state", async () => {
       await expect(dialog.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
       const version = await app!.evaluate(({ app: electronApp }) => electronApp.getVersion());
       await expect(dialog.getByTestId("feedback-what-is-sent")).toHaveText(
-        `Sends your message, Studio ${version}, ${process.platform}-${process.arch}, an anonymous install id, and your email only if you add one. Nothing else.`,
+        `Sends your message, Studio ${version}, ${process.platform}-${process.arch}, and your email only if you add one. Nothing else.`,
       );
       await shots(page, "feedback-empty");
     });
@@ -172,7 +172,6 @@ test("a person sends feedback from Settings and sees each state", async () => {
       await dialog.getByRole("button", { name: "Send", exact: true }).click();
       await expect(dialog.getByRole("heading", { name: "Feedback sent" })).toBeVisible();
       expect(service.state.items).toHaveLength(1);
-      const stored = JSON.parse(await readFile(join(fixture.codaraHome, "feedback.json"), "utf8"));
       const body = JSON.parse(service.state.requests.at(-1).body);
       expect(body).toEqual({
         kind: "idea",
@@ -181,9 +180,7 @@ test("a person sends feedback from Settings and sees each state", async () => {
         appVersion: expect.any(String),
         platform: `${process.platform}-${process.arch}`,
         contact: "person@example.com",
-        installId: stored.installId,
       });
-      expect(stored.installId).toMatch(/^[0-9a-f-]{36}$/);
       await shots(page, "feedback-sent");
       await dialog.getByRole("button", { name: "Done" }).click();
       await expect(dialog).toBeHidden();

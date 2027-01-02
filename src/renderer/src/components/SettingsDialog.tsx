@@ -23,7 +23,6 @@ import type {
   PiSubscriptionPrompt,
   PiSubscriptionProvider,
   PtyResourceSnapshot,
-  RunState,
   ShellInfo,
   WorkerSessionMemoryScope,
   WorkerSessionRuntime,
@@ -44,21 +43,24 @@ import {
   MAX_WORKSPACE_SWITCH_HUD_MS,
   GIT_AUTO_FETCH_INTERVAL_PRESETS,
   TOAST_DURATION_PRESETS,
-  INLINE_AI_DELAY_PRESETS,
 } from "@shared/types";
-import { runStatusColor } from "../lib/run-status";
 import { useTheme } from "../theme/theme-context";
 import { usePreferences } from "../preferences/usePreferences";
 import { PiSessionAccount, useAntigravityAccount } from "./settings/SessionAccounts";
 import { AgentToolsSection } from "./agent-cli-updates/AgentToolsSection";
+import { AgentInstallList, type AgentInstallNext } from "./agent-install/AgentInstall";
 import { useSetupTools } from "./agent-install/setupToolsStore";
 import SessionSearchSettings from "./session-search/SessionSearchSettings";
-import { useFeatureTipsSetting } from "./feature-tips/useFeatureTipsSetting";
+import { useChordHint, useFeatureTipsEnabled } from "./feature-tips/useFeatureTips";
+import { FEATURE_TIPS, renderTipText } from "@shared/feature-tips";
+import { SETUP_TOOLS, type SetupToolId } from "@shared/onboarding";
+import "./feature-tips/feature-tips.css";
 import KeybindingsSection, { ChordChips } from "../shortcuts/KeybindingsSection";
 import { buildBindingTable, commandHint } from "../shortcuts/bindings";
 import { IS_MAC } from "../shortcuts/platform";
 import { isRecording } from "../shortcuts/recording";
 import { useOpenAiFastMode } from "../lib/useOpenAiFastMode";
+import { normalizeUsageBarLimits } from "@shared/usage-bar";
 import { FAST_MODE_COST_NOTE } from "@shared/fast-mode";
 import { AGENT_REPORT_CONTENTS, AGENT_REPORT_OPTIONS, DEFAULT_AGENT_REPORT_MODE } from "@shared/agent-reports";
 import { BROWSER_DEFAULT_ZOOMS, normalizeBrowserDefaultZoom, normalizeBrowserZoomScope } from "@shared/browser-zoom";
@@ -93,7 +95,6 @@ import {
 import { stableAccountCardKeys } from "../lib/account-card-keys";
 import RemoteAccessSettings from "./RemoteAccessSettings";
 import MachinesSettings from "./machines/MachinesSettings";
-import SharedPagesSettings from "./share/SharedPagesSettings";
 import { CardOverflowMenu } from "./AccountCardPrimitives";
 import { CodaraMark, RuntimeMark } from "./BrandMarks";
 import { EDITOR_THEME_LABEL } from "./editor-cm/themes";
@@ -139,12 +140,15 @@ import { isSettingsTab, settingsPage, type SettingsTab } from "../lib/settings-s
 import { bindToggle } from "./settings/setting-toggles";
 import ChromeLinkSection from "./chrome/ChromeLinkSection";
 import KeepAwakeSettings from "./keep-awake/KeepAwakeSettings";
-import QuickCommandsSettings from "../quick-commands/QuickCommandsSettings";
+import TerminalRightClickRow from "./settings/TerminalRightClickRow";
 import { useDiagnostics } from "./settings/DiagnosticsControls";
 import WorktreeSetupSettingsControl from "./worktree-setup/WorktreeSetupSettingsControl";
 import CrossWorkspaceTerminalsSetting from "./cross-workspace/CrossWorkspaceTerminalsSetting";
 import CrossWorkspaceGrantsList, { tabActionGrantSource } from "./cross-workspace/CrossWorkspaceGrantsList";
+import type { MaintainerState } from "@shared/feedback";
 import FeedbackAdminTokenRow from "./feedback/FeedbackAdminTokenRow";
+import ReportsFromUsersRow from "./feedback/ReportsFromUsersRow";
+import ReportsPage from "./feedback/ReportsPage";
 
 // Settings is a single in-app dialog: a grouped nav with search on the left,
 // one page at a time on the right. Every page is drawn with the primitives
@@ -161,9 +165,6 @@ interface SettingsDialogProps {
   link?: { section: string; anchor?: string };
   onClose: () => void;
   onSave: (settings: AppSettings) => Promise<void>;
-  // Click "Open" on a row in the Runs tab. Caller is expected to switch
-  // active workspace, select the run, and close this dialog.
-  onOpenRun: (runId: string, workspaceId: string) => void;
   onOpenWorkerSession: (
     runtime: WorkerSessionRuntime,
     cwd: string,
@@ -183,7 +184,6 @@ export default function SettingsDialog({
   link,
   onClose,
   onSave,
-  onOpenRun,
   onOpenWorkerSession,
 }: SettingsDialogProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
@@ -214,7 +214,27 @@ export default function SettingsDialog({
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const searching = query.trim().length > 0;
-  const results = useMemo(() => rankSettings(query).map((hit) => hit.entry), [query]);
+  // The Reports page exists for a signed-in maintainer only.
+  const [maintainer, setMaintainer] = useState<MaintainerState | null>(null);
+  const refreshMaintainer = useCallback(async () => {
+    const next = await window.spark.feedback.maintainerState();
+    setMaintainer(next);
+    return next;
+  }, []);
+  useEffect(() => {
+    void refreshMaintainer().then(
+      (state) => {
+        // Reopened on the page it was closed on, after the session went.
+        if (!state.signedIn) setActiveTab((tab) => (tab === "reports" ? "about" : tab));
+      },
+      () => undefined,
+    );
+  }, [refreshMaintainer]);
+  const signedIn = maintainer?.signedIn === true;
+  const results = useMemo(
+    () => rankSettings(query).map((hit) => hit.entry).filter((entry) => signedIn || entry.tab !== "reports"),
+    [query, signedIn],
+  );
   const [activeResult, setActiveResult] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -426,7 +446,6 @@ export default function SettingsDialog({
         }
       />
     ),
-    "quick-commands": () => <QuickCommandsSettings />,
     git: () => <GitSettings workspaceCwd={workspaceCwd} selection={settings.commitMessageModel}
       onSelect={(commitMessageModel) => onSave({ ...settingsRef.current, commitMessageModel })} />,
     browser: () => <BrowserSettings />,
@@ -436,10 +455,20 @@ export default function SettingsDialog({
     ),
     machines: () => <MachinesSettings onClose={onClose} />,
     "remote-access": () => <RemoteAccessSettings />,
-    "shared-pages": () => <SharedPagesSettings />,
     keybindings: () => <KeybindingsTab />,
-    runs: () => <RunsSettings onOpenRun={onOpenRun} />,
-    about: () => <AboutSettings onClose={onClose} />,
+    reports: () => <ReportsPage onSessionLost={refreshMaintainer} onOpenAbout={() => selectTab("about")} />,
+    about: () => (
+      <AboutSettings
+        onClose={onClose}
+        reports={
+          <ReportsFromUsersRow
+            state={maintainer}
+            refresh={refreshMaintainer}
+            onOpenReports={() => selectTab("reports")}
+          />
+        }
+      />
+    ),
   };
 
   return (
@@ -468,6 +497,7 @@ export default function SettingsDialog({
           }}
           onQueryChange={setQuery}
           onSelect={selectTab}
+          hidden={signedIn ? undefined : NO_REPORTS}
         />
 
         <div
@@ -564,6 +594,7 @@ export default function SettingsDialog({
 }
 
 const SEARCH_LISTBOX_ID = "settings-search-results";
+const NO_REPORTS: ReadonlySet<SettingsTab> = new Set(["reports"]);
 
 function searchOptionId(index: number): string {
   return `settings-search-result-${index}`;
@@ -850,6 +881,7 @@ function TerminalSettings({
           checked={osc52Clipboard}
           onChange={onOsc52ClipboardChange}
         />
+        <TerminalRightClickRow />
         <SavedTerminalOutputRow />
       </SettingsSection>
 
@@ -951,56 +983,48 @@ function presetHint<T extends { value: number; hint: string }>(
 function GeneralSettings() {
   const { preferences, hydrated, setPreference } = usePreferences();
   const hudMs = preferences.workspaceSwitchHudMs ?? DEFAULT_WORKSPACE_SWITCH_HUD_MS;
-  const featureTips = useFeatureTipsSetting();
+  const [tipsEnabled, setTipsEnabled] = useFeatureTipsEnabled();
+  const chordFor = useChordHint();
   return (
     <>
       <SettingsSection title="Getting started">
         <SettingRow
-          title="Setup and guided tour"
-          desc="Set up local tools, connect an agent account and tour the studio."
+          title="Setup guide"
+          desc="Install or sign in to an agent and pick a folder."
           control={
             <button
               type="button"
               className="spark-btn"
-              aria-label="Open setup and guided tour"
+              aria-label="Open the setup guide"
               onClick={() => window.dispatchEvent(new CustomEvent("spark:open-onboarding"))}
             >
-              Open guide
+              Open
             </button>
           }
         />
-        {featureTips.hydrated ? (
+        {tipsEnabled === null ? null : (
           <ToggleRow
             title="Feature tips"
-            desc="Now and then, a short tip about a feature you have not tried. What you use is noted on this computer only."
-            checked={featureTips.enabled}
-            onChange={featureTips.setEnabled}
+            desc="A short tip when a feature could help. Each one shows once."
+            checked={tipsEnabled}
+            onChange={setTipsEnabled}
           />
-        ) : null}
-        {featureTips.hydrated ? (
-          <SettingRow
-            title="Tips you have seen"
-            desc="Let the tips you already saw come back, one at a time."
-            control={
-              <button
-                type="button"
-                className="spark-btn"
-                onClick={featureTips.reset}
-                disabled={featureTips.seen === 0}
-                title={featureTips.seen === 0 ? "No tips shown yet" : undefined}
-              >
-                Show them again
-              </button>
-            }
-          />
-        ) : null}
+        )}
+        <Advanced name="All tips" label="All tips">
+          <dl className="st-tips">
+            {FEATURE_TIPS.map((tip) => {
+              const body = renderTipText(tip.body, chordFor);
+              return body && <React.Fragment key={tip.id}><dt>{tip.title}</dt><dd>{body}</dd></React.Fragment>;
+            })}
+          </dl>
+        </Advanced>
       </SettingsSection>
 
       {hydrated ? (
         <SettingsSection title="Window">
           <ToggleRow
             title="Keep running in the background"
-            desc="Closing the window hides Codara Studio to the tray, so automations keep running. Quit from the tray menu."
+            desc="Closing the window hides Codara Studio to the tray, so agents keep running. Quit from the tray menu."
             {...bindToggle("keepRunningInBackground", preferences, setPreference)}
           />
           <ToggleRow
@@ -1064,55 +1088,6 @@ function AppearanceSettings() {
             desc="Makes those layers translucent. Off makes them opaque. Always off when the system reduces transparency."
             {...bindToggle("glassEffects", preferences, setPreference)}
           />
-          {preferences.glassEffects !== false ? (
-            <Advanced
-              name="Fine-tune glass"
-              label="Fine-tune glass"
-              hint="Tint, blur, refraction and fringe"
-            >
-              <GlassSliderRow
-                label="Tint"
-                hint="Lower is clearer"
-                // Floor at 10%: veil 0 + blur 0 leaves menus as border-only
-                // outlines over live content, which reads as a rendering bug.
-                floor={10}
-                value={preferences.glassVeil ?? 100}
-                onChange={(v) => void setPreference("glassVeil", v)}
-              />
-              <GlassSliderRow
-                label="Blur"
-                hint="Frost behind floating surfaces"
-                value={preferences.glassBlur ?? 100}
-                onChange={(v) => void setPreference("glassBlur", v)}
-              />
-              <GlassSliderRow
-                label="Refraction"
-                hint="How much menu edges bend light"
-                value={preferences.glassRefraction ?? 100}
-                onChange={(v) => void setPreference("glassRefraction", v)}
-              />
-              <GlassSliderRow
-                label="Fringe"
-                hint="Color split along the edge"
-                value={preferences.glassChroma ?? 100}
-                onChange={(v) => void setPreference("glassChroma", v)}
-              />
-              <div className="st-row st-row--foot">
-                <button
-                  type="button"
-                  className="spark-btn"
-                  onClick={() => {
-                    void setPreference("glassVeil", 100);
-                    void setPreference("glassBlur", 100);
-                    void setPreference("glassRefraction", 100);
-                    void setPreference("glassChroma", 100);
-                  }}
-                >
-                  Reset to defaults
-                </button>
-              </div>
-            </Advanced>
-          ) : null}
         </SettingsSection>
       ) : null}
     </>
@@ -1350,6 +1325,16 @@ function GitSettings({ workspaceCwd, selection, onSelect }: {
           desc="Once its work is merged, it has been quiet for 30 minutes and nothing is left in it or using it, a worktree leaves the rail with its branch. Its last commit stays recoverable for 30 days. Off keeps it in its project's merged group, one click from removal."
           {...bindToggle("worktreeAutoRemoveMerged", preferences, setPreference)}
         />
+        <ToggleRow
+          title="Share installed packages between worktrees"
+          desc="Packages that worktrees of a project have in common use the disk once. Works on macOS, and on Linux with a Btrfs or XFS disk."
+          {...bindToggle("worktreeSharePackages", preferences, setPreference)}
+          />
+          <ToggleRow
+          title="Free the space of old worktrees"
+          desc="After a week without use, node_modules and .next are deleted from a worktree an agent made. Your files stay. When you open it again, Codara reminds you to install its packages."
+          {...bindToggle("worktreeFreeOldPackages", preferences, setPreference)}
+        />
         {workspaceCwd ? <WorktreeSetupFileField workspaceCwd={workspaceCwd} /> : null}
         {workspaceCwd ? (
           <Advanced name="Worktrees advanced" hint="Your setup command, files agents may delete">
@@ -1370,7 +1355,7 @@ function BrowserSettings() {
         <SettingsSection title="Links">
           <SelectRow
             title="Open links in"
-            desc="Used for links in GitHub panels and Markdown previews. Terminals, Chat, Catch-up and Results always ask which browser to use."
+            desc="Used for links in GitHub panels and Markdown previews. Terminals, Chat and Catch-up always ask which browser to use."
             setting="link-open-target"
             width={190}
             value={preferences.linkOpenTarget ?? "system"}
@@ -1389,6 +1374,21 @@ function BrowserSettings() {
             title="Open local dev servers automatically"
             desc="Opens a localhost URL an agent or terminal prints in a browser tab. Off shows a link chip instead."
             {...bindToggle("autoOpenPreview", preferences, setPreference)}
+          />
+        </SettingsSection>
+      ) : null}
+
+      {hydrated ? (
+        <SettingsSection title="Visuals from agents">
+          <ToggleRow
+            title="Let agents show visuals"
+            desc="Agents can open a chart, comparison or mockup beside their answer. Close it any time. Sessions already open keep the tools, but cannot use them."
+            {...bindToggle("agentVisuals", preferences, setPreference)}
+          />
+          <ToggleRow
+            title="Let visuals load from the internet"
+            desc="Pages and MCP Apps that agents show in Chat may load scripts, images and data from public addresses. They never reach this computer, your network or your logins. Applies to open visuals right away."
+            {...bindToggle("chatVisualsNetwork", preferences, setPreference)}
           />
         </SettingsSection>
       ) : null}
@@ -1785,10 +1785,6 @@ function EditorSettings() {
   if (!hydrated) {
     return <div className="st-loading">Loading preferences…</div>;
   }
-  const currentInlineDelayMs = Math.max(
-    0,
-    Math.min(2_000, Math.round(preferences.inlineAutocompleteDelayMs)),
-  );
   const currentAutosaveDelayMs = Math.max(
     250,
     Math.min(10_000, Math.round(preferences.autosaveDelayMs)),
@@ -1865,51 +1861,6 @@ function EditorSettings() {
         ) : null}
       </SettingsSection>
 
-      <SettingsSection
-        title="Inline AI"
-        description="Ghost-text suggestions require a previously configured OpenRouter key."
-      >
-        <ToggleRow
-          title="Inline AI autocomplete"
-          desc={
-            <>
-              Suggestions as you type. <Kbd>Tab</Kbd> accepts, <Kbd>Esc</Kbd> dismisses,{" "}
-              <Kbd>Alt+\</Kbd> asks for one.
-            </>
-          }
-          {...bindToggle("inlineAutocompleteEnabled", preferences, setPreference)}
-        />
-        <SettingRow
-          title="Suggestion timing"
-          desc={presetHint(INLINE_AI_DELAY_PRESETS, currentInlineDelayMs) ?? "A custom wait."}
-          control={
-            <Segmented
-              ariaLabel="Inline AI suggestion timing"
-              options={INLINE_AI_DELAY_PRESETS}
-              value={currentInlineDelayMs}
-              onChange={(next) => void setPreference("inlineAutocompleteDelayMs", next)}
-            />
-          }
-        />
-        <Advanced name="Inline AI advanced" hint="Custom wait">
-          <SettingRow
-            title="Custom wait"
-            desc="How long a pause in typing lasts before a suggestion is requested."
-            control={
-              <RangeControl
-                ariaLabel="Inline AI wait time"
-                min={0}
-                max={2000}
-                step={50}
-                value={currentInlineDelayMs}
-                display={`${currentInlineDelayMs.toLocaleString()} ms`}
-                onChange={(next) => void setPreference("inlineAutocompleteDelayMs", next)}
-              />
-            }
-          />
-        </Advanced>
-      </SettingsSection>
-
       <SettingsSection title="Opening files">
         <ToggleRow
           title="Remember the view per file"
@@ -1973,10 +1924,12 @@ interface PiInstallView {
  * profile) that the main process pairs and keeps in step, for Anthropic,
  * OpenAI and xAI alike; the card shows one account and one Use action.
  */
-export function AccountsSettings({ guided = false, onBusyChange, children, anchor }: {
+export function AccountsSettings({ guided = false, onReady, children, anchor }: {
   anchor?: string;
+  /** The first-run guide: one row per agent, from install to signed in. */
   guided?: boolean;
-  onBusyChange?: (busy: boolean) => void;
+  /** Guided only: whether an agent can start right now. */
+  onReady?: (ready: boolean) => void;
   children?: React.ReactNode;
 } = {}) {
   const [overview, setOverview] = useState<PiSubscriptionOverview | null>(null);
@@ -1986,19 +1939,24 @@ export function AccountsSettings({ guided = false, onBusyChange, children, ancho
   const [overviewSettled, setOverviewSettled] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [login, setLogin] = useState<PiLoginView | null>(null);
-  const setupTools = useSetupTools().snapshot?.tools;
+  const setup = useSetupTools();
+  const setupTools = setup.snapshot?.tools;
   const has = (id: string) => setupTools?.some((tool) => tool.id === id && tool.installed) ?? false;
   const guidedGoogle = guided && has("antigravity");
   const antigravity = useAntigravityAccount(!guided || guidedGoogle);
-  const antigravityBusy = guided && !!antigravity.busy;
+  const [showAllTools, setShowAllTools] = useState(false);
   const guidedLoginRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (guided && login) guidedLoginRef.current?.scrollIntoView({ block: "nearest" });
   }, [guided, login?.status, login?.promptId]);
-  useEffect(() => {
-    onBusyChange?.(login?.status === "running" || antigravityBusy);
-    return () => onBusyChange?.(false);
-  }, [login?.status, antigravityBusy, onBusyChange]);
+  // Nobody could finish a sign-in once its panel is gone, and a waiting one
+  // would hold up the next.
+  const cancelSignIn = useRef(() => {});
+  cancelSignIn.current = () => {
+    if (login?.status === "running") void window.spark.piSubscriptions.cancel(login.requestId === "starting" ? undefined : login.requestId);
+    if (antigravity.busy === "login") void window.spark.antigravity.changeLogin({ kind: "cancel" }).catch(() => undefined);
+  };
+  useEffect(() => guided ? () => cancelSignIn.current() : undefined, [guided]);
   const [promptValue, setPromptValue] = useState("");
   const [howSwitchingOpen, setHowSwitchingOpen] = useState(false);
   const [install, setInstall] = useState<PiInstallView | null>(null);
@@ -2542,13 +2500,46 @@ export function AccountsSettings({ guided = false, onBusyChange, children, ancho
     previousForm.current = googleForm;
   }, [googleForm]);
 
-  if (guided) return (
-    <div style={{ display: "grid", gap: 14 }}>
-      {overview && !overview.runtimeInstalled && (
-        <div>
-          <p style={{ color: "var(--muted)", fontSize: 12 }}>
-            Studio needs Pi to manage provider sign-ins. Install it below or connect later.
-          </p>
+  const guidedAccount = (id: SetupToolId): string | undefined => {
+    if (id === "antigravity") {
+      return antigravity.account?.state === "signed-in" ? antigravity.account.email || "Google" : undefined;
+    }
+    const view = providerViews.find((entry) => entry.descriptor.runtime === id);
+    const card = view?.cards.find(accountCardReady);
+    if (card) return card.email || card.label;
+    return view?.systemOffer ? view.systemOffer.email || "signed in on this computer" : undefined;
+  };
+  // Pi and Oh My Pi ask for their own provider when they start.
+  const agentReady = guided && SETUP_TOOLS.some(({ id, group }) =>
+    has(id) && (group === "more" || (group === "agent" && !!guidedAccount(id))));
+  useEffect(() => onReady?.(agentReady), [agentReady, onReady]);
+
+  if (guided) {
+    if (!setup.unavailable && (!setup.snapshot || !storesReady)) return <p role="status">Looking for agents on this computer…</p>;
+    const signIn = (id: SetupToolId): AgentInstallNext | undefined => {
+      if (guidedAccount(id)) return undefined;
+      if (id === "antigravity") {
+        return antigravity.busy
+          ? { label: "Cancel sign-in", run: () => cancelSignIn.current() }
+          : { label: "Sign in", disabled: antigravity.checking, run: () => void antigravity.change("login") };
+      }
+      const view = providerViews.find((entry) => entry.descriptor.runtime === id);
+      return view && { label: "Sign in", disabled: view.disabled || view.busy, run: () => addAccount(view.descriptor.provider, "") };
+    };
+    // A sign-in under way shows only its agent, with the panel right below.
+    const signingIn = login?.status === "running" && providerViews.find((view) => view.descriptor.provider === login.provider)?.descriptor.runtime;
+    const ids = signingIn ? [signingIn] : SETUP_TOOLS.filter(({ id, group }) => showAllTools || setup.snapshot?.install?.tool === id ||
+      (group === "agent" && !agentReady) || (group !== "project" && has(id))).map(({ id }) => id);
+    return (
+      <>
+        <AgentInstallList ids={ids} next={signIn} account={guidedAccount} />
+        {!signingIn && <Disclosure open={showAllTools} onToggle={() => setShowAllTools((open) => !open)}>
+          {showAllTools ? "Fewer" : "More agents and tools"}
+        </Disclosure>}
+        {has("claude") && !guidedAccount("claude") && (
+          <p>Signing in to Claude here also signs in <code>claude</code> in your other terminals. You can change that in Settings, Accounts.</p>
+        )}
+        {overview && !overview.runtimeInstalled && !agentReady && (
           <PiRuntimeInstallRow
             expectedVersion={overview.runtimeExpectedVersion}
             runtimeError={overview.runtimeError}
@@ -2556,51 +2547,16 @@ export function AccountsSettings({ guided = false, onBusyChange, children, ancho
             install={install}
             onInstall={installRuntime}
           />
-        </div>
-      )}
-      {!overview && loading && <p role="status">Checking account setup…</p>}
-      <div className="onboarding-provider-grid">
-        {providerViews.filter((view) => view.descriptor.runtime !== "grok" || has("grok")).map((view) => {
-          const connected = overview?.profiles?.find((profile) => profile.provider === view.descriptor.provider && profile.connected && (!profile.expired || profile.canRefresh));
-          const { runtime, cliLabel } = view.descriptor;
-          const label = runtime === "codex" ? "ChatGPT" : runtime === "grok" ? "Grok" : "Claude";
-          return (
-            <div className="onboarding-card" key={view.descriptor.provider}>
-              <RuntimeMark runtime={view.descriptor.runtime} size={28} />
-              <h3>{label}</h3>
-              <p>Use your {label} account{runtime === "grok" ? "" : ` with ${cliLabel}`}.</p>
-              {connected && <p role="status" style={{ color: "var(--accent)" }}>Connected: {connected.email || connected.label}</p>}
-              <button className="spark-btn" disabled={view.disabled || view.busy || login?.status === "running"} onClick={() => addAccount(view.descriptor.provider, "")}>
-                Sign in with {label}
-              </button>
-            </div>
-          );
-        })}
-        {guidedGoogle && (
-          <div className="onboarding-card">
-            <RuntimeMark runtime="antigravity" size={28} />
-            <h3>Google</h3>
-            <p>Use your Google account with Antigravity.</p>
-            {antigravity.account?.state === "signed-in"
-              ? <p role="status" style={{ color: "var(--accent)" }}>Connected: {antigravity.account.email || "Google"}</p>
-              : antigravity.busy
-                ? <button className="spark-btn" onClick={() => void window.spark.antigravity.changeLogin({ kind: "cancel" }).catch(() => undefined)}>Cancel sign-in</button>
-                : <button className="spark-btn" disabled={antigravity.checking} onClick={() => void antigravity.change("login")}>Sign in with Google</button>}
-            {antigravity.error && <p role="alert" style={{ color: "var(--danger)" }}>{antigravity.error}</p>}
-          </div>
         )}
-      </div>
-      {login && <div ref={guidedLoginRef}><PiLoginPanel login={login} promptValue={promptValue} onPromptValue={setPromptValue} onSubmitPrompt={submitPrompt} onCancel={() => {
-        if (login.status === "running") {
-          void window.spark.piSubscriptions.cancel(login.requestId === "starting" ? undefined : login.requestId);
-          return;
-        }
-        setLogin(null);
-      }} /></div>}
-      {error && <p role="alert" style={{ color: "var(--danger)", fontSize: 12 }}>{error}</p>}
-      {cliError && <p role="alert" style={{ color: "var(--danger)", fontSize: 12 }}>{cliError}</p>}
-    </div>
-  );
+        {login && login.status !== "completed" && <div ref={guidedLoginRef}><PiLoginPanel login={login} promptValue={promptValue} onPromptValue={setPromptValue} onSubmitPrompt={submitPrompt} onCancel={() => {
+          if (login.status === "running") cancelSignIn.current();
+          else setLogin(null);
+        }} /></div>}
+        {[setup.error, error, cliError, antigravity.error].map((message, index) => message &&
+          <p key={index} role="alert" className="onboarding-error">{message}</p>)}
+      </>
+    );
+  }
 
   // An existing local login can be used without opening a browser. Keep its
   // offer and any failed account reads on the full management page.
@@ -2947,21 +2903,30 @@ function FastModeRow() {
   return (
     <ToggleRow
       title="Fast mode"
-      desc={`Use faster Codex models for automation workers. ${FAST_MODE_COST_NOTE}`}
+      desc={`Use faster Codex models for Cora's workers. ${FAST_MODE_COST_NOTE}`}
       checked={fastMode.enabled}
       onChange={() => fastMode.toggle()}
     />
   );
 }
 
-function UsageForecastSettings() {
+function UsageSettings() {
   const { preferences, setPreference } = usePreferences();
   return (
     <SettingsSection title="Usage">
-      <ToggleRow
-        title="Usage forecast"
-        desc="Learns how you use each subscription from the transcripts on this computer and shows, in the title bar, the usage panel and the Usage tab, where each limit will be when it resets and whether it runs out first. Nothing leaves this computer. While off, nothing is recorded and only today's usage is shown."
-        {...bindToggle("usageForecast", preferences, setPreference)}
+      <SelectRow
+        title="Usage in the status bar"
+        desc="Which limits each connected account shows. An account without the chosen limit shows the one it has."
+        setting="usage-bar-limits"
+        width={190}
+        value={normalizeUsageBarLimits(preferences.usageBarLimits)}
+        options={[
+          { value: "both", label: "Both limits" },
+          { value: "five-hour", label: "5-hour" },
+          { value: "weekly", label: "Weekly" },
+          { value: "closest", label: "Closest to the limit" },
+        ]}
+        onChange={(next) => void setPreference("usageBarLimits", normalizeUsageBarLimits(next))}
       />
     </SettingsSection>
   );
@@ -2994,7 +2959,7 @@ function AgentsSettings({ onClose, anchor }: { onClose: () => void; anchor?: str
         </SettingRow>
       </SettingsSection>
 
-      <UsageForecastSettings />
+      <UsageSettings />
 
       <SettingsSection title="Tools">
         <SettingRow
@@ -3315,16 +3280,29 @@ function SessionsSettings({
       <SettingsSection title="Restore">
         {hydrated ? (
           <ToggleRow
-            title="Resume running agent sessions when Codara reopens"
-            desc="Reopens terminal tabs that still had Claude Code, Codex, Grok, Pi or Oh My Pi running and resumes their exact session. A pane whose shell dies under a live agent resumes in place."
-            {...bindToggle("restoreAgentSessions", preferences, setPreference)}
-          />
-        ) : null}
-        {hydrated ? (
-          <ToggleRow
             title="Keep terminal output across restarts"
             desc="Restores local panes after a restart. Closing a pane deletes its copy, and turning this off deletes them all. SSH panes are separate: choose Save terminal history on SSH host in the workspace menu. What it saves stays on that host when you close a pane or turn it off."
             {...bindToggle("restoreTerminalOutput", preferences, setPreference)}
+          />
+        ) : null}
+      </SettingsSection>
+
+      <SettingsSection title="Long chats">
+        {hydrated ? (
+          <ToggleRow
+            title="Compact long chats"
+            desc="From 300,000 tokens a chat is compacted at a quiet moment, above 350,000 when its turn ends, and at 400,000 at once. It applies to the agents your chats start too. Agents with a smaller context compact sooner by themselves."
+            {...bindToggle("compactLongChats", preferences, setPreference)}
+          />
+        ) : null}
+      </SettingsSection>
+
+      <SettingsSection title="Usage limits">
+        {hydrated ? (
+          <ToggleRow
+            title="Continue when a usage limit resets"
+            desc="A chat stopped by a usage limit goes on by itself a minute after the reset, and so do the agents it started. You can cancel it in each chat. It needs an agent that says when its limit resets; Grok often does not."
+            {...bindToggle("continueAfterLimit", preferences, setPreference)}
           />
         ) : null}
       </SettingsSection>
@@ -3377,7 +3355,7 @@ function SessionsSettings({
         {hydrated ? (
           <ToggleRow
             title="Catch-up panel"
-            desc="Under Explorer, use View to choose Catch-up for agent updates, Board for shared tasks, Notebook for notes and calculations or Results for files and links. Studio remembers the view for each workspace. Drag the header to move the panel or the line above it to resize it."
+            desc="What your agents asked, answered and still have to do, under Explorer. Drag the header to move the panel or the line above it to resize it."
             {...bindToggle("catchUpPanel", preferences, setPreference)}
           />
         ) : null}
@@ -3624,14 +3602,6 @@ function SessionsGlyph() {
   );
 }
 
-function RunsGlyph() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M3 12h4l2.5-6 4 13 2.5-7H21" />
-    </svg>
-  );
-}
-
 /** The last two segments of a path, so rows stay short; the full path is the tooltip. */
 function shortPath(cwd: string): string {
   const parts = cwd.split(/[\\/]+/).filter(Boolean);
@@ -3734,26 +3704,6 @@ function SessionManagerRow({
   );
 }
 
-function SessionTrashIcon() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.7}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d="M5 7h14" />
-      <path d="M9.5 7V5.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V7" />
-      <path d="M6.8 7 7.6 18.4a1.5 1.5 0 0 0 1.5 1.4h5.8a1.5 1.5 0 0 0 1.5-1.4L17.2 7" />
-    </svg>
-  );
-}
-
 function SessionManagerMessage({
   tone,
   children,
@@ -3795,279 +3745,6 @@ function formatSessionUpdated(value: string): string {
     .format(timestamp);
 }
 
-// Cross-workspace runs index. Shows every run on disk with its status,
-// title, workspace, created-at, and id. Each row has Open (close the
-// dialog and surface the run on the canvas) and Delete (hard-delete via
-// the same code path the runs list uses, including the Force-pause-then-
-// remove flow that bypasses Windows' "are you sure?" prompts).
-function RunsSettings({
-  onOpenRun,
-}: {
-  onOpenRun: (runId: string, workspaceId: string) => void;
-}) {
-  const [runs, setRuns] = useState<RunState[] | null>(null);
-  const [filter, setFilter] = useState("");
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [workspaceNames, setWorkspaceNames] = useState<Record<string, string>>({});
-  // Pending trailing-debounce handle for the event-driven refresh below.
-  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const refresh = async () => {
-    try {
-      const next = await window.spark.orchestration.listRuns();
-      setRuns(next);
-      setError(null);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  };
-
-  // Workspace ids on a RunState aren't human-readable, so we look up the
-  // matching workspace name from the persisted app state. Falls back to
-  // a truncated id chip when the workspace has been deleted.
-  useEffect(() => {
-    let alive = true;
-    void window.spark.state
-      .load()
-      .then((state) => {
-        if (!alive) return;
-        const map: Record<string, string> = {};
-        for (const ws of state.workspaces) map[ws.id] = ws.name;
-        setWorkspaceNames(map);
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-    const off = window.spark.orchestration.onEvent((event) => {
-      // Lightweight refresh trigger: any orchestration event involving a
-      // run can change the list (created, status update, deleted). We
-      // re-fetch instead of patching in place, which avoids a parallel state
-      // tree, and the list rarely exceeds a hundred items.
-      if (
-        event.type === "run.created" ||
-        event.type === "run.deleted" ||
-        event.type.startsWith("run.")
-      ) {
-        // A live run emits run.* events in bursts; debounce so a flurry
-        // collapses into a single listRuns() once the burst settles
-        // (trailing edge, ~300ms) instead of one fetch per event.
-        if (refreshTimer.current) clearTimeout(refreshTimer.current);
-        refreshTimer.current = setTimeout(() => {
-          refreshTimer.current = null;
-          void refresh();
-        }, 300);
-      }
-    }, "updates");
-    return () => {
-      off();
-      // Drop any pending debounced refresh so it can't fire post-unmount.
-      if (refreshTimer.current) {
-        clearTimeout(refreshTimer.current);
-        refreshTimer.current = null;
-      }
-    };
-  }, []);
-
-  const filtered = useMemo(() => {
-    if (!runs) return [];
-    const q = filter.trim().toLowerCase();
-    if (!q) return runs;
-    return runs.filter((run) => {
-      if (run.id.toLowerCase().includes(q)) return true;
-      if (run.title.toLowerCase().includes(q)) return true;
-      const wsName = workspaceNames[run.workspaceId];
-      if (wsName && wsName.toLowerCase().includes(q)) return true;
-      return false;
-    });
-  }, [runs, filter, workspaceNames]);
-
-  const deleteRun = async (run: RunState) => {
-    // Confirmation is handled in-app by RunRow's two-step delete button
-    // (click to arm, click again to confirm), never a native OS dialog.
-    setBusyId(run.id);
-    setError(null);
-    try {
-      await window.spark.orchestration.deleteRun(run.id);
-      await refresh();
-    } catch (err) {
-      setError((err as Error).message);
-    }
-    setBusyId(null);
-  };
-
-  const empty = runs !== null && runs.length === 0;
-
-  return (
-    <SettingsSection
-      title="All runs"
-      description="Open a run to inspect it on the canvas. Delete removes its artifact directory."
-      plain
-    >
-      {empty ? null : (
-        <div className="st-toolbar">
-          <span className="st-search st-search--inline">
-            <span className="st-search__icon">
-              <SearchGlyphSmall />
-            </span>
-            <input
-              className="st-search__input"
-              type="text"
-              aria-label="Filter runs"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="Filter by id, title, or workspace"
-            />
-          </span>
-          <button
-            type="button"
-            className="spark-icon-btn st-icon-btn"
-            aria-label="Refresh runs"
-            title="Refresh"
-            onClick={() => void refresh()}
-          >
-            <RefreshGlyph />
-          </button>
-        </div>
-      )}
-
-      {error ? <InlineMessage tone="danger" role="alert">{error}</InlineMessage> : null}
-
-      {runs === null ? (
-        <div className="st-loading">Loading runs…</div>
-      ) : empty ? (
-        <EmptyState
-          icon={<RunsGlyph />}
-          title="No runs yet."
-          body="Past runs and automation results from every workspace appear here."
-          action={
-            <button type="button" className="spark-btn" onClick={() => void refresh()}>
-              Check again
-            </button>
-          }
-        />
-      ) : (
-        <div className="st-list">
-          <div className="st-list__head">
-            <span className="st-list__count">
-              {filtered.length === runs.length
-                ? `${runs.length} ${runs.length === 1 ? "run" : "runs"}`
-                : `${filtered.length} of ${runs.length}`}
-            </span>
-          </div>
-          <div className="st-list__scroll">
-            {filtered.length === 0 ? (
-              <EmptyState
-                title="No runs match that filter."
-                action={
-                  <button type="button" className="spark-btn" onClick={() => setFilter("")}>
-                    Clear filter
-                  </button>
-                }
-              />
-            ) : (
-              filtered.map((run) => (
-                <RunRow
-                  key={run.id}
-                  run={run}
-                  workspaceName={workspaceNames[run.workspaceId]}
-                  busy={busyId === run.id}
-                  onOpen={() => onOpenRun(run.id, run.workspaceId)}
-                  onDelete={() => void deleteRun(run)}
-                />
-              ))
-            )}
-          </div>
-        </div>
-      )}
-    </SettingsSection>
-  );
-}
-
-function RunRow({
-  run,
-  workspaceName,
-  busy,
-  onOpen,
-  onDelete,
-}: {
-  run: RunState;
-  workspaceName: string | undefined;
-  busy: boolean;
-  onOpen: () => void;
-  onDelete: () => void;
-}) {
-  const status = run.status;
-  const statusColor = runStatusColor(status);
-  const created = formatRunCreated(run.createdAt);
-  const live = status === "running" || status === "planning" || status === "reviewing";
-  // Two-step delete: first click arms, second click confirms. Disarms when the
-  // pointer leaves the button group, so a stray click never deletes a run.
-  const [armed, setArmed] = useState(false);
-  return (
-    <div className="st-list__row st-run">
-      <span
-        aria-hidden
-        className={`st-run__dot${live ? " is-live" : ""}`}
-        style={{ background: statusColor }}
-      />
-      <div className="st-run__text">
-        <div className="st-run__title-line">
-          <span title={run.title} className="st-run__title">
-            {run.title}
-          </span>
-          <span className="st-run__status" style={{ color: statusColor }}>
-            {status.charAt(0).toUpperCase() + status.slice(1)}
-          </span>
-        </div>
-        <div className="st-run__meta">
-          {workspaceName ? <span>{workspaceName}</span> : null}
-          {workspaceName ? <span aria-hidden>·</span> : null}
-          <span>{created}</span>
-          <span aria-hidden>·</span>
-          <span title={run.id} className="st-session__id">{run.id}</span>
-        </div>
-      </div>
-      <div
-        className="st-row-actions"
-        onMouseLeave={() => setArmed(false)}
-        onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node)) setArmed(false);
-        }}
-      >
-        <FooterButton onClick={onOpen}>Open</FooterButton>
-        {armed ? (
-          <DangerButton onClick={() => {
-            setArmed(false);
-            onDelete();
-          }} disabled={busy}>
-            Confirm delete
-          </DangerButton>
-        ) : (
-          <button
-            type="button"
-            className="spark-icon-btn st-icon-btn st-icon-btn--danger"
-            aria-label="Delete"
-            title={`Delete “${run.title}”`}
-            disabled={busy}
-            onClick={() => {
-              if (busy) return;
-              setArmed(true);
-            }}
-          >
-            <SessionTrashIcon />
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function DangerButton({
   children,
   onClick,
@@ -4078,7 +3755,7 @@ function DangerButton({
   disabled?: boolean;
 }) {
   // The shared destructive button. The two-step arm/confirm semantics stay in
-  // the caller (RunRow); this is styling only, matching FooterButton's size.
+  // the caller (SessionManagerRow); this is styling only, matching FooterButton's size.
   return (
     <button
       type="button"
@@ -4089,15 +3766,6 @@ function DangerButton({
       {children}
     </button>
   );
-}
-
-function formatRunCreated(value: string): string {
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return "Unknown date";
-  // "2026-05-10 18:29": short and unambiguous; the row already shows the
-  // run id for disambiguation if two runs share a creation minute.
-  const pad = (n: number): string => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function PrivacySettings() {
@@ -4120,7 +3788,7 @@ function PrivacySettings() {
   );
 }
 
-function AboutSettings({ onClose }: { onClose: () => void }) {
+function AboutSettings({ onClose, reports }: { onClose: () => void; reports: React.ReactNode }) {
   const [platform, setPlatform] = useState<string>("");
   const [checking, setChecking] = useState(false);
   const [checkResult, setCheckResult] = useState<string | null>(null);
@@ -4206,7 +3874,7 @@ function AboutSettings({ onClose }: { onClose: () => void }) {
       <SettingsSection title="Feedback" description="Tell Codara about a bug or an idea.">
         <SettingRow
           title="Send feedback"
-          desc="Sends your message, the app version, your operating system and an anonymous install id, and your email only if you add one."
+          desc="Sends your message, the app version and your operating system, and your email only if you add one."
           control={
             <button
               type="button"
@@ -4220,6 +3888,7 @@ function AboutSettings({ onClose }: { onClose: () => void }) {
             </button>
           }
         />
+        {reports}
         <FeedbackAdminTokenRow />
       </SettingsSection>
       <SettingsSection
@@ -4236,71 +3905,5 @@ function AboutSettings({ onClose }: { onClose: () => void }) {
         </SettingRow>
       </SettingsSection>
     </>
-  );
-}
-
-// One liquid-glass tuning slider: 0 to 200% of the design default. Keep drag
-// state local and persist once on release/blur. Sending an IPC preference
-// write for every pointer sample forced the whole themed app (including SVG
-// lens filters) to repaint dozens of times per second and made Settings feel
-// sticky.
-function GlassSliderRow({
-  label,
-  hint,
-  floor = 0,
-  value,
-  onChange,
-}: {
-  label: string;
-  hint: string;
-  /**
-   * Minimum stored value. Enforced by clamping onChange, NOT by shrinking the
-   * slider's min: every row shares the same 0 to 200 track so equal values
-   * line up thumb-for-thumb regardless of floor.
-   */
-  floor?: number;
-  value: number;
-  onChange: (next: number) => void;
-}) {
-  const [draftValue, setDraftValue] = useState(value);
-  const dragging = useRef(false);
-  const committedValue = useRef(value);
-
-  useEffect(() => {
-    committedValue.current = value;
-    if (!dragging.current) setDraftValue(value);
-  }, [value]);
-
-  const commit = (next: number) => {
-    dragging.current = false;
-    const clamped = Math.max(floor, next);
-    setDraftValue(clamped);
-    if (clamped !== committedValue.current) {
-      committedValue.current = clamped;
-      onChange(clamped);
-    }
-  };
-
-  return (
-    <SettingRow
-      title={label}
-      desc={hint}
-      anchor={label}
-      control={
-        <RangeControl
-          ariaLabel={`${label}: ${hint}`}
-          min={0}
-          max={200}
-          step={5}
-          value={draftValue}
-          display={`${draftValue}%`}
-          onPointerDown={() => {
-            dragging.current = true;
-          }}
-          onChange={(next) => setDraftValue(Math.max(floor, next))}
-          onCommit={commit}
-        />
-      }
-    />
   );
 }

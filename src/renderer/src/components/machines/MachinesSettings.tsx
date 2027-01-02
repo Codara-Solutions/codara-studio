@@ -5,10 +5,11 @@ import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import {
   ANTIGRAVITY_LAUNCH_COMMAND, CLAUDE_LAUNCH_COMMAND, CODEX_LAUNCH_COMMAND, GROK_LAUNCH_COMMAND, OMP_LAUNCH_COMMAND, PI_LAUNCH_COMMAND,
 } from "../../workers/launch-commands";
+import ComputersSettings from "../computers/ComputersSettings";
 import WhereLaunch from "./WhereLaunch";
 import { usePreferences } from "../../preferences/usePreferences";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
-import { HostForm } from "../remote/SshManagerDialog";
+import { HostForm, REMOVE_NOTE } from "../remote/SshManagerDialog";
 import { InlineMessage, SettingsSection, ToggleRow } from "../settings/SettingsPrimitives";
 import { bindToggle } from "../settings/setting-toggles";
 import "./machines.css";
@@ -77,10 +78,16 @@ export default function MachinesSettings({ onClose }: { onClose?: () => void }) 
   // A hidden host stays while it is in use, so it can still be connected or its new key trusted.
   const inUse = (m: MachineRow) => !m.hidden || m.state !== "disconnected" ||
     getAgentBoardSources().workspaces.some((w) => parseRemotePath(w.cwd)?.hostId === m.id);
+  // Disconnecting also clears a failed attempt, which would keep a hidden host listed.
+  const remove = async ({ id, source }: MachineRow) => {
+    await (source === "ssh-config" ? window.spark.remote.changeConfigHost(id, "hide") : window.spark.remote.deleteHost(id));
+    await window.spark.remote.disconnect(id);
+  };
   const hostIds = (machines ?? []).filter((m) => m.kind !== "local" && !m.hidden).map((m) => m.id);
 
   return (
     <>
+      <ComputersSettings />
       <SettingsSection title="Agents on machines">
         {hydrated ? (
           <ToggleRow
@@ -128,6 +135,7 @@ export default function MachinesSettings({ onClose }: { onClose?: () => void }) 
               }}
               onConnect={() => act(`connect:${machine.id}`, () => window.spark.remote.connect(machine.id))}
               onDisconnect={() => act(`disconnect:${machine.id}`, () => window.spark.remote.disconnect(machine.id))}
+              onRemove={() => act(`remove:${machine.id}`, () => remove(machine))}
               onTrustKey={(fingerprint) =>
                 act(`trust:${machine.id}`, () => window.spark.remote.trustChangedHostKey(machine.id, fingerprint))
               }
@@ -163,6 +171,7 @@ function MachineCard({
   onStart,
   onConnect,
   onDisconnect,
+  onRemove,
   onTrustKey,
   onStopSession,
   onAttach,
@@ -175,11 +184,13 @@ function MachineCard({
   onStart: (command?: string, cwd?: string) => void;
   onConnect: () => void;
   onDisconnect: () => void;
+  onRemove: () => void;
   onTrustKey: (fingerprint: string) => void;
   onStopSession: (session: MachineAgentSession) => void;
   onAttach: (session: MachineAgentSession) => void;
   onShowAgent: (paneId: string, workspaceId: string, tabId: string) => void;
 }) {
+  const [removing, setRemoving] = useState(false);
   const local = machine.kind === "local";
   const connected = machine.state === "connected";
   const stats = machine.stats;
@@ -205,6 +216,11 @@ function MachineCard({
             {starting ? "Cancel" : "New tab"}
           </button>
         ) : null}
+        {!local && !connected && !machine.hidden && !removing ? (
+          <button type="button" className="spark-btn" aria-label={`Remove ${machine.label}`} disabled={busy !== null} onClick={() => setRemoving(true)}>
+            Remove
+          </button>
+        ) : null}
         {local ? null : connected ? (
           <button type="button" className="spark-btn" disabled={busy !== null} onClick={onDisconnect}>
             Disconnect
@@ -220,6 +236,16 @@ function MachineCard({
           </button>
         )}
       </header>
+
+      {removing && !connected && !machine.hidden ? (
+        <div className="machine-card__remove" role="group" aria-label={`Remove ${machine.label} from Studio?`}>
+          <span><b>Remove {machine.label} from Studio?</b> {machine.source === "ssh-config"
+            ? "Your SSH config and the machine stay as they are, and you can restore it in the SSH manager. It stays listed while a workspace is on it."
+            : REMOVE_NOTE[machine.source ?? "manual"]}</span>
+          <button type="button" className="spark-btn" autoFocus onClick={() => setRemoving(false)}>Cancel</button>
+          <button type="button" className="spark-btn is-danger" disabled={busy !== null} onClick={onRemove}>Remove</button>
+        </div>
+      ) : null}
 
       {machine.hostKeyChange ? (
         <div className="machine-card__alert">

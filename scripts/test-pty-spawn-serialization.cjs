@@ -60,7 +60,10 @@ function createController() {
         emit: (data) => {
           for (const listener of [...dataListeners]) listener(data);
         },
-        write: () => undefined,
+        written: "",
+        write: (data) => {
+          handle.written += data;
+        },
         resize: () => undefined,
         kill: () => {
           if (exited) return;
@@ -464,7 +467,6 @@ async function main() {
     assert.deepEqual(controller.piLaunches, []);
     controller.missingBinary = false;
     const startedPi = await pty.spawn(pi);
-    assert.equal(pty.sessionResourceHomes(pi.id).pi, "/tmp/fake-home/pinned");
     assert.equal((await pty.spawn(pi)).attached, true);
     assert.deepEqual(controller.piLaunches, ["test-plan"]);
     assert.deepEqual(controller.piReleases, []);
@@ -656,7 +658,6 @@ async function main() {
       options.env = { CODEX_HOME: path.join(tmp, "stale-selector") };
       await pty.spawn(options);
       const childEnv = controller.localSpawnCalls.at(-1).options.env;
-      assert.equal(pty.sessionResourceHomes(id).codex, controller.codexStateHome);
       assert.equal(
         childEnv.CODEX_HOME,
         controller.codexStateHome,
@@ -692,7 +693,6 @@ async function main() {
     const firstClaudeProfile = controller.currentDefaultClaudeProfileId;
     const claudeFirst = await pty.spawn(localClaudeOptions("claude-frozen"));
     const firstClaudeSpawn = controller.localSpawnCalls.at(-1);
-    assert.equal(pty.sessionResourceHomes("claude-frozen").claude, firstClaudeSpawn.options.env.CLAUDE_CONFIG_DIR);
     assert.equal(firstClaudeSpawn.options.env.SPARK_PERSONAL_CLAUDE_CONFIG_DIR, process.env.CLAUDE_CONFIG_DIR);
     assert.equal(firstClaudeSpawn.options.env.SPARK_PERSONAL_GROK_HOME, process.env.GROK_HOME);
     if (previousClaudeConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
@@ -901,7 +901,6 @@ async function main() {
     );
     controller.currentDefaultGrokProfileId = "20000000-0000-4000-8000-000000000002";
     const grokAttach = await pty.spawn(localGrokOptions("grok-frozen"));
-    assert.equal(pty.sessionResourceHomes("grok-frozen").grok, `/grok-profiles/${firstGrokProfile}`);
     assert.equal(grokAttach.nativeGrokProfileId, firstGrokProfile);
     assert.equal(
       controller.localSpawnCalls.filter(

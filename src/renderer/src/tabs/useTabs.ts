@@ -10,6 +10,7 @@ import { isAgentHibernationRuntime, validSleepSummary } from "@shared/agent-hibe
 import { WORKSPACE_VIEWS, type WorkspaceView } from "../components/catch-up/workspace-views";
 import { makeId } from "@shared/ids";
 import { isRemotePath } from "@shared/remote";
+import { savedTmuxTarget } from "@shared/tmux";
 import { SPLIT_TITLE_BASE, TERMINAL_TITLE_BASE } from "@shared/tab-default-titles";
 import { basename } from "../path-utils";
 import { tabFilePaths } from "./tabsShowingPath";
@@ -28,7 +29,6 @@ import {
   type PanePath,
 } from "./paneTree";
 import type {
-  AutomationsTab,
   ChatTab,
   DiffTab,
   DockableTabKind,
@@ -36,7 +36,6 @@ import type {
   PaneNode,
   PreviewTab,
   PreviewTabView,
-  RunsTab,
   Tab,
   TabGroup,
   TabGroupColor,
@@ -45,18 +44,26 @@ import type {
   TerminalLeaf,
   TerminalLeafOrigin,
   TerminalLeafWorker,
+  TerminalLeafEngineChat,
   TerminalLeafHibernation,
   TerminalLeafRestoreAsleep,
   TerminalSplit,
   TerminalTab,
   UsageTab,
-  WhiteboardTab,
 } from "./types";
 import { isRunOwnedTab } from "./types";
 import { createManualAgentLaunchWorker } from "./terminalAgentState";
+import type { AgentPermission } from "@shared/agent-permission";
+import { engineChatLaunch, leafInChat, restingAgent, savedAgentPermission, savedEngineChat, showsEngineChat, tabOfAgent } from "./engineChatLeaf";
+import { closeEngineChat } from "../lib/engineChatPanes";
+import type { ChatSettings } from "@shared/chat-engine";
+import type { ComposerDraft } from "../components/chat-engine/composerDraft";
+import { chosenAgent } from "../components/chat-engine/agentMemory";
+import { keepFirstMessage } from "../components/chat-engine/firstMessage";
 import { openEditor, type OpenEditorOptions } from "./openEditor";
 import { moveTabInList } from "./tabReorder";
 import {
+  applyGroupDrop,
   applyStripDrop,
   findTabGroupByName,
   insertTabInNamedGroup,
@@ -92,7 +99,7 @@ import { resolveBootActiveTabId } from "./bootSelection";
 import { mergeSessionStart, type SessionStartRecord } from "../components/Terminal/resume-policy";
 import { mergePreviewView } from "../components/Preview/site-zoom";
 import { workerSessionsRuntime } from "../workers/launch-commands";
-import { launchView } from "../components/session-search/launch-view";
+import { launchView, type LaunchView } from "../components/session-search/launch-view";
 import {
   DOCKABLE_KINDS,
   buildDockIndex,
@@ -131,9 +138,8 @@ const DRAFT_CHAT_PREFIX = "draft:";
 // tab kind. v2 introduced the recursive PaneNode tree on TerminalTab.
 // v6: terminal leaves may carry a durable `agentSession` pointer (Claude/Codex
 // session id) and scrollback that survive restart so a reopened pane can
-// `--resume`. Persisting that process state is gated on the
-// `restoreAgentSessions` preference (default off = fresh shells on relaunch).
-// Cold hydration reads whatever the last persist kept: pointers are
+// `--resume`. The scrollback is kept only while the `restoreTerminalOutput`
+// preference is on. Cold hydration reads whatever the last persist kept: pointers are
 // re-validated, and sessions that were active at quit derive a one-shot boot
 // resume marker.
 // v7 added TerminalLeaf.content (dock cells). An absent `content` already
@@ -329,12 +335,9 @@ function normalizeTerminalTitles(tabs: Tab[]): Tab[] {
 }
 
 // Which tab inherits the active slot when the active tab at index `idx`
-// closes: the nearest neighbor to the left, then to the right — skipping
-// run-owned tabs (worker terminal grid / Runs canvas / run previews). Those
-// surfaces are entered only by an explicit click (see isRunOwnedTab in
-// types.ts); the raw left neighbor of a closed editor is often the run's
-// worker grid, and promoting it silently dropped the user into the multi-pane
-// worker terminals when they closed a file to get back to their chat.
+// closes: the nearest neighbor to the left, then to the right, before a
+// worker terminal. Workers are entered by a click; promoting one would drop
+// the user into them when they close the file beside it.
 function nearestFreeTabId(next: Tab[], idx: number): TabId | null {
   for (let i = Math.min(idx - 1, next.length - 1); i >= 0; i -= 1) {
     if (!isRunOwnedTab(next[i])) return next[i].id;
@@ -342,7 +345,7 @@ function nearestFreeTabId(next: Tab[], idx: number): TabId | null {
   for (let i = Math.max(idx, 0); i < next.length; i += 1) {
     if (!isRunOwnedTab(next[i])) return next[i].id;
   }
-  return null;
+  return next[0]?.id ?? null;
 }
 
 function createTerminalTab(cwd?: string, autorun?: string, title = "terminals"): TerminalTab {
@@ -500,7 +503,10 @@ export function migratePersisted(parsed: PersistedShape | null): PersistedShape 
   // 6 -> 7: dock cells are additive; nothing to rewrite.
   if (version === 6) version = 7;
   if (version !== TAB_VERSION) return null;
-  return { ...parsed, v: version };
+  // The review tab was removed; a layout saved while it was open drops it.
+  // A split that showed it loses the cell in validateDockLeaves.
+  const tabs = parsed.tabs.filter((tab) => !(tab?.kind === "diff" && (tab as { review?: unknown }).review === true));
+  return { ...parsed, v: version, tabs };
 }
 
 // A dock leaf points at another tab by id. Drop references that can't resolve,
@@ -574,7 +580,7 @@ export function savedLayoutHoldsWork(workspaceId: string): boolean {
         collectLeaves(tab.root).some(
           (leaf) =>
             Boolean(leaf.content && leaf.content.type !== "terminal") ||
-            Boolean(leaf.worker || leaf.agentSession || leaf.autorun || leaf.agentOwner),
+            Boolean(leaf.worker || leaf.agentSession || leaf.engineChat || leaf.autorun || leaf.agentOwner),
         ),
     );
   } catch {
@@ -649,9 +655,6 @@ function loadPersisted(workspaceId: string | null, scrollbackLineLimit: number, 
     // never replay output or resume an agent after a full app relaunch.
     // Workspace switches within this app run use the live in-memory layouts and
     // mounted PTYs instead of this cold-hydration path.
-    // Runs tabs are derived from the selected chat, not durable workspace
-    // layout. Keep persisted editor/terminal/preview tabs, then recreate the
-    // Runs tab only when App selects a chat.
     // Chat tabs are now derived from the run store by the App-level sync
     // effect (syncChatTabsToRuns), so they are stripped here and rebuilt for
     // every run NOT in closedChatRunIds once the runs load. We deliberately do
@@ -664,12 +667,11 @@ function loadPersisted(workspaceId: string | null, scrollbackLineLimit: number, 
       parsed.tabs
         .filter(
           (tab) =>
-            tab.kind !== "runs" &&
-            // Automations tabs are workspace-scoped derived surfaces (like
-            // Runs), not durable layout — they re-open on demand via the "+"
-            // picker rather than restoring from a persisted blob.
-            tab.kind !== "automations" &&
-            // Usage is likewise derived, and restoring it would kick off a
+            // Layouts saved by builds that had the Runs and Automations tabs
+            // may still carry one; no stack renders them.
+            (tab.kind as string) !== "runs" &&
+            (tab.kind as string) !== "automations" &&
+            // Usage is derived, and restoring it would kick off a
             // multi-second cold transcript scan during boot for a tab the
             // user may not be coming back to. It reopens on demand.
             tab.kind !== "usage" &&
@@ -684,10 +686,9 @@ function loadPersisted(workspaceId: string | null, scrollbackLineLimit: number, 
             // it rather than restore a ghost tab no stack renders.
             (tab.kind as string) !== "board" &&
             (tab.kind !== "workspace" || (typeof tab.tool === "string" && Object.hasOwn(WORKSPACE_VIEWS, tab.tool))) &&
-            // Untitled whiteboard drafts hold their board in renderer memory
-            // only; restoring the tab shell after a relaunch would open an
-            // empty husk. Saved boards come back as editor tabs instead.
-            tab.kind !== "whiteboard" &&
+            // The whiteboard was removed; blobs persisted by builds that had it
+            // may still carry its tabs.
+            (tab.kind as string) !== "whiteboard" &&
             tab.kind !== "chat" &&
             !(tab.kind === "terminal" && tab.scope?.kind === "workers"),
         ),
@@ -705,7 +706,6 @@ function loadPersisted(workspaceId: string | null, scrollbackLineLimit: number, 
         if (view) tab.view = view;
         else delete tab.view;
       }
-      if (tab.kind === "runs" && (tab.title === "Runs" || tab.title === "Ops")) tab.title = "Runs";
     }
     parsed.tabs = trimTabsScrollback(parsed.tabs, scrollbackLineLimit);
     return parsed;
@@ -728,6 +728,9 @@ export function cleanupTransientTerminalState(node: PaneNode, rootCwd?: string):
     delete node.origin;
     delete node.openedBy;
     delete node.nativeClaudeProfileId;
+    const tmux = isRemotePath(node.cwd) ? null : savedTmuxTarget(node.tmux);
+    if (tmux) node.tmux = tmux;
+    else delete node.tmux;
     // A sleeping pane is process state of the run that put it to sleep; one
     // that was asleep at quit comes back asleep through restoreAsleep below.
     delete node.hibernation;
@@ -745,15 +748,32 @@ export function cleanupTransientTerminalState(node: PaneNode, rootCwd?: string):
     // per app run, and nowhere else. Only a validated pointer whose agent was
     // RUNNING at quit (active===true) earns it; anything else (old blobs
     // without `active`, idle panes, malformed or pending captures) hydrates
-    // without one and never auto-resumes. When the restore preference is off,
-    // persist() already stripped the pointer, so nothing mints here.
+    // without one and never auto-resumes.
     if ("agentOwner" in node) {
       const owner = sanitizeTerminalAgentOwner(node.agentOwner);
       if (owner) node.agentOwner = owner;
       else delete node.agentOwner;
     }
+    const engineChat = savedEngineChat(node.engineChat);
+    if (engineChat) {
+      // Chat owns this session, whatever else the blob names: a pointer or a
+      // boot resume beside it would start a second owner.
+      node.engineChat = engineChat;
+      delete node.agentSession;
+      delete node.agentPermission;
+      delete node.bootResume;
+      delete node.scrollback;
+      delete node.delegated;
+      delete node.agentView;
+      return;
+    }
+    delete node.engineChat;
     const session = validatedTerminalAgentSession(node.agentSession);
     if (node.delegated !== true || !session) delete node.delegated;
+    // Kept without a pointer too: the hook trail can still name the session.
+    const permission = savedAgentPermission(node.agentPermission, session?.runtime);
+    if (permission) node.agentPermission = permission;
+    else delete node.agentPermission;
     if (session) {
       node.agentSession = session;
       if (restoreAsleep && restoreAsleep.runtime === session.runtime && session.sessionId) {
@@ -782,18 +802,18 @@ function persist(
   tabs: Tab[],
   activeId: TabId | null,
   scrollbackLineLimit: number,
-  persistAgentState: boolean,
+  keepScrollback: boolean,
   closedChatRunIds?: string[],
 ): void {
   const key = storageKey(workspaceId);
   if (!key) return;
-  try {
+  const save = (withScrollback: boolean) => {
     const payload: PersistedShape = {
       v: TAB_VERSION,
       tabs: trimTabsScrollback(
         stripTransientTerminalState(
           withoutRunOnlyTabViews(normalizeTerminalTitles(normalizeTabGroups(tabs))),
-          persistAgentState,
+          withScrollback,
         ),
         scrollbackLineLimit,
       ),
@@ -803,6 +823,16 @@ function persist(
         : {}),
     };
     window.localStorage.setItem(key, JSON.stringify(payload));
+  };
+  try {
+    try {
+      save(keepScrollback);
+    } catch (err) {
+      // Terminal output can fill the storage. The layout and the sessions a
+      // relaunch brings back matter more than it does.
+      if (!keepScrollback) throw err;
+      save(false);
+    }
   } catch {
     // Quota exceeded or storage unavailable; persistence is best-effort.
   }
@@ -864,7 +894,7 @@ function forgetBackgroundPreview(workspaceId: string, id: TabId): void {
   }
 }
 
-function stripTransientTerminalState(tabs: Tab[], persistAgentState: boolean): Tab[] {
+function stripTransientTerminalState(tabs: Tab[], keepScrollback: boolean): Tab[] {
   let changed = false;
   const next = tabs.flatMap((tab): Tab[] => {
     if (tab.kind === "terminal" && tab.scope?.kind === "workers") {
@@ -872,7 +902,7 @@ function stripTransientTerminalState(tabs: Tab[], persistAgentState: boolean): T
       return [];
     }
     if (tab.kind !== "terminal") return [tab];
-    const root = stripTransientPaneState(tab.root, persistAgentState);
+    const root = stripTransientPaneState(tab.root, keepScrollback);
     if (root === tab.root) return [tab];
     changed = true;
     return [{ ...tab, root }];
@@ -881,21 +911,26 @@ function stripTransientTerminalState(tabs: Tab[], persistAgentState: boolean): T
 }
 
 // Exported for tests (scripts/test-session-restore.cjs); only persist calls it
-// in production. `keepAgentState` mirrors the restoreAgentSessions preference:
-// worker chips, autorun, phone origin, and the boot-once marker are ALWAYS
-// process-local and stripped, but the durable resume pointer + scrollback
-// survive persist only when the user opted into resume-on-relaunch. Off keeps
-// the fresh-shell contract: a relaunch restores layout and cwd, never process
-// state.
-export function stripTransientPaneState(node: PaneNode, keepAgentState = false): PaneNode {
+// in production. Worker chips, autorun, phone origin, and the boot-once marker
+// are ALWAYS process-local and stripped. The resume pointer survives, so a
+// relaunch brings the agent back; the scrollback does while `keepScrollback`
+// (the restoreTerminalOutput preference) says so. An SSH pane keeps neither:
+// only its host can restore it.
+export function stripTransientPaneState(node: PaneNode, keepScrollback = true): PaneNode {
   if (node.kind === "leaf") {
-    if (isRemotePath(node.cwd)) keepAgentState = false;
-    const session = keepAgentState ? validatedTerminalAgentSession(node.agentSession) : null;
-    // Process state is dirty when the preference says strip it, or when a
-    // kept pointer fails validation and must be dropped from the payload.
-    const dropProcessState = keepAgentState
-      ? "agentSession" in node && !session
-      : "scrollback" in node || "agentSession" in node;
+    // A chat starts nothing until
+    // its pane is on screen. One caught between Chat and Terminal is saved as
+    // the chat, so only one side can come back.
+    const engineChat = savedEngineChat(node.engineChat);
+    if (engineChat) {
+      const { chatDraft: _chatDraft, ...saved } = leafInChat(node, engineChat);
+      delete saved.worker;
+      return saved;
+    }
+    const remote = isRemotePath(node.cwd);
+    const session = remote ? null : validatedTerminalAgentSession(node.agentSession);
+    const dropScrollback = "scrollback" in node && (remote || !keepScrollback);
+    const dropSession = "agentSession" in node && !session;
     if (
       !("worker" in node) &&
       !("autorun" in node) &&
@@ -908,7 +943,8 @@ export function stripTransientPaneState(node: PaneNode, keepAgentState = false):
       !("bootResume" in node) &&
       !("hibernation" in node) &&
       !("restoreAsleep" in node) &&
-      !dropProcessState
+      !dropScrollback &&
+      !dropSession
     ) {
       return node;
     }
@@ -926,10 +962,8 @@ export function stripTransientPaneState(node: PaneNode, keepAgentState = false):
     } = node;
     delete rest.restoreAsleep;
     if (!session) delete rest.delegated;
-    if (!keepAgentState) {
-      delete rest.scrollback;
-      delete rest.agentSession;
-    } else if (!session) {
+    if (dropScrollback) delete rest.scrollback;
+    if (!session) {
       delete rest.agentSession;
     } else if (hibernation && hibernation.runtime === session.runtime) {
       // Asleep now: the next launch mounts it asleep (cleanupTransientTerminalState).
@@ -942,8 +976,8 @@ export function stripTransientPaneState(node: PaneNode, keepAgentState = false):
     }
     return rest;
   }
-  const a = stripTransientPaneState(node.a, keepAgentState);
-  const b = stripTransientPaneState(node.b, keepAgentState);
+  const a = stripTransientPaneState(node.a, keepScrollback);
+  const b = stripTransientPaneState(node.b, keepScrollback);
   return a === node.a && b === node.b ? node : { ...node, a, b };
 }
 
@@ -1083,7 +1117,7 @@ export async function healColdTerminalAgentSessions(
   lookup: (paneId: string) => Promise<SessionStartRecord | null>,
 ): Promise<PaneNode> {
   if (node.kind === "leaf") {
-    if (isRemotePath(node.cwd)) return node;
+    if (isRemotePath(node.cwd) || node.engineChat) return node;
     const start = await lookup(node.paneId).catch(() => null);
     const session = mergeSessionStart(node.agentSession, start);
     // A pane restored asleep keeps waiting for the user's Resume: the healed
@@ -1139,6 +1173,7 @@ function releaseTerminalPanePty(leaf: TerminalLeaf | null | undefined, paneId: s
     void window.spark.pty.detach(paneId).catch(() => undefined);
     return;
   }
+  if (leaf?.engineChat) closeEngineChat(paneId);
   void window.spark.pty.dispose(paneId).catch(() => undefined);
 }
 
@@ -1296,6 +1331,7 @@ export interface AgentTerminalTabOptions {
   openedBy?: string;
   delegated?: boolean;
   agentOwner?: TerminalAgentOwner;
+  agentPermission?: AgentPermission;
   nativeClaudeProfileId?: string;
   nativeGrokProfileId?: string;
   // Opened at the request of a program in one of the user's own panes
@@ -1308,6 +1344,18 @@ export interface AgentTerminalTabOptions {
   // The past session autorun resumes: the pane names it from the start, so
   // nothing resumes it a second time before its agent is detected.
   agentSession?: TerminalAgentSession;
+  // The tab shows this chat, which already runs for `paneId`.
+  chat?: { paneId: string; engineChat: TerminalLeafEngineChat };
+  // A Chat the user started, with the message it sends by itself: `autorun`
+  // is the agent's own launch command, and the tab is the one to show.
+  chatStart?: { runtime: TerminalAgentSession["runtime"]; settings: ChatSettings; message: ComposerDraft };
+}
+
+function startedChat(root: TerminalLeaf, { runtime, settings, message }: NonNullable<AgentTerminalTabOptions["chatStart"]>): TerminalLeaf {
+  const launched = engineChatLaunch({ ...root, worker: createManualAgentLaunchWorker(runtime, root.paneId) });
+  if (!launched.engineChat) return launched;
+  keepFirstMessage(root.paneId, message);
+  return { ...launched, engineChat: { ...launched.engineChat, settings } };
 }
 
 function resumedAgentFields(session: TerminalAgentSession, paneId: string): Pick<TerminalLeaf, "agentSession" | "worker"> {
@@ -1334,16 +1382,17 @@ export function appendAgentTerminalToWorkspaceLayout(
   group: TabGroup | null;
 } {
   const tabId = makeId("term");
-  const paneId = makeId("pane");
+  const paneId = options?.chat?.paneId ?? makeId("pane");
   const tab: TerminalTab = {
     id: tabId,
     kind: "terminal",
     title: options?.title?.trim() || "terminals",
-    root: {
+    root: options?.chatStart ? startedChat(leaf(paneId, options.cwd, options.autorun), options.chatStart) : {
       ...leaf(paneId, options?.cwd, options?.autorun, options?.origin),
       ...(options?.openedBy ? { openedBy: options.openedBy } : {}),
       ...(options?.delegated ? { delegated: true } : {}),
       ...(options?.agentOwner ? { agentOwner: options.agentOwner } : {}),
+      ...(options?.agentPermission ? { agentPermission: options.agentPermission } : {}),
       ...(options?.nativeClaudeProfileId
         ? { nativeClaudeProfileId: options.nativeClaudeProfileId }
         : {}),
@@ -1351,6 +1400,7 @@ export function appendAgentTerminalToWorkspaceLayout(
         ? { nativeGrokProfileId: options.nativeGrokProfileId }
         : {}),
       ...(options?.agentSession ? resumedAgentFields(options.agentSession, paneId) : {}),
+      ...(options?.chat ? { engineChat: options.chat.engineChat } : {}),
     },
     activePaneId: paneId,
     ...(options?.origin?.kind === "phone" || (options?.requestedFromPane && !options.color)
@@ -1366,6 +1416,7 @@ export function appendAgentTerminalToWorkspaceLayout(
       ...layout,
       // Keep the frozen activeId untouched: bridge-created terminals never
       // steal focus, including when their workspace is hidden.
+      ...(options?.chatStart ? { activeId: tabId } : {}),
       tabs: normalizeTerminalTitles(normalizeTabGroups(grouped?.tabs ?? placed)),
     },
     tabId,
@@ -1464,6 +1515,7 @@ export interface UseTabsApi {
   // Tab groups of the strip on screen (rules in tabGroups.ts). A drop from
   // the strip moves a tab and sets its group in one step.
   moveTabInStrip: (tabId: TabId, drop: StripDrop) => void;
+  moveGroupInStrip: (drop: StripDrop) => void;
   // A new, unnamed group holding this tab; returns its id.
   createTabGroup: (tabId: TabId) => string;
   addTabToGroup: (tabId: TabId, groupId: string) => void;
@@ -1482,7 +1534,7 @@ export interface UseTabsApi {
     autorun?: string,
     options?: {
       focus?: boolean;
-      agentView?: TerminalLeaf["agentView"];
+      view?: LaunchView;
       machineAttachment?: TerminalLeaf["machineAttachment"];
       guestSession?: string;
       agentSession?: TerminalAgentSession | null;
@@ -1493,6 +1545,10 @@ export interface UseTabsApi {
       color?: string;
       manualAgentRuntime?: TerminalAgentSession["runtime"];
       chatDraft?: string;
+      engineChat?: TerminalLeafEngineChat;
+      paneId?: string;
+      chatStart?: { settings: ChatSettings; message: ComposerDraft };
+      replaceTab?: TabId;
     },
   ) => TabId;
   // Create a terminal tab owned by a bridge caller (agent-socket
@@ -1669,7 +1725,9 @@ export interface UseTabsApi {
   // the visible workspace only): an Antigravity pane going to sleep names
   // the conversation its agy holds open.
   setPaneAgentSession: (paneId: string, session: TerminalAgentSession) => void;
-  setPaneAgentView: (paneId: string, view: "terminal" | "chat") => void;
+  // A pane's whole leaf, wherever it is: a session moving between Chat and
+  // Terminal changes several fields that must never be seen half changed.
+  updateTerminalLeaf: (paneId: string, next: (leaf: TerminalLeaf) => TerminalLeaf) => void;
   // The pane's "Keep running" pin: agent hibernation never stops a pinned pane.
   setLeafKeepAwake: (tabId: TabId, paneId: string, keepAwake: boolean) => void;
   // Rename a leaf's paneId. The caller must dispose the old PTY when it is
@@ -1684,7 +1742,7 @@ export interface UseTabsApi {
     tabId: TabId,
     paneId: string,
     options?: {
-      agentView?: TerminalLeaf["agentView"];
+      view?: LaunchView;
       rootWidth?: number;
       rootHeight?: number;
       cwd?: string;
@@ -1724,24 +1782,13 @@ export interface UseTabsApi {
   // focus:false so a preview never yanks the user off their chat — the tab
   // still appears in the workspace tab strip to click into.
   newPreviewTab: (url: string, options?: { runId?: string | null; workspaceId?: string | null; focus?: boolean; partition?: string; group?: string }) => TabId;
-  // Open (or relabel) the runs tab bound to a chat. Each chat owns exactly
-  // one runs tab. `focus` selects it too — true for explicit navigation,
-  // false for the background "ensure the active chat has a tab" effect.
-  openRunsTab: (runId: string, title: string, focus: boolean) => TabId;
-  hideRunsTabs: () => void;
-  // Focus the workspace's single Automations tab if one already exists, else
-  // append a fresh one and focus it. Singleton-ish like the Runs tab — there
-  // is only ever one Automations surface per workspace.
-  openAutomationsTab: () => TabId;
   // Focus the single Usage tab if one is open, else append a fresh one and
-  // focus it. Singleton like Automations — the analytics it shows are
+  // focus it. A singleton: the analytics it shows are
   // machine-wide, so a second copy would show the same thing twice.
   openUsageTab: () => TabId;
-  // Append a fresh untitled whiteboard tab and focus it (one draft per call,
-  // not a singleton). See WhiteboardTab in types.ts for the draft contract.
-  newWhiteboardTab: () => TabId;
+  // Focus the workspace's single Home tab, else append one and focus it.
+  openHomeTab: () => TabId;
   openWorkspaceTab: (tool: WorkspaceView, source?: { tabId: string; paneId: string }) => void;
-  saveWhiteboardTabAs: (id: TabId, entry: FsEntry) => void;
   // Open (or focus) the diff tab for a changed file. Identity is
   // (path, staged) — the same file can have a Working Tree tab and a Staged
   // tab open side by side, exactly like VS Code's separate diff editors.
@@ -1756,10 +1803,6 @@ export interface UseTabsApi {
   // Opens as a VS Code-style preview (next commit file replaces it) unless
   // options.pin, which also promotes an existing preview to persistent.
   openCommitDiffTab: (path: string, commitHash: string, options?: { pin?: boolean }) => TabId;
-  // Focus the workspace's review tab, or open it.
-  openReviewTab: () => TabId;
-  // Close the runs tab bound to a chat (used when the chat is deleted).
-  closeRunsTabFor: (runId: string) => void;
   closeWorkerTerminalTabFor: (runId: string) => void;
   // run.deleted cleanup for background workspaces: purge the dead run's owned
   // tabs from the frozen live-snapshot map and the inactive-layout mirror so
@@ -1771,30 +1814,26 @@ export interface UseTabsApi {
   // in whichever workspace holds the tab: a viewer saves its last scroll as it
   // unmounts, after a workspace switch has already swapped the tab list.
   setEditorView: (id: TabId, path: string, patch: EditorViewPatch) => void;
-  // The same for a diff, review, Automations or Usage tab (tabView.ts).
+  // The same for a diff, review or Usage tab (tabView.ts).
   setTabView: (id: TabId, scope: string, patch: Record<string, unknown>) => void;
   // Promote a preview commit-diff tab to persistent (double-click its pill).
   pinDiffTab: (id: TabId) => void;
   setEditorEntry: (oldPath: string, entry: FsEntry) => void;
   closeEditorByPath: (path: string) => void;
   setActiveEditorPath: (path: string) => void;
-  setActiveRunId: (runId: string | null) => void;
   setPreviewUrl: (id: TabId, url: string) => void;
   // Saves a browser tab's zoom or device view with its record for a restart.
   setPreviewView: (id: TabId, view: PreviewTabView) => void;
   closePreviewTab: (id: TabId) => void;
-  registerDispose: (id: TabId, fn: () => void) => void;
 }
 
 export function useTabs(
   workspaceId: string | null,
   defaultCwd?: string,
   terminalScrollbackLineLimit = TERMINAL_SCROLLBACK_LINE_LIMIT_DEFAULT,
-  // Mirrors the restoreAgentSessions preference: when true, persisted layouts
-  // keep each pane's scrollback + agent-session pointer so a relaunch can
-  // replay output and `--resume`. False (default, and pre-preferences-load)
-  // persists layout/cwd only — the fresh-shell contract.
-  persistAgentState = false,
+  // Mirrors the restoreTerminalOutput preference: whether persisted layouts
+  // may hold each pane's scrollback.
+  keepScrollback = true,
   // Mirrors the rememberFileViews preference: a file opens again with the
   // view it was left with, after its tab closed too (fileViews.ts).
   rememberFileViews = true,
@@ -1899,8 +1938,8 @@ export function useTabs(
   activeIdRef.current = activeId;
   const terminalScrollbackLineLimitRef = useRef(normalizedTerminalScrollbackLineLimit);
   terminalScrollbackLineLimitRef.current = normalizedTerminalScrollbackLineLimit;
-  const persistAgentStateRef = useRef(persistAgentState);
-  persistAgentStateRef.current = persistAgentState;
+  const keepScrollbackRef = useRef(keepScrollback);
+  keepScrollbackRef.current = keepScrollback;
   const rememberFileViewsRef = useRef(rememberFileViews);
   rememberFileViewsRef.current = rememberFileViews;
   const fileViews = useMemo(() => createFileViewMemory(window.localStorage, () => rememberFileViewsRef.current), []);
@@ -1931,7 +1970,6 @@ export function useTabs(
     let cancelled = false;
     let idleHandle: number | null = null;
     let timeoutHandle: number | null = null;
-    const restoreAtBoot = window.spark.preferences.load().then(prefs => prefs.restoreAgentSessions === true).catch(() => false);
     const scheduleNext = () => {
       if (cancelled || pendingWorkspaceIds.length === 0) return;
       const warmOne = async () => {
@@ -1952,12 +1990,9 @@ export function useTabs(
           const loaded = loadPersisted(candidate, normalizedTerminalScrollbackLineLimit, rootCwd);
           if (loaded) {
             const state = initialTabsStateFromPersisted(loaded);
-            const restore = await restoreAtBoot;
-            if (restore) {
-              state.tabs = await Promise.all(state.tabs.map(async tab => tab.kind === "terminal"
-                ? { ...tab, root: await healColdTerminalAgentSessions(tab.root, paneId => window.spark.agentSession.latestStart(paneId)) }
-                : tab));
-            }
+            state.tabs = await Promise.all(state.tabs.map(async tab => tab.kind === "terminal"
+              ? { ...tab, root: await healColdTerminalAgentSessions(tab.root, paneId => window.spark.agentSession.latestStart(paneId)) }
+              : tab));
             if (cancelled || quitActiveAgentPaneIdsRef.current !== null) return;
             // A click can hydrate this workspace while the registry lookup is
             // in flight. Its live layout always wins over the cold snapshot.
@@ -1966,7 +2001,7 @@ export function useTabs(
               scrollbackLineLimit: normalizedTerminalScrollbackLineLimit,
               state,
             });
-            if (restore && state.tabs.some(tab => tab.kind === "terminal" && collectLeaves(tab.root).some(pane => pane.agentSession?.active === true))) {
+            if (state.tabs.some(tab => tab.kind === "terminal" && collectLeaves(tab.root).some(pane => pane.agentSession?.active === true || restingAgent(pane)))) {
               liveWorkspaceTabsRef.current.set(candidate, { tabs: state.tabs, activeId: state.activeId });
               closedChatRunIdsByWorkspaceRef.current.set(candidate, new Set(state.closedChatRunIds));
               setInactiveWorkspaceLayouts(current => upsertInactiveWorkspaceLayout(current, {
@@ -1998,7 +2033,7 @@ export function useTabs(
 
   // When the workspace switches, swap tabs to that workspace's live in-memory
   // snapshot first, then fall back to its persisted layout. Persistence strips
-  // derived Runs tabs; the live snapshot keeps them so switching away from a
+  // worker terminals; the live snapshot keeps them so switching away from a
   // workspace and back restores the exact workbench tab the user was on.
   //
   // initialTabsState parses localStorage exactly once (was three reads
@@ -2031,7 +2066,7 @@ export function useTabs(
       const limit = terminalScrollbackLineLimitRef.current;
       window.requestAnimationFrame(() => {
         window.setTimeout(
-          () => persist(ws, t, a, limit, persistAgentStateRef.current, closedIds),
+          () => persist(ws, t, a, limit, keepScrollbackRef.current, closedIds),
           0,
         );
       });
@@ -2147,15 +2182,15 @@ export function useTabs(
       // pairs `tabs` with the workspace they actually belong to.
       const { workspaceId: ws, tabs: t, activeId: a } = persistPayloadRef.current;
       const closed = ws ? closedChatRunIdsByWorkspaceRef.current.get(ws) : null;
-      persist(ws, t, a, normalizedTerminalScrollbackLineLimit, persistAgentStateRef.current, closed ? Array.from(closed) : undefined);
+      persist(ws, t, a, normalizedTerminalScrollbackLineLimit, keepScrollbackRef.current, closed ? Array.from(closed) : undefined);
     }, 300);
     return () => {
       if (persistTimer.current !== null) window.clearTimeout(persistTimer.current);
     };
-    // persistAgentState in the deps: flipping the Settings toggle re-persists
-    // promptly, so turning restore OFF scrubs pointers/scrollback from storage
-    // instead of leaving them until the next layout change.
-  }, [tabs, activeId, workspaceId, normalizedTerminalScrollbackLineLimit, persistAgentState]);
+    // keepScrollback in the deps: flipping the Settings toggle re-persists
+    // promptly, so turning it OFF scrubs scrollback from storage instead of
+    // leaving it until the next layout change.
+  }, [tabs, activeId, workspaceId, normalizedTerminalScrollbackLineLimit, keepScrollback]);
 
   // Flush any pending persist on unmount so a layout change made just
   // before the component tears down isn't lost. Empty deps → runs only on
@@ -2168,28 +2203,9 @@ export function useTabs(
         persistTimer.current = null;
         const { workspaceId: ws, tabs: t, activeId: a } = persistPayloadRef.current;
         const closed = ws ? closedChatRunIdsByWorkspaceRef.current.get(ws) : null;
-        persist(ws, t, a, terminalScrollbackLineLimitRef.current, persistAgentStateRef.current, closed ? Array.from(closed) : undefined);
+        persist(ws, t, a, terminalScrollbackLineLimitRef.current, keepScrollbackRef.current, closed ? Array.from(closed) : undefined);
       }
     };
-  }, []);
-
-  // Per-tab dispose callbacks (PTY teardown, etc.). We hold them in a ref
-  // so registration can happen at any time without forcing a re-render.
-  const disposers = useRef(new Map<TabId, () => void>());
-  const registerDispose = useCallback((id: TabId, fn: () => void) => {
-    disposers.current.set(id, fn);
-  }, []);
-
-  const fireDispose = useCallback((id: TabId) => {
-    const fn = disposers.current.get(id);
-    if (fn) {
-      try {
-        fn();
-      } catch {
-        /* dispose is best-effort */
-      }
-      disposers.current.delete(id);
-    }
   }, []);
 
   // The single choke point for "focus this tab". A docked tab has no pill and
@@ -2245,11 +2261,10 @@ export function useTabs(
           // tabs left → empty-workspace state). See nearestFreeTabId.
           return nearestFreeTabId(next, idx);
         });
-        fireDispose(id);
         return normalizeTerminalTitles(next);
       });
     },
-    [fireDispose, fileViews],
+    [fileViews],
   );
 
   const closeOthers = useCallback(
@@ -2266,14 +2281,13 @@ export function useTabs(
         const removed = curr.filter((t) => !next.some((kept) => kept.id === t.id));
         for (const t of removed) {
           disposeTerminalTabPanes(t);
-          fireDispose(t.id);
         }
         for (const view of viewsLeaving(curr, next)) fileViews.remember(view);
         setActiveId(keepId);
         return normalizeTerminalTitles(next);
       });
     },
-    [fireDispose, fileViews],
+    [fileViews],
   );
 
   // Read the latest tabs through a ref so cycleBy keeps a stable identity
@@ -2317,6 +2331,13 @@ export function useTabs(
   const moveTabInStrip = useCallback((tabId: TabId, drop: StripDrop) => {
     setTabs((curr) => {
       const next = applyStripDrop(curr, tabId, drop);
+      return next === curr ? curr : normalizeTerminalTitles(next);
+    });
+  }, []);
+
+  const moveGroupInStrip = useCallback((drop: StripDrop) => {
+    setTabs((curr) => {
+      const next = applyGroupDrop(curr, drop);
       return next === curr ? curr : normalizeTerminalTitles(next);
     });
   }, []);
@@ -2408,7 +2429,7 @@ export function useTabs(
           next.tabs,
           next.activeId,
           terminalScrollbackLineLimitRef.current,
-          persistAgentStateRef.current,
+          keepScrollbackRef.current,
           closed ? Array.from(closed) : undefined,
         );
       }
@@ -2473,7 +2494,7 @@ export function useTabs(
       autorun?: string,
       options?: {
         focus?: boolean;
-        agentView?: TerminalLeaf["agentView"];
+        view?: LaunchView;
         machineAttachment?: TerminalLeaf["machineAttachment"];
         guestSession?: string;
         agentSession?: TerminalAgentSession | null;
@@ -2484,19 +2505,25 @@ export function useTabs(
         color?: string;
         manualAgentRuntime?: TerminalAgentSession["runtime"];
         chatDraft?: string;
+        engineChat?: TerminalLeafEngineChat;
+        /** Of a chat that already runs, for the tab that shows it from now on. */
+        paneId?: string;
+        /** What a new chat starts with, and the message it sends by itself. */
+        chatStart?: { settings: ChatSettings; message: ComposerDraft };
+        /** The Home tab this one takes the place of. */
+        replaceTab?: TabId;
       },
     ): TabId => {
       const id = makeId("term");
-      const paneId = makeId("pane");
+      const paneId = options?.paneId ?? makeId("pane");
       const root = leaf(paneId, cwd, autorun);
       if (options?.machineAttachment) root.machineAttachment = options.machineAttachment;
       if (options?.guestSession) root.guestSession = options.guestSession;
       // Durable resume pointer (Claude launches only) — set at creation so it is
       // persisted immediately, independent of post-hoc discovery.
       if (options?.agentSession) root.agentSession = options.agentSession;
-      if (options?.agentView === "chat") root.agentView = "chat";
       if (options?.manualAgentRuntime) {
-        if (options.chatDraft) root.chatDraft = { runtime: options.manualAgentRuntime, current: options.chatDraft };
+        if (options.chatDraft) root.chatDraft = options.chatDraft;
         root.worker = createManualAgentLaunchWorker(options.manualAgentRuntime, paneId);
       }
       if (root.worker && options?.nativeCodexProfileId) {
@@ -2508,16 +2535,27 @@ export function useTabs(
       if (root.worker && options?.nativeGrokProfileId) {
         root.worker.nativeGrokProfileId = options.nativeGrokProfileId;
       }
+      const launched = options?.view === "chat" ? engineChatLaunch(root) : root;
+      if (launched.engineChat && !launched.engineChat.nativeSessionId && !launched.engineChat.settings && !launched.engineChat.asksFirst) {
+        const chosen = chosenAgent().settings[launched.engineChat.runtime];
+        if (chosen && Object.keys(chosen).length) launched.engineChat = { ...launched.engineChat, settings: chosen };
+      }
+      if (options?.chatStart && launched.engineChat) {
+        launched.engineChat = { ...launched.engineChat, settings: options.chatStart.settings };
+        keepFirstMessage(paneId, options.chatStart.message);
+      }
       setTabs((curr) => {
         const tab: TerminalTab = {
           id,
           kind: "terminal",
           title: options?.title?.trim() || "terminals",
-          root,
+          root: options?.engineChat ? leafInChat(root, options.engineChat) : launched,
           activePaneId: paneId,
           ...(options?.color ? { color: options.color } : {}),
         };
-        return normalizeTerminalTitles([...curr, tab]);
+        const replaced = options?.replaceTab ? curr.find((t) => t.id === options.replaceTab && t.kind === "home") : undefined;
+        if (replaced?.group) tab.group = replaced.group;
+        return normalizeTerminalTitles(replaced ? curr.map((t) => (t === replaced ? tab : t)) : [...curr, tab]);
       });
       if (options?.focus !== false) setActiveId(id);
       return id;
@@ -2528,12 +2566,13 @@ export function useTabs(
   const newAgentTerminalTab = useCallback(
     (options?: AgentTerminalTabOptions): { tabId: TabId; paneId: string; group?: string } => {
       const id = makeId("term");
-      const paneId = makeId("pane");
+      const paneId = options?.chat?.paneId ?? makeId("pane");
       const root = {
         ...leaf(paneId, options?.cwd, options?.autorun, options?.origin),
         ...(options?.openedBy ? { openedBy: options.openedBy } : {}),
         ...(options?.delegated ? { delegated: true } : {}),
         ...(options?.agentOwner ? { agentOwner: options.agentOwner } : {}),
+        ...(options?.agentPermission ? { agentPermission: options.agentPermission } : {}),
         ...(options?.nativeClaudeProfileId
           ? { nativeClaudeProfileId: options.nativeClaudeProfileId }
           : {}),
@@ -2541,6 +2580,7 @@ export function useTabs(
           ? { nativeGrokProfileId: options.nativeGrokProfileId }
           : {}),
         ...(options?.agentSession ? resumedAgentFields(options.agentSession, paneId) : {}),
+        ...(options?.chat ? { engineChat: options.chat.engineChat } : {}),
       };
       const title = options?.title?.trim() || "terminals";
       const color =
@@ -2988,7 +3028,6 @@ export function useTabs(
             agentSession?.runtime ?? workerSessionsRuntime(autorun);
           if (launchRuntime) {
             newLeaf.worker = createManualAgentLaunchWorker(launchRuntime, fresh);
-            if (launchView(inheritedCwd) === "chat") newLeaf.agentView = "chat";
           }
           const root = splitAtLeaf(
             t.root,
@@ -2996,7 +3035,7 @@ export function useTabs(
             direction,
             // Inherit cwd from the source pane so a split reflects the user's
             // current shell directory rather than dropping back to project root.
-            newLeaf,
+            launchView(inheritedCwd) === "chat" ? engineChatLaunch(newLeaf) : newLeaf,
           );
           // Splitting a zoomed pane unzooms (the other panes need to be
           // visible again so the new split is meaningful).
@@ -3031,6 +3070,7 @@ export function useTabs(
         direction: TerminalSplit["direction"];
         position: "before" | "after";
         mode: "split" | "line";
+        ratio?: number;
       },
     ): boolean => {
       if (tabId === hostTabId) return false;
@@ -3091,7 +3131,7 @@ export function useTabs(
                 target.direction,
                 cell,
                 target.position,
-                { rebalanceLine: target.mode === "line" },
+                { rebalanceLine: target.mode === "line", ratio: target.ratio },
               )
             : (() => {
                 const add = smartAddTarget(destination.root, 1600, 900);
@@ -3333,12 +3373,7 @@ export function useTabs(
         if (dropped) {
           setActiveId((active) => {
             if (active !== targetTabId) return active;
-            // Prefer a top-strip (non-run-owned) tab so closing a worker tab's
-            // last pane doesn't strand the active id on a hidden worker/runs tab.
-            const isRunOwned = (t: Tab) =>
-              (t.kind === "terminal" && t.scope?.kind === "workers") ||
-              t.kind === "runs";
-            const topStrip = next.filter((t) => !isRunOwned(t));
+            const topStrip = next.filter((t) => !isRunOwnedTab(t));
             return topStrip[topStrip.length - 1]?.id ?? next[next.length - 1]?.id ?? null;
           });
         }
@@ -3605,20 +3640,19 @@ export function useTabs(
     [],
   );
 
-  const updatePaneLeaf = useCallback(
-    <K extends "hibernation" | "agentSession" | "agentView">(paneId: string, key: K, next: (leaf: TerminalLeaf) => TerminalLeaf[K]) => {
+  const updateTerminalLeaf = useCallback(
+    (paneId: string, next: (leaf: TerminalLeaf) => TerminalLeaf) => {
       const updateTabs = (currentTabs: Tab[]): Tab[] => {
         let changed = false;
         const nextTabs = currentTabs.map((tab) => {
           if (tab.kind !== "terminal") return tab;
           const leaf = findLeaf(tab.root, paneId);
           if (!leaf) return tab;
-          const value = next(leaf);
-          if ((leaf[key] ?? null) === (value ?? null)) return tab;
-          const root = setLeafField(tab.root, paneId, key, value);
-          if (root === tab.root) return tab;
+          const updated = next(leaf);
+          if (updated === leaf) return tab;
+          const root = replaceLeafNode(tab.root, paneId, updated);
           changed = true;
-          return { ...tab, root };
+          return tabOfAgent({ ...tab, root }, leaf, updated);
         });
         return changed ? nextTabs : currentTabs;
       };
@@ -3646,6 +3680,18 @@ export function useTabs(
     [],
   );
 
+  // What a pane's terminal reports late (its exit, a captured session) must
+  // not land on a pane whose session Chat owns now.
+  const updatePaneLeaf = useCallback(
+    <K extends "hibernation" | "agentSession">(paneId: string, key: K, next: (leaf: TerminalLeaf) => TerminalLeaf[K]) =>
+      updateTerminalLeaf(paneId, (leaf) => {
+        if (showsEngineChat(leaf)) return leaf;
+        const value = next(leaf);
+        return (leaf[key] ?? null) === (value ?? null) ? leaf : { ...leaf, [key]: value };
+      }),
+    [updateTerminalLeaf],
+  );
+
   const updatePaneHibernation = useCallback(
     (paneId: string, next: (current: TerminalLeafHibernation | null) => TerminalLeafHibernation | null) =>
       updatePaneLeaf(paneId, "hibernation", (leaf) => next(leaf.hibernation ?? null)),
@@ -3654,11 +3700,6 @@ export function useTabs(
 
   const setPaneAgentSession = useCallback(
     (paneId: string, session: TerminalAgentSession) => updatePaneLeaf(paneId, "agentSession", () => session),
-    [updatePaneLeaf],
-  );
-
-  const setPaneAgentView = useCallback(
-    (paneId: string, view: "terminal" | "chat") => updatePaneLeaf(paneId, "agentView", () => view),
     [updatePaneLeaf],
   );
 
@@ -3723,7 +3764,7 @@ export function useTabs(
       tabId: TabId,
       paneId: string,
       options?: {
-        agentView?: TerminalLeaf["agentView"];
+        view?: LaunchView;
         rootWidth?: number;
         rootHeight?: number;
         cwd?: string;
@@ -3749,8 +3790,7 @@ export function useTabs(
           const newLeaf = leaf(paneId, options?.cwd, options?.autorun);
           if (options?.worker !== undefined) newLeaf.worker = options.worker;
           if (options?.agentSession) newLeaf.agentSession = options.agentSession;
-          if (options?.agentView === "chat") newLeaf.agentView = "chat";
-          const root = splitAtLeaf(t.root, target.paneId, target.direction, newLeaf);
+          const root = splitAtLeaf(t.root, target.paneId, target.direction, options?.view === "chat" ? engineChatLaunch(newLeaf) : newLeaf);
           return { ...t, root, activePaneId: paneId };
         }),
       );
@@ -3960,7 +4000,7 @@ export function useTabs(
         tabsRef.current,
         activeIdRef.current,
         terminalScrollbackLineLimitRef.current,
-        persistAgentStateRef.current,
+        keepScrollbackRef.current,
         closedChatRunIdsArray(),
       );
     }
@@ -3973,40 +4013,16 @@ export function useTabs(
       // empty-workspace state. The run stays on disk and reachable via the
       // chat-history popover; the closedChatRunIds marker added above keeps
       // syncChatTabsToRuns from resurrecting the tab on the next runs refresh.
-      //
-      // Browser tabs remain workspace surfaces when their originating chat
-      // closes. Only the chat's ephemeral Runs surface goes away with it.
-      const doomedIds = new Set<TabId>(
-        curr
-          .filter(
-            (t) =>
-              (t.kind === "runs" && t.runId === runId),
-          )
-          .map((t) => t.id),
-      );
-      const next = curr.filter((t) => t.id !== runId && !doomedIds.has(t.id));
-      for (const id of doomedIds) fireDispose(id);
-      // Reroute the active selection away from anything this close just made
-      // unreachable — the closed tabs themselves, or the run's remaining
-      // worker terminals (pill-less once the owning chat is gone). NEVER fall
-      // back onto a run-owned tab either; empty state beats a stranding.
-      // Scoped to THIS run's tabs: closing an unrelated chat while viewing
-      // another (still-open) run's worker must not yank the view.
-      const ownedByClosedRun = (t: Tab) =>
-        (t.kind === "terminal" && t.scope?.kind === "workers" && t.scope.runId === runId) ||
-        (t.kind === "runs" && t.runId === runId);
+      // Browser tabs and worker terminals stay: they are workspace surfaces.
+      const next = curr.filter((t) => t.id !== runId);
       setActiveId((active) => {
-        if (!active) return active;
-        const activeTab = next.find((t) => t.id === active);
-        const stranded = !activeTab || ownedByClosedRun(activeTab);
-        if (!stranded) return active;
+        if (!active || next.some((t) => t.id === active)) return active;
         const fallbackChat = next.find((t) => t.kind === "chat");
-        const fallbackFree = next.find((t) => !isRunOwnedTab(t));
-        return fallbackChat?.id ?? fallbackFree?.id ?? null;
+        return fallbackChat?.id ?? nearestFreeTabId(next, 0);
       });
       return next;
     });
-  }, [fireDispose]);
+  }, []);
 
   const renameChatTab = useCallback((id: TabId, title: string) => {
     const trimmed = title.trim();
@@ -4060,71 +4076,9 @@ export function useTabs(
     [],
   );
 
-  // Open (or relabel) the Runs tab for the selected chat. Runs tabs are
-  // chat-scoped and ephemeral in the workbench: switching chats removes the
-  // previous chat's Runs tab from the visible tab strip.
-  const openRunsTab = useCallback(
-    (runId: string, title: string, focus: boolean): TabId => {
-      const existingId = tabsRef.current.find(
-        (t): t is RunsTab => t.kind === "runs" && t.runId === runId,
-      )?.id;
-      const resultId = existingId ?? makeId("runs");
-      setTabs((curr) => {
-        const scoped = curr.filter((t) => t.kind !== "runs" || t.runId === runId);
-        const existing = scoped.find(
-          (t): t is RunsTab => t.kind === "runs" && t.runId === runId,
-        );
-        if (existing) {
-          if (existing.title === title && scoped.length === curr.length) {
-            if (focus) setActiveId(existing.id);
-            return curr;
-          }
-          const next = scoped.map((t) => (t.id === existing.id ? { ...t, title } : t));
-          setActiveId((active) =>
-            focus || !active || !next.some((tab) => tab.id === active) ? resultId : active,
-          );
-          return next;
-        }
-        const tab: RunsTab = { id: resultId, kind: "runs", title, runId };
-        const next = [...scoped, tab];
-        setActiveId((active) =>
-          focus || !active || !next.some((item) => item.id === active) ? resultId : active,
-        );
-        return next;
-      });
-      return resultId;
-    },
-    [],
-  );
-
-  // Open the workspace's single Automations tab. Like the Runs tab it is a
-  // singleton: focus the existing one if present, otherwise append a fresh
-  // tab. The existence check + setActiveId both run INSIDE the updater so a
-  // double-click on "+ New automations" never stacks two tabs (tabsRef can be
-  // stale in the same event as a preceding tab mutation).
-  const openAutomationsTab = useCallback((): TabId => {
-    const existingId = tabsRef.current.find(
-      (t): t is AutomationsTab => t.kind === "automations",
-    )?.id;
-    const resultId = existingId ?? makeId("automations");
-    setTabs((curr) => {
-      const existing = curr.find(
-        (t): t is AutomationsTab => t.kind === "automations",
-      );
-      if (existing) {
-        setActiveId(existing.id);
-        return curr;
-      }
-      const tab: AutomationsTab = { id: resultId, kind: "automations", title: "Automations" };
-      setActiveId(resultId);
-      return [...curr, tab];
-    });
-    return resultId;
-  }, []);
-
-  // Open the single Usage tab. Same singleton shape as openAutomationsTab,
-  // including the existence check inside the updater so a double click never
-  // stacks two.
+  // Open the single Usage tab. The existence check and setActiveId run inside
+  // the updater so a double click never stacks two (tabsRef can be stale in
+  // the same event as a preceding tab mutation).
   const openUsageTab = useCallback((): TabId => {
     const existingId = tabsRef.current.find((t): t is UsageTab => t.kind === "usage")?.id;
     const resultId = existingId ?? makeId("usage");
@@ -4141,8 +4095,17 @@ export function useTabs(
     return resultId;
   }, []);
 
-  // A workspace has one editable notebook. Move the existing surface so a
-  // second editor cannot overwrite changes from the first.
+  const openHomeTab = useCallback((): TabId => {
+    const id = tabsRef.current.find((t) => t.kind === "home")?.id ?? makeId("home");
+    setTabs((curr) => {
+      const existing = curr.find((t) => t.kind === "home");
+      setActiveId(existing?.id ?? id);
+      return existing ? curr : [...curr, { id, kind: "home", title: "Home" }];
+    });
+    return id;
+  }, []);
+
+  // A workspace has one tab per tool. Opening it again moves that tab.
   const openWorkspaceTab = useCallback((tool: WorkspaceView, source?: { tabId: string; paneId: string }) => {
     const current = tabsRef.current;
     const existing = current.find(t => t.kind === "workspace" && t.tool === tool);
@@ -4151,6 +4114,8 @@ export function useTabs(
     if (source) {
       dockTabInTerminal(id, source.tabId, {
         paneId: source.paneId, direction: "horizontal", position: "after", mode: "split",
+        // A phone is narrow: the chat beside it keeps the room.
+        ...(tool === "simulator" && { ratio: 0.63 }),
       });
     } else {
       if (existing) undockTab(id);
@@ -4158,21 +4123,9 @@ export function useTabs(
     }
   }, [dockTabInTerminal, undockTab]);
 
-  // Append a fresh untitled whiteboard tab and focus it. NOT a singleton:
-  // each "+ New whiteboard" starts its own draft board. The board content is
-  // owned by the WhiteboardFilePreview draft map (keyed by this tab id); the
-  // first save-as swaps the tab for an editor tab bound to the file.
-  const newWhiteboardTab = useCallback((): TabId => {
-    const id = makeId("board");
-    const tab: WhiteboardTab = { id, kind: "whiteboard", title: "Untitled whiteboard" };
-    setTabs((curr) => [...curr, tab]);
-    setActiveId(id);
-    return id;
-  }, []);
-
   // Open (or focus) a changed file's diff tab. Existence check + setActiveId
   // both run INSIDE the updater (same double-click race note as
-  // openAutomationsTab above).
+  // openUsageTab above).
   // The diff tab the chat's changed-file links share (diffTabOpen.ts). Set
   // inside the updater, from the state the open really landed on.
   const chatDiffTabRef = useRef<ChatDiffTab | null>(null);
@@ -4267,24 +4220,6 @@ export function useTabs(
     [],
   );
 
-  // The review tab is a singleton per workspace, like Automations: the
-  // existence check runs inside the updater so a double click opens one.
-  const openReviewTab = useCallback((): TabId => {
-    const existingId = tabsRef.current.find((t): t is DiffTab => t.kind === "diff" && t.review === true)?.id;
-    const resultId = existingId ?? makeId("review");
-    setTabs((curr) => {
-      const existing = curr.find((t): t is DiffTab => t.kind === "diff" && t.review === true);
-      if (existing) {
-        setActiveId(existing.id);
-        return curr;
-      }
-      const tab: DiffTab = { id: resultId, kind: "diff", title: "Review changes", path: "", staged: false, review: true };
-      setActiveId(resultId);
-      return [...curr, tab];
-    });
-    return resultId;
-  }, []);
-
   const setLeafScrollback = useCallback(
     (tabId: TabId, paneId: string, scrollback: string) => {
       const trimmed = trimPersistedTerminalScrollback(
@@ -4347,7 +4282,7 @@ export function useTabs(
         withScrollback,
         quitActiveAgentPaneIdsRef.current,
       );
-      persist(tabsWorkspaceIdRef.current, next, activeIdRef.current, limit, persistAgentStateRef.current, closedChatRunIdsArray());
+      persist(tabsWorkspaceIdRef.current, next, activeIdRef.current, limit, keepScrollbackRef.current, closedChatRunIdsArray());
       if (next !== tabsRef.current) setTabs(next);
     },
     [],
@@ -4399,7 +4334,7 @@ export function useTabs(
       // switch effect first merges the two and clears the marker.
       if (!deferredColdWorkspaceIdsRef.current.has(targetWorkspaceId)) {
         const closed = closedChatRunIdsByWorkspaceRef.current.get(targetWorkspaceId);
-        persist(targetWorkspaceId, nextTabs, next.activeId, limit, persistAgentStateRef.current, closed ? Array.from(closed) : undefined);
+        persist(targetWorkspaceId, nextTabs, next.activeId, limit, keepScrollbackRef.current, closed ? Array.from(closed) : undefined);
       }
       if (nextTabs !== live.tabs) {
         setInactiveWorkspaceLayouts((current) =>
@@ -4433,7 +4368,7 @@ export function useTabs(
         nextTabs,
         activeIdRef.current,
         limit,
-        persistAgentStateRef.current,
+        keepScrollbackRef.current,
         closed ? Array.from(closed) : undefined,
       );
       liveWorkspaceTabsRef.current.set(currentWorkspaceId, {
@@ -4457,7 +4392,7 @@ export function useTabs(
           nextTabs,
           layout.activeId,
           limit,
-          persistAgentStateRef.current,
+          keepScrollbackRef.current,
           closed ? Array.from(closed) : undefined,
         );
       }
@@ -4477,59 +4412,6 @@ export function useTabs(
       );
     }
   }, []);
-
-  const hideRunsTabs = useCallback(() => {
-    setTabs((curr) => {
-      const next = curr.filter((t) => t.kind !== "runs");
-      if (next.length === curr.length) return curr;
-      if (next.length === 0) {
-        // Reseed a bare terminal, NOT defaultTabs (chat + terminal): a chat tab
-        // here could resurrect one the user deliberately closed. (Reaching this
-        // branch requires a workspace holding only runs tabs, which is rare.)
-        const seed = createTerminalTab(defaultCwdRef.current);
-        setActiveId(seed.id);
-        return [seed];
-      }
-      setActiveId((active) => {
-        if (active && next.some((tab) => tab.id === active)) return active;
-        // Prefer a chat tab when the active runs tab goes away, rather than
-        // next[0] (often a terminal/preview) which would strand the user
-        // off-chat.
-        const chat = next.find((tab) => tab.kind === "chat");
-        return chat?.id ?? next[0]?.id ?? null;
-      });
-      return next;
-    });
-  }, []);
-
-  // Close the runs tab bound to `runId` (called when a chat is deleted). If
-  // it is the only tab, seed a bare terminal tab instead — the workbench never
-  // shows an empty global Runs placeholder, but we must NOT reseed a chat tab
-  // (defaultTabs) here, which would resurrect one the user closed.
-  const closeRunsTabFor = useCallback(
-    (runId: string) => {
-      setTabs((curr) => {
-        const idx = curr.findIndex(
-          (t) => t.kind === "runs" && t.runId === runId,
-        );
-        if (idx === -1) return curr;
-        const tabId = curr[idx].id;
-        if (curr.length <= 1) {
-          const seed = createTerminalTab(defaultCwdRef.current);
-          setActiveId(seed.id);
-          fireDispose(tabId);
-          return [seed];
-        }
-        const next = curr.filter((_, i) => i !== idx);
-        setActiveId((active) =>
-          active === tabId ? nearestFreeTabId(next, idx) : active,
-        );
-        fireDispose(tabId);
-        return next;
-      });
-    },
-    [fireDispose],
-  );
 
   const closeWorkerTerminalTabFor = useCallback((runId: string) => {
     setTabs((curr) => {
@@ -4560,8 +4442,7 @@ export function useTabs(
   const pruneDeletedRunTabsFromInactiveWorkspaces = useCallback((runId: string) => {
     const ownedByRun = (t: Tab) =>
       (t.kind === "chat" && t.id === runId) ||
-      (t.kind === "terminal" && t.scope?.kind === "workers" && t.scope.runId === runId) ||
-      (t.kind === "runs" && t.runId === runId);
+      (t.kind === "terminal" && t.scope?.kind === "workers" && t.scope.runId === runId);
     const prune = (
       layout: { tabs: Tab[]; activeId: TabId | null },
     ): { tabs: Tab[]; activeId: TabId | null } | null => {
@@ -4571,8 +4452,7 @@ export function useTabs(
       let nextActive = layout.activeId;
       if (nextActive && doomed.some((t) => t.id === nextActive)) {
         const fallbackChat = next.find((t) => t.kind === "chat");
-        const fallbackFree = next.find((t) => !isRunOwnedTab(t));
-        nextActive = fallbackChat?.id ?? fallbackFree?.id ?? null;
+        nextActive = fallbackChat?.id ?? nearestFreeTabId(next, 0);
       }
       return { tabs: next, activeId: nextActive };
     };
@@ -4599,25 +4479,6 @@ export function useTabs(
       return changed ? next : prev;
     });
   }, []);
-
-  const saveWhiteboardTabAs = useCallback((id: TabId, entry: FsEntry) => {
-    setTabs((current) => {
-      if (!current.some((tab) => tab.id === id && tab.kind === "whiteboard")) return current;
-      const existing = current.find((tab): tab is EditorTab => tab.kind === "editor" && tab.path === entry.path);
-      fireDispose(id);
-      if (existing) {
-        setActiveId((active) => active === id ? existing.id : active);
-        return pruneDockCellsFor(current.filter((tab) => tab.id !== id).map((tab) =>
-          tab.id === existing.id ? { ...tab, preview: false } : tab), id);
-      }
-      // Keep the draft's identity and selection through the save. Separate
-      // open/close updates can reroute focus before React evaluates the open.
-      return current.map((tab): Tab => tab.id === id ? {
-        id, kind: "editor", title: basename(entry.path), path: entry.path,
-        entry, dirty: false, preview: false,
-      } : tab);
-    });
-  }, [fireDispose]);
 
   const openEditorTab = useCallback((entry: FsEntry, options: OpenEditorOptions = {}): TabId => {
     const ids = { editor: makeId("editor"), host: makeId("term"), targetCell: makeId("dock"), sourceCell: makeId("dock") };
@@ -4701,7 +4562,7 @@ export function useTabs(
   const setTabView = useCallback(
     (id: TabId, scope: string, patch: Record<string, unknown>) =>
       updateTabView(id, (tab) => {
-        if (tab.kind !== "diff" && tab.kind !== "automations" && tab.kind !== "usage") return tab;
+        if (tab.kind !== "diff" && tab.kind !== "usage") return tab;
         const view = mergeTabView<ScopedTabView>(tab.view, scope, patch);
         return view === tab.view ? tab : ({ ...tab, view } as Tab);
       }),
@@ -4806,16 +4667,6 @@ export function useTabs(
     }
   }, [closeTab]);
 
-  // Compatibility helper for older callers: null hides Runs entirely; an id
-  // shows the one chat-scoped Runs tab.
-  const setActiveRunId = useCallback((runId: string | null) => {
-    if (!runId) {
-      hideRunsTabs();
-      return;
-    }
-    openRunsTab(runId, "Runs", false);
-  }, [hideRunsTabs, openRunsTab]);
-
   const activeTab = tabs.find((t) => t.id === activeId) ?? null;
 
   // Memoize the public API object so its identity is STABLE across renders
@@ -4854,6 +4705,7 @@ export function useTabs(
       selectByIndex,
       reorderTab,
       moveTabInStrip,
+      moveGroupInStrip,
       createTabGroup,
       addTabToGroup,
       removeTabFromGroup,
@@ -4899,7 +4751,7 @@ export function useTabs(
       patchPaneHibernation,
       updatePaneHibernation,
       setPaneAgentSession,
-      setPaneAgentView,
+      updateTerminalLeaf,
       setLeafKeepAwake,
       renameLeaf,
       addPaneInTab,
@@ -4910,17 +4762,11 @@ export function useTabs(
       closeChatTabForRun,
       renameChatTab,
       newPreviewTab,
-      openRunsTab,
-      hideRunsTabs,
-      openAutomationsTab,
       openUsageTab,
+      openHomeTab,
       openWorkspaceTab,
-      newWhiteboardTab,
-      saveWhiteboardTabAs,
       openDiffTab,
       openCommitDiffTab,
-      openReviewTab,
-      closeRunsTabFor,
       closeWorkerTerminalTabFor,
       pruneDeletedRunTabsFromInactiveWorkspaces,
       openEditorTab,
@@ -4931,11 +4777,9 @@ export function useTabs(
       setEditorEntry,
       closeEditorByPath,
       setActiveEditorPath,
-      setActiveRunId,
       setPreviewUrl,
       setPreviewView,
       closePreviewTab,
-      registerDispose,
     }),
     // The callbacks are stable for this hook instance's lifetime; only the
     // data fields can change, so they're the sole real dependencies.

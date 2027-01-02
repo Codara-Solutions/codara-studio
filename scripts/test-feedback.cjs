@@ -3,19 +3,16 @@
 // contract (tests/e2e/fixtures/feedback-service.cjs). Never the real service.
 //
 // - a report sends exactly the contract's fields: the text trimmed, the
-//   version, the platform, the install id, and the contact only when given
+//   version, the platform, and the contact only when given; no install id
 // - 400 with a field, 429 with Retry-After, 503, a timeout and no network each
 //   come back as one plain sentence, never as a thrown error
 // - Studio refuses what the service would refuse before sending anything
 // - the base URL is the one constant unless CODARA_FEEDBACK_URL overrides it,
 //   and an override must be https or loopback http
-// - the install id is a random UUID made once and kept, never derived
 //
 //   node scripts/test-feedback.cjs
 
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const esbuild = require("esbuild");
 const { startFeedbackService } = require("../tests/e2e/fixtures/feedback-service.cjs");
@@ -52,13 +49,11 @@ const REPORT = {
   message: "  Terminal froze after resume\n  ",
   appVersion: "1.4.2-beta.1",
   platform: "linux-x64",
-  installId: "3f0c2a8e-7d4b-4c55-9a1e-0b6f2d9c8e71",
 };
 
 async function main() {
   const client = await load("src/main/feedback/client.ts");
   const shared = await load("src/shared/feedback.ts");
-  const { FeedbackStore } = await load("src/main/feedback/store.ts");
 
   // The base URL.
   assert.equal(client.FEEDBACK_SERVICE_URL, "https://studio-feedback.codara.cloud");
@@ -100,9 +95,9 @@ async function main() {
     const withContact = await client.sendFeedback({ ...REPORT, contact: "  person@example.com " }, { env });
     assert.equal(withContact.ok, true);
     assert.equal(JSON.parse(service.state.requests.at(-1).body).contact, "person@example.com");
-    await client.sendFeedback({ ...REPORT, contact: "   ", installId: null }, { env });
+    await client.sendFeedback({ ...REPORT, contact: "   " }, { env });
     const bare = JSON.parse(service.state.requests.at(-1).body);
-    assert.ok(!("contact" in bare) && !("installId" in bare), "an empty contact and no install id are left out");
+    assert.ok(!("contact" in bare) && !("installId" in bare), "an empty contact is left out and no install id is sent");
 
     // Refused before sending: nothing reaches the service.
     const before = service.state.requests.length;
@@ -157,29 +152,6 @@ async function main() {
   const offline = await client.sendFeedback(REPORT, { env });
   assert.deepEqual([offline.ok, offline.error], [false, "offline"]);
   assert.match(offline.message, /Could not reach the feedback service/);
-
-  // The install id: made once, kept, random.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feedback-store-"));
-  try {
-    const file = path.join(dir, "feedback.json");
-    const writes = [];
-    const deps = { file, write: async (target, text) => (writes.push(text), fs.writeFileSync(target, text)) };
-    const store = new FeedbackStore(deps);
-    const [first, again] = await Promise.all([store.installId(), store.installId()]);
-    assert.match(first, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    assert.equal(again, first, "two reports at once share one id");
-    assert.equal(writes.length, 1);
-    assert.equal(await new FeedbackStore(deps).installId(), first, "kept across restarts");
-    const otherFile = path.join(dir, "other.json");
-    assert.notEqual(await new FeedbackStore({ ...deps, file: otherFile }).installId(), first, "never derived from the machine");
-    fs.writeFileSync(file, JSON.stringify({ installId: "bad id!" }));
-    assert.notEqual(await new FeedbackStore(deps).installId(), "bad id!", "a damaged id is replaced");
-    const failing = new FeedbackStore({ file: path.join(dir, "ro.json"), write: async () => { throw new Error("read-only"); } });
-    const kept = await failing.installId();
-    assert.equal(await failing.installId(), kept, "a refused write still keeps the id for the session");
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
 
   console.log("test-feedback: ok");
 }

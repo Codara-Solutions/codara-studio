@@ -73,10 +73,11 @@
     !insertmacro removeOpenWith "mdown"
     !insertmacro removeOpenWith "mkd"
     !insertmacro removeOpenWith "mkdn"
-    !insertmacro removeOpenWith "coraboard"
     !insertmacro removeOpenWith "ipynb"
     !insertmacro removeOpenWith "sqlite"
     !insertmacro removeOpenWith "sqlite3"
     !insertmacro removeOpenWith "db"
+    ; Not registered any more; versions with the whiteboard did.
+    !insertmacro removeOpenWith "coraboard"
   ${endIf}
 !macroend

@@ -57,7 +57,6 @@ import {
   type RemoteRpcServices,
   type RemoteTerminalCreateRequest,
   type RemoteTerminalHandle,
-  type RemoteWorkerTerminalOpenRequest,
 } from "./rpc";
 import { DeviceRateLimiter } from "./device-rate-limit";
 import { DurableMutationLedger } from "./mutation-ledger";
@@ -65,18 +64,17 @@ import {
   PREVIEW_ACTION_BURST,
   PREVIEW_ACTION_REFILL_MS,
 } from "./preview-policy";
+import type { PhoneChats } from "./phone-chats";
 import { SESSION_SEARCH_BURST, SESSION_SEARCH_REFILL_MS } from "./session-search-remote";
 import { stableRemoteAccessPortCandidates } from "./stable-port";
 import {
   RemoteTerminalLeaseRegistry,
   type RemoteTerminalLeaseStore,
 } from "./terminal-leases";
-import { WorkerTerminalControlRegistry } from "./worker-terminal-controls";
 
 export type {
   RemoteTerminalCreateRequest,
   RemoteTerminalHandle,
-  RemoteWorkerTerminalOpenRequest,
 };
 
 // A pairing candidate gets this long to send its one proof frame before the
@@ -107,6 +105,9 @@ export { PREVIEW_ACTION_BURST, PREVIEW_ACTION_REFILL_MS };
 // cora.send budget per paired device: 20 at once, then one every 3 seconds.
 export const CORA_SEND_BURST = 20;
 export const CORA_SEND_REFILL_MS = 3_000;
+// A phone opens the app and a few chats at once, then follows them live.
+export const CHAT_CALL_BURST = 60;
+const CHAT_CALL_REFILL_MS = 100;
 
 export interface RemoteAccessDeps {
   // <spark-home>/remote in production; a temp dir in tests.
@@ -174,6 +175,8 @@ export interface RemoteAccessDeps {
   getCoraGraph?: RemoteRpcServices["getCoraGraph"];
   deleteCoraRun?(input: { workspaceId: string; runId: string }): Promise<void>;
   sendCoraMessage?: RemoteRpcServices["sendCoraMessage"];
+  engineChats?: RemoteRpcServices["engineChats"];
+  phoneChats?: PhoneChats;
   resumeCoraRun?(input: {
     workspaceId: string;
     runId: string;
@@ -183,19 +186,12 @@ export interface RemoteAccessDeps {
   forcePauseCoraRun?: RemoteRpcServices["forcePauseCoraRun"];
   resumePausedCoraRun?: RemoteRpcServices["resumePausedCoraRun"];
   undoCoraRun?: RemoteRpcServices["undoCoraRun"];
-  getCoraWhiteboard?: RemoteRpcServices["getCoraWhiteboard"];
   getCoraBoard?: RemoteRpcServices["getCoraBoard"];
   updateCoraBoard?: RemoteRpcServices["updateCoraBoard"];
   getOpenAiFastMode?: RemoteRpcServices["getOpenAiFastMode"];
   setOpenAiFastMode?: RemoteRpcServices["setOpenAiFastMode"];
   listWorkerSessions?: RemoteRpcServices["listWorkerSessions"];
   deleteWorkerSession?: RemoteRpcServices["deleteWorkerSession"];
-  listAutomations?: RemoteRpcServices["listAutomations"];
-  getAutomation?: RemoteRpcServices["getAutomation"];
-  runAutomation?: RemoteRpcServices["runAutomation"];
-  pauseAutomation?: RemoteRpcServices["pauseAutomation"];
-  resumeAutomation?: RemoteRpcServices["resumeAutomation"];
-  setAutomationEnabled?: RemoteRpcServices["setAutomationEnabled"];
   // Receives the trusted peer key alongside the phone's registration; the
   // service binds it per connection so a phone can only register itself.
   registerNotifications?: (
@@ -209,10 +205,12 @@ export interface RemoteAccessDeps {
   capturePreviewScreenshot?: RemoteRpcServices["capturePreviewScreenshot"];
   interactPreviewTab?: RemoteRpcServices["interactPreviewTab"];
   searchSessions?: RemoteRpcServices["searchSessions"];
-  attachWorkerTerminal?: RemoteRpcServices["attachWorkerTerminal"];
   createTerminal(
     request: RemoteTerminalCreateRequest,
   ): Promise<RemoteTerminalHandle>;
+  // The "Pair from any network" setting, read each time it matters so turning
+  // it off also refuses a phone that is already pairing through the relay. Default: off.
+  pairFromAnyNetwork?(): boolean;
   log(line: string): void;
   // Test/harness overrides. Production leaves all of these unset.
   host?: string;
@@ -233,6 +231,7 @@ export interface RemoteAccessDeps {
 // device hangs up.
 interface PendingApproval {
   stream: EncryptedPeerStream;
+  viaRelay: boolean;
   publicKey: Buffer;
   // The name the device asked to be known by, already control-stripped.
   displayName: string;
@@ -279,7 +278,6 @@ export class RemoteAccessService {
   // Process-scoped PTY ownership, keyed by the Noise-authenticated phone key.
   // Socket generations only attach subscribers to these leases.
   private readonly terminalLeases: RemoteTerminalLeaseRegistry;
-  private readonly workerTerminalControls: WorkerTerminalControlRegistry;
   // Each cora.send can start a manager turn on the user's subscription. A
   // person does not send more than a few messages a minute, and an outbox
   // flushed after a reconnect fits in the burst; a looping phone does not.
@@ -290,6 +288,7 @@ export class RemoteAccessService {
   // Remote session searches query the SQLite FTS worker; bound them per
   // paired device so reconnecting cannot reset the bucket.
   private readonly sessionSearchLimiter: DeviceRateLimiter;
+  private readonly chatLimiter: DeviceRateLimiter;
 
   constructor(private readonly deps: RemoteAccessDeps) {
     this.devices = new PairedDeviceStore(deps.remoteDir);
@@ -298,6 +297,7 @@ export class RemoteAccessService {
       refillMs: CORA_SEND_REFILL_MS,
       now: deps.now,
     });
+    this.chatLimiter = new DeviceRateLimiter({ burst: CHAT_CALL_BURST, refillMs: CHAT_CALL_REFILL_MS, now: deps.now });
     this.previewActionLimiter = new DeviceRateLimiter({
       burst: PREVIEW_ACTION_BURST,
       refillMs: PREVIEW_ACTION_REFILL_MS,
@@ -310,10 +310,6 @@ export class RemoteAccessService {
     });
     this.terminalLeases = new RemoteTerminalLeaseRegistry({
       createTerminal: deps.createTerminal,
-      now: deps.now,
-      log: deps.log,
-    });
-    this.workerTerminalControls = new WorkerTerminalControlRegistry({
       now: deps.now,
       log: deps.log,
     });
@@ -395,6 +391,14 @@ export class RemoteAccessService {
     for (const sessions of this.sessions.values()) {
       for (const session of sessions) {
         if (session.isProven()) session.pushTerminalsChanged();
+      }
+    }
+  }
+
+  notifyEngineChatsChanged(chatIds: readonly string[]): void {
+    for (const sessions of this.sessions.values()) {
+      for (const session of sessions) {
+        if (session.isProven()) session.pushEngineChatsChanged(chatIds);
       }
     }
   }
@@ -481,8 +485,9 @@ export class RemoteAccessService {
         },
         isAuthorized: (publicKey) => this.devices.isAuthorized(publicKey),
         onAuthorizedStream: (stream) => this.onAuthorizedStream(stream),
-        onPairingCandidateStream: (stream, promote) =>
-          this.onPairingCandidateStream(stream, promote),
+        onPairingCandidateStream: (stream, promote, viaRelay) =>
+          this.onPairingCandidateStream(stream, promote, viaRelay === true),
+        allowsRelayPairing: () => this.deps.pairFromAnyNetwork?.() === true,
         log: this.deps.log,
         host: this.deps.host,
         // Tests and the interop harness may request an exact port (including
@@ -534,7 +539,6 @@ export class RemoteAccessService {
     this.sessions.clear();
     this.terminalLeases.shutdown();
     this.deps.studioTerminalLeases?.shutdown();
-    this.workerTerminalControls.shutdown();
     if (listener) {
       await listener.stop();
       this.relayActive = listener.isRelayActive();
@@ -577,6 +581,7 @@ export class RemoteAccessService {
       port: this.status.port ?? 0,
       window,
       name: this.deps.deviceName,
+      relay: this.deps.relayUrl !== false && this.deps.pairFromAnyNetwork?.() === true,
       now,
     });
     return { qrPayload, expiresAt: window.expiresAt };
@@ -613,6 +618,7 @@ export class RemoteAccessService {
   private onPairingCandidateStream(
     stream: EncryptedPeerStream,
     promote: () => void,
+    viaRelay: boolean,
   ): void {
     const decoder = new FrameDecoder(PAIRING_MAX_FRAME_BYTES);
     let settled = false;
@@ -638,7 +644,7 @@ export class RemoteAccessService {
       if (frame === undefined) return;
       settled = true;
       clearTimeout(timer);
-      this.completePairing(stream, frame, promote);
+      this.completePairing(stream, frame, promote, viaRelay);
     });
     stream.on("close", () => {
       settled = true;
@@ -650,11 +656,12 @@ export class RemoteAccessService {
     stream: EncryptedPeerStream,
     frame: unknown,
     promote: () => void,
+    viaRelay: boolean,
   ): void {
     const window = this.pairing;
     const request = parsePairRequestFrame(frame);
     const now = this.deps.now?.() ?? Date.now();
-    if (!window || !request) {
+    if (!window || !request || !this.stillAllowed(viaRelay)) {
       stream.destroy();
       return;
     }
@@ -684,6 +691,7 @@ export class RemoteAccessService {
     timer.unref?.();
     const pending: PendingApproval = {
       stream,
+      viaRelay,
       publicKey,
       displayName,
       fingerprint,
@@ -706,12 +714,21 @@ export class RemoteAccessService {
     });
   }
 
+  // False for a phone that came through the relay once the user turned that off.
+  private stillAllowed(viaRelay: boolean): boolean {
+    return !viaRelay || this.deps.pairFromAnyNetwork?.() === true;
+  }
+
   // The desktop user approved the device waiting in pending-approval: write
   // it to the trust store and answer the phone. No-op if nothing is pending
   // (a double click, or the phone already hung up).
   approvePairing(): void {
     const pending = this.pendingApproval;
     if (!pending) return;
+    if (!this.stillAllowed(pending.viaRelay)) {
+      this.denyPairing();
+      return;
+    }
     clearTimeout(pending.timer);
     this.pendingApproval = null;
     const now = this.deps.now?.() ?? Date.now();
@@ -776,10 +793,11 @@ export class RemoteAccessService {
   // resolves cannot bring the device back.
   async revokeDevice(publicKeyB64: string): Promise<boolean> {
     this.terminalLeases.revokeOwner(publicKeyB64);
-    this.workerTerminalControls.revokeOwner(publicKeyB64);
     this.coraSendLimiter.forget(publicKeyB64);
     this.previewActionLimiter.forget(publicKeyB64);
     this.sessionSearchLimiter.forget(publicKeyB64);
+    this.chatLimiter.forget(publicKeyB64);
+    this.deps.phoneChats?.forget(publicKeyB64);
     const sessions = this.sessions.get(publicKeyB64);
     if (sessions) {
       for (const session of sessions) {
@@ -1044,6 +1062,9 @@ export class RemoteAccessService {
         : undefined,
       sendCoraMessage: this.deps.sendCoraMessage,
       allowCoraSend: () => this.coraSendLimiter.take(keyB64),
+      engineChats: this.deps.engineChats,
+      ...(this.deps.phoneChats ? { phoneChats: { connect: (connection) => this.deps.phoneChats!.connect(keyB64, connection) } } : {}),
+      allowChatCall: () => this.chatLimiter.take(keyB64),
       resumeCoraRun: this.deps.resumeCoraRun
         ? (input) =>
             this.executeRecoverableMutation(
@@ -1065,8 +1086,8 @@ export class RemoteAccessService {
                 }),
             )
         : undefined,
-      // Run controls carry no requestId and take no ledger receipt, the same
-      // as automations.pause/resume. Stopping a stopped run really is a no-op;
+      // Run controls carry no requestId and take no ledger receipt.
+      // Stopping a stopped run really is a no-op;
       // resuming a running one is not (see resumePausedCoraRunForRemote), so
       // the phone must re-poll rather than blind-retry a lost reply.
       forcePauseCoraRun: this.deps.forcePauseCoraRun,
@@ -1078,7 +1099,6 @@ export class RemoteAccessService {
       // arrives stale and is refused rather than obeyed. Clients still re-poll
       // cora.get instead of blind-retrying; see undoCoraRunForRemote.
       undoCoraRun: this.deps.undoCoraRun,
-      getCoraWhiteboard: this.deps.getCoraWhiteboard,
       getCoraBoard: this.deps.getCoraBoard,
       updateCoraBoard: this.deps.updateCoraBoard,
       // Writing one global boolean is idempotent, so no ledger receipt: a
@@ -1087,12 +1107,6 @@ export class RemoteAccessService {
       setOpenAiFastMode: this.deps.setOpenAiFastMode,
       listWorkerSessions: this.deps.listWorkerSessions,
       deleteWorkerSession: this.deps.deleteWorkerSession,
-      listAutomations: this.deps.listAutomations,
-      getAutomation: this.deps.getAutomation,
-      runAutomation: this.deps.runAutomation,
-      pauseAutomation: this.deps.pauseAutomation,
-      resumeAutomation: this.deps.resumeAutomation,
-      setAutomationEnabled: this.deps.setAutomationEnabled,
       registerNotifications: this.deps.registerNotifications
         ? (input) =>
             this.deps.registerNotifications!({
@@ -1112,10 +1126,8 @@ export class RemoteAccessService {
       allowPreviewAction: () => this.previewActionLimiter.take(keyB64),
       searchSessions: this.deps.searchSessions,
       allowSessionSearch: () => this.sessionSearchLimiter.take(keyB64),
-      attachWorkerTerminal: this.deps.attachWorkerTerminal,
       terminalLeases: this.terminalLeases,
       studioTerminalLeases: this.deps.studioTerminalLeases,
-      workerTerminalControls: this.workerTerminalControls,
       createTerminal: (request) => this.deps.createTerminal(request),
     };
     session = new RpcSession(

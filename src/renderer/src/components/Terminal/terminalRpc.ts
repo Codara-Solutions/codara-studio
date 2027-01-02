@@ -17,12 +17,15 @@ import {
   getWorkspaceAgentCounts,
   setExternalTerminalSize,
 } from "./terminalRegistry";
+import { savedAgentPermission } from "../../tabs/engineChatLeaf";
 import { closePaneOverlay, openPaneOverlay } from "./paneOverlays";
 import { assignPaneToGroup } from "../../tabs/tabGroupBridge";
 import { tabLinkBridge } from "../../tabs/tabLinkBridge";
 import { editorOpenBridge } from "../../tabs/editorOpenBridge";
+import { SECRET_HELD, secretFieldHeld } from "../../lib/secretHold";
 import { previewTabOpener } from "../Preview/registry";
 import { sanitizeTerminalAgentOwner } from "@shared/agent-terminal-owner";
+import type { ChatEngineRuntime } from "@shared/chat-engine";
 import { isSafeSessionId } from "@shared/session-search";
 import { parseTabLink } from "@shared/tab-links";
 import type { TerminalLeafOrigin } from "../../tabs/types";
@@ -46,6 +49,13 @@ let workspaceActionHandler: ((request: Record<string, unknown>) => unknown) | nu
 
 export function setWorkspaceActionHandler(handler: typeof workspaceActionHandler): void {
   workspaceActionHandler = handler;
+}
+
+/** Starts a pane's resting agent out of sight. Resolves to why it did not start, or null. */
+let agentWaker: ((paneId: string) => Promise<string | null>) | null = null;
+
+export function setAgentWaker(waker: typeof agentWaker): void {
+  agentWaker = waker;
 }
 
 export function registerTerminalRpcHandler(): void {
@@ -93,7 +103,13 @@ function heldFolders(value: unknown): string[] {
   return value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0).slice(0, 8);
 }
 
+/** What would put something in front of the user, or the keyboard elsewhere. */
+function movesTheScreen({ op, params }: BridgeRequest): boolean {
+  return op === "tabAct" || op === "openFile" || op === "overlay" || (op === "create" && params.requestedFromPane === true);
+}
+
 async function dispatch(req: BridgeRequest): Promise<unknown> {
+  if (secretFieldHeld() && movesTheScreen(req)) throw new Error(SECRET_HELD);
   switch (req.op) {
     case "workspaceHeld":
     {
@@ -114,6 +130,8 @@ async function dispatch(req: BridgeRequest): Promise<unknown> {
       return destroy(req.params);
     case "closePane":
       return closePane(req.params);
+    case "phoneAgents":
+      return (await import("../chat-engine/phoneAgents")).phoneAgents(req.params.runtimes as ChatEngineRuntime[]);
     case "resize":
       return resize(req.params);
     case "overlay":
@@ -129,6 +147,9 @@ async function dispatch(req: BridgeRequest): Promise<unknown> {
     case "workspaceAction":
       if (!workspaceActionHandler) throw new Error("Workspace layout is still loading.");
       return workspaceActionHandler(req.params);
+    case "wakeAgent":
+      if (!agentWaker) throw new Error("Studio is still loading.");
+      return { refused: await agentWaker(readString(req.params, "paneId") ?? "") };
     case "openFile":
       return openFile(req.params);
     default:
@@ -154,6 +175,7 @@ async function create(params: Record<string, unknown>): Promise<unknown> {
   const groupName = readString(params, "group");
   const openedBy = readString(params, "openedBy");
   const agentOwner = sanitizeTerminalAgentOwner(params.agentOwner);
+  const agentPermission = savedAgentPermission(params.agentPermission, undefined);
   const resume = readResume(params.resume);
   return createAgentTerminal({
     cwd: cwd ?? undefined,
@@ -169,6 +191,7 @@ async function create(params: Record<string, unknown>): Promise<unknown> {
     ...(openedBy ? { openedBy: openedBy.slice(0, 200) } : {}),
     ...(params.delegated === true ? { delegated: true } : {}),
     ...(agentOwner ? { agentOwner } : {}),
+    ...(agentPermission ? { agentPermission } : {}),
     ...(resume ? { resume } : {}),
   });
 }

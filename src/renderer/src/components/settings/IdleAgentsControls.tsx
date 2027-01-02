@@ -10,7 +10,7 @@ import {
   normalizeAgentHibernationWorkspaces,
 } from "@shared/agent-hibernation";
 import type { AppPreferences, PrefKey, Workspace } from "@shared/types";
-import ReviewMenu from "../review/ReviewMenus";
+import PickMenu from "../PickMenu";
 import CustomSelect, { type CustomSelectOption } from "./CustomSelect";
 import { idleWorkspaceLayout, withWorkspaceIdleTime, type IdleWorkspace } from "./idle-workspace-rows";
 import { SettingRow } from "./SettingsPrimitives";
@@ -241,7 +241,7 @@ export function WorkspaceIdleTimes({
         <div className="st-row__desc st-sub-rows__end">Every workspace has its own time.</div>
       )}
       {menuOpen ? (
-        <ReviewMenu
+        <PickMenu
           anchor={addRef.current}
           label="Add a workspace"
           testId="idle-workspace-menu"

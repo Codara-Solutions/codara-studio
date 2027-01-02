@@ -58,7 +58,8 @@ test("the usage page explains an empty window and reports a year's figures", asy
     await expect(empty).toContainText("No usage between");
     await expect(page.locator("[data-usage-stats]")).toHaveCount(0);
     // The transcript was found; its session simply falls outside the window.
-    await expect(page.getByText("1 file · 0 sessions", { exact: true })).toBeVisible();
+    await expect(empty).toContainText("No local agent history shows activity in this period.");
+    await expect(page.locator("[data-usage-range] [title]")).toHaveAttribute("title", /^Claude Code: .+projects/m);
 
     // 2. One click away from the year that has the session.
     await empty.getByRole("button", { name: "Show the last year", exact: true }).click();
@@ -77,17 +78,18 @@ test("the usage page explains an empty window and reports a year's figures", asy
     await expect(stat("API equivalent")).toContainText("$5.55");
     await expect(stat("Total tokens")).toContainText("2.10M");
     await expect(stat("Sessions")).toContainText("1");
-    await expect(page.getByRole("group", { name: "Breakdown grouping" }).getByRole("button", { name: "Agent" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("group", { name: "Breakdown grouping" }).getByRole("button", { name: "Model" })).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("[data-usage-page]")).not.toContainText("Studio runs");
     await expect(page.locator(".usage-agents")).toContainText("Claude Code");
     await expect(page.locator('[aria-label="Account limits"]')).toBeVisible();
-    await expect(page.locator('[data-usage-stat="Cache hits"]')).toBeHidden();
-    await page.getByText("Token mix and cache", { exact: true }).click();
+    // Everything is on the page: nothing to open, and no problem to report.
+    await expect(page.locator("[data-usage-page] details")).toHaveCount(0);
+    await expect(page.locator("[data-usage-problems]")).toHaveCount(0);
     await expect(stat("Active days")).toContainText("1 / 365");
-    await expect(stat("Per active day")).toContainText("2.10M");
+    await expect(stat("Active days")).toContainText("2.10M per active day");
     await expect(stat("Cache hits")).toContainText("80.0%");
-    await expect(stat("Cache saved")).toContainText("$6.95");
-    await expect(stat("Output tokens")).toContainText("100K");
+    await expect(stat("Cache hits")).toContainText("Saved $6.95");
+    await expect(page.locator('[data-usage-mix="Output"]')).toContainText("100K");
 
     // 4. A year's days carry their year.
     await page
@@ -146,7 +148,7 @@ test("Studio's own runs stay off the usage page", async () => {
     // The Studio run is inside the default window, yet only the older Claude
     // transcript is scanned and the window reads as empty.
     await expect(page.locator("[data-usage-empty]")).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText("1 file · 0 sessions", { exact: true })).toBeVisible();
+    await expect(page.locator("[data-usage-empty]")).toContainText("No local agent history shows activity in this period.");
     await expect(page.locator('[data-usage-stat="API equivalent"]')).toHaveCount(0);
     await expect(page.locator("[data-usage-page]")).not.toContainText("Studio runs");
   } finally {
@@ -174,13 +176,9 @@ async function seedStudioRun(homeDir: string): Promise<void> {
 }
 
 async function openUsage(page: Page): Promise<void> {
-  await page.keyboard.press("Control+Shift+U");
-  const opened = await page
-    .locator("[data-usage-page]")
-    .waitFor({ timeout: 5_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!opened) await page.getByRole("button", { name: "Usage analytics" }).first().click();
+  // The window is ready for shortcuts once its tab bar is there.
+  await expect(page.locator(".spark-tabbar")).toBeVisible({ timeout: 30_000 });
+  await page.keyboard.press("ControlOrMeta+Shift+U");
   await expect(page.locator("[data-usage-page]")).toBeVisible();
 }
 

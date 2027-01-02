@@ -101,6 +101,9 @@ export function findOpenSessionPane(
     for (const tab of layout.tabs) {
       if (tab.kind !== "terminal") continue;
       for (const leaf of collectLeaves(tab.root)) {
+        if (leaf.engineChat?.nativeSessionId === sessionId && leaf.engineChat.runtime === runtime) {
+          return { workspaceId: layout.workspaceId, tabId: tab.id, paneId: leaf.paneId };
+        }
         const session = leaf.agentSession;
         if (session?.sessionId !== sessionId || session.runtime !== runtime) continue;
         const running = !!leaf.worker && leaf.worker.agentRunning !== false && leaf.worker.state !== "done";
@@ -128,6 +131,8 @@ export function antigravityConversationsNamed(
     for (const tab of layout.tabs) {
       if (tab.kind !== "terminal") continue;
       for (const leaf of collectLeaves(tab.root)) {
+        const chat = leaf.engineChat;
+        if (leaf.paneId !== paneId && chat?.runtime === "antigravity" && chat.nativeSessionId) ids.add(chat.nativeSessionId);
         const session = leaf.agentSession;
         if (leaf.paneId === paneId || session?.runtime !== "antigravity") continue;
         if (session.sessionId !== ANTIGRAVITY_CONTINUE_SESSION_ID && isSafeSessionId(session.sessionId)) {

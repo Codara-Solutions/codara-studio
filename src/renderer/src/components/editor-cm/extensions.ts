@@ -9,6 +9,7 @@ export const languageCompartment = new Compartment();
 export const themeCompartment = new Compartment();
 export const vimCompartment = new Compartment();
 export const wrapCompartment = new Compartment();
+export const readOnlyCompartment = new Compartment();
 
 // Only what basicSetup doesn't already cover — basicSetup gives us line
 // numbers, fold gutter, history, indentOnInput, bracketMatching,

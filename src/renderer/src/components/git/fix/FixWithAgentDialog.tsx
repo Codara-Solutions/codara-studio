@@ -42,6 +42,8 @@ const LOADING_TEXT: Record<GitFixKind, string> = {
   hook: "Reading what the commit hook reported…",
   conflicts: "Reading the conflicted files…",
   review: "Reading the unresolved review threads…",
+  behind: "Reading the pull request…",
+  commit: "Reading the changed files…",
 };
 
 function readRemembered(): RememberedFixTarget | null {

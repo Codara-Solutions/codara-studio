@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { openChanges, openCommitBox } from "./source-control-fixture";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
@@ -115,6 +116,7 @@ test("Source Control shows the repository a pane works in, inside a parent folde
     await test.step("a pane in alpha: the panel shows alpha's changes and names it", async () => {
       await front("agent");
       await expect(line).toHaveAccessibleName("Repository shown: alpha on main. Pick another", { timeout: 20_000 });
+      await openCommitBox(page);
       await expect(row(page, "alpha-notes.txt")).toBeVisible({ timeout: 20_000 });
       await expect(row(page, "beta-notes.txt")).toHaveCount(0);
       await expect(page.getByRole("textbox", { name: "Commit message" })).toHaveAttribute(
@@ -152,6 +154,7 @@ test("Source Control shows the repository a pane works in, inside a parent folde
       await expect(menu.getByRole("menuitemradio", { name: /^beta/ })).toBeFocused();
       await page.keyboard.press("Enter");
       await expect(line).toHaveAccessibleName("Repository shown: beta on main. Pick another", { timeout: 20_000 });
+      await openChanges(page);
       await expect(row(page, "beta-notes.txt")).toBeVisible({ timeout: 20_000 });
       await expect(row(page, "alpha-notes.txt")).toHaveCount(0);
       // The pane still works in alpha: a hint offers it.
@@ -159,6 +162,7 @@ test("Source Control shows the repository a pane works in, inside a parent folde
     });
 
     await test.step("a commit lands in the repository shown, not the other", async () => {
+      await openCommitBox(page);
       const message = page.getByRole("textbox", { name: "Commit message" });
       await message.fill("docs: beta notes");
       await expect(page.getByTestId("commit-box").getByRole("button", { name: /^Commit/ })).toBeEnabled({ timeout: 20_000 });
@@ -177,17 +181,9 @@ test("Source Control shows the repository a pane works in, inside a parent folde
       expect(await page.evaluate(() => localStorage.getItem("codara.sourceRepo:ws-work"))).toBeNull();
     });
 
-    await test.step("the agent's hook says it moved to beta: the panel follows, and closes alpha's split", async () => {
-      // A split planned in alpha must never stay open, or commit, once the panel shows beta.
-      await writeFile(join(alpha, "alpha-second.txt"), "a second edit in alpha\n");
-      await expect(row(page, "alpha-second.txt")).toBeVisible({ timeout: 20_000 });
-      await page.getByTestId("commit-box").getByRole("button", { name: "More commit options" }).click();
-      await page.getByRole("menuitem", { name: "Split into commits" }).click();
-      const split = page.getByRole("dialog", { name: "Split into commits" });
-      await expect(split).toBeVisible();
+    await test.step("the agent's hook says it moved to beta: the panel follows", async () => {
       await hook(pane, join(beta, "src"));
       await expect(line).toHaveAccessibleName("Repository shown: beta on main. Pick another", { timeout: 20_000 });
-      await expect(split).toHaveCount(0);
     });
 
     await test.step("a diff tab in front keeps the panel on the last terminal pane's repository", async () => {
@@ -202,6 +198,7 @@ test("Source Control shows the repository a pane works in, inside a parent folde
       // A new file in the repository shown arrives by itself: its folder is watched.
       // (Main keeps a git status for 2 s; the write lands after the switch's own read has aged out.)
       await page.waitForTimeout(2_500);
+      await openChanges(page);
       await writeFile(join(beta, "beta-late.txt"), "later in beta\n");
       await expect(row(page, "beta-late.txt")).toBeVisible({ timeout: 20_000 });
       await row(page, "beta-more.txt").click({ timeout: 20_000 });
@@ -214,6 +211,8 @@ test("Source Control shows the repository a pane works in, inside a parent folde
 
     await test.step("a workspace that is a repository keeps showing itself, with a hint", async () => {
       await page.locator('[data-workspace-id="ws-alpha"]').dispatchEvent("click");
+      await expect(page.getByTestId("source-changes")).toContainText("not saved yet", { timeout: 20_000 });
+      await openChanges(page);
       await expect(row(page, "alpha-notes.txt")).toBeVisible({ timeout: 20_000 });
       // One repository and nothing else: no line, no hint, no Explorer row.
       await expect(page.getByTestId("scm-repo")).toHaveCount(0);

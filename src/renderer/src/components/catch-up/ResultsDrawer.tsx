@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
+import { catchUpTrivialRequest } from "@shared/catch-up-filler";
 import { isResultLink, type ResultFile, type SessionResult, type SessionResultGroup } from "@shared/session-results";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import { HistoryIcon } from "../icons";
@@ -32,7 +33,7 @@ function resultTime(group: SessionResultGroup) {
 
 function title(group: SessionResultGroup, includeTime = true) {
   const request = group.request.trim();
-  if (request && !/^(?:ok(?:ay)?|sure|yes|go|go ahead|do it|continue|done|please|[,.!?\s])+$/i.test(request)) return request;
+  if (request && !catchUpTrivialRequest(request)) return request;
   const outputs = group.items.filter(item => item.kind === "report" || item.kind === "image");
   const name = outputs.length > 1 ? outputs.length + " documents and images"
     : outputs.length ? basename(outputs[0].text) : LABELS[group.items[0].kind];

@@ -9,7 +9,7 @@ import { takeScreenshot } from "./screenshot";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
-// The project's "N merged · Clean up" line counts exactly what its button
+// The project's "N already in main · Remove" line counts exactly what its button
 // takes, and one press takes all of it: merged worktrees in each state real
 // ones are left in (an installed node_modules with Electron's .asar, husky's
 // generated hooks and build output; a squash merge; an agent's worktree whose
@@ -209,20 +209,20 @@ test("Clean up on the merged fold takes every worktree it counts", async ({}, te
         { timeout: 90_000, intervals: [5_000] },
       )
       .toBe(0);
-    await expect(fold).toHaveText(/^4 merged/);
+    await expect(fold).toHaveText(/^4 already in main/);
     // The checkout Codara runs from stays in play and says why.
     await expect(row("ws-app-home")).toBeVisible();
     await expect(row("ws-app-home").getByTestId("workspace-merged")).toHaveCount(0);
-    await expect(row("ws-app-home").getByTestId("worktree-agent-line")).toContainText("Codara runs from here");
+    await expect(row("ws-app-home").getByTestId("worktree-app-here")).toHaveText("This app");
     await takeScreenshot(list, { path: testInfo.outputPath("rail-states-before.png") });
 
     await fold.getByTestId("workspace-merged-clean-up").click();
     const confirm = page.getByTestId("workspace-merged-clean-up-confirm");
     // One question for all four: the .env is named on its worktree's line.
-    await expect(confirm).toContainText("Clean up 4 merged worktrees?", { timeout: 60_000 });
+    await expect(confirm).toContainText("Remove 4 merged worktrees?", { timeout: 60_000 });
     await expect(confirm).toContainText("Secrets copy: deletes .env");
     await takeScreenshot(page, { path: testInfo.outputPath("rail-states-ask.png") });
-    await confirm.getByRole("button", { name: "Clean up" }).click();
+    await confirm.getByRole("button", { name: "Remove" }).click();
     for (const dir of [deps, squash, made.path]) await expect.poll(() => existsSync(dir), { timeout: 60_000 }).toBe(false);
     // A removal deletes its branch after its folder: the last folder can be
     // gone a moment before its branch.

@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pickZoom } from "./viewer-bar-kit";
 
 // Small view state that comes back: Settings reopens on the page it was left
 // on (within one run), and after a restart a browser tab keeps its own zoom
@@ -184,7 +185,7 @@ test("a browser tab keeps its zoom and device view after a restart", async () =>
     await expect(deviceView()).toBeVisible();
 
     // Back to 100% and the device view off: that is what the next start shows.
-    await level().click();
+    await pickZoom(page, "100%");
     await expect(level()).toHaveText("100%");
     await toggleDeviceView();
     await expect(deviceView()).toHaveCount(0);
@@ -213,7 +214,7 @@ test("Find in files keeps its query after a restart", async () => {
     // Locators of the window on screen: a restart opens a new one.
     const dialog = () => page.getByRole("dialog", { name: "Search in files" });
     const input = () => page.getByPlaceholder("Search in files…");
-    await page.keyboard.press("Control+Shift+F");
+    await page.keyboard.press("ControlOrMeta+Shift+F");
     await input().fill("export const needle");
     await expect(dialog()).toContainText("file4.ts");
     await shot(page, "search-before-restart");
@@ -223,7 +224,7 @@ test("Find in files keeps its query after a restart", async () => {
     await app.close();
     app = null;
     ({ app, page } = await fixture.launch());
-    await page.keyboard.press("Control+Shift+F");
+    await page.keyboard.press("ControlOrMeta+Shift+F");
     await expect(input()).toBeVisible();
     await settle(async () => (await dialog().textContent())?.includes("file4.ts") ?? false, true);
     await shot(page, "search-after-restart");

@@ -36,20 +36,19 @@ test("a new workspace opens with no chat and no terminal", async () => {
   try {
     const page = await app.firstWindow();
     // Discovery depends on the developer's PATH. Exercise a fully populated launcher.
-    await app.evaluate(({ ipcMain }) => {
+    // An evaluation can be lost ("promise was garbage collected"); doing it again is harmless.
+    const installed = (agents: string[]) => expect(() => app.evaluate(({ ipcMain }, list) => {
       ipcMain.removeHandler("agentCliUpdates:installed");
-      ipcMain.handle("agentCliUpdates:installed", () => ["claude", "codex", "grok", "pi", "omp", "antigravity"]);
-    });
+      ipcMain.handle("agentCliUpdates:installed", () => list);
+    }, agents)).toPass({ timeout: 10_000 });
+    await installed(["claude", "codex", "grok", "pi", "omp", "antigravity"]);
     await page.reload();
     await page.setViewportSize({ width: 1360, height: 900 });
     await expect(page.locator('[data-workspace-id="ws-new"]')).toBeVisible({ timeout: 30_000 });
     const launcher = page.getByRole("region", { name: "Start a session" });
     await expect(launcher).toBeVisible();
     await expect(launcher.locator(".session-choice")).toHaveText(["Claude Code", "Codex", "Grok", "Pi", "Oh My Pi", "Antigravity"]);
-    await app.evaluate(({ ipcMain }) => {
-      ipcMain.removeHandler("agentCliUpdates:installed");
-      ipcMain.handle("agentCliUpdates:installed", () => ["omp"]);
-    });
+    await installed(["omp"]);
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(launcher.locator(".session-choice")).toHaveText(["Oh My Pi"]);
     await expect(page.locator(".spark-terminal-pane")).toHaveCount(0);
@@ -59,8 +58,11 @@ test("a new workspace opens with no chat and no terminal", async () => {
     await expect(launcher).toHaveCount(0);
     await page.getByRole("button", { name: "New session", exact: true }).click();
     await expect(launcher).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(launcher).toHaveCount(0);
+    // Visible a moment before it listens.
+    await expect(async () => {
+      await page.keyboard.press("Escape");
+      await expect(launcher).toHaveCount(0, { timeout: 1_000 });
+    }).toPass({ timeout: 10_000 });
     await expect(page.locator(".spark-terminal-pane")).toHaveCount(1);
   } finally {
     await app.close();

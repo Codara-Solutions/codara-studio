@@ -1,7 +1,7 @@
 import { CopyIcon } from "../Preview/toolbar/icons";
 import { findBinding, type BindingTable } from "../../shortcuts/bindings";
 import type { Chord } from "../../shortcuts/chord";
-import { PresentIcon, StripIcon } from "./icons";
+import { PresentIcon } from "./icons";
 import type { MenuItemRow } from "./menuModel";
 
 // The rows only a slides tab has: Slide strip in View, the Present section,
@@ -47,21 +47,11 @@ export function shownPresentChord(table: BindingTable): Chord | undefined {
 
 /** `copyText` is the tab's: it writes the clipboard and says Copied on View. */
 export function slidesMenuRows(slides: SlidesViewHandle, copyText: (text: string) => void) {
-  const view: MenuItemRow[] = [
-    {
-      id: "slide-strip",
-      icon: <StripIcon />,
-      label: "Slide strip",
-      checked: slides.strip,
-      keepOpen: true,
-      onSelect: slides.toggleStrip,
-    },
-  ];
   const present: MenuItemRow[] = [
     { id: "present-start", icon: <PresentIcon />, label: "From the start", chord: slides.presentChord, onSelect: slides.presentFromStart },
   ];
   const share: MenuItemRow[] = [
     { id: "copy-text", icon: <CopyIcon size={13} />, label: "Copy text", onSelect: () => copyText(slides.text()) },
   ];
-  return { view, present, share };
+  return { present, share };
 }

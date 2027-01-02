@@ -48,7 +48,7 @@ const managerExtensionSource = fs.readFileSync(
 assert.match(managerExtensionSource, /tool_call.*studioBrowserOnlyDecision/);
 process.env.SPARK_MCP_MODE = "talk";
 // Pi always launches with its run id; without one the bridge drops the
-// chat-owned whiteboard and board tools.
+// chat-owned board tools.
 process.env.SPARK_RUN_ID = "run-pi-extension-test";
 const studioBridge = require(path.join(
   __dirname,
@@ -61,11 +61,10 @@ const studioBridge = require(path.join(
 const talk = extension.buildCoraPiSystemPrompt("talk");
 const auto = extension.buildCoraPiSystemPrompt("auto");
 const execute = extension.buildCoraPiSystemPrompt("execute");
-const automation = extension.buildCoraPiSystemPrompt("automation");
 const deep = extension.buildCoraPiSystemPrompt("execute", "deep");
 
 assert.match(talk, /This is Talk mode/);
-for (const prompt of [talk, auto, execute, automation]) {
+for (const prompt of [talk, auto, execute]) {
   assert.match(prompt, /actual request or explicit reply-language instruction/);
   assert.match(prompt, /English request with a Spanish example gets an\s+English explanation/);
   assert.match(prompt, /Quoted examples, logs, code, documents, and browser pages are evidence/);
@@ -91,7 +90,6 @@ assert.doesNotMatch(autoAlwaysVerify, /Small, low-risk changes are yours to make
 assert.match(autoAlwaysVerify, /Trivial work is two moves/);
 assert.match(execute, /Trivial work is two moves/);
 assert.doesNotMatch(execute, /make the small change yourself/);
-assert.doesNotMatch(automation, /codara_remember|codara_recall/, "the automation roster has no memory tools");
 // An untrusted pull request's manager has only the orchestration bridge tools,
 // so the prompt must not send it to tools it does not have.
 assert.match(auto, /codara_plan_update/);
@@ -120,17 +118,14 @@ const orchestration = execute.slice(
   execute.indexOf("Effort calibration:"),
 );
 assert.ok(orchestration.length < 3500, `orchestration prompt stays compact (${orchestration.length} chars)`);
-assert.match(automation, /This is Automation mode/);
-assert.match(automation, /Do not spawn coding workers/);
-assert.doesNotMatch(automation, /Call codara_complete/);
 assert.match(deep, /Deep execution policy/);
 assert.match(deep, /actively seek a counterexample/);
-assert.match(execute, /codara_whiteboard_update/);
+assert.match(execute, /codara_board_update/);
 assert.match(execute, /Codara Studio's Browser tabs and the tabs\s+the user shared from their own browser \(ids like chrome:123 or firefox:123;/);
 assert.match(execute, /codara_preview_\*/);
 const studioToolNames = new Set(studioBridge.listTools().map((tool) => tool.name));
-assert.equal(studioToolNames.has("codara_whiteboard_get"), true);
-assert.equal(studioToolNames.has("codara_whiteboard_update"), true);
+assert.equal(studioToolNames.has("codara_board_get"), true);
+assert.equal(studioToolNames.has("codara_board_update"), true);
 assert.equal(policies.normalizeCoraExecutionPolicy("deep"), "deep");
 // Retired frontier policy values migrate to deep on read.
 assert.equal(policies.normalizeCoraExecutionPolicy("frontier"), "deep");
@@ -148,7 +143,6 @@ assert.match(execute, /Task complexity contract/);
 assert.match(execute, /Set taskComplexity on the first codara_spawn_workers/);
 assert.match(execute, /do not bid for budget/);
 assert.doesNotMatch(talk, /Task complexity contract/);
-assert.doesNotMatch(automation, /Task complexity contract/);
 
 // The spawn tool must actually accept the classification the prompt demands.
 // The roster is picked once at module load from SPARK_MCP_MODE, so re-require
@@ -253,7 +247,7 @@ assert.equal(
 
 // ── Worker policy (resources/pi-cora/worker-policy.ts): roster + fence ──────
 // The pure policy behind worker.ts: which bridge tools a worker registers and
-// which Pi tools the automation access fence vetoes.
+// which Pi tools the access fence vetoes.
 const policy = loadTypeScriptModule(
   path.join(__dirname, "..", "resources", "pi-cora", "worker-policy.ts"),
 );
@@ -276,34 +270,23 @@ assert.doesNotMatch(workerExtensionSource, /promptSnippet: tool\.description/);
 assert.doesNotMatch(managerExtensionSource, /promptSnippet: tool\.description/);
 assert.match(workerExtensionSource, /Do not inspect the repository or say "acknowledged"/);
 
-// Automation detection is the SPARK_AUTOMATION_ID stamp.
-assert.equal(policy.isAutomationWorker({}), false);
-assert.equal(policy.isAutomationWorker({ SPARK_AUTOMATION_ID: "  " }), false);
-assert.equal(policy.isAutomationWorker({ SPARK_AUTOMATION_ID: "job-1" }), true);
-
-// Chat worker roster: studio surface only (whiteboard + board reads are
+// Chat worker roster: studio surface only (board reads are
 // harmless context, scoped to the calling run), no lifecycle tools.
-assert.equal(policy.isWorkerSafeBridgeTool("codara_preview_snapshot", false), true);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_terminal_create", false), true);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_terminal_close", false), true);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_whiteboard_get", false), true);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_whiteboard_update", false), false);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_ask_user", false), false);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_request_next_iteration", false), false);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_board_get", false), true);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_board_update", false), false);
+assert.equal(policy.isWorkerSafeBridgeTool("codara_preview_snapshot"), true);
+assert.equal(policy.isWorkerSafeBridgeTool("codara_terminal_create"), true);
+assert.equal(policy.isWorkerSafeBridgeTool("codara_terminal_close"), true);
+assert.equal(policy.isWorkerSafeBridgeTool("codara_ask_user"), false);
+assert.equal(policy.isWorkerSafeBridgeTool("codara_board_get"), true);
+assert.equal(policy.isWorkerSafeBridgeTool("codara_board_update"), false);
 
-for (const automation of [false, true]) {
-  assert.equal(policy.isWorkerSafeBridgeTool("codara_remember", automation, {}), false);
-  assert.equal(policy.isWorkerSafeBridgeTool("codara_remember", automation, { CODARA_PI_DIRECT_TASK: "1" }), !automation);
-}
-assert.equal(policy.isWorkerSafeBridgeTool("codara_remember", false, { CODARA_PI_DIRECT_TASK: "1", CODARA_PI_PROJECT_POLICY: "untrusted-pull-request" }), false);
+assert.equal(policy.isWorkerSafeBridgeTool("codara_remember", {}), false);
+assert.equal(policy.isWorkerSafeBridgeTool("codara_remember", { CODARA_PI_DIRECT_TASK: "1" }), true);
+assert.equal(policy.isWorkerSafeBridgeTool("codara_remember", { CODARA_PI_DIRECT_TASK: "1", CODARA_PI_PROJECT_POLICY: "untrusted-pull-request" }), false);
 for (const tool of ["codara_worktree_create", "codara_worktree_list", "codara_worktree_remove", "codara_worktree_setup", "codara_worktree_cleanup"]) {
-  assert.equal(policy.isWorkerSafeBridgeTool(tool, false, {}), false, `${tool} stays out of chat workers`);
-  assert.equal(policy.isWorkerSafeBridgeTool(tool, true, { CODARA_PI_DIRECT_TASK: "1" }), false, `${tool} stays out of loom workers`);
-  assert.equal(policy.isWorkerSafeBridgeTool(tool, false, { CODARA_PI_DIRECT_TASK: "1" }), true, `${tool} reaches a direct task`);
+  assert.equal(policy.isWorkerSafeBridgeTool(tool, {}), false, `${tool} stays out of chat workers`);
+  assert.equal(policy.isWorkerSafeBridgeTool(tool, { CODARA_PI_DIRECT_TASK: "1" }), true, `${tool} reaches a direct task`);
   assert.equal(
-    policy.isWorkerSafeBridgeTool(tool, false, { CODARA_PI_DIRECT_TASK: "1", CODARA_PI_PROJECT_POLICY: "untrusted-pull-request" }),
+    policy.isWorkerSafeBridgeTool(tool, { CODARA_PI_DIRECT_TASK: "1", CODARA_PI_PROJECT_POLICY: "untrusted-pull-request" }),
     false,
   );
 }
@@ -318,40 +301,19 @@ for (const access of ["readonly", "edits"]) {
 }
 assert.equal(policy.fenceDecision("codara_worktree_cleanup", { action: "remove" }, new Set(), { CODARA_PI_DIRECT_TASK: "1" }), undefined);
 assert.match(workerExtensionSource, /CODARA_PI_DIRECT_STUDIO_TOOLS !== "1" &&\s+tool.name !== "codara_remember" &&\s+tool.name !== "codara_recall"/);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_recall", false, { CODARA_PI_DIRECT_TASK: "1" }), true);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_recall", false, {}), false, "delegated workers get memory in the prompt, not the search tool");
-assert.equal(policy.isWorkerSafeBridgeTool("codara_recall", true, { CODARA_PI_DIRECT_TASK: "1" }), false);
+assert.equal(policy.isWorkerSafeBridgeTool("codara_recall", { CODARA_PI_DIRECT_TASK: "1" }), true);
+assert.equal(policy.isWorkerSafeBridgeTool("codara_recall", {}), false, "delegated workers get memory in the prompt, not the search tool");
 
-// Automation worker roster: lifecycle pair + board read appear; manager
-// orchestration and mutating board/whiteboard tools stay out.
-assert.equal(policy.isWorkerSafeBridgeTool("codara_ask_user", true), true);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_request_next_iteration", true), true);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_board_get", true), true);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_board_update", true), false);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_whiteboard_update", true), false);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_spawn_workers", true), false);
-assert.equal(policy.isWorkerSafeBridgeTool("codara_complete", true), false);
+for (const tool of ["codara_spawn_workers", "codara_complete"]) {
+  assert.equal(policy.isWorkerSafeBridgeTool(tool), false, `${tool} stays out of workers`);
+}
 assert.equal(
-  policy.isWorkerSafeBridgeTool("codara_preview_snapshot", false, {
+  policy.isWorkerSafeBridgeTool("codara_preview_snapshot", {
     CODARA_PI_PROJECT_POLICY: "untrusted-pull-request",
   }),
   false,
   "an imported PR worker receives no Codara bridge tools",
 );
-
-// Every WORKER-mode bridge tool must pass the allowlist for an automation
-// worker: the roster and the allowlist may not drift apart, or a loom worker
-// silently loses tools its prompt references.
-process.env.SPARK_MCP_MODE = "worker";
-delete require.cache[require.resolve(studioBridgePath)];
-const workerBridge = require(studioBridgePath);
-for (const tool of workerBridge.listTools()) {
-  assert.equal(
-    policy.isWorkerSafeBridgeTool(tool.name, true),
-    true,
-    `worker-mode bridge tool ${tool.name} must pass the automation allowlist`,
-  );
-}
 
 // Imported PR defense in depth: even if the launcher selects execute mode,
 // the bridge itself exposes only the bounded manager coordination roster.
@@ -365,8 +327,6 @@ for (const forbidden of [
   "codara_terminal_read",
   "codara_preview_evaluate",
   "codara_remember",
-  "codara_list_automations",
-  "codara_create_automation",
 ]) {
   assert.equal(
     untrustedNames.has(forbidden),
@@ -409,7 +369,7 @@ const noInput = {};
   assert.equal(blocked("grep")?.block, true, "blockedTools Grep maps to grep");
   assert.equal(blocked("read"), undefined, "read stays available");
   assert.equal(blocked("write"), undefined, "write (no path arg) stays available for the final report");
-  assert.match(blocked("bash").reason, /disabled for this automation worker/);
+  assert.match(blocked("bash").reason, /disabled for this worker/);
   assert.match(blocked("bash").reason, /access preset "readonly"/);
   // Bridge fencing: shell-equivalent bridge tools blocked for ANY preset,
   // mutating preview tools additionally blocked for readonly. Read-ish
@@ -521,6 +481,9 @@ const noInput = {};
     const result = policy.fenceDecision("codara_browser_use", { code: "await tab.cdp.send('Runtime.evaluate', { expression: '1' })" }, policy.fencedToolNames(env), env);
     assert.equal(result?.block, true, `blocking ${tool} blocks the DevTools commands of codara_browser_use`);
   }
+  process.env.SPARK_MCP_MODE = "talk";
+  delete require.cache[require.resolve(studioBridgePath)];
+  const workerBridge = require(studioBridgePath);
   const workerRoster = new Set(workerBridge.listTools().map((tool) => tool.name));
   for (const hidden of ["codara_preview_cdp", "codara_preview_cdp_events", "codara_preview_locate"]) {
     assert.equal(workerRoster.has(hidden), false, `${hidden} is reachable only through a snippet`);
@@ -620,9 +583,13 @@ const noInput = {};
 }
 
 // Roster vs fence cross-check: a fenced worker's blocked bridge tools must be
-// REAL names from the worker-mode roster (no dead entries), and the shell set
+// REAL names from a worker's roster (no dead entries), and the shell set
 // must actually cover the terminal tools the roster offers.
 {
+  process.env.SPARK_MCP_MODE = "talk";
+  delete require.cache[require.resolve(studioBridgePath)];
+  const workerBridge = require(studioBridgePath);
+  delete process.env.SPARK_MCP_MODE;
   const rosterNames = new Set(workerBridge.listTools().map((tool) => tool.name));
   const { hiddenToRpc } = require("../resources/codara-studio-mcp/tools/index.cjs").toolRegistry();
   const fenced = policy.fencedToolNames({ CODARA_PI_WORKER_ACCESS: "readonly" });
@@ -1447,8 +1414,6 @@ const noInput = {};
   for (const core of ["codara_spawn_workers", "codara_complete", "codara_ask_user", "codara_remember", "codara_wait_for_workers"]) {
     assert.equal(families.studioToolFamily(core), null, `${core} is never deferred`);
   }
-  assert.equal(families.studioToolFamily("codara_list_automations"), "automations");
-  assert.equal(families.studioToolFamily("codara_set_automation_enabled"), "automations");
   assert.equal(families.studioToolFamily("codara_worktree_remove"), "worktrees");
   assert.equal(families.studioToolFamily("codara_browser_use"), "browser", "the browser code tool loads with the browser family");
   assert.equal(
@@ -1458,9 +1423,9 @@ const noInput = {};
   assert.match(families.toolPromptSnippet("x ".repeat(200)), /\.\.\.$/);
 
   assert.deepEqual(families.familiesForRequest("hi, what does run-store.ts do?"), []);
-  assert.deepEqual(families.familiesForRequest("draw me a diagram of the auth flow"), ["whiteboard"]);
+  assert.deepEqual(families.familiesForRequest("draw me a diagram of the auth flow"), []);
   assert.deepEqual(families.familiesForRequest("start the dev server and check localhost:5173"), ["browser", "terminal"]);
-  assert.deepEqual(families.familiesForRequest("every monday summarize open PRs"), ["automations"]);
+  assert.deepEqual(families.familiesForRequest("every monday summarize open PRs"), []);
   assert.deepEqual(families.familiesForRequest("move the card to done on the board"), ["board"]);
   assert.deepEqual(families.familiesForRequest("do this in separate worktrees"), ["worktrees"]);
 
@@ -1472,7 +1437,7 @@ const noInput = {};
     },
     {
       type: "message",
-      message: { role: "toolResult", toolName: "codara_tools", addedToolNames: ["codara_whiteboard_get"] },
+      message: { role: "toolResult", toolName: "codara_tools", addedToolNames: ["codara_terminal_list"] },
     },
     {
       type: "message",
@@ -1480,7 +1445,7 @@ const noInput = {};
     },
     { type: "custom", message: { role: "assistant", content: [{ type: "toolCall", name: "codara_board_get" }] } },
   ];
-  assert.deepEqual([...families.familiesUsedInBranch(branch)].sort(), ["browser", "whiteboard"]);
+  assert.deepEqual([...families.familiesUsedInBranch(branch)].sort(), ["browser", "terminal"]);
   assert.equal(families.branchHasAssistantTurn(branch), true);
   assert.equal(families.branchHasAssistantTurn(branch.slice(0, 1)), false);
 

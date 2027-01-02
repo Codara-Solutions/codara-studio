@@ -5,11 +5,11 @@ import type {
   SparkBuiltinRuntime as SparkBuiltinFamily,
   WorkerSessionRuntime as WorkerSessionFamily,
 } from "./agent-families";
-import type { WorkflowCallMarker, WorkflowRunInfo } from "./workflow";
-import type { QuickCommand, TerminalRightClickPref } from "./quick-commands";
+import type { TerminalRightClickPref } from "./terminal-right-click";
 import type { SessionSearchPreferences } from "./session-search";
 import type { AgentReportMode } from "./agent-reports";
-import type { ForecastIdeas } from "./usage-forecast";
+import type { UsageBarLimits } from "./usage-bar";
+import type { HomeLayout, HomeLayouts } from "./home-layout";
 import type { BrowserDefaultZoom, BrowserZoomScope } from "./browser-zoom";
 
 export type ShellId = string;
@@ -1239,44 +1239,26 @@ export type PiSubscriptionAuthEvent =
 // extend this interface — additive only, every key has a default.
 export type ThemeMode = "dark" | "light";
 
-// Curated set: five dark workbench palettes plus four light ones. Dark first,
-// then light, so the settings picker reads as two clean groups. Every id maps
-// to a `:root[data-theme="…"]` block in styles.css and a swatch in
-// SettingsDialog's APP_THEME_META.
-export type ThemePref =
-  | "codara-classic"
-  | "catppuccin-mocha"
-  | "dracula"
-  | "one-dark"
-  | "graphite"
-  | "codara-daylight"
-  | "github-light"
-  | "rose-pine-dawn"
-  | "catppuccin-latte";
-
-export const APP_THEME_IDS: readonly ThemePref[] = [
-  "codara-classic",
-  "catppuccin-mocha",
-  "dracula",
-  "one-dark",
-  "graphite",
-  "codara-daylight",
-  "github-light",
-  "rose-pine-dawn",
-  "catppuccin-latte",
-] as const;
+// One dark theme and its white opposite. Colours are in styles.css, picked by
+// the mode.
+export const APP_THEME_IDS = ["graphite", "graphite-light"] as const;
+export type ThemePref = (typeof APP_THEME_IDS)[number];
 
 export const APP_THEME_MODE: Readonly<Record<ThemePref, ThemeMode>> = {
-  "codara-classic": "dark",
-  "catppuccin-mocha": "dark",
-  dracula: "dark",
-  "one-dark": "dark",
   graphite: "dark",
-  "codara-daylight": "light",
-  "github-light": "light",
-  "rose-pine-dawn": "light",
-  "catppuccin-latte": "light",
+  "graphite-light": "light",
 };
+
+// Light themes of earlier versions, which settings files still name.
+const OLD_LIGHT_THEMES = new Set([
+  "light", "codara-daylight", "github-light", "rose-pine-dawn", "catppuccin-latte", "spark-light", "spark-daylight",
+  "cora-daylight", "paper-lantern", "frosted-glass", "sage-terminal", "solar-flare",
+]);
+
+/** The theme a saved value means. A removed one keeps its light or dark side. */
+export function normalizeTheme(value: unknown): ThemePref {
+  return value === "graphite-light" || OLD_LIGHT_THEMES.has(value as string) ? "graphite-light" : "graphite";
+}
 
 // CodeMirror 6 editor theme ids exposed in the editor settings dropdown.
 // Each id maps to an Extension in src/renderer/src/components/editor-cm/themes.ts.
@@ -1354,11 +1336,6 @@ export interface AppPreferences {
   autosaveEnabled: boolean;
   // Autosave debounce in ms, clamped 250–10000.
   autosaveDelayMs: number;
-  inlineAutocompleteEnabled: boolean;
-  inlineAutocompleteDelayMs: number;
-  // OpenRouter model id used for inline ghost-text autocomplete. Free-text
-  // input — OpenRouter has hundreds of models, no dropdown.
-  inlineAutocompleteModelId: string;
   // Last model explicitly selected in Cora's manager picker. Dynamic catalog
   // ids are valid, so availability is checked when a new draft is created.
   coraChatModel?: string;
@@ -1370,7 +1347,7 @@ export interface AppPreferences {
   keybindingsPinsMigrated?: boolean;
   // When true, middle-clicking (mouse wheel button) on a tab in the strip
   // closes it — same effect as clicking the tab's × button. Applies to every
-  // tab kind (chat, terminal, editor, preview, automations). Defaults on.
+  // tab kind (chat, terminal, editor, preview). Defaults on.
   closeTabsOnMiddleClick: boolean;
   // Per-channel notification toggles. Source of truth for which channels
   // fire when an orchestration event matches the alert policy. Legacy
@@ -1386,17 +1363,8 @@ export interface AppPreferences {
   // Off reverts every glass surface to the opaque panel look — also forced
   // off by the OS prefers-reduced-transparency setting.
   glassEffects?: boolean;
-  // Liquid-glass tuning, each a percentage of the design default (100).
-  // veil = surface tint opacity, blur = backdrop blur, refraction = rim lens
-  // bend, chroma = chromatic fringe at the rim. ThemeProvider applies them as
-  // CSS scale vars + scale attributes on the #codara-glass-lens SVG filter.
-  glassVeil?: number;
-  glassBlur?: number;
-  glassRefraction?: number;
-  glassChroma?: number;
   // When true (default), closing the main window hides it to the system tray
-  // and keeps the process alive so main-process timers (automations / loops)
-  // keep firing instead of quitting. Quit explicitly from the tray menu.
+  // and keeps the process alive instead of quitting. Quit explicitly from the tray menu.
   keepRunningInBackground?: boolean;
   // Update supported installed agent CLIs while their sessions are idle.
   agentCliAutoUpdate?: boolean;
@@ -1419,17 +1387,22 @@ export interface AppPreferences {
   // Codara does not make each open session ask which account to use. Never
   // set on the person's own Claude login or home.
   claudeSkipAccountPrompt?: boolean;
+  // When true (default), long chats are compacted by themselves, from 300k
+  // tokens at a quiet moment (src/main/chat-engine/auto-compact.ts).
+  compactLongChats?: boolean;
+  // When true (default), a chat stopped by a usage limit goes on by itself a
+  // little after the limit resets (src/main/chat-engine/limit-waits.ts).
+  continueAfterLimit?: boolean;
   // Keep the computer out of idle sleep (src/main/keep-awake/): "agents"
-  // (default) only while a terminal agent, Cora run, automation or worker is
-  // working, "always" while Codara is open, "off" never. The display may
+  // (default) only while a terminal agent, Cora run or worker is working, "always" while Codara is open, "off" never. The display may
   // still sleep in every mode unless keepAwakeScreenOn is on.
   // src/shared/keep-awake.ts owns the policy.
   keepAwakeMode?: "off" | "agents" | "always";
   // Opt-in: while Codara holds the computer awake, the screen stays on too.
   // It adds to the mode and never holds anything by itself.
   keepAwakeScreenOn?: boolean;
-  // Opt-in, Linux laptops only: while Codara holds the computer awake, a
-  // closed lid does not suspend it either (a systemd-inhibit lock, no power
+  // Opt-in, Mac and Linux laptops: while Codara holds the computer awake, a
+  // closed lid does not suspend it either (keep-awake/lid-support.ts, no power
   // settings change). Ignored where it cannot work; the UI hides it there.
   keepAwakeLidClosed?: boolean;
   // When true (default), the Claude Code and Codex sessions Codara starts
@@ -1437,17 +1410,20 @@ export interface AppPreferences {
   // use the user's own Chrome through the Codara extension
   // (src/main/separate-browser-tools.ts). Applies to new sessions.
   keepAgentsInYourChrome?: boolean;
-  // Forecast when each subscription window runs out
-  // (src/main/usage-forecast.ts). On by default; while off nothing is
-  // recorded and the usage panel shows only what is used now. Only a choice
-  // the user made (usageForecastChosen) overrides the default.
-  usageForecast?: boolean;
-  // Set once the user switches the forecast on or off. Builds where it was a
-  // Labs switch saved `usageForecast: false` for everyone; without this flag
-  // that value is not a choice.
-  usageForecastChosen?: boolean;
-  // Which of the forecast's extra hints are shown, each on its own toggle.
-  usageForecastIdeas?: ForecastIdeas;
+  // Whether agents may show pages, charts and cards beside their answers. On by
+  // default. Off, their tools are not listed to new sessions and refuse a call.
+  agentVisuals?: boolean;
+  // Whether visuals an agent shows in Chat (HTML pages and MCP Apps) may load
+  // from public internet addresses. "allow" by default. This computer and its
+  // networks stay out of reach either way (src/main/chat-visuals/html-network.ts).
+  chatVisualsNetwork?: "allow" | "block";
+  // Which of a plan's limits each provider shows in the status bar.
+  usageBarLimits?: UsageBarLimits;
+  // The home page's widgets, by project folder (homePageKey). A page the
+  // user never changed is not in it: it follows the connected accounts.
+  homeLayouts?: HomeLayouts;
+  // What such a page shows, when the user chose it themselves.
+  homeDefault?: HomeLayout | null;
   // When true, a localhost dev URL sniffed from any terminal pane's stdout
   // auto-opens a preview tab. Default false: the detected-URL chip still shows
   // so the user can click to open, but Codara never yanks a tab open on its own
@@ -1482,14 +1458,13 @@ export interface AppPreferences {
   // in a terminal in the new worktree after creation. Repos with no entry use
   // DEFAULT_COPY_BRANCH_SETUP_COMMAND.
   copyBranchSetupCommandByRepo: Record<string, string>;
-  // Saved shell commands and agent prompts, in the order the user arranged
-  // them (src/shared/quick-commands.ts). Global or scoped to one repository
-  // by the same key as copyBranchSetupCommandByRepo.
-  quickCommands?: QuickCommand[];
   // What a plain right-click in a terminal does: "paste" keeps quick edit
   // (copy the selection, otherwise paste) and Shift+right-click opens the
-  // quick command menu; "menu" swaps the two. Default "paste".
+  // menu; "menu" swaps the two. Default "paste".
   terminalRightClick?: TerminalRightClickPref;
+  // The quick commands an older version saved. Nothing reads them; they are
+  // carried through a save because the user wrote them.
+  quickCommands?: unknown[];
   // Agent worktrees (codara_worktree_* MCP tools, src/main/agent-worktrees.ts).
   // Off turns create and remove away; list keeps working. Default on.
   agentWorktreesEnabled?: boolean;
@@ -1505,17 +1480,16 @@ export interface AppPreferences {
   // merged and nothing is left in it or using it. Default on. Off leaves such
   // a worktree in its project's merged group, one click from removal.
   worktreeAutoRemoveMerged?: boolean;
+  // Lets worktrees of a repository use the disk once for installed packages
+  // they have in common (macOS, Btrfs, XFS). Default on.
+  worktreeSharePackages?: boolean;
+  // Deletes node_modules and .next from a worktree an agent
+  // made once nobody used it for a week. Default on.
+  worktreeFreeOldPackages?: boolean;
   // Extra git-ignored paths, per repo, that removal may delete because a
   // build regenerates them (on top of node_modules/, dist/, ...). Entries are
   // a first path segment ("generated/") or a basename glob ("*.log").
   agentWorktreeRegenerableIgnoredByRepo?: Record<string, string[]>;
-  // Opt-in (default off): persist terminal agent-session pointers + scrollback
-  // and resume Claude/Codex sessions after a full app relaunch (boot-once
-  // restore, in-place auto-resume after an unexpected pty death, and the
-  // "previous session available" hint). Ordinary shell tabs and agent sessions
-  // that had already exited still open as fresh shells. Off = fresh shells on
-  // every relaunch.
-  restoreAgentSessions?: boolean;
   // Default on: keep each terminal pane's output on disk (Codara's own
   // folder, bounded, deleted with the pane) and show it again when the pane
   // is restored after a quit, an update or a crash. Off deletes it all.
@@ -1545,6 +1519,9 @@ export interface AppPreferences {
   // computer over LAN or the blind relay; pairing and revocation live in Settings,
   // "Remote access".
   remoteAccessEnabled?: boolean;
+  // Opt-in (default off): a new phone may also pair through the relay, while a
+  // pairing code is on screen. Off, pairing needs the same network.
+  remotePairFromAnyNetwork?: boolean;
   // Machines (docs/machines-plan.md), on by default: an agent started in an
   // SSH workspace runs in a tmux session on that machine, so it keeps
   // working when Studio quits or disconnects, and its pane attaches to it
@@ -1634,40 +1611,6 @@ export interface GitRemoteUpdatedPayload {
   cwds: string[];
 }
 
-export const DEFAULT_INLINE_AUTOCOMPLETE_MODEL_ID = "google/gemini-3.5-flash";
-export const LEGACY_DEFAULT_INLINE_AUTOCOMPLETE_MODEL_IDS = [
-  "google/gemini-3.1-flash-lite",
-] as const;
-
-export const DEFAULT_INLINE_AUTOCOMPLETE_DELAY_MS = 0;
-
-export const INLINE_AI_DELAY_PRESETS: ReadonlyArray<{
-  value: number;
-  label: string;
-  hint: string;
-}> = [
-  {
-    value: 0,
-    label: "Live",
-    hint: "Predict while you type.",
-  },
-  {
-    value: 250,
-    label: "Fast",
-    hint: "Quarter-second pause.",
-  },
-  {
-    value: 900,
-    label: "Steady",
-    hint: "Wait for a short pause.",
-  },
-  {
-    value: 1500,
-    label: "After pause",
-    hint: "Wait 1.5 seconds.",
-  },
-];
-
 export const DEFAULT_AUTOSAVE_DELAY_MS = 1000;
 
 export const AUTOSAVE_DELAY_PRESETS: ReadonlyArray<{
@@ -1710,25 +1653,18 @@ export const DEFAULT_NOTIFICATION_CHANNELS: NotificationChannelsPref = {
 export const DEFAULT_COPY_BRANCH_SETUP_COMMAND = "";
 
 export const DEFAULT_PREFERENCES: AppPreferences = {
-  theme: "codara-classic",
+  theme: "graphite",
   vimMode: false,
   editorWordWrap: "auto",
   editorTheme: "github-dark",
   autosaveEnabled: false,
   autosaveDelayMs: DEFAULT_AUTOSAVE_DELAY_MS,
-  inlineAutocompleteEnabled: true,
-  inlineAutocompleteDelayMs: DEFAULT_INLINE_AUTOCOMPLETE_DELAY_MS,
-  inlineAutocompleteModelId: DEFAULT_INLINE_AUTOCOMPLETE_MODEL_ID,
   keybindings: {},
   closeTabsOnMiddleClick: true,
   notificationChannels: { ...DEFAULT_NOTIFICATION_CHANNELS },
   notificationsDnd: false,
   selectedWorkspaceIconOnly: false,
   glassEffects: true,
-  glassVeil: 100,
-  glassBlur: 100,
-  glassRefraction: 100,
-  glassChroma: 100,
   keepRunningInBackground: true,
   agentCliAutoUpdate: true,
   piSessionProfileId: "",
@@ -1736,11 +1672,17 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   browserCpuHintDismissed: false,
   claudeFollowsActiveAccount: true,
   claudeSkipAccountPrompt: true,
+  compactLongChats: true,
+  continueAfterLimit: true,
   keepAwakeMode: "agents",
   keepAwakeScreenOn: false,
   keepAwakeLidClosed: false,
   keepAgentsInYourChrome: true,
-  usageForecast: true,
+  agentVisuals: true,
+  chatVisualsNetwork: "allow",
+  usageBarLimits: "both",
+  homeLayouts: {},
+  homeDefault: null,
   autoOpenPreview: false,
   linkOpenTarget: "system",
   browserDefaultZoom: 1,
@@ -1752,15 +1694,15 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   markdownStyle: "handbook",
   readerBackground: "paper",
   copyBranchSetupCommandByRepo: {},
-  quickCommands: [],
   terminalRightClick: "paste",
   agentWorktreesEnabled: true,
   agentWorktreeLimit: DEFAULT_AGENT_WORKTREE_LIMIT,
   agentsMayRemoveUserWorktrees: false,
   agentProblemReports: "ask",
   worktreeAutoRemoveMerged: true,
+  worktreeSharePackages: true,
+  worktreeFreeOldPackages: true,
   agentWorktreeRegenerableIgnoredByRepo: {},
-  restoreAgentSessions: false,
   restoreTerminalOutput: true,
   catchUpPanel: true,
   // DEFAULT_AGENT_HIBERNATION_MINUTES in shared/agent-hibernation.ts.
@@ -1771,6 +1713,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   // DEFAULT_RELAY_ANSWER_ASSISTANT in shared/session-relay.ts.
   relayAnswerAssistant: "Grok Bot",
   remoteAccessEnabled: false,
+  remotePairFromAnyNetwork: false,
   machinesEnabled: true,
   gitAutoFetchEnabled: true,
   githubLiveEvents: false,
@@ -1840,6 +1783,8 @@ export interface TerminalAgentStatePayload {
   // The agent returned to a live shell. A PTY teardown or a temporary
   // alternate-screen switch must not deactivate a saved session.
   shellReturned?: boolean;
+  /** The agent runs in Chat, not in the pane's terminal. */
+  engineChat?: boolean;
 }
 
 // A pty session's exit, as delivered to the renderer (`pty:exit:<id>`) and to
@@ -1945,7 +1890,24 @@ export interface SystemAppUsage {
   memoryBytes: number;
   gpuMemoryBytes: number | null;
   swapBytes: number | null;
+  /** Other apps only: the app's own heaviest processes by each resource. */
+  processes?: SystemProcessSnapshot[];
+  /** Other apps only: what to ask to quit; null or absent where Studio must not. */
+  quit?: SystemQuitTarget | null;
 }
+
+/** One launch of another app: the pid alone could name a later process. */
+export interface SystemQuitTarget {
+  pid: number;
+  startedAt: string;
+}
+
+export interface SystemQuitRequest extends SystemQuitTarget {
+  name: string;
+}
+
+/** gone: that launch is over, or the pid is another app now. refused: not one Studio may quit. */
+export type SystemQuitResult = { ok: true } | { ok: false; reason: "gone" | "refused" | "failed" };
 
 /**
  * Processes grouped by who started them: a Codara terminal pane with every
@@ -2005,7 +1967,7 @@ export interface SystemResourceSnapshot {
   /** 1, 5 and 15 minute load averages; null where the OS has none (Windows). */
   loadAverage: [number, number, number] | null;
   cpuTemperatureC: number | null;
-  /** The busiest GPU. */
+  /** The load of the main graphics card; see mainGpuPercent. */
   gpuPercent: number | null;
   gpus: SystemGpuSnapshot[];
   /** Why no GPU figures are shown, when none are. */
@@ -2056,11 +2018,6 @@ export type NotifyKind =
   | "terminal.agent.needs-input"
   | "terminal.agent.done"
   | "terminal.agent.failed"
-  | "automation.finished"
-  | "automation.failed"
-  | "automation.blocked"
-  // A loom "Notify" step node fired (user-authored message from inside a pass).
-  | "automation.step"
   | "app.update-ready"
   // Background auto-fetch found commits by someone else on a remote branch
   // (src/main/git-auto-fetch.ts). One grouped alert per repository per pass.
@@ -2096,14 +2053,13 @@ export type NavigationTarget =
   // `resume`: the pane's agent sleeps (agent hibernation) and opening it is
   // the user's request to bring it back (the Agents view's sleeping card).
   | { type: "terminal"; workspaceId: string; tabId: string; paneId: string; resume?: boolean; conversationId?: string }
-  | { type: "automation"; jobId: string; runId?: string; workspaceId?: string }
   | { type: "workspace"; workspaceId: string; panel?: "git" | "notifications"; actionsUrl?: string };
 
 // The one event shape every producer publishes and every surface consumes:
 // the in-app toast payload ("notification:in-app"), the native-notification
 // click routing ("notify:focus" carries `target`), and the center-store
 // entry all derive from it. `sourceKey` identifies the emitting entity
-// ("run:<id>" / "pane:<id>" / "automation:<id>") for the policy's
+// ("run:<id>" / "pane:<id>") for the policy's
 // per-source dedup + rearm bookkeeping.
 export interface NotifyEvent {
   id: string;
@@ -2169,9 +2125,8 @@ export interface NotificationCenterEntry extends NotifyEvent {
 }
 
 // A per-source silence the user chose from the center ("mute this workspace
-// for an hour"). `key` is "workspace:<id>", "source:<sourceKey>",
-// "agent:<agent id>" or "job:<automation id>" (MUTE_KEY_PATTERN in
-// notify-center.ts); `until` is an epoch-ms deadline after which the mute
+// for an hour"). `key` is "workspace:<id>", "source:<sourceKey>"
+// or "agent:<agent id>" (MUTE_KEY_PATTERN in notify-center.ts); `until` is an epoch-ms deadline after which the mute
 // lapses on its own.
 export interface NotificationMute {
   key: string;
@@ -2193,14 +2148,12 @@ export interface NotificationCenterSummary {
 }
 
 // What the user is looking at, as far as acknowledging center rows goes: the
-// visible run, the selected terminal pane and the automation whose page is
-// open in the Automations hub. A row whose target is exactly this surface is
+// visible run and the selected terminal pane. A row whose target is exactly this surface is
 // marked read; it stays in the history.
 export interface NotificationViewSnapshot {
   workspaceId: string | null;
   visibleRunId: string | null;
   terminal: { workspaceId: string; tabId: string; paneId: string } | null;
-  automation: { workspaceId: string; jobId: string } | null;
 }
 
 // The renderer's report of what the user is looking at, sent on every
@@ -2614,7 +2567,7 @@ export interface AgentAssetInstallResult {
 // Codara built-in MCP server (codara-studio)
 // ---------------------------------------------------------------------------
 // Codara ships one built-in MCP server (preview + terminal studio tools, plus
-// the Execute/Automation orchestration rosters behind SPARK_MCP_MODE). The
+// the Execute orchestration roster behind SPARK_MCP_MODE). The
 // Capability Center shows it in a dedicated, branded section — distinct from
 // third-party MCPs the user wires up — with per-runtime install controls.
 
@@ -2751,13 +2704,17 @@ export const FS_READ_TEXT_LIMIT_BYTES = 5 * 1024 * 1024;
 // Office files), so a mis-click on a giant file cannot balloon main's memory.
 export const FS_READ_BYTES_LIMIT_BYTES = 300 * 1024 * 1024;
 
+// How a text file is stored. The editor hands it back on save, so a file keeps
+// its encoding; "damaged" is UTF-8 with broken bytes, which opens read-only.
+export type TextEncoding = "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" | "windows-1252" | "damaged";
+
 export type FsReadResult =
-  | { kind: "text"; path: string; content: string; size: number; mtimeMs: number }
+  | { kind: "text"; path: string; content: string; size: number; mtimeMs: number; encoding?: TextEncoding }
   | { kind: "binary"; path: string; size: number }
   | { kind: "toolarge"; path: string; size: number; limit: number };
 
 // Discriminated result for `fs:writeText`. When the caller passes
-// `expectedMtimeMs` (autosave does; manual Ctrl+S does not), the main process
+// `expectedMtimeMs` (every save but "Keep my edits" does), the main process
 // stats the file first and refuses to write over content that changed on disk
 // since the buffer was loaded — surfacing a conflict instead of clobbering
 // e.g. an agent's edit or a checkpoint restore.
@@ -2766,6 +2723,8 @@ export interface FsWriteOk {
   path: string;
   size: number;
   mtimeMs: number;
+  /** What it was saved as: UTF-8 when the asked encoding could not hold the text. */
+  encoding?: TextEncoding;
 }
 
 export interface FsWriteConflict {
@@ -2900,6 +2859,8 @@ export interface GitLogRow {
   relativeDate?: string;
   /** Branch / tag ref names decorating this commit. */
   refs?: string[];
+  /** Which of `refs` are remote branches or tags; the others are local branches. */
+  refKinds?: Record<string, "remote" | "tag">;
   /** True when this commit is the current HEAD. */
   isHead?: boolean;
 }
@@ -3218,9 +3179,7 @@ export type CoraExecutionStrategy = "auto" | "direct" | "managed";
 //             of Claude Code + Codex) that each independently draft a PLAN + PRD,
 //             then a judge synthesizes the best merged PLAN.md + PRD.md into the
 //             workspace. No implementation code is written.
-//   automation — legacy composer mode; still valid on persisted runs and used
-//             by the automation architect (moving to the Automations tab), but
-//             no longer offered by the composer's mode pill.
+//   automation: retired; still valid on persisted runs, which now run as auto.
 // Mode is the "Auto / Talk / Plan / Execute" selector on the composer.
 export type ChatMode = "auto" | "execute" | "talk" | "plan" | "automation";
 
@@ -3492,13 +3451,12 @@ export interface RunState {
   sparkCalls: SparkCall[];
   humanMessages: HumanRunMessage[];
   /**
-   * Cora-owned visual explanation for this chat. The whiteboard is stored in
-   * run.json so it survives reloads and is shared by the renderer, Pi, Claude,
-   * and Codex rather than living in browser-only component state.
+   * The whiteboard of a run saved by a version that had one. Nothing reads it;
+   * it is declared so that saving the run keeps it exactly as it was.
    */
-  whiteboard?: CoraWhiteboard;
+  whiteboard?: unknown;
   /**
-   * This chat's kanban. Stored in run.json like the whiteboard so it survives
+   * This chat's kanban. Stored in run.json so it survives
    * reloads and is shared by the renderer, this run's Cora manager (over the
    * agent socket), and remote surfaces. Absent until the first card lands.
    */
@@ -3669,7 +3627,7 @@ export interface RunState {
   /** Pinned Pi orchestration depth. NOT user-selectable: the effective policy
    * is derived from taskComplexity by effectiveRunExecutionPolicy in main.
    * This field survives for pre-picker runs and for non-UI callers
-   * (automations) that pin a policy deliberately. Undefined migrates to
+   * that pin a policy deliberately. Undefined migrates to
    * Fast; retired "frontier" values migrate to Deep. */
   coraExecutionPolicy?: CoraExecutionPolicy;
   /**
@@ -3704,38 +3662,20 @@ export interface RunState {
    */
   chat1mContext?: boolean;
   /**
-   * Set when this run is owned by an automation (Loom). The renderer
-   * suppresses auto-opened tabs for these and filters them from the lifted
-   * runs list — they live inside the Automations tab instead.
-   */
-  automationId?: string;
-  /**
    * LEGACY: set on runs the retired per-card board engine started (one run per
    * queued card). No new runs are ever created with it; it survives so those
-   * existing runs stay suppressed from ordinary chat surfaces (like automation
-   * runs) until explicitly opened from their adopted card.
+   * existing runs stay suppressed from ordinary chat surfaces until explicitly opened from their adopted card.
    */
   boardCardId?: string;
   /**
    * undefined/"managed" = manager-LLM orchestration (the normal Codara run).
-   * "direct" = Looms v2: a single CLI worker per iteration, no manager ever;
+   * "direct" = a single CLI worker per turn, no manager ever;
    * finalizeDirectRun replaces the manager review.
    */
   executionMode?: "managed" | "direct";
   /**
-   * Present on a workflow run: a direct run whose agents a workflow script
-   * issues (workflow-driver.ts). The driver owns its lifecycle, so the direct
-   * finalize, the direct conversation and the loom recovery all skip it.
-   */
-  workflow?: WorkflowRunInfo;
-  /**
-   * Looms v2.5: the live state of ONE loom PASS over the node graph. Seeded by
-   * automation-loop.startIteration from the job's graph (every node "pending"
-   * with its topological layer index), advanced layer-by-layer as the autopilot
-   * join barrier settles each wave. The single-node executor in this slice
-   * seeds it with one node and terminalizes after that node settles; advancing
-   * across layers (multi-node graphs) is a later slice. Undefined on managed
-   * runs and on direct runs created before this field existed.
+   * The live state of a direct run's current turn, keyed by its single node id
+   * ("w0"). The names come from the retired node graph; saved runs hold them.
    */
   loomPass?: {
     graphVersion: 1;
@@ -3747,45 +3687,10 @@ export interface RunState {
         output?: string;
         layer: number;
         activations?: number;
-        /**
-         * Looms v2.6 (guard nodes): which branch a settled GUARD routed flow
-         * down — "pass" when its predicate held, "fail" otherwise. Drives
-         * edgeIsLive: a guard edge whose `branch` differs from the recorded
-         * branchResult is dead, so the un-taken branch's nodes are pruned
-         * ("skipped"). Only set on guard nodes; undefined on workers/merges.
-         */
-        branchResult?: "pass" | "fail";
       }
     >;
     layerCursor: number;
     pendingNodeIds: string[];
-    /**
-     * Looms v2.5 (sequential chains): the per-PASS variable snapshot
-     * ({{iteration}} {{lastOutput}} {{file}} {{date}} {{name}} + the
-     * {{lastSummary}} alias), computed ONCE by automation-loop.startIteration and
-     * threaded onto the run so a downstream wave launched LATER by
-     * finalizeDirectRun renders its node prompts against the same values the
-     * entry wave used (a pass is one consistent snapshot, not re-sampled per
-     * wave). Seeded at the layer-0 launch; read by launchDirectNodeTasks when it
-     * renders a later wave's node templates via renderNodePrompt.
-     */
-    vars?: Record<string, string>;
-    /**
-     * Looms v2.7 (bounded loop-back cycles): per-back-edge fire counter, keyed by
-     * LoomEdgeDef.id. finalizeDirectRun increments an edge's count each time it
-     * FIRES (re-activates a loop body) and stops firing once the count reaches the
-     * edge's clamped visitCap (loom-graph.effectiveVisitCap) — the per-edge half of
-     * the always-escapable invariant. Persisted in the advance commit so a restart
-     * mid-cycle resumes with the same remaining-fire budget. Absent on acyclic
-     * looms (no back-edge ever fires), so it stays undefined for every slice-1..6
-     * acyclic pass — byte-identical to before.
-     */
-    backEdgeVisits?: Record<string, number>;
-    /** Looms v3.1 (live steps-only passes): the combined stdout/stderr log the
-     *  executing steps stream into, tailed by the hub's live feed exactly like
-     *  a worker attempt's stdoutLogPath. Set when the pass was started live
-     *  (startStepOnlyPass); absent on worker passes and legacy records. */
-    stepsLogPath?: string;
   };
 }
 
@@ -4168,10 +4073,8 @@ export interface HumanRunMessage {
   /** Conversation generation in which this message was authored. */
   conversationEpoch?: number;
   /**
-   * Looms v2.5: when this message is the iteration summary a graph node's
-   * worker produced (pushed by finalizeDirectRun in the same commit that flips
-   * run status), the node id it came from. Lets later slices attribute per-node
-   * output. Undefined on every non-loom message and pre-graph direct runs.
+   * Set on the summary a direct run's worker produced (pushed by
+   * finalizeDirectRun in the same commit that flips run status).
    */
   loomNodeId?: string;
   /** For kind "answer": the id of the question message this answers (set by
@@ -4180,9 +4083,9 @@ export interface HumanRunMessage {
   /** Marks the durable auto-compaction summary used for backend replay. The
    *  renderer hides its body and shows the matching call as maintenance. */
   compaction?: true;
-  /** Marks the synthetic note the board nudge injects when queued cards are
-   *  waiting for this chat's manager (see board-nudge.ts). Informational, like
-   *  `compaction` — the note's header labels it in the timeline. */
+  /** Marks the note about queued board cards that older versions put into a
+   *  chat. Nothing writes one now; a saved run may still hold some, and they
+   *  are not the user's own words. */
   boardNote?: true;
   /** Marks the synthetic note a paused resume injects to tell the manager which
    *  worker attempts the pause interrupted (see resumeRun). Authored "user"
@@ -4374,8 +4277,6 @@ export const FANOUT_EVENT = {
 export type WriteScopeSource = "manager" | "derived" | "fan-out";
 
 export interface WorkerTask {
-  /** Persists the selected CLI across retries and restarts. */
-  automationHarness?: AutomationHarness;
   id: string;
   runId: string;
   // Explicit retry/fallback lineage. When a task is replaced because its
@@ -4507,32 +4408,8 @@ export interface WorkerTask {
    * a manager waiting on the implementation also waits on its verifier.
    */
   autoVerifierForTaskId?: string;
-  /** The workflow agent() call this task answers, on a workflow run only. */
-  workflowCall?: WorkflowCallMarker;
-  /**
-   * Looms v2.5: which graph node (LoomNodeDef.id) this task executes within a
-   * loom pass. Stamped by run-store's node launcher; undefined on managed runs
-   * and on pre-graph direct runs. For a degenerate single-node loom this is the
-   * sole node id ("w0").
-   */
+  /** The direct run node this task answers ("w0"); undefined on managed runs. */
   loomNodeId?: string;
-  /**
-   * Looms v2.5: per-worker tool-access preset (LoomWorkerNode.access), threaded
-   * onto the task so buildLaunchCommandLine maps it to CLI flags. Undefined =
-   * "full" (today's behavior). Persisted; absent on managed/pre-feature tasks.
-   */
-  accessHint?: "full" | "edits" | "readonly";
-  /**
-   * Looms v2.5: claude-only extra hard-denies (LoomWorkerNode.blockedTools),
-   * merged into the launch --disallowedTools list. Ignored for codex tasks.
-   */
-  blockedToolsHint?: string[];
-  /**
-   * Looms v2.5: absolute path of the run's shared chat board dir (<runDir>/mail),
-   * set only when this task's node rendered a chat block. A codex launch --add-dir
-   * this so the sandbox can reach the out-of-workspace board. Absent otherwise.
-   */
-  collabMailDirHint?: string;
   /**
    * Follow-up provenance: the earlier worker task this one continues. Two
    * producers, both informational thereafter:
@@ -5010,11 +4887,7 @@ export interface CreateRunInput {
   chatMode?: ChatMode;
   chatEffort?: AgentEffortLevel;
   coraExecutionPolicy?: CoraExecutionPolicy;
-  // Looms v2: stamp automation ownership + direct execution at creation so
-  // the renderer can suppress tabs synchronously from the very first event.
-  automationId?: string;
   executionMode?: "managed" | "direct";
-  workflow?: WorkflowRunInfo;
 }
 
 export interface UpdateRunStatusInput {
@@ -5032,115 +4905,12 @@ export interface RenameRunInput {
   title: string;
 }
 
-export type CoraWhiteboardNodeKind =
-  | "topic"
-  | "group"
-  | "file"
-  | "symbol"
-  | "flow"
-  | "condition"
-  | "decision"
-  | "risk"
-  | "note";
-
-export type CoraWhiteboardEdgeTone = "default" | "accent" | "success" | "warning" | "danger";
-export type CoraWhiteboardEdgeStyle = "solid" | "dashed";
-export type CoraWhiteboardEditor = "cora" | "user" | "import";
-
-export interface CoraWhiteboardEvidence {
-  /** Repository-relative path:line references supporting this claim. */
-  sources?: string[];
-  confidence?: "confirmed" | "inferred";
-}
-
-export interface CoraWhiteboardNode extends CoraWhiteboardEvidence {
-  id: string;
-  kind: CoraWhiteboardNodeKind;
-  title: string;
-  body?: string;
-  /** Infinite-canvas coordinates in logical CSS pixels. */
-  x: number;
-  y: number;
-  width?: number;
-  height?: number;
-  /**
-   * Optional status accent overriding the kind's default color — e.g. a green
-   * "done" flow node or a red "broken" file node. Absent = kind color.
-   */
-  tone?: CoraWhiteboardEdgeTone;
-}
-
-export interface CoraWhiteboardEdge extends CoraWhiteboardEvidence {
-  id: string;
-  from: string;
-  to: string;
-  label?: string;
-  tone?: CoraWhiteboardEdgeTone;
-  /** dashed marks soft/optional relations; absent renders solid. */
-  style?: CoraWhiteboardEdgeStyle;
-}
-
-export interface CoraWhiteboardReview {
-  revision: number;
-  reviewedAt: string;
-  summary: string;
-  limitations: string[];
-}
-
-export interface CoraWhiteboard {
-  version: 1;
-  /** Monotonic edit revision used to prevent Cora and a human overwriting each other. */
-  revision?: number;
-  lastEditedBy?: CoraWhiteboardEditor;
-  review?: CoraWhiteboardReview;
-  title: string;
-  summary?: string;
-  nodes: CoraWhiteboardNode[];
-  edges: CoraWhiteboardEdge[];
-  updatedAt: string;
-}
-
-export interface UpdateCoraWhiteboardInput {
-  runId: string;
-  action?: "replace" | "merge" | "clear";
-  /** Reject the update when the persisted board has changed since this revision. */
-  baseRevision?: number;
-  editor?: CoraWhiteboardEditor;
-  title?: string;
-  summary?: string;
-  nodes?: Array<Pick<CoraWhiteboardNode, "id"> & Partial<CoraWhiteboardNode>>;
-  edges?: Array<Pick<CoraWhiteboardEdge, "id"> & Partial<CoraWhiteboardEdge>>;
-  removeNodeIds?: string[];
-  removeEdgeIds?: string[];
-}
-
-/** Portable, repository-friendly representation written to *.coraboard files. */
-export interface CoraWhiteboardFile {
-  format: "codara.whiteboard";
-  version: 1;
-  exportedAt: string;
-  board: CoraWhiteboard;
-}
-
-export interface ExportCoraWhiteboardFileInput {
-  board: CoraWhiteboard;
-  defaultPath?: string;
-  suggestedName?: string;
-}
-
-export interface ImportedCoraWhiteboardFile {
-  path: string;
-  board: CoraWhiteboard;
-}
-
 // ── Cora Board ──────────────────────────────────────────────────────────────
-// A per-chat kanban of task cards. Like the whiteboard, the board belongs to
+// A per-chat kanban of task cards. The board belongs to
 // ONE run and is persisted on RunState (run.json), so it survives reloads and
 // is shared by the renderer, the run's own Cora manager, and remote surfaces.
 // The user drops terse idea cards (sometimes just an image); queueing a card
-// asks THIS chat's Cora to work it — a main-process nudge
-// (src/main/orchestration/board-nudge.ts) wakes the idle manager, which reads
-// the board, enriches each queued card into a proper worker prompt, spawns
+// asks THIS chat's Cora to work it: the manager reads the board, enriches each queued card into a proper worker prompt, spawns
 // workers via codara_spawn_workers, and moves cards through the lanes as the
 // work progresses. No separate run is ever created per card.
 
@@ -5231,22 +5001,6 @@ export interface RunBoardChangedPayload {
   board: RunBoard;
 }
 
-/**
- * Generic dialog-based file export (dialog:exportFile): prompt for a
- * destination and write a renderer-produced payload — board images today,
- * any small artifact tomorrow. `data` is utf8 text or base64 bytes per
- * `encoding`.
- */
-export interface ExportFileDialogInput {
-  title?: string;
-  /** Full default path including file name; falls back to Documents + suggestedName. */
-  defaultPath?: string;
-  suggestedName?: string;
-  filters: { name: string; extensions: string[] }[];
-  data: string;
-  encoding?: "utf8" | "base64";
-}
-
 export interface CreateStepInput {
   runId: string;
   title: string;
@@ -5275,7 +5029,6 @@ export interface UpdateStepInput {
 }
 
 export interface CreateWorkerTaskInput {
-  automationHarness?: AutomationHarness;
   runId: string;
   stepId?: string;
   title: string;
@@ -5306,16 +5059,9 @@ export interface CreateWorkerTaskInput {
   candidateIndex?: number;
   councilRole?: WorkerTask["councilRole"];
   createdBy?: WorkerTask["createdBy"];
-  // Looms v2.5: the graph node this task executes within a loom pass; threads
-  // onto the created WorkerTask. Undefined for managed/non-loom tasks.
+  // The direct run node this task answers; threads onto the created
+  // WorkerTask. Undefined for managed tasks.
   loomNodeId?: string;
-  // Looms v2.5: per-worker tool-access preset + claude-only extra hard-denies;
-  // thread onto the created WorkerTask. Undefined = full access (today's).
-  accessHint?: WorkerTask["accessHint"];
-  blockedToolsHint?: string[];
-  // Looms v2.5: the shared chat board dir when this task's node is a chat
-  // participant; a codex launch --add-dir's it. Undefined otherwise.
-  collabMailDirHint?: string;
   // Warm follow-up: thread onto the created WorkerTask. Set only by the
   // execute-mode spawn handler after its session-reuse gate passed.
   followUpOfTaskId?: string;
@@ -5323,7 +5069,6 @@ export interface CreateWorkerTaskInput {
   // Declared-at-spawn verification; thread onto the created WorkerTask.
   verifierBrief?: string;
   autoVerifierForTaskId?: string;
-  workflowCall?: WorkflowCallMarker;
 }
 
 export interface PrepareWorkerTaskInput {
@@ -5376,9 +5121,7 @@ export interface StartAutopilotInput {
   // selected route. Undefined selects the bundled Cora · Pi manager.
   chatBackend?: ChatBackendKind;
   coraExecutionPolicy?: CoraExecutionPolicy;
-  // Per-automation engine selection. An automation pins these so each iteration
-  // (when it creates a fresh run via isolate / first launch) runs on the chosen
-  // model / mode / effort. Forwarded into createRun, which already stamps them
+  // Engine selection for a fresh run. Forwarded into createRun, which already stamps them
   // onto the run. Undefined leaves the backend defaults.
   chatModel?: string;
   chatMode?: ChatMode;
@@ -5426,7 +5169,7 @@ export interface AddRunMessageInput {
   backendTurnId?: string;
   conversationEpoch?: number;
   /** For kind "answer": the message id of the question this answers. Consent
-   *  gates (automation edit/delete approval) accept ONLY answers linked to
+   *  gates accept ONLY answers linked to
    *  their own question — an unlinked affirmative ("yes" to some other
    *  question, a casual "ok" note) must never approve a pending change. */
   answersMessageId?: string;
@@ -5521,478 +5264,11 @@ export interface StartSearchResponse {
   searchId: string;
 }
 
-// Automations ─────────────────────────────────────────────────────────────────
-// "Looms": an automation = a TRIGGER (when to start) + a LOOP (how it repeats)
-// + a per-iteration prompt + per-automation engine + user-written stop
-// conditions. Everything fires WHILE THE APP IS OPEN (true unattended firing
-// that survives app-close is the daemon split's job). The on-disk envelope
-// stays { jobs: ScheduledJob[] }; ScheduledJob is a strict superset of the old
-// shape and `normalizeJob` backfills the new fields on read, so old
-// scheduler.json files keep loading and loop:{kind:"once"} reproduces the old
-// one-shot behaviour exactly.
-//
-// TRIGGER kinds — when an automation STARTS its loop:
-//   cron        — a standard cron expression, fired by `croner` in main.
-//   interval    — a fixed loop every `everyMs` milliseconds (setInterval).
-//   folder      — fires when files are added / changed / removed in `path`.
-//   manual      — never armed; only "Run now" (or as another loom's chain head).
-//   continuous  — starts iteration 0 immediately at arm time (a forever loop,
-//                 bounded by its stop conditions).
-//   onFinishOf  — chains: starts when another automation's loop finalizes.
-//   git         — fires on repository activity in the workspace repo: the
-//                 tracked remote gaining commits (your push, or a teammate's
-//                 push landing via fetch) and/or the local checked-out branch
-//                 tip moving (commit, pull, merge).
-//   onAutomationActivity — fires when automations finish/fail: any automation
-//                 in the app, or one specific automation when scoped.
-//   github      — fires when a pull request is opened or CI fails on one, in
-//                 the repository behind the workspace's origin remote, for
-//                 authors who belong to that repository.
-export type FolderTriggerEvent = "add" | "change" | "unlink";
-
-// git trigger events:
-//   remoteUpdated    — the tracked remote's refs gained commits (a push from
-//                      this machine, or someone else's push discovered by
-//                      auto-fetch / a manual fetch).
-//   localBranchMoved — the checked-out branch's tip changed (commit, pull,
-//                      merge, reset).
-export type GitTriggerEvent = "remoteUpdated" | "localBranchMoved";
-
-export type GitHubTriggerEvent = "prOpened" | "ciFailed";
-
-// onAutomationActivity events map to the loop's terminal outcome.
-export type AutomationActivityEvent = "finished" | "failed";
-
-export type AutomationTrigger =
-  | { kind: "cron"; expr: string; tz?: string }
-  | { kind: "interval"; everyMs: number }
-  | {
-      kind: "folder";
-      path: string;
-      events: FolderTriggerEvent[];
-      // Optional simple glob (e.g. "*.md") matched against each file's basename.
-      // When omitted, every file in the folder matches.
-      glob?: string;
-      // Coalesce a burst of fs events into a single fire (default 400ms).
-      debounceMs?: number;
-    }
-  | { kind: "manual" }
-  | { kind: "continuous" }
-  | { kind: "onFinishOf"; automationId: string }
-  | {
-      kind: "git";
-      events: GitTriggerEvent[];
-      // Only fire for this branch (e.g. "main"). Omitted = any branch. For
-      // remoteUpdated the tracked remote ref of this branch is compared; for
-      // localBranchMoved the checked-out branch name must match.
-      branch?: string;
-    }
-  | {
-      kind: "onAutomationActivity";
-      events: AutomationActivityEvent[];
-      // Scope to one automation. Omitted = ANY automation (the triggered
-      // automation itself is always excluded to prevent self-firing).
-      automationId?: string;
-    }
-  | {
-      kind: "github";
-      events: GitHubTriggerEvent[];
-      // Only pull requests into this branch (e.g. "main"). Omitted = any branch.
-      branch?: string;
-      // prOpened only: also fire for a draft. Otherwise a draft fires when it
-      // is marked ready.
-      includeDrafts?: boolean;
-    };
-
-/** What a github trigger has already acted on. PERSISTED so what happens while
- *  the app is closed still fires, and nothing fires twice across a restart. */
-export interface GitHubTriggerMemory {
-  /** When it was armed: a check that failed earlier is not news. */
-  seededAt: number;
-  /** Pull requests up to this number existed when it was armed. */
-  seededMaxPr: number;
-  /** `pr:<n>` and `ci:<n>:<sha>` keys already fired or ruled out, with when. */
-  seen: Record<string, number>;
-  /** Recent fires, for the per-pull-request limit. */
-  fires: { pr: number; at: number }[];
-}
-
-/** The pull request event behind the latest run of a github trigger. */
-export interface GitHubTriggerFire {
-  event: GitHubTriggerEvent;
-  number: number;
-  url: string;
-  headSha: string;
-  // Written by other people: never put these in a {{var}} a shell step can see.
-  title: string;
-  headRef: string;
-  baseRef: string;
-  failedChecks: string[];
-}
-
-// LOOP kinds — how an automation REPEATS once started:
-//   once        — a single iteration (legacy behaviour).
-//   count       — exactly stop.maxIterations passes.
-//   cadence     — a new iteration every loop.everyMs (gap between starts).
-//   until       — repeat until a stop predicate is satisfied.
-//   continuous  — repeat back-to-back forever (bounded by hard caps).
-//   agent       — the MODEL decides whether to continue each pass (bounded by
-//                 hard caps); "I write loops that prompt Claude".
-export type AutomationLoopKind =
-  | "once"
-  | "count"
-  | "cadence"
-  | "until"
-  | "continuous"
-  | "agent";
-
-// User-written boundaries. Stopping = OR of the until-predicates (first
-// satisfied wins), AND-ed with the hard caps (maxIterations, budgetUsd) which
-// are ALWAYS enforced engine-side — even for agent/continuous loops, so an
-// "infinite" loop is always escapable.
-export interface StopConditions {
-  // Hard cap on iterations. For "agent"/"continuous" loops the engine defaults
-  // it to DEFAULT_AGENT_MAX_ITERATIONS when the user leaves it blank.
-  maxIterations?: number;
-  // Est. spend cap in USD, compared against the accumulated
-  // (run.totalCostUsd + run.measuredWorkerCostUsd + run.estimatedWorkerCostUsd)
-  // across iterations. Measured spend is preferred per attempt; the estimate
-  // only fills in for attempts that reported nothing. Approximate — labelled
-  // "est." in the UI.
-  budgetUsd?: number;
-  untilTestsPass?: boolean; // `testCommand` exits 0
-  untilGitClean?: boolean; // `git status --porcelain` empty in the run cwd
-  untilPhrase?: string; // case-insensitive substring in the iteration summary
-  untilCommand?: string; // arbitrary shell; exit 0 == satisfied
-  // Command used for untilTestsPass (default "npm test"); bounded by
-  // SHELL_CHECK_TIMEOUT_MS.
-  testCommand?: string;
-}
-
-export interface AutomationLoop {
-  kind: AutomationLoopKind;
-  // cadence: the gap BETWEEN iteration starts, floored to 1000ms like interval.
-  everyMs?: number;
-  stop: StopConditions;
-  // false (default) = chain iterations IN THE SAME run (carry context, via
-  // addRunMessage). true = a fresh run per iteration (isolation; per-automation
-  // model re-applies each pass).
-  isolate?: boolean;
-}
-
-// A per-iteration prompt template. When present it overrides
-// input.initialUserNote each pass. Supports {{iteration}} {{lastOutput}}
-// {{lastSummary}} {{file}} {{date}} {{name}}.
-export interface AutomationPrompt {
-  template: string;
-}
-
+/** The agent CLIs whose model catalogs the home page reads (automation-harness.ts). */
 export type AutomationHarness = TerminalAgentRuntime;
 
-export interface LoomWorkerConfig {
-  /** Absent on existing jobs that use the bundled Pi worker. Explicit
-   *  "pi" runs the plain Pi CLI with the user's own configuration. */
-  harness?: AutomationHarness;
-  model: string;
-  effort: AgentEffortLevel;
-  /** Hard per-iteration wall-clock ceiling enforced by the loop watchdog,
-   *  in minutes. Default DEFAULT_ITERATION_TIMEOUT_MINUTES. */
-  timeoutMinutes?: number;
-}
-
-// ── Looms v2.5: the loom node graph ─────────────────────────────────────────
-// A loom is evolving from a fixed linear Trigger→Loop→Worker pipeline into an
-// arbitrary node graph (multiple worker nodes, guard/branch nodes, fan-out/
-// merge, and later bounded loop-back cycles). The execution model: ONE RunState
-// per loom PASS; graph nodes execute as worker ATTEMPTS within that one run; the
-// autopilot join barrier is the wave/layer boundary; state.currentRunId stays
-// SCALAR. Whole-graph repetition stays in the existing loop kinds (once/count/
-// cadence/until/continuous/agent).
-//
-// The full data model is defined here NOW (forward-compatible). The executor
-// today walks only the degenerate SINGLE-NODE case (one "worker" node, no
-// edges) — multi-node execution, guards, merge, fan-out, and cycles are owned
-// by later slices.
-
-/** A predicate a guard node (or a worker node's retry-until clause) evaluates.
- *  Defined now; only the executor of later slices reads them. */
-export type GuardPredicate =
-  | { type: "phrase"; phrase: string; source?: string }
-  | { type: "tests"; command?: string }
-  | { type: "gitClean" }
-  | { type: "command"; command: string }
-  | { type: "agentSignal"; want: "continue" | "done" };
-
-/** A node that runs ONE Pi worker (the legacy Worker). For a degenerate
- *  single-node loom this is `w0`, whose `prompt` equals the legacy template so
- *  rendering it yields the same launched string as the pre-graph driver. */
-export interface LoomWorkerNode {
-  id: string;
-  kind: "worker";
-  label?: string;
-  ui?: { x: number; y: number };
-  worker: LoomWorkerConfig;
-  prompt: string;
-  /** true = run this node in a fresh sandbox/run lineage (per-node isolation). */
-  isolate?: boolean;
-  /** Bounded per-node retry: re-attempt up to maxAttempts until the predicate
-   *  holds. Reserved for a later slice — defined now, not executed. */
-  retry?: { maxAttempts: number; until?: GuardPredicate };
-  /** Tool-access preset, enforced by the Pi worker harness (tool_call fence).
-   *  Absent/"full" = no fence. "edits" removes shell + web (including the
-   *  terminal bridge tools and the preview JS evaluator); "readonly"
-   *  additionally removes the edit tool and mutating preview tools. The write
-   *  tool survives BOTH presets so the worker can produce its mandatory final
-   *  report — it can still create or overwrite files, so readonly is a
-   *  guardrail against casual mutation, not a jail. Fenced writes/edits are
-   *  contained to the workspace cwd plus the run's report (and chat-board)
-   *  dirs. */
-  access?: "full" | "edits" | "readonly";
-  /** Extra hard-denied tools appended (de-duped) on top of the preset —
-   *  applies to ANY preset incl. "full". Names use the familiar bare tool
-   *  vocabulary (Bash, WebSearch, Edit, Write, ...); the Pi harness maps them
-   *  onto its real tool names. */
-  blockedTools?: string[];
-  /** Parallel-wave collaboration. awareness lists this node's same-wave peers in
-   *  its prompt; chat gives peers a shared markdown board in the run folder. Both
-   *  only matter when ≥2 workers run in one wave. */
-  collab?: { awareness?: boolean; chat?: boolean };
-}
-
-/** A node that evaluates a predicate and routes flow down its pass/fail edges.
- *  Reserved for a later slice — defined now, not executed. */
-export interface LoomGuardNode {
-  id: string;
-  kind: "guard";
-  label?: string;
-  ui?: { x: number; y: number };
-  predicate: GuardPredicate;
-}
-
-/** A node that joins multiple inbound branches before continuing.
- *  Reserved for a later slice — defined now, not executed. */
-export interface LoomMergeNode {
-  id: string;
-  kind: "merge";
-  label?: string;
-  ui?: { x: number; y: number };
-  joinMode: "all" | "any";
-}
-
-// ── Looms v3: step nodes (non-AI actions) ───────────────────────────────────
-// A step node runs a deterministic action — a shell command, an inline script,
-// an HTTP request, a file write, or a notification — with NO model involved.
-// Steps settle INLINE in the pass engine (the same seam guards and merges use):
-// the action's captured stdout / response body / written path becomes the
-// node's `output`, so a downstream worker prompt can pull it via
-// {{node:<id>}} / {{incoming}} and a guard can branch on it. Every string field
-// of an action is a template rendered through loom-graph.renderNodePrompt, so
-// {{date}} {{iteration}} {{file}} {{name}} {{node:<id>}} {{incoming}} all
-// substitute. A failing action (non-zero exit, non-2xx, thrown error) fails
-// the pass unless `continueOnError` is set, in which case the node settles
-// "succeeded" with the error folded into its output for downstream nodes.
-
-export type LoomScriptLanguage = "bash" | "python" | "node";
-
-export type LoomStepAction =
-  | {
-      type: "command";
-      /** Shell command line, run via the user's login shell in `cwd`. */
-      command: string;
-      /** Working directory; defaults to the loom's workspace cwd. Templated. */
-      cwd?: string;
-      /** Extra environment variables (values templated). */
-      env?: Record<string, string>;
-    }
-  | {
-      type: "script";
-      language: LoomScriptLanguage;
-      /** Inline source; written to a temp file and run with the interpreter. */
-      code: string;
-      /** How to run the file: a command prefix the script path is appended
-       *  to, e.g. "uv run python", ".venv/bin/python", "python3.12",
-       *  "conda run -n ml python", "bun", "deno run". Blank = the default for
-       *  the language (python3 → python; the bundled node; bash). Resolved
-       *  through the login shell in the working directory, so relative venv
-       *  paths and PATH-managed tools (uv, pyenv, nvm) work. Templated. */
-      interpreter?: string;
-      cwd?: string;
-      env?: Record<string, string>;
-    }
-  | {
-      type: "http";
-      method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-      url: string;
-      headers?: Record<string, string>;
-      /** Request body (templated). Sent verbatim; set a Content-Type header. */
-      body?: string;
-    }
-  | {
-      type: "writeFile";
-      /** Absolute path, or relative to the loom's workspace cwd. Templated. */
-      path: string;
-      content: string;
-      mode: "overwrite" | "append";
-    }
-  | {
-      type: "notify";
-      title?: string;
-      message: string;
-    };
-
-export interface LoomStepNode {
-  id: string;
-  kind: "step";
-  label?: string;
-  ui?: { x: number; y: number };
-  action: LoomStepAction;
-  /** Wall-clock ceiling for command/script/http, in seconds (default 120,
-   *  hard-capped at 3600). */
-  timeoutSec?: number;
-  /** true = a failing action does NOT fail the pass; the node settles
-   *  "succeeded" with the error text as its output. */
-  continueOnError?: boolean;
-}
-
-/** The result of executing ONE step action — what the editor's "Run step"
- *  console shows, and what the engine folds into the node's output. */
-export interface LoomStepResult {
-  ok: boolean;
-  /** The node output the engine records: stdout (command/script), the
-   *  response body (http), the written path (writeFile), or the message. */
-  output: string;
-  stdout?: string;
-  stderr?: string;
-  exitCode?: number | null;
-  /** http only */
-  statusCode?: number;
-  durationMs: number;
-  /** Set when the action failed (thrown, timed out, non-zero exit, non-2xx). */
-  error?: string;
-  timedOut?: boolean;
-}
-
-/** automations:testStep input — run one step node standalone from the editor. */
-export interface TestStepInput {
-  cwd: string;
-  node: LoomStepNode;
-  /** Optional sample values for {{node:<id>}} tokens (the editor passes the
-   *  last pass's recorded outputs when it has them). */
-  nodeOutputs?: Record<string, string>;
-  /** Optional overrides for the pass vars ({{date}} etc. default sensibly). */
-  vars?: Record<string, string>;
-}
-
-/** A node the loop driver settled BEFORE a pass's first worker wave existed
- *  (an entry step, or a guard/merge wired straight off the trigger) — handed
- *  to the launcher so the seeded loomPass carries it as already-settled and a
- *  downstream worker's {{node:<id>}} / {{incoming}} read its output. */
-export interface PreResolvedNode {
-  nodeId: string;
-  /** "worker" only ever appears with status "skipped" (a pruned branch). */
-  kind: "step" | "guard" | "merge" | "worker";
-  status: "succeeded" | "failed" | "skipped";
-  output?: string;
-  branchResult?: "pass" | "fail";
-  /** Steps only: the transcript note to leave (the step's output / failure). */
-  note?: string;
-}
-
-/** run-store.recordStepOnlyPass input — a loom pass that settled entirely
- *  inline (steps/guards/merges only, no worker to launch). The run exists so
- *  the pass has a transcript, a loomPass for the live board, and a terminal
- *  status for the loop driver — it just never ran a worker. */
-export interface RecordStepOnlyPassInput {
-  workspaceId: string;
-  workspaceName?: string;
-  cwd: string;
-  origin?: GitHubOrigin;
-  projectPolicyMode?: ProjectPolicyMode;
-  automationId: string;
-  title: string;
-  vars?: Record<string, string>;
-  preResolved: PreResolvedNode[];
-  status: "complete" | "failed";
-  /** The pass summary (the sink step's output, or the failure) — pushed as the
-   *  LAST spark note so the loop driver reads it as {{lastOutput}}. */
-  summary: string;
-}
-
-export type LoomNodeDef = LoomWorkerNode | LoomGuardNode | LoomMergeNode | LoomStepNode;
-
-/** A directed edge between two nodes. `branch` is only meaningful on edges
- *  whose source is a guard node (pass/fail routing). `backEdge`+`visitCap` are
- *  reserved for the later bounded-cycles slice — defined now, NOT executed
- *  (planLoomLayers ignores backEdge===true edges). */
-export interface LoomEdgeDef {
-  id: string;
-  from: string;
-  to: string;
-  branch?: "pass" | "fail";
-  backEdge?: boolean;
-  visitCap?: number;
-}
-
-/** The loom's node graph. Backfilled by scheduler.normalizeJob from the flat
- *  worker/prompt/loop fields when absent (a single `w0` worker node, no edges)
- *  so every loom — legacy or new — has a graph post-normalize. */
-export interface LoomGraph {
-  version: 1;
-  nodes: LoomNodeDef[];
-  edges: LoomEdgeDef[];
-  entryNodeIds: string[];
-}
-
-/** Structured continuation intent (MCP tool OR sentinel), widened with the
- *  auto-handoff fields. Handoff fields are pre-validated by agent-socket
- *  against installed runtimes before they ever reach the loop driver. */
-export interface AgentLoopSignal {
-  continue: boolean;
-  prompt?: string;
-  nextModel?: string;
-  nextEffort?: AgentEffortLevel;
-  /**
-   * Slice 7 (multi-node passes): which loom graph node the calling worker was
-   * executing (captured from SPARK_NODE_ID / the attempt's task loomNodeId).
-   * Lets the pass-level "agent" loop read ONLY the SINK node's signal when a
-   * wave has several workers. Undefined for a single-node loom (no node
-   * attribution available) — the legacy unstamped read path then applies, so
-   * single-node "agent" loop behaviour is identical.
-   */
-  nodeId?: string;
-}
-
-/** Live automation worker descriptor for the Hub's Workers sub-tab. */
-export interface AutomationWorkerInfo {
-  harness?: AutomationHarness;
-  automationId: string;
-  automationName: string;
-  runId: string;
-  workerTaskId: string;
-  attemptId: string;
-  iteration: number; // 0-based
-  model?: string;
-  effort?: AgentEffortLevel;
-  cwd: string;
-  startedAt?: string;
-  status: WorkerAttemptStatus;
-  blocked: boolean; // run.status === "blocked"
-  question?: string; // pending question text when blocked
-  questionMessageId?: string; // exact question identity for linked Hub answers
-  /** Looms v2.5: which graph node this worker is executing (and its label).
-   *  Fields only — population is a later slice (the single-node executor here
-   *  leaves them undefined, which renders identically to today). */
-  nodeId?: string;
-  nodeLabel?: string;
-  transport?: "cli" | "pi-rpc" | "agent-sdk" | "app-server";
-  /** Ordered human-readable activity and raw provider event logs. */
-  stdoutLogPath?: string;
-  rawLogPath?: string;
-}
-
-/** run-store.startDirectWorkerRun input — first iteration / isolate mode. */
+/** run-store.startDirectWorkerRun input: the first turn of a direct chat. */
 export interface StartDirectWorkerRunInput {
-  harness?: AutomationHarness;
   workspaceId: string;
   workspaceName?: string;
   cwd: string;
@@ -6000,74 +5276,18 @@ export interface StartDirectWorkerRunInput {
   coraProfileId?: string;
   origin?: GitHubOrigin;
   projectPolicyMode?: ProjectPolicyMode;
-  /** Present for a Loom-owned run; omitted for a direct Cora chat. */
-  automationId?: string;
-  title: string; // `Loom: ${name} — pass ${n}`
-  prompt: string; // fully rendered loop prompt
+  title: string;
+  prompt: string;
   clientMessageId?: string;
   model: string; // provider-native id; selects the Pi provider (claude-*/gpt-*)
   /** The chat's chip model, kept as run.chatModel when it differs from the
    *  worker model. Defaults to `model`. */
   chatModel?: string;
   effort?: AgentEffortLevel;
-  /** Looms v2.5: the graph node this pass's single worker executes (its prompt
-   *  IS the rendered `prompt` above). Defaults to "w0" when omitted, so a
-   *  pre-graph caller still seeds a coherent single-node loomPass. The launcher
-   *  stamps it onto the workerTask and seeds RunState.loomPass from it. */
-  loomNodeId?: string;
-  /** Looms v2.5 (sequential chains): the per-pass {{var}} snapshot, seeded onto
-   *  RunState.loomPass.vars so a later wave (launched by finalizeDirectRun)
-   *  renders its node templates against the same values. Omitted by pre-graph
-   *  callers; single-node looms run identically either way. */
-  vars?: Record<string, string>;
-  /** Looms v2.5 (multi-node entry seam): the whole layer-0 frontier launched as
-   *  ONE wave. When present, the launcher creates one task/attempt per node and
-   *  seeds loomPass.pendingNodeIds with all of them. When absent, the single
-   *  `prompt`/`engine`/`model`/`effort`/`loomNodeId` above launch one node — the
-   *  byte-identical legacy single-node path. */
-  nodes?: DirectNodeLaunch[];
-  /** Looms v2.5: per-worker tool access for the single-node path (the multi-node
-   *  path carries these on each DirectNodeLaunch instead). Undefined = full. */
-  access?: "full" | "edits" | "readonly";
-  blockedTools?: string[];
-  /** Looms v2.5 (pass boundary): TRUE only on a same-run pass-chaining launch
-   *  (the loop driver starting a fresh PASS). When true the launcher rebuilds
-   *  loomPass FROM SCRATCH (only the launched wave's nodes, activations 1, fresh
-   *  attempt ids, no carried back-edge budget) so pass 2+ of a multi-node loom
-   *  re-runs downstream nodes and re-arms loops. Absent/false on an answer-resume
-   *  (mid-pass) so in-flight pass state is preserved. Single-node: the reset
-   *  re-seeds the one running node = today's behavior. */
-  freshPass?: boolean;
-  /** Looms v3: nodes the loop driver already settled inline before this entry
-   *  wave (entry steps / guards / merges). Seeded into loomPass as settled and
-   *  fed to the wave's {{node:<id>}} / {{incoming}} rendering. */
-  preResolved?: PreResolvedNode[];
 }
 
-/** One node to launch within a loom-pass wave (the multi-node entry seam +
- *  finalizeDirectRun advance both build these). `template` is rendered through
- *  loom-graph.renderNodePrompt against the pass vars + settled upstream outputs;
- *  `incoming` is this node's forward-parent ids. For the entry wave the template
- *  is the already-assembled, fully-substituted prompt (no remaining tokens). */
-export interface DirectNodeLaunch {
-  nodeId: string;
-  template: string;
-  worker: LoomWorkerConfig;
-  /** Forward-parent node ids (empty/omitted for entry nodes). */
-  incoming?: string[];
-  /** Human label (LoomWorkerNode.label), shown in the awareness peer list. */
-  label?: string;
-  /** Looms v2.5 per-worker tool access — threaded from LoomWorkerNode onto the
-   *  worker task (access/blockedTools) and used for the readonly chat caveat. */
-  access?: "full" | "edits" | "readonly";
-  blockedTools?: string[];
-  /** Parallel-wave collaboration toggles (LoomWorkerNode.collab). */
-  collab?: { awareness?: boolean; chat?: boolean };
-}
-
-/** run-store.addDirectIteration input — same-run chaining (isolate=false). */
+/** run-store.addDirectIteration input: a later turn of the same direct chat. */
 export interface AddDirectIterationInput {
-  harness?: AutomationHarness;
   runId: string;
   prompt: string;
   model: string; // provider-native id; selects the Pi provider (claude-*/gpt-*)
@@ -6079,345 +5299,6 @@ export interface AddDirectIterationInput {
   /** Internal recovery/chaining seam: consume these already-persisted queued
    *  user messages instead of appending a duplicate note. */
   queuedMessageIds?: string[];
-  /** `loom-${jobId}-${iter}` — reuses addRunMessage's dedupe machinery. */
+  /** Reuses addRunMessage's dedupe machinery. */
   clientMessageId?: string;
-  /** Looms v2.5: the graph node this chained pass's worker executes. See
-   *  StartDirectWorkerRunInput.loomNodeId. Defaults to "w0" when omitted. */
-  loomNodeId?: string;
-  /** Looms v2.5 (sequential chains): the per-pass {{var}} snapshot. See
-   *  StartDirectWorkerRunInput.vars. */
-  vars?: Record<string, string>;
-  /** Looms v2.5 (multi-node entry seam): the whole layer-0 frontier as ONE wave.
-   *  See StartDirectWorkerRunInput.nodes. */
-  nodes?: DirectNodeLaunch[];
-  /** Looms v2.5: per-worker tool access for the single-node path. Undefined =
-   *  full. See StartDirectWorkerRunInput.access. */
-  access?: "full" | "edits" | "readonly";
-  blockedTools?: string[];
-  /** Looms v2.5 (pass boundary): rebuild loomPass from scratch. See
-   *  StartDirectWorkerRunInput.freshPass. */
-  freshPass?: boolean;
-  /** Looms v3: see StartDirectWorkerRunInput.preResolved. */
-  preResolved?: PreResolvedNode[];
 }
-
-// Live lifecycle of an automation's loop.
-export type AutomationStatus =
-  | "idle" // armed, between fires; or never run
-  | "running" // an iteration is in flight
-  | "paused" // loop disarmed by the user; trigger may still be armed
-  | "stopped" // loop finalized (reached a bound / user-stopped)
-  | "blocked"; // current iteration is awaiting the user (a question)
-
-// Why a loop finalized — drives the Hub's "stopped: …" badge.
-export type AutomationStopReason =
-  | "agent-done"
-  | "agent-no-signal"
-  | "max-iterations"
-  | "budget"
-  | "phrase"
-  | "tests-pass"
-  | "git-clean"
-  | "until-command"
-  | "once"
-  | "iteration-failed"
-  | "user-stop"
-  | "monthly-cap"
-  // Legacy: pre-Pi builds recorded this when the loom's CLI engine was not
-  // installed. Never produced anymore (Pi is bundled with the app); kept so
-  // persisted history records still typecheck and render.
-  | "engine-missing";
-
-// What caused an iteration to start (for the history timeline).
-export type AutomationContinuationSource =
-  | "manual"
-  | "trigger"
-  | "count"
-  | "cadence"
-  | "until"
-  | "continuous"
-  | "agent";
-
-// One iteration in an automation's history.
-/** Branches an automation creates start with this. A pull request from one
- *  never starts a github trigger, so automations cannot feed each other. */
-export const AUTOMATION_BRANCH_PREFIX = "codara-automation/";
-
-/** Opt-in: this automation works in a separate checkout on a new branch. */
-export interface AutomationOwnBranch {
-  /** Open a draft pull request when a run goes well. */
-  draftPr: boolean;
-}
-
-/** The checkout of the cycle in progress. Survives a restart with the loop. */
-export interface AutomationOwnBranchState {
-  path: string;
-  branch: string;
-  baseSha: string;
-  baseBranch?: string;
-}
-
-/** What became of a run's work on its own branch. */
-export interface AutomationBranchResult {
-  branch: string;
-  changed: boolean;
-  prUrl?: string;
-  /** One plain line when there is no pull request to point at. */
-  note?: string;
-}
-
-export interface AutomationRunRecord {
-  iteration: number; // 0-based
-  runId: string;
-  startedAt: string;
-  finishedAt?: string;
-  status: RunStatus; // terminal status of the iteration (or "running" while live)
-  summary?: string; // last spark message / review summary; drives {{lastOutput}}
-  costUsd?: number; // (totalCostUsd + measuredWorkerCostUsd + estimatedWorkerCostUsd) delta for this pass
-  measuredCostUsd?: number; // measured-only portion of costUsd (totalCostUsd + measuredWorkerCostUsd delta)
-  stopReason?: AutomationStopReason; // set only on the final record when stopping
-  continuationSource?: AutomationContinuationSource;
-  /** Set when this pass ran to catch up a scheduled time Codara missed
-   *  (closed or asleep) under the "run once when back" policy. */
-  catchUp?: AutomationCatchUp;
-  /** Set on the record the loop ended on, for an automation on its own branch. */
-  branchResult?: AutomationBranchResult;
-  /** On a stopped run's record: its run's total so far as charged to the month.
-   *  Its worker reports the real figure later, and only the difference is owed. */
-  chargedRunUsd?: number;
-}
-
-// ── Precheck and missed-run catch-up ────────────────────────────────────────
-// A precheck is a shell command run in the automation's folder before a pass a
-// trigger (or a cadence loop) starts on its own: exit 0 runs the pass, any
-// other outcome skips it without starting a worker. "Run now" never checks.
-// Shapes and defaults live in src/shared/automation-catchup.ts.
-
-/** Which shell runs the precheck. "default" is the login shell on macOS and
- *  Linux and cmd.exe on Windows; "powershell" is powershell.exe on Windows and
- *  pwsh elsewhere. */
-export type AutomationPrecheckShell = "default" | "powershell";
-
-export interface AutomationPrecheck {
-  command: string;
-  /** Seconds before the check is stopped and the pass skipped (1..600, default 60). */
-  timeoutSeconds?: number;
-  shell?: AutomationPrecheckShell;
-}
-
-export interface AutomationPrecheckResult {
-  /** True only for a clean exit 0 within the timeout. */
-  passed: boolean;
-  exitCode: number | null;
-  timedOut: boolean;
-  durationMs: number;
-  /** The last characters of stdout and stderr, in the order they arrived. */
-  outputTail: string;
-  /** Why the command could not run at all (missing shell or folder). */
-  error?: string;
-}
-
-/** What happens to a scheduled time Codara missed. "skip" (the default) records
- *  it; "runOnce" starts a single pass when Codara is back, if the latest missed
- *  time is within graceMinutes. Never more than one pass, however many were missed. */
-export type AutomationMissedRunPolicy = "skip" | "runOnce";
-
-export interface AutomationMissedRuns {
-  policy: AutomationMissedRunPolicy;
-  /** runOnce only: older missed times are skipped (default 720 = 12 hours). */
-  graceMinutes?: number;
-}
-
-export interface AutomationCatchUp {
-  /** ISO time of the latest scheduled run that was missed. */
-  scheduledFor: string;
-  /** How many scheduled times were missed (capped by the scan). */
-  missedCount: number;
-}
-
-/** A pass that did not start: its precheck said no, or its scheduled time was
- *  missed and not caught up. Kept apart from `history` (which only ever holds
- *  real passes with a run) and capped to AUTOMATION_SKIP_CAP. */
-export interface AutomationSkipRecord {
-  id: string;
-  at: string; // ISO time the skip was recorded
-  reason: "precheck" | "missed" | "github" | "ownBranch" | "monthlyCap";
-  /** One plain-words line for the history row. */
-  detail: string;
-  precheck?: AutomationPrecheckResult & { command: string };
-  missed?: AutomationCatchUp & { noticedOn: "start" | "wake" };
-  /** How many skips in a row this row stands for (absent means 1): a skip
-   *  that repeats the newest one updates it instead of adding a row. */
-  repeats?: number;
-  /** ISO time of the first of those repeated skips (absent means `at`). */
-  firstAt?: string;
-}
-
-/** Opt-in limits that outlast a loop's cycle. Shapes and checks live in
- *  src/shared/automation-guard.ts. */
-export interface AutomationGuard {
-  /** No run starts once this calendar month's spend reaches it. */
-  monthlyCapUsd?: number;
-  /** Paused until resumed after this many failed runs in a row. */
-  pauseAfterFailures?: number;
-}
-
-/** Spend of one calendar month. The state's tally resets each cycle and the
- *  history is capped, so neither can answer what a month cost. */
-export interface AutomationMonthSpend {
-  month: string; // YYYY-MM, local time
-  costUsd: number;
-  measuredCostUsd: number;
-}
-
-// Persisted live state of an automation's loop.
-export interface AutomationState {
-  status: AutomationStatus;
-  iteration: number; // count of iterations STARTED
-  currentRunId?: string; // THE live worker the Hub resolves -> getRun
-  spentUsd?: number; // running est. budget tally (measured + estimated)
-  measuredSpentUsd?: number; // measured-only portion of spentUsd
-  nextFireAt?: string; // cadence/cron: ISO; drives the left-list sub-line
-  lastStopReason?: AutomationStopReason;
-  pendingNextPrompt?: string; // agent-supplied next instruction (from the tool)
-  /** Validated agent handoff for the next iteration. Consumed once. Either
-   *  field may be absent for a partial handoff — the loom's own model/effort
-   *  fill the gaps. (Legacy persisted handoffs may carry a stray `engine`
-   *  field; it is ignored.) */
-  pendingNextWorker?: { model?: string; effort?: AgentEffortLevel };
-  /** Persisted mirror of the in-memory agent signal — survives a restart
-   *  that lands between worker-finish and onTerminal. Read-once. */
-  pendingAgentSignal?: AgentLoopSignal;
-  ownBranch?: AutomationOwnBranchState;
-}
-
-// An "automation" / loom. ScheduledJob's field set is a strict superset of the
-// legacy shape — loop/prompt/state/history are backfilled by normalizeJob.
-export interface ScheduledJob {
-  id: string;
-  name: string;
-  trigger: AutomationTrigger;
-  enabled: boolean;
-  input: StartAutopilotInput; // pinned workspace/cwd payload (legacy chat* fields unread)
-  loop: AutomationLoop; // backfilled to {kind:"once",stop:{}} on read
-  prompt?: AutomationPrompt; // template overrides input.initialUserNote per iter
-  /** Looms worker config (Pi runtime; model + effort only). Migrated and
-   *  backfilled by scheduler.normalizeJob: a legacy `engine` field is dropped,
-   *  a missing model backfills from the legacy engine (claude -> claude-opus-5,
-   *  codex -> gpt-5.6-sol, anything else -> claude-opus-5), a missing effort
-   *  becomes "medium". Required post-normalize, like loop/state/history. */
-  worker: LoomWorkerConfig;
-  /** Looms v2.5 node graph. Backfilled by scheduler.normalizeJob from the flat
-   *  worker/prompt/loop fields (a single `w0` worker node) when absent, so it is
-   *  required post-normalize like loop/state/history/worker. */
-  graph?: LoomGraph;
-  state: AutomationState; // backfilled to {status:"idle",iteration:0}
-  history: AutomationRunRecord[]; // capped to AUTOMATION_HISTORY_CAP; backfilled []
-  // Legacy: pre-trigger jobs stored a bare cron string. Kept optional so old
-  // scheduler.json files still load; normalized into `trigger` on read.
-  cron?: string;
-  lastRunAt?: string; // ISO timestamp of the most recent firing
-  lastRunId?: string; // runId produced by the most recent firing
-  lastFiredPath?: string; // folder triggers: the path whose change last fired it
-  /** Absent means it works in the workspace folder, as every automation did before this existed. */
-  ownBranch?: AutomationOwnBranch;
-  guard?: AutomationGuard;
-  monthSpend?: AutomationMonthSpend;
-  /** Failed runs in a row, counted only while a pause limit is set. */
-  failureStreak?: number;
-  /** Set while the state is paused because of that limit. */
-  autoPaused?: { at: string; failures: number };
-  /** Month and cap the user was last told about, so it is said once. */
-  capNotice?: string;
-  githubTrigger?: GitHubTriggerMemory;
-  lastGitHubFire?: GitHubTriggerFire;
-  /** git triggers: the remote / local commit the trigger last settled on.
-   *  PERSISTED so a push that lands while the app is closed (or before the
-   *  background auto-fetch's first pass) still fires at the next arm instead
-   *  of being silently swallowed into an in-memory baseline. */
-  lastGitRemoteSha?: string;
-  lastGitLocalSha?: string;
-  /** Optional shell gate run before each automatically started pass. */
-  precheck?: AutomationPrecheck;
-  /** cron and interval triggers: what to do about a missed scheduled time.
-   *  Absent means skip. */
-  missedRuns?: AutomationMissedRuns;
-  /** ISO time up to which scheduled times are settled (fired, held, caught
-   *  up or recorded as missed). PERSISTED so a restart can tell which times
-   *  passed while Codara was closed. */
-  scheduleCheckedAt?: string;
-  /** Passes that did not start, newest last. */
-  skips?: AutomationSkipRecord[];
-  createdAt: string; // ISO timestamp
-  /** The chat run that authored this loom: the Hub's assist ("Create with
-   *  Cora") chat, or an ordinary auto/execute chat that created it with
-   *  codara_create_automation. Lets the Hub's loom detail jump back to that
-   *  conversation. Optional — manual-editor looms, looms authored from inside a
-   *  loom run, and pre-existing persisted jobs have none. */
-  createdByRunId?: string;
-}
-
-// Payload the renderer sends to register an automation. `enabled` defaults to
-// true and `loop` defaults to {kind:"once",stop:{}} at the registry when omitted.
-export interface CreateScheduledJobInput {
-  name: string;
-  trigger: AutomationTrigger;
-  input: StartAutopilotInput;
-  loop?: AutomationLoop;
-  prompt?: AutomationPrompt;
-  worker?: LoomWorkerConfig; // backfilled by normalizeJob when omitted (legacy inputs)
-  graph?: LoomGraph; // backfilled by normalizeJob when omitted (single w0 node)
-  enabled?: boolean;
-  createdByRunId?: string; // the chat run that authored this loom (assist or ordinary chat, never a loom run)
-  precheck?: AutomationPrecheck;
-  missedRuns?: AutomationMissedRuns;
-  ownBranch?: AutomationOwnBranch;
-  guard?: AutomationGuard;
-}
-
-// Edit payload (scheduler:update). Partial; id required. enabled/state/history
-// are not settable here (use setEnabled / pause / stop / the engine).
-export interface UpdateScheduledJobInput {
-  id: string;
-  name?: string;
-  trigger?: AutomationTrigger;
-  input?: StartAutopilotInput;
-  loop?: AutomationLoop;
-  prompt?: AutomationPrompt;
-  worker?: LoomWorkerConfig;
-  graph?: LoomGraph;
-  /** null removes the precheck. */
-  precheck?: AutomationPrecheck | null;
-  /** null restores the default (skip). */
-  missedRuns?: AutomationMissedRuns | null;
-  /** null goes back to working in the workspace folder. */
-  ownBranch?: AutomationOwnBranch | null;
-  guard?: AutomationGuard | null;
-}
-
-/** automations:testPrecheck: run a precheck once from the editor. */
-export interface TestPrecheckInput {
-  cwd: string;
-  precheck: AutomationPrecheck;
-}
-
-// scheduler:getDetail response: the automation + its resolved live run.
-export interface AutomationDetail {
-  job: ScheduledJob;
-  liveRun: RunState | null; // resolved from state.currentRunId, or null
-}
-
-// Broadcast-only live ping (rides SparkEvent; not journaled — same pattern as
-// "automation.updated"). Lets the Hub do fine-grained per-iteration refreshes.
-// Engine constants (exported so the test harness + UI can reference them).
-export const DEFAULT_AGENT_MAX_ITERATIONS = 20;
-export const AUTOMATION_HISTORY_CAP = 50;
-export const SHELL_CHECK_TIMEOUT_MS = 120_000;
-// Per-iteration wall-clock ceiling for direct workers (LoomWorkerConfig
-// .timeoutMinutes default) — the loop watchdog fails the attempt past this.
-export const DEFAULT_ITERATION_TIMEOUT_MINUTES = 60;
-// Sentinel tokens for the zero-instrumentation agent-driven fallback: the
-// model writes one of these as the LAST line of its final summary to drive the
-// loop even before the codara_request_next_iteration tool is available.
-export const SPARK_LOOP_CONTINUE = "SPARK_LOOP_CONTINUE";
-export const SPARK_LOOP_DONE = "SPARK_LOOP_DONE";

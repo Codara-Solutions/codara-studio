@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { git, tab } from "./source-control-fixture";
+import { git, openChanges, openCommitBox, tab } from "./source-control-fixture";
 
 // Source Control keeps its state per repository: a half-typed commit message
 // survives a workspace switch and a restart (only a commit or the person
@@ -66,7 +66,7 @@ async function prepare(): Promise<Fixture> {
   );
   await writeFile(
     join(home, "spark-preferences.json"),
-    JSON.stringify({ gitAutoFetchEnabled: false, theme: "codara-classic", onboardingDone: true }),
+    JSON.stringify({ gitAutoFetchEnabled: false, theme: "graphite", onboardingDone: true }),
   );
   return {
     root,
@@ -112,6 +112,7 @@ async function shot(page: Page, name: string): Promise<void> {
 async function openWorkspace(page: Page, id: string, shows: string): Promise<void> {
   await page.locator(`[data-workspace-id="${id}"]`).first().dispatchEvent("click");
   const target = shows === "not a repository" ? page.getByText("Not a Git repository") : page.getByTitle(shows);
+  if (shows !== "not a repository") await openChanges(page);
   await expect(target.first()).toBeAttached({ timeout: 15_000 });
 }
 
@@ -124,12 +125,13 @@ test("Source Control keeps the message, folds, scroll and view per repository", 
     let page: Page;
     ({ app, page } = await launch(fixture));
     const message = page.getByRole("textbox", { name: "Commit message" });
-    const scroller = page.locator("#source-control-tabpanel-changes");
+    const scroller = page.locator("#source-control-tabpanel-tree");
     const changesList = page.getByRole("list", { name: "Changes", exact: true });
     const changesHeader = scroller.locator("span").filter({ hasText: /^Unstaged$/ }).locator("..");
     const scrollTop = () => scroller.evaluate((el) => Math.round(el.scrollTop));
 
     await test.step("alpha: a half-typed message, Changes folded, the list scrolled", async () => {
+      await openCommitBox(page);
       await expect(page.getByTitle(/dir59\/file\.ts/).first()).toBeAttached({ timeout: 15_000 });
       await message.fill("wip: alpha draft");
       await expect(changesList).toBeVisible();
@@ -144,7 +146,9 @@ test("Source Control keeps the message, folds, scroll and view per repository", 
     });
 
     await test.step("beta shows its own state, never alpha's", async () => {
+      await expect(page.getByTestId("source-changes").getByRole("button")).toHaveAttribute("aria-expanded", "true");
       await openWorkspace(page, "ws-beta", "dir00/file.ts");
+      await openCommitBox(page);
       await expect(message).toHaveValue("");
       await expect(changesList).toBeVisible();
       await expect.poll(scrollTop).toBe(0);
@@ -160,23 +164,20 @@ test("Source Control keeps the message, folds, scroll and view per repository", 
     });
 
     await test.step("a restart keeps alpha's message and the Issues view", async () => {
-      await tab(page, "GitHub").click();
-      const issues = page.getByRole("button", { name: /^Issues & PRs/ });
-      await issues.click();
-      await expect(issues).toHaveAttribute("aria-pressed", "true");
+      await tab(page, "Issues").click();
       await app?.close();
       app = null;
       ({ app, page } = await launch(fixture));
-      await expect(tab(page, "GitHub")).toHaveAttribute("aria-selected", "true", { timeout: 15_000 });
-      await expect(page.getByRole("button", { name: /^Issues & PRs/ })).toHaveAttribute("aria-pressed", "true");
+      await expect(tab(page, "Issues")).toHaveAttribute("aria-selected", "true", { timeout: 15_000 });
       await shot(page, "after-restart");
-      await tab(page, "Changes").click();
+      await tab(page, "Tree").click();
+      await openChanges(page);
       await expect(page.getByRole("textbox", { name: "Commit message" })).toHaveValue("wip: alpha draft");
     });
 
     await test.step("beta keeps its own message and view after the restart", async () => {
       await openWorkspace(page, "ws-beta", "dir00/file.ts");
-      await expect(tab(page, "Changes")).toHaveAttribute("aria-selected", "true");
+      await expect(tab(page, "Tree")).toHaveAttribute("aria-selected", "true");
       const betaMessage = page.getByRole("textbox", { name: "Commit message" });
       await expect(betaMessage).toHaveValue("wip: beta draft");
     });
@@ -188,10 +189,12 @@ test("Source Control keeps the message, folds, scroll and view per repository", 
       await expect
         .poll(() => git(fixture.beta, ["log", "-1", "--format=%s"], fixture.env), { timeout: 15_000 })
         .toBe("wip: beta draft");
-      await expect(boxMessage).toHaveValue("");
+      // Empty again, the box folds away until it is asked for.
+      await expect(box).toHaveCount(0, { timeout: 15_000 });
       await openWorkspace(page, "ws-plain", "not a repository");
       // The staged files went with the commit; the unstaged ones remain.
       await openWorkspace(page, "ws-beta", "dir59/file.ts");
+      await openCommitBox(page);
       await expect(boxMessage).toHaveValue("");
       await openWorkspace(page, "ws-alpha", "dir00/file.ts");
       await expect(boxMessage).toHaveValue("wip: alpha draft");

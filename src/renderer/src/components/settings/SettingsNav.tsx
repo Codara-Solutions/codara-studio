@@ -41,12 +41,6 @@ function NavIcon({ tab }: { tab: SettingsTab }) {
           <path d="M10 20.5a2 2 0 0 0 4 0" />
         </svg>
       );
-    case "quick-commands":
-      return (
-        <svg {...common}>
-          <path d="M13 3.5 5.5 13.5H12l-1 7 7.5-10H12z" />
-        </svg>
-      );
     case "git":
       return (
         <svg {...common}>
@@ -114,13 +108,6 @@ function NavIcon({ tab }: { tab: SettingsTab }) {
           <path d="M18.5 6.5a9 9 0 0 1 0 11" />
         </svg>
       );
-    case "shared-pages":
-      return (
-        <svg {...common}>
-          <path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1" />
-          <path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1" />
-        </svg>
-      );
     case "keybindings":
       return (
         <svg {...common}>
@@ -132,17 +119,18 @@ function NavIcon({ tab }: { tab: SettingsTab }) {
           <line x1="8" y1="14" x2="16" y2="14" />
         </svg>
       );
-    case "runs":
-      return (
-        <svg {...common}>
-          <path d="M3 12h4l2.5-6 4 13 2.5-7H21" />
-        </svg>
-      );
     case "privacy":
       return (
         <svg {...common}>
           <rect x="5" y="10" width="14" height="11" rx="2" />
           <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" />
+        </svg>
+      );
+    case "reports":
+      return (
+        <svg {...common}>
+          <path d="M4 14.5 6.5 5.5h11L20 14.5v4a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5z" />
+          <path d="M4 14.5h4.5l1.5 2.5h4l1.5-2.5H20" />
         </svg>
       );
     case "about":
@@ -193,6 +181,7 @@ export default function SettingsNav({
   searchKeys,
   onQueryChange,
   onSelect,
+  hidden,
 }: {
   activeTab: SettingsTab;
   query: string;
@@ -200,6 +189,8 @@ export default function SettingsNav({
   searchKeys: SettingsSearchKeys;
   onQueryChange: (next: string) => void;
   onSelect: (tab: SettingsTab) => void;
+  /** Pages this person does not have. */
+  hidden?: ReadonlySet<SettingsTab>;
 }) {
   const searching = query.trim().length > 0;
   const expanded = searching && searchKeys.resultCount > 0;
@@ -265,6 +256,7 @@ export default function SettingsNav({
               {group.label}
             </div>
             {group.pages.map(({ id: tab, title }) => {
+              if (hidden?.has(tab)) return null;
               const active = !searching && tab === activeTab;
               return (
                 <button

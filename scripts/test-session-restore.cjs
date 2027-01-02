@@ -1,8 +1,9 @@
 // Harness for the cold terminal-layout hydration/persist helpers in
-// src/renderer/src/tabs/useTabs.ts. A relaunch always keeps layout and cwd;
-// whether terminal output and agent-session pointers survive persist is gated
-// on the restoreAgentSessions preference (stripTransientPaneState's second
-// argument). Hydration re-validates pointers and mints a one-shot resume
+// src/renderer/src/tabs/useTabs.ts. A relaunch always keeps layout, cwd and
+// agent-session pointers; terminal output survives persist only while the
+// restoreTerminalOutput preference is on (stripTransientPaneState's second
+// argument). The retired restoreAgentSessions preference, saved as false by
+// most installs, changes nothing. Hydration re-validates pointers and mints a one-shot resume
 // marker for sessions that were active at quit. Worker chips / autorun / phone
 // origin / the boot-once marker never survive.
 //
@@ -238,6 +239,12 @@ async function main() {
     check(`${name} resume eligibility follows active state`, (item.bootResume === true) === resumes);
     check(`${name} scrollback still replays`, item.scrollback === name);
   }
+  const inTmux = stripTransientPaneState(leaf("tm", { tmux: { session: "work" } }));
+  cleanupTransientTerminalState(inTmux);
+  check("a pane's tmux session survives a restart", inTmux.tmux?.session === "work");
+  const badTmux = leaf("tb", { tmux: { session: "a\nb" } });
+  cleanupTransientTerminalState(badTmux);
+  check("a malformed tmux session is dropped", !("tmux" in badTmux));
   const codexActive = leaf("cx", { agentSession: session({ runtime: "codex", active: true }) });
   cleanupTransientTerminalState(codexActive);
   check("active Codex pointer mints bootResume", codexActive.bootResume === true);
@@ -304,7 +311,7 @@ async function main() {
   check("nested hydration preserves split geometry", tree.ratio === 0.62 && tree.b.ratio === 0.35);
   check("nested hydration preserves pane ids and cwd", tree.a.paneId === "s1" && tree.b.a.cwd === "/two" && tree.b.b.cwd === "/three");
 
-  // ---- persist, restore preference OFF (default): fresh-shell contract ----
+  // ---- persist, terminal output OFF: the agent still comes back ----
 
   const dirty = leaf("q1", {
     cwd: "/persisted",
@@ -315,8 +322,9 @@ async function main() {
     bootResume: true,
     agentSession: session({ active: true }),
   });
-  const stripped = stripTransientPaneState(dirty);
-  check("persist(off) strips every process-local field", ["scrollback", "worker", "autorun", "origin", "bootResume", "agentSession"].every((key) => !(key in stripped)));
+  const stripped = stripTransientPaneState(dirty, false);
+  check("persist(off) strips output and every process-local field", ["scrollback", "worker", "autorun", "origin", "bootResume"].every((key) => !(key in stripped)));
+  check("persist(off) keeps the running agent's pointer", stripped.agentSession?.active === true);
   check("persist(off) preserves layout fields", stripped.paneId === "q1" && stripped.cwd === "/persisted");
 
   const malformed = leaf("bad", { agentSession: session({ sessionId: "" }), bootResume: true });
@@ -359,15 +367,15 @@ async function main() {
   );
 
   const clean = leaf("q2", { cwd: "/clean" });
-  check("persist(off) preserves clean leaf identity", stripTransientPaneState(clean) === clean);
+  check("persist(off) preserves clean leaf identity", stripTransientPaneState(clean, false) === clean);
 
   const dirtyTree = split(leaf("q3", { scrollback: "old" }), leaf("q4"), 0.4);
-  const strippedTree = stripTransientPaneState(dirtyTree);
+  const strippedTree = stripTransientPaneState(dirtyTree, false);
   check("persist(off) strips recursively", !("scrollback" in strippedTree.a));
   check("persist(off) keeps untouched sibling identity", strippedTree.b === dirtyTree.b);
   check("persist(off) keeps split ratio", strippedTree.ratio === 0.4);
 
-  // ---- persist, restore preference ON: pointer + scrollback survive ----
+  // ---- persist, terminal output ON (default): pointer + scrollback survive ----
 
   const kept = stripTransientPaneState(
     leaf("k1", {
@@ -379,7 +387,6 @@ async function main() {
       bootResume: true,
       agentSession: session({ active: true }),
     }),
-    true,
   );
   check("persist(on) keeps scrollback", kept.scrollback === "KEEP_ME");
   check("persist(on) keeps agent session", kept.agentSession?.active === true);
@@ -392,7 +399,6 @@ async function main() {
   });
   const keptCodexProfile = stripTransientPaneState(
     leaf("codex-profile", { agentSession: codexProfilePointer }),
-    true,
   );
   check(
     "terminal restore preserves the frozen native Codex profile",
@@ -406,7 +412,6 @@ async function main() {
   });
   const keptClaudeProfile = stripTransientPaneState(
     leaf("claude-profile", { agentSession: claudeProfilePointer }),
-    true,
   );
   check(
     "terminal restore preserves the frozen native Claude profile",
@@ -422,14 +427,14 @@ async function main() {
   );
 
   const cleanOn = leaf("k2", { cwd: "/clean", scrollback: "s", agentSession: session() });
-  check("persist(on) preserves durable-only leaf identity", stripTransientPaneState(cleanOn, true) === cleanOn);
+  check("persist(on) preserves durable-only leaf identity", stripTransientPaneState(cleanOn) === cleanOn);
 
   const attachment = { hostId: "guest", name: "codara-remote", createdAt: 123 };
   const remote = leaf("remote", {
     cwd: "ssh://guest/project", machineAttachment: attachment,
     scrollback: "guest output", agentSession: session({ active: true }), bootResume: true,
   });
-  const mixed = stripTransientPaneState(split(remote, cleanOn), true);
+  const mixed = stripTransientPaneState(split(remote, cleanOn));
   check("a split saves local history only", !mixed.a.scrollback && !mixed.a.agentSession && mixed.b === cleanOn);
   check("saving leaves the live SSH pane unchanged", remote.scrollback === "guest output");
   cleanupTransientTerminalState(remote);
@@ -438,7 +443,7 @@ async function main() {
   const ticket = leaf("ticket", { cwd: "ssh://guest/project", guestSession: "FAKE_ticket" });
   check("a guest ticket is consumed even when a workspace switch disposed the mount",
     /if \(guestTicket && \(spawnResult\.startupCommandHandled \|\| spawnResult\.attached\)\) autorunFiredSessions\.add\(sessionId\);\s*if \(disposed\)/.test(terminalSource));
-  check("a past guest session's ticket is never saved", !("guestSession" in stripTransientPaneState(ticket, true)));
+  check("a past guest session's ticket is never saved", !("guestSession" in stripTransientPaneState(ticket)));
   cleanupTransientTerminalState(ticket);
   check("a past guest session's ticket never restores", !("guestSession" in ticket));
   check("a machine attachment survives saving and hydration",
@@ -452,9 +457,37 @@ async function main() {
 
   const keptTree = stripTransientPaneState(
     split(leaf("k3", { scrollback: "three", bootResume: true }), leaf("k4", { agentSession: session() }), 0.4),
-    true,
   );
   check("persist(on) recurses keeping durable state", keptTree.a.scrollback === "three" && !("bootResume" in keptTree.a) && keptTree.b.agentSession?.runtime === "claude");
+
+  // ---- a preferences file that still says restoreAgentSessions: false ----
+
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "spark-retired-restore-pref-"));
+  try {
+    fs.writeFileSync(path.join(home, "spark-preferences.json"), JSON.stringify({ restoreAgentSessions: false, vimMode: true }));
+    const storeFile = path.join(home, "preferences-store.cjs");
+    await esbuild.build({
+      entryPoints: [path.join(ROOT, "src", "main", "preferences-store.ts")], bundle: true, platform: "node", format: "cjs",
+      outfile: storeFile, logLevel: "silent", external: ["electron"],
+      alias: { "@shared": SHARED_DIR },
+      plugins: [{
+        name: "home",
+        setup(build) {
+          build.onLoad({ filter: /[\\/]main[\\/]codara-home\.ts$/ }, () => ({
+            contents: `export const codaraHome = () => ${JSON.stringify(home)};`, loader: "ts",
+          }));
+        },
+      }],
+    });
+    const loaded = await require(storeFile).loadPreferences();
+    check("a saved false loads, and the rest of the file is kept", loaded.vimMode === true);
+    check("the retired preference is gone once loaded", !("restoreAgentSessions" in loaded));
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+  const readers = fs.readdirSync(path.join(ROOT, "src"), { recursive: true })
+    .filter((name) => /\.tsx?$/.test(name) && fs.readFileSync(path.join(ROOT, "src", name), "utf8").includes("restoreAgentSessions"));
+  check(`nothing in src reads the retired preference${readers.length ? ` (${readers.join(", ")})` : ""}`, readers.length === 0);
 
   if (failures > 0) {
     console.error(`${failures} failure(s)`);

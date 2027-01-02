@@ -38,18 +38,18 @@ async function main() {
     logLevel: "silent",
   });
   const aw = require(outFile);
-  const reviewOut = path.join(cacheDir, `spark-agent-worktree-base-review-${process.pid}.cjs`);
+  const lanesOut = path.join(cacheDir, `spark-agent-worktree-base-lanes-${process.pid}.cjs`);
   await esbuild.build({
-    entryPoints: [path.join(__dirname, "..", "src", "main", "review", "review-diff.ts")],
+    entryPoints: [path.join(__dirname, "..", "src", "main", "git-lanes.ts")],
     bundle: true,
     platform: "node",
     format: "cjs",
-    outfile: reviewOut,
+    outfile: lanesOut,
     alias: { "@shared": path.join(__dirname, "..", "src", "shared") },
     external: ["electron", "ssh2", "cpu-features"],
     logLevel: "silent",
   });
-  const review = require(reviewOut);
+  const lanes = require(lanesOut);
 
   const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codara-agent-wt-base-")));
   const home = path.join(scratch, "home");
@@ -151,9 +151,9 @@ async function main() {
       assert.equal(git(repo, ["rev-parse", "main"]), localMain, "the local main is left alone");
       const stored = h.state.workspaces.find((workspace) => workspace.id === made.workspaceId).copyBranch.baseBranch;
       assert.equal(stored, "origin/main", "the recorded base is the ref it forked from");
-      // The review panel diffs against the recorded base: none of origin's
+      // Source Control's lane counts from the recorded base: none of origin's
       // commits may show as the agent's own.
-      const diff = await review.getReviewDiff({ cwd: made.path, mode: "base" }, { workspaceBase: async () => stored });
+      const diff = await lanes.computeLaneChanges(made.path, { workspaceBase: async () => stored });
       assert.equal(diff.base, "origin/main");
       assert.deepEqual(diff.files.map((file) => file.path), []);
     });
@@ -355,7 +355,7 @@ async function main() {
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
     fs.rmSync(outFile, { force: true });
-    fs.rmSync(reviewOut, { force: true });
+    fs.rmSync(lanesOut, { force: true });
   }
   console.log(`agent-worktree-base: ${passed} checks passed`);
 }

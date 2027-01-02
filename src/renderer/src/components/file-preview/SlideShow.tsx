@@ -9,7 +9,7 @@ import "./slides.css";
 // Present: the slides over the whole window, one at a time. Arrows, Space,
 // Enter and a click move; Escape leaves. Like the tab's Full screen it covers
 // the renderer and never calls the browser's Fullscreen API, which would
-// change the app window itself (PreviewFullscreenButton.tsx).
+// change the app window itself (usePreviewFullscreen.ts).
 
 /** Over the tab's full screen (EditorPane's FULLSCREEN_Z) and its menus. */
 const SHOW_Z = 10_050;

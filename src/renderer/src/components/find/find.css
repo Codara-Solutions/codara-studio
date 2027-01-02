@@ -59,6 +59,7 @@
    user is in, never show a focus ring for it. */
 .codara-find-scroller:focus {
   outline: none;
+  box-shadow: none;
 }
 
 .codara-find {
@@ -198,6 +199,13 @@ html:not([data-glass="off"]) .codara-find__count {
 }
 .codara-find__expander[aria-expanded="true"] svg {
   transform: rotate(90deg);
+}
+.codara-find__note {
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 0 6px 3px;
+  color: var(--ink-dim);
+  line-height: 18px;
 }
 .codara-find__spacer {
   flex: 0 0 68px;

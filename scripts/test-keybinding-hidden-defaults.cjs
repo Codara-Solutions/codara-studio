@@ -89,6 +89,13 @@ async function main() {
     assert.deepEqual(kb.hiddenDefaults(table, a.id), []);
   });
 
+  check("keys saved for a removed command are ignored and hold nothing", () => {
+    const chord = kb.chordToStorage(a.defaultChords[0]);
+    const table = kb.buildBindingTable({ "browser.pickElement": chord, "browser.comment": null });
+    assert.deepEqual(table, kb.buildBindingTable({}));
+    assert.deepEqual(kb.hiddenDefaults(table, a.id), []);
+  });
+
   check("fixed and unknown commands report nothing", () => {
     const table = kb.buildBindingTable({ [b.id]: kb.chordToStorage(a.defaultChords[0]) });
     const fixed = kb.COMMANDS.find((c) => c.fixed);

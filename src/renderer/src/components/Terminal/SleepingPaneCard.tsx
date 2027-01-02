@@ -7,7 +7,6 @@
 import { useEffect, useRef, useState } from "react";
 import type React from "react";
 import type { TerminalLeafHibernation } from "../../tabs/types";
-import { PlayGlyph } from "../../quick-commands/QuickCommandGlyphs";
 import { MoonIcon } from "./AgentSleepControls";
 
 const RUNTIME_NAME: Record<TerminalLeafHibernation["runtime"], string> = {
@@ -199,19 +198,16 @@ interface SleepProps {
   hibernation: TerminalLeafHibernation;
   onResume: () => void;
   onResumeKeepRunning: () => void;
-  inline?: boolean;
-  visible?: boolean;
-  paneControls?: React.ReactNode;
 }
 
-function ResumeButton({ hibernation, onResume, onResumeKeepRunning, inline }: SleepProps) {
+function ResumeButton({ hibernation, onResume, onResumeKeepRunning }: SleepProps) {
   const waking = hibernation.resumeRequested === true;
   const failed = hibernation.wakeError;
   const resume = (keepRunning: boolean) => (keepRunning ? onResumeKeepRunning() : onResume());
   return (
     <button
       type="button"
-      className={inline ? "spark-btn is-primary pane-chat-resume" : "spark-btn is-primary"}
+      className="spark-btn is-primary"
       data-testid="pane-resume"
       disabled={waking}
       title={RESUME_TITLE}
@@ -232,53 +228,14 @@ function ResumeButton({ hibernation, onResume, onResumeKeepRunning, inline }: Sl
         event.stopPropagation();
         resume(event.shiftKey);
       }}
-      style={inline ? undefined : { borderRadius: 999, flex: "none" }}
+      style={{ borderRadius: 999, flex: "none" }}
     >
-      {inline && !waking && !failed && <PlayGlyph size={14} />}
       {waking ? "Resuming…" : failed ? "Try again" : "Resume"}
     </button>
   );
 }
 
-function SleepingChatRow(props: SleepProps) {
-  const { hibernation, visible } = props;
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!visible) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, [visible]);
-  const name = RUNTIME_NAME[hibernation.runtime] ?? "Agent";
-  const waking = hibernation.resumeRequested === true;
-  const reason = !waking && hibernation.wakeError ? `Could not resume: ${hibernation.wakeError}` : null;
-  const duration = sleepDuration(hibernation.sleptAt, now);
-  const label = waking ? `${name} is waking up` : `${name} is asleep`;
-  const size = freedSize(hibernation.freedBytes);
-  const tooltip = [reason, `${label} · ${duration}`, size && `${size} freed`,
-    hibernation.summary?.title, hibernation.summary?.detail].filter(Boolean).join("\n");
-  return (
-    <div className="pane-chat-editor pane-chat-sleep" data-testid="pane-sleeping-card" data-waking={waking}>
-      <div className="pane-chat-sleep-status" role="status" title={tooltip} aria-label={reason ?? label}>
-        <span className="pane-chat-sleep-moon"><MoonIcon size={16} /></span>
-        <div>
-          <strong><span className="pane-chat-sleep-name">{name} is </span>{waking ? "waking up" : "asleep"}</strong>
-          {reason ? <span className="pane-chat-sleep-error">{reason}</span> : (
-            <span>{duration}{size && <span className="pane-chat-sleep-memory"> · {size} freed</span>}</span>
-          )}
-        </div>
-      </div>
-      {props.paneControls}
-      <ResumeButton {...props} />
-    </div>
-  );
-}
-
-export default function SleepingPaneCard(props: SleepProps) {
-  return props.inline ? <SleepingChatRow {...props} /> : <SleepingTerminalCard {...props} />;
-}
-
-function SleepingTerminalCard({ hibernation, onResume, onResumeKeepRunning }: SleepProps) {
+export default function SleepingPaneCard({ hibernation, onResume, onResumeKeepRunning }: SleepProps) {
   const ref = useRef<HTMLDivElement>(null);
   // Only the step and the short flag are state: a resize re-renders the card
   // when one of them changes, not on every frame.

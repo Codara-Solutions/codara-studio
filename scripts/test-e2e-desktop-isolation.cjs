@@ -56,6 +56,45 @@ check("no e2e file turns background mode off", () => {
   assert.deepEqual(offenders, []);
 });
 
+check("no suite launches the app with its window on the desktop", () => {
+  const source = fs.readFileSync(path.join(ROOT, "scripts", "test-app-exit-electron.cjs"), "utf8");
+  const launches = source.match(/appEnv\(home.*$/gm).filter((line) => !line.includes("extra = {}"));
+  assert.ok(launches.length > 0);
+  assert.deepEqual(launches.filter((line) => !line.includes('SPARK_E2E_BACKGROUND: "1"')), []);
+});
+
+check("a test app cancels native dialogs and opens nothing outside itself", () => {
+  const out = require("esbuild").buildSync({
+    entryPoints: [path.join(ROOT, "src", "main", "e2e-background.ts")],
+    bundle: true, platform: "node", format: "cjs", external: ["electron"], write: false,
+  }).outputFiles[0].text;
+  const load = (background) => {
+    const touched = [];
+    const real = (names) => Object.fromEntries(names.map((name) => [name, () => touched.push(name)]));
+    const electron = {
+      app: { commandLine: { appendSwitch() {} } },
+      dialog: real(["showMessageBox", "showMessageBoxSync", "showOpenDialog", "showSaveDialog", "showErrorBox"]),
+      shell: real(["openExternal", "openPath", "showItemInFolder"]),
+    };
+    const compiled = { exports: {} };
+    new Function("module", "exports", "require", "process", out)(
+      compiled, compiled.exports, () => electron, { env: background ? { SPARK_E2E_BACKGROUND: "1" } : {} },
+    );
+    compiled.exports.isolateE2eFromDesktop();
+    return { ...electron, touched };
+  };
+  const quiet = load(true);
+  assert.equal(quiet.dialog.showMessageBoxSync({}, { message: "Quit?", buttons: ["Quit", "Stay"], cancelId: 1 }), 1);
+  assert.equal(quiet.dialog.showMessageBoxSync({ message: "Sure?", buttons: ["Yes", "Later", "No"] }), 2);
+  void quiet.dialog.showOpenDialog({});
+  void quiet.shell.openExternal("https://example.test");
+  assert.deepEqual(quiet.touched, []);
+  const usual = load(false);
+  usual.dialog.showMessageBox({});
+  usual.shell.openExternal("https://example.test");
+  assert.deepEqual(usual.touched, ["showMessageBox", "openExternal"], "the real app is left alone");
+});
+
 check("isolateE2eFromDesktop mutes audio", () => {
   const source = fs.readFileSync(path.join(ROOT, "src", "main", "e2e-background.ts"), "utf8");
   const start = source.indexOf("export function isolateE2eFromDesktop");

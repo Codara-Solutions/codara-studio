@@ -116,74 +116,84 @@ function useNow(enabled: boolean): number {
 // Main's per-pane activity. Read while the view is open and, throttled, while
 // it is closed too: a Claude typed at a plain prompt has no chip in the
 // layouts, and the switch's Needs you count must still see it wait.
+export function followActivity(
+  api: Pick<typeof window.spark.agentBoard, "activity" | "onChanged">, open: boolean, show: (activity: TerminalAgentActivity[]) => void,
+): () => void {
+  // The answer to a question on show may not wait for the gap: the rail and
+  // Catch-up would go on asking for it.
+  let asking = false;
+  let alive = true;
+  let inFlight = false;
+  let again = false;
+  let lastRead = 0;
+  let trailing: number | null = null;
+  // Busy agents ping several times a second; a hidden window shows none of
+  // it, so it reads once when it is shown again.
+  let missed = false;
+  const read = () => {
+    if (!alive) return;
+    if (document.visibilityState === "hidden") {
+      missed = true;
+      return;
+    }
+    if (inFlight) {
+      again = true;
+      return;
+    }
+    const wait = open || asking ? 0 : lastRead + CLOSED_READ_GAP_MS - Date.now();
+    if (wait > 0) {
+      if (trailing === null) {
+        trailing = window.setTimeout(() => {
+          trailing = null;
+          read();
+        }, wait);
+      }
+      return;
+    }
+    inFlight = true;
+    lastRead = Date.now();
+    void api
+      .activity()
+      .then((next) => {
+        if (!alive) return;
+        const panes = Array.isArray(next) ? next : [];
+        asking = panes.some((pane) => pane.state === "blocked");
+        show(panes);
+      })
+      .catch(() => {
+        /* the next ping or the safety refresh retries */
+      })
+      .finally(() => {
+        inFlight = false;
+        if (alive && again) {
+          again = false;
+          read();
+        }
+      });
+  };
+  const onVisibility = () => {
+    if (!missed || document.visibilityState !== "visible") return;
+    missed = false;
+    read();
+  };
+  read();
+  const off = api.onChanged(read);
+  document.addEventListener("visibilitychange", onVisibility);
+  const timer = window.setInterval(read, open ? SAFETY_REFRESH_MS : CLOSED_SAFETY_REFRESH_MS);
+  return () => {
+    alive = false;
+    off();
+    document.removeEventListener("visibilitychange", onVisibility);
+    window.clearInterval(timer);
+    if (trailing !== null) window.clearTimeout(trailing);
+  };
+}
+
 function useTerminalActivity(open: boolean): TerminalAgentActivity[] | null {
   const [activity, setActivity] = useState<TerminalAgentActivity[] | null>(null);
   useEffect(() => {
     const api = window.spark.agentBoard;
-    if (!api) return undefined;
-    const minGap = open ? 0 : CLOSED_READ_GAP_MS;
-    let alive = true;
-    let inFlight = false;
-    let again = false;
-    let lastRead = 0;
-    let trailing: number | null = null;
-    // Busy agents ping several times a second; a hidden window shows none of
-    // it, so it reads once when it is shown again.
-    let missed = false;
-    const read = () => {
-      if (!alive) return;
-      if (document.visibilityState === "hidden") {
-        missed = true;
-        return;
-      }
-      if (inFlight) {
-        again = true;
-        return;
-      }
-      const wait = lastRead + minGap - Date.now();
-      if (wait > 0) {
-        if (trailing === null) {
-          trailing = window.setTimeout(() => {
-            trailing = null;
-            read();
-          }, wait);
-        }
-        return;
-      }
-      inFlight = true;
-      lastRead = Date.now();
-      void api
-        .activity()
-        .then((next) => {
-          if (alive) setActivity(Array.isArray(next) ? next : []);
-        })
-        .catch(() => {
-          /* the next ping or the safety refresh retries */
-        })
-        .finally(() => {
-          inFlight = false;
-          if (alive && again) {
-            again = false;
-            read();
-          }
-        });
-    };
-    const onVisibility = () => {
-      if (!missed || document.visibilityState !== "visible") return;
-      missed = false;
-      read();
-    };
-    read();
-    const off = api.onChanged(read);
-    document.addEventListener("visibilitychange", onVisibility);
-    const timer = window.setInterval(read, open ? SAFETY_REFRESH_MS : CLOSED_SAFETY_REFRESH_MS);
-    return () => {
-      alive = false;
-      off();
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.clearInterval(timer);
-      if (trailing !== null) window.clearTimeout(trailing);
-    };
+    return api ? followActivity(api, open, setActivity) : undefined;
   }, [open]);
   return activity;
 }

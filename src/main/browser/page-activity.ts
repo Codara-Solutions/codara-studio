@@ -44,6 +44,8 @@ export interface PageActivity {
    */
   lastActionDoneAt: number;
   navigations: NavigationRecord[];
+  /** Times cannot tell: a navigation and the next action can share a millisecond. */
+  navigatedSinceAction: boolean;
   /** Main frame loading started / stopped (Page.frameStartedLoading / frameStoppedLoading). */
   loadingStartedAt: number;
   loadingStoppedAt: number;
@@ -104,6 +106,7 @@ export function pageActivity(session: CdpSession): PageActivity {
       lastActionAt: 0,
       lastActionDoneAt: 0,
       navigations: [],
+      navigatedSinceAction: false,
       loadingStartedAt: 0,
       loadingStoppedAt: 0,
       navigationRequestedAt: 0,
@@ -119,7 +122,9 @@ export function pageActivity(session: CdpSession): PageActivity {
 
 /** An agent is about to act on the tab. */
 export function noteAgentAction(session: CdpSession): void {
-  pageActivity(session).lastActionAt = Date.now();
+  const activity = pageActivity(session);
+  activity.lastActionAt = Date.now();
+  activity.navigatedSinceAction = false;
 }
 
 /** The agent's action on the tab finished. */
@@ -172,10 +177,12 @@ export function startPageActivity(session: CdpSession): void {
     }
     mainFrameId = frame.id;
     activity.navigationRequestedAt = 0;
+    activity.navigatedSinceAction = true;
     pushCapped(activity.navigations, { at: Date.now(), url: `${frame.url ?? ""}${frame.urlFragment ?? ""}`, sameDocument: false });
   });
   session.on("Page.navigatedWithinDocument", (params) => {
     if (!isMain(params.frameId)) return;
+    activity.navigatedSinceAction = true;
     pushCapped(activity.navigations, { at: Date.now(), url: typeof params.url === "string" ? params.url : "", sameDocument: true });
   });
   session.on("Page.frameRequestedNavigation", (params) => {
@@ -241,15 +248,17 @@ export function startPageActivity(session: CdpSession): void {
     const first = typeof args[0]?.value === "string" ? (args[0].value as string) : "";
     const rest = args.slice(1).map((arg) => (typeof arg.value === "string" ? arg.value : "")).join(" ");
     // A dev client reports a failed update by logging the error object
-    // itself ("SyntaxError: ..."), then a line of its own.
-    if (params.type === "error" && args[0]?.subtype === "error" && Date.now() - activity.lastHmrAt <= 2_000) {
-      const description = (args[0].description ?? "").split("\n")[0];
+    // itself ("SyntaxError: ..."), then a line of its own. Vite passes its
+    // "[vite]" prefix as an argument of its own.
+    const thrown = first === "[vite]" ? args[1] : args[0];
+    if (params.type === "error" && thrown?.subtype === "error" && Date.now() - activity.lastHmrAt <= 2_000) {
+      const description = (thrown.description ?? "").split("\n")[0];
       if (description && firstSeen(params, description)) hmr("error", description);
       return;
     }
-    const kind = classifyHmrConsole(first);
-    if (!kind) return;
     const detail = `${first.replace(/%c/g, "")} ${rest}`.trim();
+    const kind = classifyHmrConsole(detail);
+    if (!kind) return;
     if (firstSeen(params, detail)) hmr(kind, detail);
   });
   session.on("Runtime.exceptionThrown", (params) => {

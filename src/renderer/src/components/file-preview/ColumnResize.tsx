@@ -8,7 +8,7 @@ interface Props {
   onResize: (width: number) => void;
 }
 
-const MIN = 80;
+const MIN = 40;
 const MAX = 640;
 
 /** Store widths at 100% so zooming never changes a user's adjustments. */
@@ -36,6 +36,8 @@ export default function ColumnResize({ label, width, defaultWidth, zoom = 1, onR
         event.stopPropagation();
       }}
       onPointerDown={(event) => {
+        // The grid under it would start a selection.
+        event.stopPropagation();
         if (!event.isPrimary || event.button !== 0) return;
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);

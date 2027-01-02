@@ -3,6 +3,12 @@
   --reader-column-rule: color-mix(in srgb, var(--ink) 3%, var(--bg));
 }
 
+/* index.html sets the page body dark for the boot screen: tick boxes on a light
+   theme would be black. */
+:root[data-theme-mode="light"] [data-reader-background="theme"] {
+  color-scheme: light;
+}
+
 [data-reader-background="paper"] {
   color-scheme: light;
   --bg: #f8f6f1;

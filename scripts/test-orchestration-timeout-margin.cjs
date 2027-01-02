@@ -79,10 +79,6 @@ for (const name of [
   "PLAN_APPROVAL_TIMEOUT_MS",
   "WAIT_FOR_WORKERS_DEFAULT_TIMEOUT_MS",
   "WAIT_FOR_WORKERS_MAX_TIMEOUT_MS",
-  "AUTOMATION_WAIT_DEFAULT_TIMEOUT_MS",
-  "AUTOMATION_WAIT_MAX_TIMEOUT_MS",
-  "WORKFLOW_WAIT_DEFAULT_TIMEOUT_MS",
-  "WORKFLOW_WAIT_MAX_TIMEOUT_MS",
 ]) {
   const value = evaluate(socketSource, "agent-socket.ts", name);
   assert.ok(
@@ -119,11 +115,6 @@ assert.equal(
   evaluate(socketSource, "agent-socket.ts", "WAIT_FOR_WORKERS_MAX_TIMEOUT_MS"),
   "the codara_wait_for_workers description advertises a cap the server does not enforce",
 );
-assert.equal(
-  documentedCap("codara_wait_for_automation"),
-  evaluate(socketSource, "agent-socket.ts", "AUTOMATION_WAIT_MAX_TIMEOUT_MS"),
-  "the codara_wait_for_automation description advertises a cap the server does not enforce",
-);
 
 // 6. The graceful transport-timeout path covers exactly the RPCs that long-poll,
 //    and each name is one the socket actually dispatches.
@@ -132,7 +123,7 @@ assert.ok(longPollBlock, "server.js must declare LONG_POLL_RPCS");
 const longPollRpcs = [...longPollBlock[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort();
 assert.deepEqual(
   longPollRpcs,
-  ["automation.wait", "orchestrator.ask_user", "orchestrator.wait_for_workers", "workflow.wait"],
+  ["orchestrator.ask_user", "orchestrator.wait_for_workers"],
   "LONG_POLL_RPCS must list every blocking orchestration RPC and nothing else",
 );
 for (const rpc of longPollRpcs) {

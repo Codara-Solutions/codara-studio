@@ -1,12 +1,10 @@
 import { createContext, useContext, type ReactNode, type RefObject } from "react";
 import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
 import { FIND_CHORD } from "../find/find-router";
-import { zoomPercent } from "../zoom/zoom-math";
 import { openInAppRow, revealLabel, type BackgroundChoice } from "./fileMenus";
 import { FolderIcon, LinkIcon, SearchIcon } from "./icons";
-import { ESCAPE, type MenuItemRow, type ViewMenuSpec, type ZoomRowSpec } from "./menuModel";
-import ViewerBar, { ZoomChip, type BarNotice } from "./ViewerBar";
-import type { ViewerZoomHandle } from "./viewerControls";
+import { ESCAPE, type MenuItemRow, type ViewMenuSpec } from "./menuModel";
+import ViewerBar, { type BarNotice } from "./ViewerBar";
 import "./file-tab-bar.css";
 
 // What a file tab gives the viewers that draw their own bar (a spreadsheet,
@@ -63,7 +61,7 @@ export function copyPathRow(copy: () => void): MenuItemRow {
   return { id: "copy-path", icon: <LinkIcon />, label: "Copy path", onSelect: copy };
 }
 
-/** Copy as Markdown and Copy as Markdown table, first in Share. */
+/** Copy as Markdown table, first in Share. */
 export function copyMarkdownRow(id: string, label: string, copy: () => void): MenuItemRow {
   return { id, icon: <CopyIcon size={13} />, label, onSelect: copy };
 }
@@ -82,31 +80,6 @@ export function fileShareRows(tab: FileTabBar): MenuItemRow[] {
 
 export function findRow(find: () => void): MenuItemRow {
   return { id: "find", icon: <SearchIcon />, label: "Find", chord: FIND_CHORD, onSelect: find };
-}
-
-export function zoomRow(zoom: ViewerZoomHandle | null | undefined): ZoomRowSpec | null {
-  if (!zoom) return null;
-  return {
-    text: zoomPercent(zoom.level),
-    onZoomOut: () => zoom.apply("out"),
-    onZoomIn: () => zoom.apply("in"),
-    onReset: () => zoom.apply("reset"),
-    focus: zoom.focus,
-  };
-}
-
-/** The zoom chip: a click goes back to how the file opened, and the keys go back to the viewer. */
-export function zoomChip(zoom: ViewerZoomHandle | null | undefined): ReactNode {
-  if (!zoom) return null;
-  return (
-    <ZoomChip
-      text={zoomPercent(zoom.level)}
-      onReset={() => {
-        zoom.apply("reset");
-        zoom.focus();
-      }}
-    />
-  );
 }
 
 /** The viewer bar of a file tab: full screen draws it in place, and its menu goes above. */

@@ -9,11 +9,17 @@ it stopped. For Antigravity it searches the title and preview only. The code is 
 
 ## Starting a session
 
-Choose **New session** in the tab strip or press Mod+Alt+N. An empty
-workspace already shows this launcher. Pick **Chat** or **Terminal**, then
-an agent or one of the workspace's three most recent sessions. Left and
-Right select the view. Up and Down move through agents and recent sessions.
-Enter opens the selection.
+Choose **New session** in the tab strip or press Mod+Alt+N. Pick **Chat**
+or **Terminal**, then an agent or one of the workspace's three most recent
+sessions. Left and Right select the view. Up and Down move through agents
+and recent sessions. Enter opens the selection.
+
+On the [home page](./getting-started.md#the-home-page) the same key goes to the
+message box. There the arrow keys move between the agents, and Left and Right
+change the view while **Chat** or **Terminal** has the focus. **Past sessions**
+or `/` opens a list of sessions of the workspace, its project or everywhere:
+Enter opens one the way it was last used, and Right reaches its **Chat** and
+**Terminal** buttons.
 Focus the search field or press `/` here to browse older sessions. **Workspace**
 starts with this folder. Switch to **Project** or **All** to widen the search
 without losing what you typed. Escape clears the text, then returns to the
@@ -21,56 +27,44 @@ three recent sessions.
 The session picker offers the same view choice. Studio remembers it for
 the next launch. Remote workspaces open in Terminal.
 
-Both views share the same process. Hover over the pane and use the button
-next to the drag handle to switch views. Mod+L focuses Chat in an active
-agent pane. The **Open shell** button starts a plain terminal.
+Chat talks to the agent through its own programming interface, and Terminal
+runs its CLI. One of them owns a session at a time. Hover over the pane and
+use **Open in Chat** or **Open in Terminal** next to the drag handle to move
+the session: Studio closes it in one and resumes it in the other. During a
+turn it asks whether to wait or stop. A pane that belongs to a Cora run, another agent or
+another device stays in Terminal. Mod+L focuses Chat in an active agent pane.
+The **Open shell** button starts a plain terminal.
 
-Type `/` in Chat to see the current agent's commands. **Model** reads the
-running CLI's picker on demand. On recognized Claude Code, Codex and Pi
-screens, choose a model and reasoning level and press **Apply** for this
-session. With Pi, reopen the picker after switching models to see its
-thinking levels. Use Terminal for other agents and unfamiliar screens.
-Returning to Chat restores an unsent draft.
+Type `/` in Chat for the agent's commands and Studio's own, `$` for skills
+and `@` for files. The menu lists what the agent supports.
 
-Paste an image, drop it on Chat or use the paperclip. Click a thumbnail to
-inspect it or use its × to remove it. Attach up to six PNG, JPEG or WebP
-images per message (8 MB total), with or without a caption. Studio sends
-them only when you submit. Codex and Claude Code receive separate image
-pastes. Pi, Grok and Antigravity receive local file paths, so the agent needs
-permission to open the files. Studio removes the temporary copies on normal
-exit or after 24 hours.
-
-- `/usage` shows available token counts for the session, turn or last request.
-  Antigravity opens its own usage screen. A missing count means the agent
-  hasn't reported it.
-- `/skills` lists skills and commands from the agent's standard personal
-  and project folders. Choosing one inserts it into your draft. Check
-  unfamiliar slash commands in Terminal before submitting.
+- `/model`, `/permissions`, `/fast` and `/compact` change this session.
 - `/mcp` opens Studio's MCP settings.
-- `/delegate` or `@` at the start of a message lists installed agents.
-  Choosing one adds a request for your current agent to start a separate
-  [Studio session](./mcp-tools.md#sessions). Describe the task and send
-  when ready. Your agent needs access to Studio's MCP tools and can ask
-  for approval. Selecting an agent alone starts nothing.
+- `/report` asks the agent to report a problem in Studio.
+- `/terminal` moves the session to Terminal, for commands only the CLI has.
 
-In a verified Claude Code, Codex or Pi parent conversation, expand
-**delegated sessions** to see running tasks and up to four results from
-the last day. **Open** goes to a child tab in the current workspace.
-Check Antigravity's tab for the answer.
+Paste an image, drop it on Chat or use the attach button. A message takes up
+to 12 PNG, JPEG or WebP images (8 MB total), with or without a caption, if
+the agent accepts pictures.
 
-For Undo, finish the active turn and clear any unsent draft first.
-On supported Linux Codex sessions, Studio waits for a confirmed rewind
-before restoring the last text prompt to Chat. For a message with pictures,
-confirm the turn in Codex’s rewind picker. The draft stays in Terminal
-so the pictures stay attached. With Claude Code, Pi, Grok or Antigravity,
-choose the turn in the agent’s own history controls. To keep
-file edits, choose conversation only. Antigravity's `/undo` can also
-restore files. If you cancel the picker, check for a restored draft in
-Terminal before resuming Chat.
+**Edit message** on one of your messages lets you rewrite it where it stands.
+Sending it replaces the message and everything after it in the conversation.
+Files the agent changed stay as they are. It is there for agents that can
+rewind. Stopping before the agent has answered takes the message back: it goes
+to the composer, as if it was never sent.
 
-**MCP & skills** in New session shows the tools available to each CLI.
+The **Subagents** button, over a terminal and under the Chat composer, lists
+the agents this one started: those running on top, and under **Finished** the
+newest 50 that ended, also after a restart. **Open** shows one in a panel
+beside its parent, or goes to its tab if it has one. An ended one shows its
+saved conversation and starts again only when you send it a message. To start
+one, ask the agent, for example "ask Codex to check this": it runs in its own
+[Studio session](./mcp-tools.md#sessions).
+
+**MCP & skills** in New session and on the home page shows the tools available to each CLI.
 Add a server to a CLI to make it available in new sessions. Pi loads
-these tools when launched by Studio. Changes to Antigravity's MCP
+these tools when launched by Studio. Antigravity gets Studio's own tools
+by itself in Chat. Changes to Antigravity's MCP
 settings apply to all its sessions, including those outside Studio.
 A note pinned by an agent in Catch-up belongs to the current
 session. **Copy text** copies the displayed text without executing it.
@@ -80,8 +74,8 @@ The **+** menu opens a **Terminal** or **Browser** tab.
 ## Accounts in local sessions
 
 In **Settings > Accounts > Google**, use **Sign in with Google** for
-Antigravity. Its card shows the login on this computer and usage for each
-model group. Choose **Change Google account** or **Remove account** from
+Antigravity. Its card shows the login on this computer and how much of its
+Gemini limits is used. Choose **Change Google account** or **Remove account** from
 the card menu. Confirming either signs out of Antigravity across this
 computer, including other terminals. Switching then opens Google in your
 browser. Cancelling there leaves Antigravity signed out. The Google account
@@ -129,7 +123,8 @@ stay uninstalled. Package-manager installations may require a manual upgrade.
 
 ## Finding a session on an SSH host
 
-In a connected SSH workspace, choose **New session** and **Browse sessions**.
+In a connected SSH workspace, choose **New session** and **Browse sessions**,
+or **Past sessions** on the home page.
 Select one or more agent icons to filter the list. Search and preview run
 on the host with Python 3 and cover only this workspace's folder. Studio
 saves no guest search or transcript on this computer.
@@ -145,8 +140,8 @@ automatically. Project files, backups and other copies stay on the host.
 
 ## Finding a session on this computer
 
-Use the search field in **New session** or on the empty workspace. To go
-straight to search, choose **Resume a session** or press Mod+Shift+H.
+Use the search field in **New session**, or **Past sessions** on the home
+page. To go straight to search, choose **Resume a session** or press Mod+Shift+H.
 The empty search box lists the most recent sessions.
 Type to search. Each row shows the session's title
 (the name you or the agent gave it, else its first prompt), the best
@@ -229,36 +224,6 @@ as Settings, Sessions. A session that list does not have (an archived Codex
 session, one in another account's home) says it can't be deleted from here
 before asking anything.
 
-### Continue on another machine
-
-In a session’s **More actions** menu, select **Continue on another machine**.
-Review the excerpts, add an optional next step and save the encrypted
-`.codara-session` file. Keep the transfer code separately. Studio shows it
-once. A lost code requires saving a new file from the original computer.
-
-On the other computer, open the project. Open session search, choose **Open
-handoff**, enter the code and select the file. Check the destination branch
-and edit the text. **Open as draft** starts a fresh session with the same
-agent on the destination computer. If that agent is missing, you can still
-read the draft. Studio never selects a different agent for you.
-
-A handoff carries the first request, recent text excerpts, your next step
-and available project and Git details. Antigravity supplies a summary only.
-Review excerpts for private details, even with automatic credential masking.
-Files, unsent drafts, pictures, logins and running processes stay on the
-original computer. Sync or commit project changes separately.
-
-**Keep this file updated** follows one conversation while Studio stays open.
-Choose a folder you sync yourself. Future excerpts are included automatically
-when session search refreshes. Background scans can pause on battery or under
-load. Refresh search before disconnecting and allow time for your folder to
-sync. The receiving machine can open the last synced copy while the source
-is offline. **Open handoff** shows the last save time and **Stop updates**.
-If the file changes elsewhere, updates stop to protect the other copy.
-
-For a live session on a reachable SSH host, use **Machines** to reconnect to
-the detached terminal instead.
-
 ### Names and pins
 
 A name is yours, not the agent's: it is stored in `session-labels.json` in the
@@ -310,8 +275,7 @@ more, see below.
 
 The first time Studio opens an older index, it removes run transcripts and
 any kept copies of them from the index. Native sessions and their kept copies
-stay available. You can still find automation and workflow history in
-**Automations**.
+stay available.
 
 ## Sessions the agent removed
 

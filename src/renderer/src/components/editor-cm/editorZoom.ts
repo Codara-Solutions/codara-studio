@@ -107,7 +107,8 @@ export function useEditorZoom({
   const apply = useCallback(
     (action: ZoomAction) => {
       wheelCarry.current = 0;
-      if (action === "reset") zoomTo(1);
+      if (typeof action === "number") zoomTo(action);
+      else if (action === "reset") zoomTo(1);
       else zoomTo(stepZoom(current(), action === "in" ? 1 : -1, EDITOR_ZOOM_MIN, EDITOR_ZOOM_MAX));
     },
     [zoomTo, current],

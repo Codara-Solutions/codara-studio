@@ -23,6 +23,7 @@ const GIT_EXEC_STUB = `
   export const NETWORK_TIMEOUT_MS = 90000;
   export function errorText(err) { return String(err?.stderr || err?.message || err); }
   export function isNotARepo(message) { return /not a git repository/i.test(message); }
+  export const readGitText = (cwd, args) => runGit(cwd, args).then((r) => r.stdout.trim(), () => "");
   export function runGit(cwd, args) {
     return new Promise((resolve, reject) => {
       execFile("git", ["-C", cwd, ...args], { maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {

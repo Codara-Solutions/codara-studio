@@ -1,4 +1,4 @@
-import type { SourceControlTab } from "./SourceControlTabs";
+import type { SourceControlView } from "./SourceControlTabs";
 
 // What Source Control keeps per repository, keyed by the folder its actions
 // run in. The half-typed commit message and the chosen view outlive a restart,
@@ -9,12 +9,13 @@ import type { SourceControlTab } from "./SourceControlTabs";
 export interface SourceControlSections {
   staged: boolean;
   changes: boolean;
-  history: boolean;
 }
 
-export const OPEN_SECTIONS: SourceControlSections = { staged: false, changes: false, history: false };
+export const OPEN_SECTIONS: SourceControlSections = { staged: false, changes: false };
 
-const VIEWS: readonly SourceControlTab[] = ["changes", "agents", "issues", "pull-request", "stashes"];
+const VIEWS: readonly SourceControlView[] = ["tree", "pull-requests", "issues", "stashes"];
+// What earlier versions stored; the other old views are the tree now.
+const RENAMED: Readonly<Record<string, SourceControlView>> = { "pull-request": "pull-requests" };
 const draftKey = (repo: string) => `codara.scm.draft:${repo}`;
 const viewKey = (repo: string) => `codara.scm.view:${repo}`;
 
@@ -45,18 +46,21 @@ export function writeDraft(repo: string, text: string): void {
   write(draftKey(repo), text === "" ? null : text);
 }
 
-export function readView(repo: string): SourceControlTab {
-  const stored = read(viewKey(repo));
-  return VIEWS.find((view) => view === stored) ?? "changes";
+export function readView(repo: string): SourceControlView {
+  const stored = read(viewKey(repo)) ?? "";
+  return VIEWS.find((view) => view === stored) ?? RENAMED[stored] ?? "tree";
 }
 
-export function writeView(repo: string, view: SourceControlTab): void {
-  write(viewKey(repo), view === "changes" ? null : view);
+export function writeView(repo: string, view: SourceControlView): void {
+  write(viewKey(repo), view === "tree" ? null : view);
 }
 
 interface Kept {
   sections?: SourceControlSections;
   scrollTop?: number;
+  /** The tree row left unfolded. */
+  openRow?: string | null;
+  changesOpen?: boolean;
 }
 
 // The repositories last shown, oldest first. A long day visits more than this

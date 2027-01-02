@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import type { CsvDelimiter } from "../file-preview/csv";
 import type { Chord } from "../../shortcuts/chord";
 import {
@@ -7,8 +7,6 @@ import {
   fileShareRows,
   findRow,
   fullscreenRow,
-  zoomChip,
-  zoomRow,
   useFileTabBar,
   type FileTabBar,
 } from "./fileTabBar";
@@ -16,7 +14,7 @@ import { WrapIcon } from "./icons";
 import { backgroundRow } from "./fileMenus";
 import { MARKDOWN_TABLE_ROW_LIMIT, markdownTableLimitValue } from "./markdownCopy";
 import type { MenuItemRow, ViewMenuSpec } from "./menuModel";
-import { useViewerControls, type ViewerControlsStore, type ViewerZoomHandle } from "./viewerControls";
+import { useViewerControls, ViewerControlsContext, type ViewerControlsStore, type ViewerZoomHandle } from "./viewerControls";
 
 // The View menus of the data viewers: a CSV or TSV table and a spreadsheet.
 // The table's old View settings panel and its Fit columns button live here
@@ -143,7 +141,7 @@ export function csvViewMenu({ table, csv, zoom, tab, wrap, toggleWrap }: CsvMenu
     data.push({ id: "show-columns", icon: <ColumnsIcon />, label: "Show all columns", disabled: csv.editing, onSelect: csv.showAllColumns });
   }
   return {
-    zoom: zoomRow(zoom),
+    zoom,
     view: [
       flag("wrap", <WrapIcon />, "Wrap cell text"),
       flag("rowNumbers", <RowNumbersIcon />, "Row numbers"),
@@ -171,7 +169,7 @@ export function csvViewMenu({ table, csv, zoom, tab, wrap, toggleWrap }: CsvMenu
       findRow(tab.find),
       { id: "reset", icon: <ResetIcon />, label: "Reset view settings", disabled: csv.editing, onSelect: csv.reset },
     ],
-    note: "Background applies to all Markdown and table previews. Other view settings are saved for this file.",
+    note: "Background applies to all tables. Other view settings are saved for this file.",
   };
 }
 
@@ -198,8 +196,8 @@ export function CsvBar({
   return (
     <FileTabViewerBar
       tab={tab}
-      control={control}
-      chip={zoomChip(shownZoom)}
+      left={table ? <span className="viewer-bar__facts">{published.facts}</span> : null}
+      control={<>{table ? published.control : null}{control}</>}
       menu={csvViewMenu({ table, csv, zoom: shownZoom, tab, wrap: table ? null : wrap, toggleWrap })}
     />
   );
@@ -255,69 +253,25 @@ export function sheetViewMenu({ zoom, tab, table }: SheetMenuInput): ViewMenuSpe
   const share: MenuItemRow[] = table ? [copyTableRow(table.rows, () => tab.copyText(table.markdown()))] : [];
   share.push(...fileShareRows(tab));
   return {
-    zoom: zoomRow(zoom),
+    zoom,
     view,
     share,
     tools: [findRow(tab.find)],
   };
 }
 
-/** "61 rows · 4 columns": what the sheet holds, on the bar's left. */
+/** "61 rows · 4 columns": what the sheet holds, at the left of the bar. */
 export function sheetFacts(rows: number, columns: number): string {
   const count = (value: number, word: string) => `${value.toLocaleString()} ${word}${value === 1 ? "" : "s"}`;
   return `${count(rows, "row")} · ${count(columns, "column")}`;
 }
 
-/**
- * The bar of a workbook tab: what the sheet holds, the sheet picker as its
- * own control, the zoom chip and View. Drawn only inside a file tab.
- */
-export function SheetBar({
-  left,
-  sheets,
-  sqlite,
-  active,
-  onPick,
-  zoom,
-  table,
-}: {
-  left: string;
-  sheets: string[];
-  sqlite?: boolean;
-  active: number;
-  onPick: (index: number) => void;
-  zoom: ViewerZoomHandle | null;
-  table: SheetTableHandle | null;
-}) {
+/** The bar of a workbook tab. Its sheets are tabs under the grid. Drawn only inside a file tab. */
+export function SheetBar({ table }: { table: SheetTableHandle | null }) {
   const tab = useFileTabBar();
+  const { zoom = null, control, facts } = useViewerControls(useContext(ViewerControlsContext));
   if (!tab) return null;
-  const control =
-    sheets.length > 1 ? (
-      <label className="viewer-bar__pick">
-        <span>{sqlite ? "Table" : "Sheet"}</span>
-        <select value={active} onChange={(event) => onPick(Number(event.target.value))} aria-label={sqlite ? "SQLite table" : "Spreadsheet sheet"}>
-          {sheets.map((name, index) => (
-            <option key={`${name}-${index}`} value={index}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-    ) : sheets.length === 1 ? (
-      <span className="viewer-bar__pick">
-        <span>{sqlite ? "Table" : "Sheet"}</span>
-        <span className="viewer-bar__pick-name">{sheets[0]}</span>
-      </span>
-    ) : null;
-  return (
-    <FileTabViewerBar
-      tab={tab}
-      left={<span className="viewer-bar__facts">{left}</span>}
-      control={control}
-      chip={zoomChip(zoom)}
-      menu={sheetViewMenu({ zoom, tab, table })}
-    />
-  );
+  return <FileTabViewerBar tab={tab} left={<span className="viewer-bar__facts">{facts}</span>} control={control} menu={sheetViewMenu({ zoom, tab, table })} />;
 }
 
 // The data rows' glyphs, as the design round drew them on the 14px grid with

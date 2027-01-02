@@ -41,7 +41,7 @@ async function main() {
   try {
     await esbuild.build({
       stdin: {
-        contents: `import { keyBelongsToOtherModal, keyInsideModal, modalForKey } from "./src/renderer/src/shortcuts/modal-keys";
+        contents: `import { keyBelongsToOtherModal, modalForKey } from "./src/renderer/src/shortcuts/modal-keys";
           // Mirrors SessionSearchIntro: document, capture phase, registered
           // before the dialog opened over it.
           window.introCloses = 0;
@@ -57,10 +57,8 @@ async function main() {
             if (event.key === "Escape") window.switcherCloses += 1;
           });
           window.owner = null;
-          window.inside = null;
           window.addEventListener("keydown", (event) => {
             window.owner = modalForKey(event)?.id ?? null;
-            window.inside = keyInsideModal(event);
           }, true);`,
         resolveDir: ROOT,
         sourcefile: "modal-keys-harness.ts",
@@ -86,35 +84,35 @@ async function main() {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto("file://" + path.join(directory, "index.html"));
-    const counts = () => page.evaluate(() => ({ intro: window.introCloses, switcher: window.switcherCloses, owner: window.owner, inside: window.inside }));
+    const counts = () => page.evaluate(() => ({ intro: window.introCloses, switcher: window.switcherCloses, owner: window.owner }));
 
     // Escape typed in the switcher's search box: the switcher's, not the intro's.
     await page.focus("#search");
     await page.keyboard.press("Escape");
-    assert.deepEqual(await counts(), { intro: 0, switcher: 1, owner: "switcher", inside: true });
+    assert.deepEqual(await counts(), { intro: 0, switcher: 1, owner: "switcher" });
 
     // Escape in the intro is the intro's.
     await page.focus("#done");
     await page.keyboard.press("Escape");
-    assert.deepEqual(await counts(), { intro: 1, switcher: 1, owner: "intro", inside: true });
+    assert.deepEqual(await counts(), { intro: 1, switcher: 1, owner: "intro" });
 
     // Focus on nothing: the latest rendered modal, skipping a hidden one.
     await page.evaluate(() => document.activeElement.blur());
     await page.keyboard.press("Escape");
-    assert.deepEqual(await counts(), { intro: 2, switcher: 1, owner: "intro", inside: true });
+    assert.deepEqual(await counts(), { intro: 2, switcher: 1, owner: "intro" });
     await page.evaluate(() => { document.getElementById("intro").style.display = "none"; });
     await page.keyboard.press("Escape");
-    assert.deepEqual(await counts(), { intro: 2, switcher: 1, owner: "switcher", inside: true });
+    assert.deepEqual(await counts(), { intro: 2, switcher: 1, owner: "switcher" });
     await page.evaluate(() => { document.getElementById("switcher").style.display = "none"; });
     await page.keyboard.press("Escape");
-    assert.deepEqual(await counts(), { intro: 3, switcher: 1, owner: null, inside: false });
+    assert.deepEqual(await counts(), { intro: 3, switcher: 1, owner: null });
 
     // Focus outside every modal: no modal owns the key, so the intro keeps
     // the Escape it always had.
     await page.evaluate(() => { document.getElementById("intro").style.display = ""; });
     await page.focus("#outside");
     await page.keyboard.press("Escape");
-    assert.deepEqual(await counts(), { intro: 4, switcher: 1, owner: null, inside: false });
+    assert.deepEqual(await counts(), { intro: 4, switcher: 1, owner: null });
 
     assert.deepEqual(errors, []);
     console.log("modal-keys: ok");

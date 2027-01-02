@@ -24,7 +24,6 @@ import {
   loadNotificationCenter,
   noteCenterWorkspaces,
   recordToCenter,
-  settleCenterJob,
   settleCenterSource,
 } from "./center-store";
 import {
@@ -39,7 +38,7 @@ import type { PublishInput } from "./types";
 import { publishDeliveredNotification } from "./subscribers";
 
 // Unified notifications pipeline: producers (run adapter below,
-// terminal-agent-notify, automation-loop) call publish(); the pure policy
+// terminal-agent-notify) call publish(); the pure policy
 // decides; every recorded event lands in the center history; delivered ones
 // fan out across the four channels in deliver.ts. One attention tracker
 // (attention.ts) feeds the suppress-while-watching rules for all producers.
@@ -71,7 +70,6 @@ const inBurst = createBurstFilter();
 // Canonical sourceKey builders — one per producer family.
 export const runSourceKey = (runId: string): string => `run:${runId}`;
 export const paneSourceKey = (paneId: string): string => `pane:${paneId}`;
-export const automationSourceKey = (jobId: string): string => `automation:${jobId}`;
 
 function watchingTarget(event: PublishInput): boolean {
   const target = event.target;
@@ -86,14 +84,12 @@ function watchingTarget(event: PublishInput): boolean {
   // being in the workspace doesn't mean the Source Control graph is on
   // screen — so they always alert (DND still mutes). The auto-fetcher does
   // its own "did anything change" gating before publishing.
-  if (target.type === "workspace") return false;
-  // No "watching an automation" surface exists; loop finishes always alert.
   return false;
 }
 
 // The workspace name for an event's target, from the cached app state. A
 // producer that already knows the name (the terminal notifier) passes it;
-// run, automation and repository alerts only carry the id.
+// run and repository alerts only carry the id.
 function workspaceNameFor(target: NavigationTarget): string | undefined {
   const workspaceId = "workspaceId" in target ? target.workspaceId : undefined;
   if (!workspaceId) return undefined;
@@ -163,7 +159,7 @@ export function publish(input: PublishInput): void {
 
 // Real new activity on a source — clears the no-change memory + completion
 // guard so its next alert delivers. Producers call this where work resumes
-// (terminal working phase, automation iteration start); the run adapter
+// (terminal working phase); the run adapter
 // below calls it on active status transitions. Resumed work also means any
 // question the source asked was answered or abandoned, so its needs-you rows
 // in the center stop counting toward the badge.
@@ -174,16 +170,6 @@ export function rearm(sourceKey: string): void {
 
 function settleSource(sourceKey: string): void {
   void settleCenterSource(sourceKey).catch((err) => {
-    console.warn("[notify] center settle failed:", err);
-  });
-}
-
-// An automation stopped for good. Its iteration questions are keyed by run,
-// so the loop's own finish alert (automation:<jobId>) would settle none of
-// them; a stopped loop can no longer take an answer.
-export function settleAutomationQuestions(jobId: string): void {
-  settleSource(automationSourceKey(jobId));
-  void settleCenterJob(jobId).catch((err) => {
     console.warn("[notify] center settle failed:", err);
   });
 }
@@ -232,8 +218,7 @@ function formatDuration(ms: number): string {
 
 function handleRunEvent(event: SparkEvent): void {
   // A deleted run (by the user or the retention sweep) can never be
-  // answered, so its question stops counting. Run-scoped automation
-  // questions share the run's source key and settle with it.
+  // answered, so its question stops counting.
   if (event.type === "run.deleted" && event.runId) {
     settleSource(runSourceKey(event.runId));
     return;
@@ -246,7 +231,6 @@ function handleRunEvent(event: SparkEvent): void {
     | {
         status?: unknown;
         previousStatus?: unknown;
-        automationId?: unknown;
         questionMessageId?: unknown;
         blocker?: unknown;
       }
@@ -255,15 +239,6 @@ function handleRunEvent(event: SparkEvent): void {
   const prevStatus =
     typeof payload?.previousStatus === "string"
       ? (payload.previousStatus as RunStatus)
-      : undefined;
-  // Loom-owned runs stamp their automationId onto the status payload (run-store
-  // emit sites). Present ⇒ this transition belongs to one automation iteration,
-  // so terminal (complete/failed) pings are suppressed — the loop-level
-  // automation.finished/failed (once per finalize) is the real end signal —
-  // while a blocked iteration still alerts, as a distinct automation.blocked.
-  const automationId =
-    typeof payload?.automationId === "string" && payload.automationId.length > 0
-      ? payload.automationId
       : undefined;
   const runId = event.runId;
   if (!status || !runId) return;
@@ -311,26 +286,6 @@ function handleRunEvent(event: SparkEvent): void {
       (typeof payload?.questionMessageId === "string" && payload.questionMessageId.length > 0) ||
       (typeof payload?.blocker === "object" && payload.blocker !== null);
     if (!hasUserBlocker) return;
-    if (automationId) {
-      // A blocked loom iteration still needs the user (answer the question or
-      // the loop hangs) — but it reads as its own automation family, and clicks
-      // route via the automation target (jobId + the live run to answer in).
-      // sourceKey stays run-scoped so the run's active transitions (the
-      // running/planning/reviewing branch above rearms the source) let each
-      // fresh blocked iteration alert again instead of being deduped.
-      publish({
-        kind: "automation.blocked",
-        sourceKey,
-        tone: "warning",
-        title: "Automation needs you",
-        body: event.message?.trim() || "An automation is waiting on your answer.",
-        soundKind: "needs-you",
-        // workspaceId lets a cross-workspace click switch projects before
-        // landing on the loom's hub/run (see routing.ts).
-        target: { type: "automation", jobId: automationId, runId, workspaceId },
-      });
-      return;
-    }
     publish({
       kind: "run.blocked",
       sourceKey,
@@ -347,16 +302,6 @@ function handleRunEvent(event: SparkEvent): void {
   if (status === "complete" || status === "failed") {
     const startedMs = runActiveSince.get(runId);
     runActiveSince.delete(runId);
-    // Loom-owned runs finalize once per iteration; the per-iteration terminal
-    // ping would spam the user, so suppress it here (the runActiveSince cleanup
-    // above still runs, so no per-run duration state leaks). The loop-level
-    // automation.finished/failed published once per finalize by
-    // automation-loop.ts is the truthful end-of-automation alert. That alert
-    // has the loop's source key, so this iteration's question settles here.
-    if (automationId) {
-      settleSource(sourceKey);
-      return;
-    }
     const ok = status === "complete";
     let body =
       event.message?.trim() ||

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { AGENT_REPORT_QUESTIONS_PER_DAY, type AgentReportMode } from "../../shared/agent-reports";
+import { AGENT_REPORT_QUESTIONS_PER_DAY, AGENT_REPORT_REPEAT_DAYS, AGENT_REPORTS_PER_PROBLEM, AGENT_REPORTS_SENT_PER_DAY, type AgentReportMode } from "../../shared/agent-reports";
 import type { FeedbackAnswer, FeedbackSendResult } from "../../shared/feedback";
 import type { FeedbackStore } from "./store";
 
@@ -63,8 +63,10 @@ function issueSummary(value: unknown): string {
 
 interface IssueDay {
   day: string;
-  /** Sent today, by category and description. */
-  keys: string[];
+  /** Sent in the last AGENT_REPORT_REPEAT_DAYS: category and description, with the day. */
+  recent: Record<string, string>;
+  /** Sent today, by category alone. */
+  sent: string[];
   /** Asked about today and not agreed to, by category alone: rewording a problem does not ask again. */
   skipped: string[];
   /** Questions the person was shown today. */
@@ -77,16 +79,20 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
 async function issuesToday(store: IssueDeps["store"]): Promise<IssueDay> {
   const day = new Date().toISOString().slice(0, 10);
   const saved = (await store.read()).issueReports;
-  if (saved?.day !== day) return { day, keys: [], skipped: [], asked: 0 };
+  const oldest = new Date(Date.parse(day) - (AGENT_REPORT_REPEAT_DAYS - 1) * 86_400_000).toISOString().slice(0, 10);
+  const recent = Object.fromEntries(Object.entries(saved?.recent ?? {}).filter(([, on]) => typeof on === "string" && on >= oldest));
+  if (saved?.day !== day) return { day, recent, sent: [], skipped: [], asked: 0 };
   return {
     day,
-    keys: strings(saved.keys),
+    recent,
+    sent: strings(saved.sent),
     skipped: strings(saved.skipped),
     asked: typeof saved.asked === "number" ? saved.asked : 0,
   };
 }
 
 const inFlight = new Set<string>();
+let sending = 0;
 let asking = false;
 let saving = Promise.resolve();
 
@@ -148,10 +154,17 @@ export async function reportStudioIssue(params: Record<string, unknown>, deps: I
     const today = await issuesToday(deps.store);
     const mode = await deps.mode();
     if (mode === "never" || deps.signal?.aborted) return turnedOff();
-    if (today.keys.includes(key)) return { sent: false, reason: "duplicate" };
+    if (today.recent[key]) return { sent: false, reason: "duplicate" };
     // Also in "auto": a report the person passed on must not go the same day
     // because they changed the setting afterwards.
     if (today.skipped.includes(problem)) return alreadyAsked();
+    if (mode === "auto") {
+      // An agent that rewords one problem must not send it all day.
+      if (today.sent.filter((entry) => entry === problem).length >= AGENT_REPORTS_PER_PROBLEM) return refused("duplicate", "Reports about this kind of problem were already sent today. Do not send it again.");
+      if (today.sent.length + sending >= AGENT_REPORTS_SENT_PER_DAY) {
+        return refused("day_limit", "Enough problem reports were sent today. Do not report more until tomorrow.");
+      }
+    }
     const header = `[Studio issue] ${area} · ${issue} · affects ${affected}`;
     const message = summary ? header + "\n" + summary : header;
     if (mode !== "auto") {
@@ -160,10 +173,11 @@ export async function reportStudioIssue(params: Record<string, unknown>, deps: I
       // The choice may have changed while the question was open.
       if (await deps.mode() === "never" || deps.signal?.aborted) return turnedOff();
     }
-    const result = await deps.send(message);
+    sending += 1;
+    const result = await deps.send(message).finally(() => { sending -= 1; });
     if (!result.ok) return { sent: false, reason: result.error };
     // Only successful deliveries suppress duplicates.
-    await remember(deps.store, ({ keys }) => ({ keys: [...keys, key] }));
+    await remember(deps.store, ({ day, recent, sent }) => ({ recent: { ...recent, [key]: day }, sent: [...sent, problem] }));
     return { sent: true, id: result.id, summaryIncluded: !!summary };
   } finally {
     inFlight.delete(key);

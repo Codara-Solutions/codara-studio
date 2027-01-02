@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 // Glyphs of the viewer bar and its View menu that have no shared home yet.
 // Zoom and Word wrap are drawn on the 14px grid with the 1.2 stroke of
 // ../Preview/toolbar/icons.tsx; the others are the app's own glyphs (the
-// commit menu's eye, the Share button, the shared pages' link, the board's
-// search, the branch welcome's folder) at their own grid.
+// commit menu's eye, the board's search, the branch welcome's folder) at their
+// own grid.
 
 type IconProps = { size?: number };
 
@@ -31,22 +31,10 @@ export function Glyph({
   );
 }
 
-export function ZoomIcon({ size }: IconProps) {
+export function MoreIcon({ size = 14 }: IconProps) {
   return (
-    <Glyph size={size}>
-      <circle cx="6" cy="6" r="4.1" />
-      <path d="M9 9 L12.3 12.3" />
-      <path d="M4.2 6 H7.8" />
-      <path d="M6 4.2 V7.8" />
-    </Glyph>
-  );
-}
-
-export function ViewIcon({ size }: IconProps) {
-  return (
-    <Glyph size={size}>
-      <path d="M1.5 7s2-3.6 5.5-3.6S12.5 7 12.5 7s-2 3.6-5.5 3.6S1.5 7 1.5 7Z" />
-      <circle cx="7" cy="7" r="1.6" />
+    <Glyph size={size} stroke={2}>
+      <path d="M2.8 7h.01M7 7h.01M11.2 7h.01" />
     </Glyph>
   );
 }
@@ -58,14 +46,6 @@ export function WrapIcon({ size }: IconProps) {
       <path d="M2 7 H10.2 a1.8 1.8 0 0 1 0 3.6 H7.2" />
       <path d="M8.6 9.2 L7.2 10.6 L8.6 12" />
       <path d="M2 10.6 H4.6" />
-    </Glyph>
-  );
-}
-
-export function ShareIcon({ size }: IconProps) {
-  return (
-    <Glyph size={size} box={16} stroke={1.3}>
-      <path d="M8 10V2.5M8 2.5 5.25 5.25M8 2.5l2.75 2.75M4 7.5H3.5A1.5 1.5 0 0 0 2 9v4a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 14 13V9a1.5 1.5 0 0 0-1.5-1.5H12" />
     </Glyph>
   );
 }
@@ -152,16 +132,6 @@ export function PresentIcon({ size }: IconProps) {
       <rect x="1.8" y="2.2" width="10.4" height="7.4" rx="0.8" />
       <path d="M6 4.3v3.2L8.6 5.9Z" fill="currentColor" stroke="none" />
       <path d="M7 9.6v2.2M5 11.8h4" />
-    </Glyph>
-  );
-}
-
-/** A slide inside the pane's corners (a slides tab's Whole slide). */
-export function WholeSlideIcon({ size }: IconProps) {
-  return (
-    <Glyph size={size}>
-      <rect x="3.4" y="4.4" width="7.2" height="5.2" rx="0.6" />
-      <path d="M1.8 4V1.8H4M10 1.8h2.2V4M12.2 10v2.2H10M4 12.2H1.8V10" />
     </Glyph>
   );
 }

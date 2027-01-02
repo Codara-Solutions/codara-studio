@@ -39,7 +39,7 @@ export interface RemoteShellConnection {
 }
 
 export interface RemotePtyHandle {
-  chat?: RemoteChatSource;
+  agent?: RemoteAgentSource;
   pid: number;
   write(data: string): void;
   resize(cols: number, rows: number): void;
@@ -52,7 +52,7 @@ export interface RemotePtyHandle {
   reconnectByUser(): void;
 }
 
-export interface RemoteChatSource {
+export interface RemoteAgentSource {
   host: string;
   name: string;
   createdAt?: number;
@@ -249,7 +249,7 @@ export function createRemotePtyHandle(input: RemotePtyInput): RemotePtyHandle {
 
   return {
     pid: 0,
-    chat: input.agentPane ? {
+    agent: input.agentPane ? {
       host: hostLabel, cwd: input.cwd,
       name: input.attachment?.name ?? remoteAgentSessionName(paneId),
       createdAt: input.attachment?.createdAt,

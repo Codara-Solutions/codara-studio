@@ -317,10 +317,9 @@ async function main() {
   });
 
   test("native Chat provides its pane's workspace to Markdown", () => {
-    const conversation = read("src/renderer/src/components/Terminal/PaneChat.tsx");
-    assert.match(conversation, /<MarkdownWorkspaceContext\.Provider value=\{cwd \|\| null\}>/);
-    const stack = read("src/renderer/src/tabs/TerminalStack.tsx");
-    assert.match(stack, /<PaneChat[\s\S]*?cwd=\{leaf\.cwd\}/);
+    const conversation = read("src/renderer/src/components/chat-engine/EngineChat.tsx");
+    // A chat of another computer gives none: its paths mean nothing here.
+    assert.match(conversation, /<MarkdownWorkspaceContext\.Provider value=\{props\.remote \? null : opening\.cwd\}>/);
   });
 
   test("code blocks, highlighting and tables are styled for chat", () => {
@@ -385,6 +384,13 @@ async function main() {
       const text = fuzzDoc(random);
       assert.equal(B.pieces(text), B.whole(text), JSON.stringify(text));
     }
+  });
+
+  test("a picture never points at another host's files", () => {
+    for (const url of ["//evil.example/a.png", "/\\\\evil.example/a.png", "\\\\\\\\evil.example\\\\a.png", "file://evil.example/a.png"]) {
+      assert.doesNotMatch(B.whole(`![x](${url})`), /src="[^"]*evil/, url);
+    }
+    assert.match(B.whole("[site](https://e.com/a//b)"), /href="https:\/\/e\.com\/a\/\/b"/);
   });
 
   test("ordinary replies are cut at their blank lines", () => {

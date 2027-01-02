@@ -845,16 +845,14 @@ async function pickerTests(m, work) {
     assert.equal(m.phoneResumeRefusal([], agy, []), null);
   });
 
-  await check("Run deletion refuses live and held jobs, and rejects unsafe ids", () => {
-    const run = (extra = {}) => ({ id: "run-a", status: "complete", workerAttempts: [], ...extra });
-    const jobs = (history, currentRunId) => [{ id: "loom-1", history: history.map((runId) => ({ runId })), state: { status: "idle", currentRunId } }];
-    assert.equal(m.liveRunDeleteRefusal(run({ status: "running" }), []), m.RUN_IS_WORKING);
-    assert.equal(m.liveRunDeleteRefusal(run(), jobs([], "run-a")), m.LOOM_HOLDS_RUN);
-    assert.equal(m.liveRunDeleteRefusal(run(), jobs([], undefined)), null);
+  await check("a run id that names another folder is never deleted", () => {
     assert.ok(m.RUN_ID_SHAPE.test("run-mabc12-x9y8z7"));
     for (const bad of ["../run-a", "run-a/..", "run-", "x-run-a", "run-a b", `run-${"a".repeat(129)}`]) {
       assert.equal(m.RUN_ID_SHAPE.test(bad), false, bad);
     }
+    const ipc = fs.readFileSync(path.join(ROOT, "src/main/ipc.ts"), "utf8");
+    const handler = ipc.slice(ipc.indexOf('handle("orchestration:deleteRun"')).split("\n  });")[0];
+    assert.match(handler, /if \(typeof runId !== "string" \|\| !RUN_ID_SHAPE\.test\(runId\)\) throw[\s\S]*getRunStore/, "the shape is checked first");
   });
 }
 

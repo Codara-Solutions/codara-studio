@@ -1,5 +1,5 @@
-// What the user sends an agent from Codara (a picked element, a comment on a
-// page, a screenshot, a Chrome tab), and where it goes. Shared by main's
+// What the user sends an agent from Codara (a review, a git problem to fix),
+// and where it goes. Shared by main's
 // delivery service, the renderer's send menus and the agent-side inbox tool.
 
 /** Where a delivery lands. */
@@ -32,7 +32,7 @@ export interface AgentDeliveryRequest {
   attachments?: AgentDeliveryAttachment[];
   /** Press Enter after pasting into a pane. Off unless the user pressed Send. */
   submit?: boolean;
-  /** What produced it, for the inbox listing: "picker", "comment", "screenshot", ... */
+  /** What produced it, for the inbox listing: "review", "git", ... */
   source: string;
   /** The browser tab it came from, as a tab id agents can pass back ("tab-3", "chrome:12"). */
   tabId?: string;

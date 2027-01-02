@@ -1,6 +1,4 @@
 interface TerminalViewportLike {
-  element?: HTMLElement;
-  rows?: number;
   buffer: {
     active: {
       baseY: number;
@@ -28,8 +26,6 @@ export function createTerminalViewportRecovery(
   let restoring = false;
   let disposed = false;
   let timer: number | null = null;
-  const viewport = terminal.element?.querySelector<HTMLElement>(".xterm-viewport");
-  const screen = terminal.element?.querySelector<HTMLElement>(".xterm-screen");
   const cancelTimer = () => {
     if (timer !== null) window.clearTimeout(timer);
     timer = null;
@@ -45,14 +41,6 @@ export function createTerminalViewportRecovery(
     try {
       if (position.atBottom) terminal.scrollToBottom();
       else terminal.scrollToLine(Math.min(position.line, terminal.buffer.active.baseY));
-      // xterm ignores some native scroll events during its own scrollbar sync.
-      // scrollToBottom is a no-op if the buffer is already there, even when the
-      // DOM scrollbar has reset to zero. Align both before the next event.
-      const height = screen ? parseFloat(screen.style.height) : 0;
-      if (viewport && height > 0 && terminal.rows) {
-        const top = terminal.buffer.active.viewportY * height / terminal.rows;
-        if (Math.abs(viewport.scrollTop - top) > 1) viewport.scrollTop = top;
-      }
     } finally {
       restoring = false;
     }
@@ -81,8 +69,7 @@ export function createTerminalViewportRecovery(
     } else if (following) {
       // Runs on every parsed write. Outside a recovery window xterm keeps its
       // own scrollbar in step while it follows the bottom, so the buffer
-      // position is the only thing to check; restore() reads layout, and
-      // doing that per write forced a synchronous layout per write.
+      // position is the only thing to check.
       const buffer = terminal.buffer.active;
       if (buffer.viewportY < buffer.baseY) restore();
     } else {
@@ -92,9 +79,6 @@ export function createTerminalViewportRecovery(
       if (timer === null && !suspended && position.atBottom) following = true;
     }
   };
-  // Native scrolling suppresses xterm's public onScroll event. Register after
-  // xterm's handler so wheel/scrollbar positions are captured from its buffer.
-  viewport?.addEventListener("scroll", observe);
   return {
     recover,
     restore,
@@ -135,7 +119,6 @@ export function createTerminalViewportRecovery(
     dispose() {
       disposed = true;
       cancelTimer();
-      viewport?.removeEventListener("scroll", observe);
     },
   };
 }

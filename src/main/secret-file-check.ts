@@ -1,7 +1,7 @@
 // Is this editor file a secret on disk? By its own name, the name of any link
 // on the way to it (notes.txt -> .env -> config.txt) or its real name. A
-// secret file's text never goes to inline completion, a preview or a share
-// link. Electron-free so the unit suite can drive it.
+// secret file's text never goes to a preview, an AI draft or a share link.
+// Electron-free so the unit suite can drive it.
 
 import { promises as fsp } from "node:fs";
 import os from "node:os";

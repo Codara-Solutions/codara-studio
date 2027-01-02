@@ -19,13 +19,12 @@ that defines it (types are in `src/shared/types.ts` unless noted).
   (`direct-execution.ts`, `run.executionMode`).
 - **Manager.** The Pi process that plans a managed Cora chat and delegates
   to workers (`resources/pi-cora/index.ts`).
-- **Run.** One Cora chat and everything it did: messages, steps, workers,
-  board and whiteboard. Stored in `~/.codarastudio/runs/<id>/run.json`
+- **Run.** One Cora chat and everything it did: messages, steps, workers
+  and board. Stored in `~/.codarastudio/runs/<id>/run.json`
   (`RunState`). Its status is one of idle, planning, running, reviewing,
   blocked, paused, complete, failed or cancelled (`RunStatus`).
 - **Step.** A planned phase of a run (`StepState`): either a batch of workers
-  (`worker_batch`) or a checkpoint with none (`brake`). Not the same as a loom
-  step node.
+  (`worker_batch`) or a checkpoint with none (`brake`).
 - **Worker.** A task Cora hands to another agent (`WorkerTask`). Each try is
   a worker attempt (`WorkerAttempt`) that runs in its own pane with a runtime
   such as Claude Code, Codex, Grok or Pi, and a class: skeleton, feature, leaf
@@ -38,36 +37,11 @@ that defines it (types are in `src/shared/types.ts` unless noted).
 - **Board.** A chat's kanban of task cards (`RunBoard`, `BoardCard`) with the
   lanes idea, queued, running, blocked, review, done and failed. You and Cora
   both edit it, and so can a paired phone.
-- **Whiteboard.** A chat's infinite canvas of cards and connections
-  (`CoraWhiteboard`), shared between you and Cora. Standalone whiteboards are
-  saved as `.coraboard` files. See [whiteboard-review.md](./whiteboard-review.md).
 - **Cora profile.** A named Cora identity with its own global and
   per-workspace memory (`CoraProfile`).
 - **Service pane and temporary pane.** Terminals a run owns. Temporary panes
   close when the run settles; service panes (a dev server, say) stay until
   the run is deleted.
-
-## Automations
-
-- **Automation.** Work that runs by itself: on a schedule, on a git or folder
-  event, when a pull request opens or its CI fails, when another automation
-  finishes, or on demand, with a budget and
-  loop limits (`AutomationState`, driven by
-  `src/main/orchestration/automation-loop.ts`).
-- **Loom.** The graph an automation runs (`LoomGraph`), made of worker,
-  guard, merge and step nodes (`LoomNodeDef`).
-- **Loom step node.** A plain action with no AI inside a loom: a shell
-  command, a script, an HTTP request, a file write or a notification
-  (`src/main/orchestration/loom-steps.ts`). A "steps-only pass" has no worker
-  at all.
-- **Pass.** One execution of a loom, that is, one iteration of an
-  automation's loop. Each pass is a run.
-- **Workflow.** A script that fans work out to many agents with `agent`,
-  `parallel` and `pipeline` (`src/main/orchestration/workflow-*.ts`). A
-  workflow run is a `direct` run with a `workflow` block (`WorkflowRunInfo`).
-- **Workflow journal.** The record of every `agent` call a workflow run made
-  and what it returned (`workflow-journal.ts`). Resume replays it, so
-  finished agents are not run again.
 
 ## Workspace and interface
 
@@ -115,8 +89,8 @@ See [accounts.md](./accounts.md) for how these fit together.
 - **Agent socket.** The app's loopback JSON-RPC server, protected by a
   token and advertised in `~/.codarastudio/agent-socket.json`. The MCP server,
   the `cora` CLI and the hooks use it.
-- **Tool set (roster).** One of the four sets of MCP tools the built-in server
-  offers: studio, worker, execute and automation, chosen by `SPARK_MCP_MODE`.
+- **Tool set (roster).** One of the three sets of MCP tools the built-in server
+  offers: studio, worker and execute, chosen by `SPARK_MCP_MODE`.
   See [mcp-tools.md](./mcp-tools.md).
 - **Hook.** The script Codara registers with Claude Code so that sessions in
   Codara panes report their events back to the app

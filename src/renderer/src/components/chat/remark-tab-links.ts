@@ -46,5 +46,8 @@ export function remarkTabLinks() {
 }
 
 export function chatUrlTransform(url: string): string {
+  // In a window loaded from a file, "//host/a.png" is a file on that host: on
+  // Windows a picture would sign in there. Browsers skip tabs and line breaks.
+  if (/^[\\/]{2}/.test(url.replace(/[\t\n\r]/g, "").trim().replace(/%5c/gi, "\\"))) return "";
   return isTabLink(url) ? url : defaultUrlTransform(url);
 }

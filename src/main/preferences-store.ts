@@ -1,19 +1,17 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import {
-  APP_THEME_IDS,
   DEFAULT_AGENT_WORKTREE_LIMIT,
   DEFAULT_AUTOSAVE_DELAY_MS,
   DEFAULT_GIT_AUTO_FETCH_INTERVAL_MINUTES,
   DEFAULT_TOAST_DURATION_MS,
   DEFAULT_WORKSPACE_SWITCH_HUD_MS,
   MAX_WORKSPACE_SWITCH_HUD_MS,
-  DEFAULT_INLINE_AUTOCOMPLETE_DELAY_MS,
   DEFAULT_NOTIFICATION_CHANNELS,
   DEFAULT_PREFERENCES,
+  normalizeTheme,
   EDITOR_THEME_IDS,
   EDITOR_WORD_WRAP_VALUES,
-  LEGACY_DEFAULT_INLINE_AUTOCOMPLETE_MODEL_IDS,
   LINK_OPEN_TARGETS,
   MARKDOWN_STYLES,
   READER_BACKGROUNDS,
@@ -25,24 +23,23 @@ import {
   type MarkupOpenMode,
   type NotificationChannelsPref,
   type PrefKey,
-  type ThemePref,
 } from "@shared/types";
 import { normalizeBrowserDefaultZoom, normalizeBrowserZoomScope } from "@shared/browser-zoom";
 import { normalizeKeepAwakeMode } from "@shared/keep-awake";
 import { normalizePiSessionProfileId } from "@shared/pi-session-account";
-import { normalizeQuickCommands, normalizeTerminalRightClick } from "@shared/quick-commands";
+import { normalizeTerminalRightClick } from "@shared/terminal-right-click";
 import { normalizeAgentHibernationMinutes, normalizeAgentHibernationWorkspaces } from "@shared/agent-hibernation";
 import { RELAY_SENDER_MAX_CHARS } from "@shared/session-relay";
 import { normalizeSessionSearchPreferences } from "@shared/session-search";
 import { normalizeAgentReportMode } from "@shared/agent-reports";
-import { normalizeForecastIdeas } from "@shared/usage-forecast";
+import { normalizeUsageBarLimits } from "@shared/usage-bar";
+import { normalizeHomeLayout, normalizeHomeLayouts } from "@shared/home-layout";
 import { normalizeRepository } from "@shared/pull-request-watch";
 import { writeFileAtomic } from "./fs-atomic";
 import { codaraHome } from "./codara-home";
 import { readRegularFileSync } from "./read-regular-file-sync";
 
-// Per-user UI preferences (theme + future toggles like vim mode, inline-AI
-// model id, etc.). Lives next to spark-state.json / spark-settings.json so
+// Per-user UI preferences (theme, vim mode, etc.). Lives next to spark-state.json / spark-settings.json so
 // the existing migration in spark-home.ts covers it implicitly.
 const PREFS_FILE = "spark-preferences.json";
 // The startup reads skip a pipe, a device or a runaway file (defaults instead).
@@ -62,53 +59,6 @@ function prefsPath(): string {
 
 function isEditorThemeId(value: unknown): value is EditorThemeId {
   return typeof value === "string" && (EDITOR_THEME_IDS as readonly string[]).includes(value);
-}
-
-function normalizeTheme(value: unknown): ThemePref {
-  if (typeof value !== "string") return DEFAULT_PREFERENCES.theme;
-  if ((APP_THEME_IDS as readonly string[]).includes(value)) return value as ThemePref;
-  // Legacy / removed light themes (incl. the pre-rename spark-daylight and
-  // cora-daylight ids) collapse to the flagship light palette.
-  if (
-    value === "light" ||
-    value === "spark-light" ||
-    value === "spark-daylight" ||
-    value === "cora-daylight" ||
-    value === "paper-lantern" ||
-    value === "frosted-glass" ||
-    value === "sage-terminal" ||
-    value === "solar-flare"
-  ) {
-    return "codara-daylight";
-  }
-  // Legacy / removed dark themes (incl. the pre-rename spark-classic and
-  // cora-classic ids and retired Gruvbox / Solarized / Rosé Pine / Everforest /
-  // Kanagawa) collapse to Codara Classic.
-  if (
-    value === "dark" ||
-    value === "system" ||
-    value === "spark-dark" ||
-    value === "spark-classic" ||
-    value === "cora-classic" ||
-    value === "github-dark" ||
-    value === "tokyo-night" ||
-    value === "nord" ||
-    value === "monokai" ||
-    value === "gruvbox-dark" ||
-    value === "solarized-dark" ||
-    value === "rose-pine" ||
-    value === "everforest" ||
-    value === "kanagawa-wave" ||
-    value === "ember-forge" ||
-    value === "midnight-bloom" ||
-    value === "aurora-circuit" ||
-    value === "cobalt-harbor" ||
-    value === "neon-orchard" ||
-    value === "velvet-dusk"
-  ) {
-    return "codara-classic";
-  }
-  return DEFAULT_PREFERENCES.theme;
 }
 
 function normalizeKeybindings(value: unknown): AppPreferences["keybindings"] {
@@ -141,12 +91,13 @@ function migratePinnedKeys(
   return { ...keybindings, "agents.openPinned": null };
 }
 
-// Liquid-glass tuning percentages: 0 to 200% of the design default. 200 is also
-// the ceiling the veil can take before color-mix percentages would exceed
-// 100% in styles.css.
-function normalizeGlassPct(value: unknown, fallback: number | undefined): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback ?? 100;
-  return Math.max(0, Math.min(200, Math.round(value)));
+// Builds before the plain switch also saved four strengths, as percentages.
+// With no blur, no bend and at least the normal tint, nothing of the glass was
+// left but a flat fill, so that choice becomes off; any other one keeps the
+// switch it had. The next save drops the strengths.
+function glassWasTunedAway(src: Record<string, unknown>): boolean {
+  const { glassBlur, glassRefraction, glassVeil } = src;
+  return glassBlur === 0 && glassRefraction === 0 && (typeof glassVeil !== "number" || glassVeil >= 100);
 }
 
 function normalizeAutosaveDelay(value: unknown): number {
@@ -163,13 +114,6 @@ function normalizeAutoFetchInterval(value: unknown): number {
     return DEFAULT_GIT_AUTO_FETCH_INTERVAL_MINUTES;
   }
   return Math.max(1, Math.min(60, Math.round(value)));
-}
-
-function normalizeInlineDelay(value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    return DEFAULT_INLINE_AUTOCOMPLETE_DELAY_MS;
-  }
-  return Math.max(0, Math.min(2_000, Math.round(value)));
 }
 
 // Normalize the four-channel notification preferences. Reads the new
@@ -253,13 +197,6 @@ function normalize(
   opts: { fromDisk?: boolean } = {},
 ): AppPreferences {
   const src = input && typeof input === "object" ? input : {};
-  const rawInlineModel =
-    typeof src.inlineAutocompleteModelId === "string" ? src.inlineAutocompleteModelId.trim() : "";
-  const inlineModel =
-    opts.fromDisk &&
-    (LEGACY_DEFAULT_INLINE_AUTOCOMPLETE_MODEL_IDS as readonly string[]).includes(rawInlineModel)
-      ? DEFAULT_PREFERENCES.inlineAutocompleteModelId
-      : rawInlineModel || DEFAULT_PREFERENCES.inlineAutocompleteModelId;
   return {
     theme: normalizeTheme(src.theme),
     vimMode: typeof src.vimMode === "boolean" ? src.vimMode : DEFAULT_PREFERENCES.vimMode,
@@ -274,12 +211,6 @@ function normalize(
         ? src.autosaveEnabled
         : DEFAULT_PREFERENCES.autosaveEnabled,
     autosaveDelayMs: normalizeAutosaveDelay(src.autosaveDelayMs),
-    inlineAutocompleteEnabled:
-      typeof src.inlineAutocompleteEnabled === "boolean"
-        ? src.inlineAutocompleteEnabled
-        : DEFAULT_PREFERENCES.inlineAutocompleteEnabled,
-    inlineAutocompleteDelayMs: normalizeInlineDelay(src.inlineAutocompleteDelayMs),
-    inlineAutocompleteModelId: inlineModel,
     ...(typeof src.coraChatModel === "string" && src.coraChatModel.trim()
       ? { coraChatModel: src.coraChatModel.trim() }
       : {}),
@@ -301,17 +232,11 @@ function normalize(
         ? src.notificationsDnd
         : DEFAULT_PREFERENCES.notificationsDnd,
     selectedWorkspaceIconOnly: src.selectedWorkspaceIconOnly === true,
-    glassEffects:
-      typeof src.glassEffects === "boolean"
+    glassEffects: glassWasTunedAway(src as Record<string, unknown>)
+      ? false
+      : typeof src.glassEffects === "boolean"
         ? src.glassEffects
         : DEFAULT_PREFERENCES.glassEffects,
-    glassVeil: normalizeGlassPct(src.glassVeil, DEFAULT_PREFERENCES.glassVeil),
-    glassBlur: normalizeGlassPct(src.glassBlur, DEFAULT_PREFERENCES.glassBlur),
-    glassRefraction: normalizeGlassPct(
-      src.glassRefraction,
-      DEFAULT_PREFERENCES.glassRefraction,
-    ),
-    glassChroma: normalizeGlassPct(src.glassChroma, DEFAULT_PREFERENCES.glassChroma),
     keepRunningInBackground:
       typeof src.keepRunningInBackground === "boolean"
         ? src.keepRunningInBackground
@@ -345,15 +270,11 @@ function normalize(
       typeof src.keepAgentsInYourChrome === "boolean"
         ? src.keepAgentsInYourChrome
         : DEFAULT_PREFERENCES.keepAgentsInYourChrome,
-    // A value counts only if the user chose it: see usageForecastChosen.
-    usageForecast:
-      src.usageForecastChosen === true && typeof src.usageForecast === "boolean"
-        ? src.usageForecast
-        : DEFAULT_PREFERENCES.usageForecast,
-    ...(src.usageForecastChosen === true ? { usageForecastChosen: true } : {}),
-    ...(src.usageForecastIdeas !== undefined
-      ? { usageForecastIdeas: normalizeForecastIdeas(src.usageForecastIdeas) }
-      : {}),
+    agentVisuals: src.agentVisuals !== false,
+    chatVisualsNetwork: src.chatVisualsNetwork === "block" ? "block" : "allow",
+    usageBarLimits: normalizeUsageBarLimits(src.usageBarLimits),
+    homeLayouts: normalizeHomeLayouts(src.homeLayouts),
+    homeDefault: normalizeHomeLayout(src.homeDefault),
     autoOpenPreview:
       typeof src.autoOpenPreview === "boolean"
         ? src.autoOpenPreview
@@ -383,7 +304,7 @@ function normalize(
     copyBranchSetupCommandByRepo: normalizeStringMap(
       src.copyBranchSetupCommandByRepo,
     ),
-    quickCommands: normalizeQuickCommands(src.quickCommands),
+    ...(Array.isArray(src.quickCommands) && src.quickCommands.length > 0 ? { quickCommands: src.quickCommands } : {}),
     terminalRightClick: normalizeTerminalRightClick(src.terminalRightClick),
     agentWorktreesEnabled:
       typeof src.agentWorktreesEnabled === "boolean"
@@ -405,20 +326,17 @@ function normalize(
       src.agentProblemReports,
       (src as Record<string, unknown>).autoReportStudioIssues,
     ),
+    worktreeSharePackages:
+      typeof src.worktreeSharePackages === "boolean" ? src.worktreeSharePackages : DEFAULT_PREFERENCES.worktreeSharePackages,
     worktreeAutoRemoveMerged:
       typeof src.worktreeAutoRemoveMerged === "boolean"
         ? src.worktreeAutoRemoveMerged
         : DEFAULT_PREFERENCES.worktreeAutoRemoveMerged,
+    worktreeFreeOldPackages:
+      typeof src.worktreeFreeOldPackages === "boolean" ? src.worktreeFreeOldPackages : DEFAULT_PREFERENCES.worktreeFreeOldPackages,
     agentWorktreeRegenerableIgnoredByRepo: normalizeStringListMap(
       src.agentWorktreeRegenerableIgnoredByRepo,
     ),
-    // Opt-in: relaunches only resume agent sessions when the user enabled the
-    // Settings toggle. Absent/invalid values fall back to the default (off),
-    // which preserves the fresh-shell behavior for existing preference files.
-    restoreAgentSessions:
-      typeof src.restoreAgentSessions === "boolean"
-        ? src.restoreAgentSessions
-        : DEFAULT_PREFERENCES.restoreAgentSessions,
     restoreTerminalOutput:
       typeof src.restoreTerminalOutput === "boolean"
         ? src.restoreTerminalOutput
@@ -443,6 +361,9 @@ function normalize(
     // Opt-in: the phone Remote Access listener. Off for absent/invalid
     // values, so an existing preference file never turns a network listener
     // on by surprise.
+    compactLongChats: src.compactLongChats !== false,
+    continueAfterLimit: src.continueAfterLimit !== false,
+    remotePairFromAnyNetwork: src.remotePairFromAnyNetwork === true,
     remoteAccessEnabled:
       typeof src.remoteAccessEnabled === "boolean"
         ? src.remoteAccessEnabled
@@ -582,7 +503,6 @@ export async function setPreference<K extends PrefKey>(
     [key]: value,
     ...(key === "machinesEnabled" ? { machinesEnabledChosen: true } : {}),
     ...(key === "githubLiveEvents" ? { githubLiveEventsChosen: true } : {}),
-    ...(key === "usageForecast" ? { usageForecastChosen: true } : {}),
   });
   cache = next;
   for (const listener of preferenceListeners) {

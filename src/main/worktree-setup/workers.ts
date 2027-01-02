@@ -1,4 +1,4 @@
-// Worktree setup for Cora's sandboxed workers (autopilot and automations):
+// Worktree setup for Cora's sandboxed workers:
 // run-store.ts starts it when it makes a worker's worktree and waits for it
 // before launching the worker when the setup file asks agents to wait.
 

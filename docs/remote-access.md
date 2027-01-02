@@ -2,7 +2,7 @@
 
 Remote access lets the Codara phone app watch and drive this computer: follow
 Cora runs and answer their questions, edit boards, browse files and git,
-manage automations, open terminals, and get notifications, on your wifi or
+open terminals, and get notifications, on your wifi or
 from anywhere. It is off until you turn it on. This page starts with how to
 use it and what a paired phone is allowed to do, then describes the security
 design for anyone reviewing or changing it. The code is in
@@ -32,12 +32,19 @@ A paired phone can:
   files in them. A phone cannot add the home folder itself, a disk root,
   Codara's own folder, or a folder where apps keep settings and sign-ins
   (the dot folders in your home folder, such as `~/.ssh`, and `~/Library` or
-  `AppData`). Add those on the computer if you really need them;
+  `AppData`). Add those on the computer if you really need them. With
+  `newFolder`, `workspaces.add` first makes an empty folder of that name in
+  `path`, under the same rules. An older Studio ignores `newFolder` and adds
+  `path` itself, so a phone offers it only when `chats.overview` has `groups`;
 - read git status and history, and work with GitHub pull requests and issues
   (review, publish, merge, auto-merge);
 - follow Cora runs, send messages, stop, resume and undo, and edit a run's
   board;
-- run, pause, resume and toggle automations, and use their worker terminals;
+- use Chat as you do in Studio: see every chat, also the ones that rest, open
+  or start one (in a new worktree too), follow it live, send messages with
+  pictures, stop a turn, answer approvals and questions, change the model,
+  thinking and permissions, take back a waiting message, compact and close,
+  and trust a folder. The phone app must have the screens for it;
 - open, attach to and type into terminals (up to eight per device): a shell,
   or Claude Code, Codex, Grok, Pi, Oh My Pi or Antigravity (as the phone app
   offers them), new or resuming a past session of that workspace. Studio
@@ -71,8 +78,13 @@ little later. See also the security section of
 - The QR code carries a 32-byte, single-use pairing secret that expires after
   2 minutes.
 - Pairing requests are accepted only from loopback or private (RFC 1918)
-  addresses, never through the relay, and only after you approve the device
-  and its fingerprint in the app.
+  addresses, and only after you approve the device and its fingerprint in the
+  app.
+- **Pair from any network** (Settings, Remote access; off by default) also
+  accepts them through the relay, only while a pairing code is on screen. The
+  secret and the approval stay the same, but anyone who sees the code, for
+  example in a screen share, can then ask from anywhere: compare the
+  fingerprint before you approve.
 - Once paired, the device's public key is stored. Revocation is immediate and
   survives restarts.
 
@@ -84,12 +96,13 @@ little later. See also the security section of
 - **Relay:** when the phone is away from the local network, both sides
   connect to the Codara relay over TLS (`relay-client.ts`). The relay only
   forwards ciphertext: a tunnel is accepted only when the claimed peer is
-  paired and the Noise-derived key matches, and payloads stay end-to-end
+  paired (or pairing, see above) and the Noise-derived key matches, and payloads stay end-to-end
   encrypted. Once authenticated, Studio expects a relay heartbeat at least
   every 60 seconds.
 - **Reconnecting:** the phone app gives the local network a 350 ms head start,
   then races the relay; the first pinned Noise handshake to succeed wins and
-  the other attempts are cancelled. First-time pairing stays local-only.
+  the other attempts are cancelled. First-time pairing
+  races the relay only when the code says it may.
 - **Relay ownership:** before replacing a silent Studio connection, the relay
   probes it for two seconds, and a responsive Studio keeps its connection.
   Late frames from recently closed phone streams are ignored, so a cancelled
@@ -125,6 +138,43 @@ encrypted stream, and `production.ts` binds it to the app's live services.
   not resumed: the agent deleted its transcript. If a hit includes
   `relativeCwd`, pass it as `cwd` to `terminal.create` with that workspace.
   The desktop checks the folder again before launching the agent.
+- Agents in Chat are reached with `chats.list`, `chats.read`, `chats.send`,
+  `chats.stop` and `chats.respond` (`engine-chats.ts`), and `chats.changed`
+  names the chats to read again. An approval too large for a frame is counted, not
+  shortened: it is answered on the computer. `chats.send` shares the
+  `cora.send` budget.
+- A phone that shows Chat as Studio does uses these instead (`phone-chats.ts`;
+  the types are in `src/shared/chat-engine.ts` and `phone-chats.ts`). They work
+  without "Let other computers connect" and share its code (`computers/`):
+
+  | Method | Answer |
+  | --- | --- |
+  | `chats.overview {}` | `{ workspaces, groups, railOrder, chats, settled, agents }`: every workspace with its colour, icon, folder, branch, the project a worktree hangs under and whether it is merged, the folders and the order of the rail, every chat, the ones that rest too, the keys of those the user settled in the Agents view, and what a new chat of each agent can start with |
+  | `chats.open { key, wake? }` | `{ chatId }`; wakes a chat that rests. An agent's own session (`as-` key) is only read, unless `wake` |
+  | `chats.start { once, workspaceId, runtime, settings?, newWorktree? }` | `{ key, chatId }`; the same `once` is the same chat |
+  | `chats.trust { workspaceId }` | `{}`; after the error `needs-trust`, then start again with the same `once` |
+  | `chats.follow { chatId }` | `{ snapshot, pendingOnComputer }`, and `chats.event` from now on |
+  | `chats.unfollow { chatId }` | `{}` |
+  | `chats.earlier { chatId, itemId }` | `{ items, earlier }`; the ones before that item |
+  | `chats.post { chatId, clientId, text, imageIds?, skill?, steer? }` | `{ delivery }`; the same `clientId` is sent once |
+  | `chats.configure { chatId, settings }` | `{}` |
+  | `chats.unqueue { chatId, queuedId, once }` | `{ text, skill?, imageCount? }`; its pictures do not come back |
+  | `chats.children { chatId }` | `{ children }`: the agents this chat started, each in a chat of its own. Its `id` is the key for `chats.open` |
+  | `chats.visual { visualId, theme, at? }` | `{ text, size, version }`: a page, chart, diagram or gallery as one HTML page, in parts. An MCP App comes as JSON (`PhoneMcpApp`), and the phone is its host. `at` is where to go on. An agent wrote it: show it only in a sandboxed frame without an origin, and refuse every navigation |
+  | `chats.picture { chatId, itemId, imageId, full?, at? }` | `{ text, size, version }`: a picture of a message as a data URL, in parts as above. Small, unless `full` |
+  | `chats.app { chatId, visualId, tool, args, approved?, once? }`, or with `uri`, or with `context` | `{ value }`: what an MCP App asks of its own server. A tool that may change something answers `{ kind: "ask" }` until the user approved that call, and then needs `once` |
+  | `chats.limits {}` | `{ accounts }`: what every subscription has used of its limits |
+  | `chats.useAccount { accountId }` | `{}`; new chats of its agent use that account, as when it is picked in Studio. Antigravity has only one |
+  | `chats.compact { chatId }` | `{}` |
+  | `chats.close { key, force? }` | `{}`; closes its tab. Refused while the agent works, unless forced |
+  | `chats.settle { key, settled }` | `{}`; puts it under Settled in the Agents view, or takes it out. New work takes it out too |
+
+  Pictures go through `files.imageUpload.*`, whose `finish` also answers with an
+  `imageId` for `imageIds`. Each `chats.event { envelope }` has the next `seq`.
+  Any other `seq` above the last one, a fraction too, means that events were
+  left out, because one was too large or the phone fell behind: call
+  `chats.follow` again. After `chats.changed`, call `chats.overview` again. All
+  of them share a budget per device; `chats.post` also spends `cora.send`'s.
 - Mutations carry idempotency keys recorded in a ledger
   (`mutation-ledger.ts`), so a retry over a flaky link never applies twice.
 - Notifications reach the phone through `phone-notify.ts`, which bridges the

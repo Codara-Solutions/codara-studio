@@ -50,6 +50,11 @@ export interface BrowserTarget {
    */
   keepPainting?(ms: number): Promise<{ background: boolean; release: () => Promise<void> }>;
   /**
+   * The tabs agents can use in this tab's browser now, by id, for telling
+   * which one a click opened. Absent where a click opens none.
+   */
+  tabs?(): string[];
+  /**
    * Whether the user allowed cookie and storage access on this tab now.
    * Only a tab of the user's own browser has it; absent means allowed.
    */

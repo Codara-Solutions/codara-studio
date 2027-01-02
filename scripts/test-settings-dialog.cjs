@@ -89,18 +89,19 @@ check("every search result points at something the page renders", () => {
   const keepInChrome = read(...components, "chrome", "KeepAgentsInChromeRow.tsx");
   const launchArgs = read(...components, "settings", "launch-args", "LaunchArgsSection.tsx");
   const keepAwake = read(...components, "keep-awake", "KeepAwakeSettings.tsx");
-  const quickCommands = read("src", "renderer", "src", "quick-commands", "QuickCommandsSettings.tsx");
+  const terminalRightClick = read(...components, "settings", "TerminalRightClickRow.tsx");
   const keybindings = read("src", "renderer", "src", "shortcuts", "KeybindingsSection.tsx");
   const sessionSearch = read(...components, "session-search", "SessionSearchSettings.tsx");
   const savedOutput = read(...components, "settings", "SavedTerminalOutputRow.tsx");
   const gpuDrawing = read(...components, "settings", "GpuDrawingRow.tsx");
-  const feedbackAdmin = read(...components, "feedback", "FeedbackAdminTokenRow.tsx");
-  const machines = read(...components, "machines", "MachinesSettings.tsx");
+  const feedbackAdmin = read(...components, "feedback", "FeedbackAdminTokenRow.tsx") +
+    read(...components, "feedback", "ReportsFromUsersRow.tsx");
+  const machines = read(...components, "machines", "MachinesSettings.tsx") + read(...components, "computers", "ComputersSettings.tsx");
   const crossWorkspace = read(...components, "cross-workspace", "CrossWorkspaceTerminalsSetting.tsx");
   const agentTools = read(...components, "agent-cli-updates", "AgentToolsSection.tsx") +
     settingsParts.filter(({ name }) => name.endsWith(".tsx")).map(({ source }) => source).join("\n");
   const agentToolLabels = read("src", "shared", "agent-cli-updates.ts");
-  const rendered = [dialog, remote, chromeLink, keepInChrome, launchArgs, keepAwake, quickCommands, keybindings, sessionSearch, savedOutput, gpuDrawing, feedbackAdmin, machines, crossWorkspace, agentTools].join("\n");
+  const rendered = [dialog, remote, chromeLink, keepInChrome, launchArgs, keepAwake, terminalRightClick, keybindings, sessionSearch, savedOutput, gpuDrawing, feedbackAdmin, machines, crossWorkspace, agentTools].join("\n");
   const cards = read(...components, "AccountCards.tsx");
   const families = read("src", "shared", "agent-families.ts");
   for (const [, tab, title] of entries) {

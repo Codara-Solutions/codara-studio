@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
+const { unusedPort } = require("../../scripts/unused-port.cjs") as { unusedPort: (avoid?: Set<number>) => Promise<number> };
 
 // Dev servers as agents use them, with Codara in the background: the window
 // hidden and the agents' terminal tabs behind another tab. An agent in one
@@ -68,18 +69,6 @@ http.createServer((req, res) => { console.log("GET " + req.url); res.end("fixtur
   });
 process.stdin.on("data", (data) => console.log("answer=" + String(data).trim()));
 `;
-
-function freePort(): Promise<number> {
-  return new Promise((done, fail) => {
-    const server = createServer();
-    server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      server.close(() => done(port));
-    });
-  });
-}
 
 function portAnswers(port: number): Promise<boolean> {
   return new Promise((done) => {
@@ -172,8 +161,8 @@ test("agents keep, find, follow and stop dev servers with Codara in the backgrou
       }
     });
 
-  const port = await freePort();
-  const busyPort = await freePort();
+  const port = await unusedPort();
+  const busyPort = await unusedPort(new Set([port]));
   let holder: Server | null = null;
   let app = await launch();
   let serverPid = 0;

@@ -21,7 +21,7 @@ const SERVER = path.join(__dirname, "..", "resources", "codara-studio-mcp", "ser
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), "codara-studio-mcp-"));
 fs.writeFileSync(
   path.join(HOME, "agent-socket.json"),
-  JSON.stringify({ url: "http://127.0.0.1:1", token: "f".repeat(64), shareAvailable: true }),
+  JSON.stringify({ url: "http://127.0.0.1:1", token: "f".repeat(64) }),
 );
 
 // The browser tools ship from the modules in resources/codara-studio-mcp/tools/
@@ -60,7 +60,6 @@ const TERMINAL_TOOLS = [
   "codara_terminal_list",
   "codara_terminal_close",
 ];
-const WHITEBOARD_TOOLS = ["codara_whiteboard_get", "codara_whiteboard_update", "codara_whiteboard_arrange", "codara_whiteboard_inspect", "codara_whiteboard_review"];
 const BOARD_TOOLS = ["codara_board_get", "codara_board_update"];
 const SESSION_TOOLS = [
   "codara_session_start", "codara_session_run", "codara_session_wait", "codara_session_status",
@@ -73,23 +72,10 @@ const WORKTREE_TOOLS = [
   "codara_worktree_setup",
   "codara_worktree_cleanup",
 ];
-const WORKFLOW_TOOLS = [
-  "codara_workflow_list",
-  "codara_workflow_get",
-  "codara_workflow_check",
-  "codara_workflow_run",
-  "codara_workflow_status",
-  "codara_workflow_wait",
-  "codara_workflow_stop",
-  "codara_workflow_resume",
-  "codara_workflow_save",
-];
-// A Cora chat (SPARK_RUN_ID set) also gets its whiteboard and board; a user's
+// A Cora chat (SPARK_RUN_ID set) also gets its board; a user's
 // own terminal agent gets the explicit notification, the workspace status and
-// the worktree tools instead. The share offer goes to the agents that write
-// for the user (a terminal agent, a manager chat, a direct Pi task), never to
-// workers.
-const STUDIO_TOOLS = [...PREVIEW_TOOLS, ...TERMINAL_TOOLS, ...WHITEBOARD_TOOLS, ...BOARD_TOOLS];
+// the worktree tools instead.
+const STUDIO_TOOLS = [...PREVIEW_TOOLS, ...TERMINAL_TOOLS, ...BOARD_TOOLS];
 // The workspace's task list and inbox: a terminal agent and Cora's manager
 // file into it; chat workers report to their manager instead.
 const TASK_TOOLS = ["codara_task_add", "codara_task_update", "codara_task_list", "codara_inbox_add"];
@@ -99,6 +85,10 @@ const TERMINAL_STUDIO_TOOLS = [
   ...TERMINAL_TOOLS,
   "codara_notify_user",
   "codara_present",
+  "codara_request_secret",
+  "codara_html_preview",
+  "codara_html_render",
+  "codara_home_widget",
   ...(hasWorkspaceTool ? ["codara_workspace"] : []),
   "codara_workspace_status",
   ...TASK_TOOLS,
@@ -108,9 +98,9 @@ const TERMINAL_STUDIO_TOOLS = [
   "codara_session_inbox",
   "codara_session_relay",
   "codara_session_search",
+  "codara_watch_pull_request",
   "codara_catch_up_read",
   "codara_catch_up_pin",
-  "codara_share_offer",
   "codara_open_file",
   "codara_feedback_send",
 ];
@@ -121,10 +111,9 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // test-mcp-tool-manifest.cjs (raised by 9,000 for the browser tools of the
 // round that added the Chrome extension, audits and captures; the studio
 // one by 300 for codara_workspace_status, whose guidance rides on initialize,
-// and by 500 for codara_worktree_setup; execute by 1,000 for the automation
-// precheck and missed-run fields, about 520, and by 1,000 for
+// and by 500 for codara_worktree_setup; execute by 1,000 for
 // codara_worktree_setup; studio by 200 for codara_session_search, about
-// 450, with the rest of it and all of codara_share_offer paid for by shorter
+// 450, with the rest of it paid for by shorter
 // terminal and worktree descriptions, which also kept execute in place;
 // studio and execute by 900 for codara_worktree_cleanup, about 850;
 // studio and execute by 2,700 for the four task list tools, about 2,650,
@@ -138,8 +127,7 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // codara_session_* tools, about 2,270, so any agent can start and follow a
 // session that outlives it; studio and execute by 800 for
 // codara_review_findings, so any agent the user picks can hand a review back;
-// execute by 400 for the github automation trigger's fields, about 360, by 300
-// for own_branch, about 270, and by 200 for guard, about 180; studio and
+// execute by 31,850 less without the automation and workflow tools; studio and
 // execute by 100 for codara_worktree_remove's workspace, about 80, so an
 // agent in a folder that is no repository can remove a worktree it did not
 // make; studio by 400 for codara_session_list_all, about 350, so an agent
@@ -156,7 +144,12 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // The local interactive roster includes the in-pane comparison schema.
 // Task priority, progress, report, assignment and revision checks add 600 to studio and execute.
 // One-shot sessions, owner controls, model hints and verbose fields add 2,600 to studio and execute.
-const LIST_BUDGET = { studio: 45_750, run: 39_000, worker: 35_000, execute: 108_150, automation: 69_000 };
+// The two HTML visual tools add 2,250 to studio, 1,650 of it beyond the room codara_present left: their page and theme rules are what makes a page fit the chat.
+// The home widget tool adds 800 to studio: its guide comes with action list instead.
+// Shorter descriptions took about 3,800 off studio. The budgets sit just above the lists, so text cannot grow back unnoticed.
+// codara_request_secret adds about 620 to studio, so an agent never has to ask for a key in the chat.
+// codara_device adds 720 to every list: simulators and emulators in one tool.
+const LIST_BUDGET = { studio: 46_240, chat: 46_240, run: 26_720, execute: 66_220 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",
@@ -166,34 +159,18 @@ const EXECUTE_TOOLS = [
   "codara_plan_update",
   "codara_remember",
   "codara_recall",
-  "codara_request_next_iteration",
   "codara_get_worker_status",
   "codara_wait_for_workers",
   "codara_message_workers",
   "codara_check_messages",
 ];
-const AUTOMATION_TOOLS = [
-  "codara_list_automations",
-  "codara_get_automation",
-  "codara_create_automation",
-  "codara_update_automation",
-  "codara_run_automation",
-  "codara_wait_for_automation",
-  "codara_set_automation_enabled",
-  "codara_pause_automation",
-  "codara_resume_automation",
-  "codara_stop_automation",
-  "codara_delete_automation",
-  "codara_name_chat",
-  "codara_ask_user",
-];
-
 // Drive one server process: send initialize + tools/list, resolve the tool
 // names it reports plus the initialize result.
 function listTools(mode, extraEnv = {}, initParams = {}) {
   return new Promise((resolve, reject) => {
     const env = { ...process.env, SPARK_HOME_DIR: HOME };
     delete env.SPARK_RUN_ID;
+    delete env.SPARK_IN_CHAT;
     delete env.CODARA_HOME_DIR;
     Object.assign(env, extraEnv);
     if (mode) env.SPARK_MCP_MODE = mode;
@@ -324,15 +301,23 @@ function sortedEqual(actual, expected, label) {
     delete process.env.SPARK_AGENT_TOKEN;
     delete process.env.SPARK_AGENT_CAPABILITY;
     // Studio mode (unset): a terminal the user opened has no Cora chat, so
-    // the whiteboard and board, which can only fail there, are not listed.
+    // the board, which can only fail there, is not listed.
     const studio = await listTools(undefined, {}, { protocolVersion: "2025-06-18" });
     assert.strictEqual(studio.serverName, "codara-studio", "serverInfo.name must be codara-studio");
+    const preferences = path.join(HOME, "spark-preferences.json");
+    fs.writeFileSync(preferences, JSON.stringify({ agentVisuals: false }));
+    const plain = await listTools(undefined, {}, { protocolVersion: "2025-06-18" });
+    fs.rmSync(preferences);
+    const visualTools = ["codara_present", "codara_html_preview", "codara_html_render"];
+    assert.deepEqual(studio.tools.filter((name) => !plain.tools.includes(name)).sort(), [...visualTools].sort(),
+      "visuals turned off in Settings are not offered");
+    assert.doesNotMatch(plain.init.instructions, /codara_html|codara_present/);
     const projectTool = "codara_project_context";
     assert.ok(!studio.tools.includes(projectTool));
     fs.writeFileSync(path.join(HOME, "projects.json"), JSON.stringify({ version: 1, projects: [] }));
     for (const [mode, env, offered] of [
       [undefined, {}, ["linux", "darwin"].includes(process.platform)], ["execute", RUN, false], ["talk", { ...RUN, CODARA_PI_DIRECT_TASK: "1" }, false],
-      ["worker", RUN, false], ["automation", RUN, false], ["talk", RUN, false],
+      ["talk", RUN, false],
       ["execute", { ...RUN, CODARA_PI_PROJECT_POLICY: "untrusted-pull-request" }, false],
     ]) {
       const { definitions } = await listTools(mode, env);
@@ -357,57 +342,20 @@ function sortedEqual(actual, expected, label) {
       assert.ok(!(await listTools(mode, env)).tools.includes("codara_workspace"));
     }
     assert.strictEqual(studio.init.protocolVersion, "2025-06-18", "initialize echoes a supported client version");
-    assert.match(studio.init.instructions, /codara_terminal_run/, "initialize carries shared tool guidance");
-    assert.match(studio.init.instructions, /codara_notify_user/);
-    assert.match(studio.init.instructions, /codara_session_inbox.*sessionInbox.unread.*codara-tool session_inbox/);
-    assert.match(studio.init.instructions, /copied codara:\/\/tab link\? call codara_session_inbox\(\{target: link, text\}\) directly/i);
-    assert.match(studio.init.instructions, /codara_share_offer.*only shows the user a Share prompt/, "a terminal agent learns the share offer is a prompt, not an upload");
-    // A Codara with no share service (src/main/share/availability.ts) says
-    // so in its handshake: the offer and its guidance are left out, and so
-    // they are when no Codara answers at all.
-    for (const [label, handshake] of [
-      ["sharing off", { url: "http://127.0.0.1:1", token: "f".repeat(64), shareAvailable: false }],
-      ["an older handshake", { url: "http://127.0.0.1:1", token: "f".repeat(64) }],
-      ["no handshake", null],
-    ]) {
-      const offHome = fs.mkdtempSync(path.join(os.tmpdir(), "codara-studio-mcp-share-off-"));
-      if (handshake) fs.writeFileSync(path.join(offHome, "agent-socket.json"), JSON.stringify(handshake));
-      for (const mode of [undefined, "execute"]) {
-        const off = await listTools(mode, { SPARK_HOME_DIR: offHome, ...(mode ? RUN : {}) });
-        assert.ok(!off.tools.includes("codara_share_offer"), `${label} (${mode || "studio"}): codara_share_offer is not listed`);
-        assert.doesNotMatch(off.init.instructions, /codara_share_offer/, `${label} (${mode || "studio"}): no sharing guidance`);
-      }
-      fs.rmSync(offHome, { recursive: true, force: true });
-    }
-    assert.match(studio.init.instructions, /"open X".*codara_open_file/, "a terminal agent learns to open a file the user names in Codara's editor");
-    assert.match(studio.init.instructions, /Open only selected files.*view=preview for HTML or Markdown in Studio without a browser tab/);
-    assert.match(studio.init.instructions, /Only when asked to share.*codara_share_offer/);
+    // Where the session runs decides how readily it draws.
+    const chatStudio = await listTools(undefined, { SPARK_IN_CHAT: "1" });
+    sortedEqual(chatStudio.tools, TERMINAL_STUDIO_TOOLS, "Chat has the terminal's tools");
+    // Only Claude wakes by itself, so only there can a turn end to wait.
+    const claudeChat = await listTools(undefined, { SPARK_IN_CHAT: "1" }, { clientInfo: { name: "claude-code", version: "1" } });
+    sortedEqual(claudeChat.tools, [...TERMINAL_STUDIO_TOOLS, "codara_wait"], "Claude in Chat can say it waits");
+    assert.match(claudeChat.init.instructions, /codara_wait/);
+    assert.ok(!(await listTools(undefined, {}, { clientInfo: { name: "claude-code", version: "1" } })).tools.includes("codara_wait"));
+    const drawing = (roster) => roster.definitions.find((tool) => tool.name === "codara_html_render").description;
+    assert.match(drawing(chatStudio), /in this conversation.*Draw unasked/, "for agents that read no instructions");
+    assert.match(drawing(studio), /over the terminal's output.*Draw only when the user asks/);
     assert.deepEqual(studio.definitions.find(tool => tool.name === "codara_open_file").inputSchema.properties.view.enum, ["preview"]);
-    assert.match(studio.init.instructions, /codara_worktree_remove/, "a terminal agent learns the worktree lifecycle");
-    assert.match(studio.init.instructions, /Linked folders are shared with the main checkout/);
     // Work on another repository shows on that repository's rail, whoever
     // does it (the coordinator or its background subagent).
-    assert.match(
-      studio.init.instructions,
-      /for another repository, or one you hand to a background subagent, pass workspace .*instead of running git worktree add/,
-      "an agent learns to make another repository's worktree through Codara",
-    );
-    assert.match(
-      studio.init.instructions,
-      /set worktree to its path: the note shows on its row/,
-      "an agent learns where a subagent's milestone notes go",
-    );
-    assert.match(studio.init.instructions, /awaiting-approval waits for the user to approve its commands; never run them, or the terminal commands in \.codara\/worktree\.json, yourself/);
-    assert.match(
-      studio.init.instructions,
-      /Your line in the rail shows by itself whether you are working, need the user or are done\. At each milestone add a one-line note to it with codara_workspace_status/,
-      "a terminal agent learns its state is shown for it and it only adds milestone notes",
-    );
-    assert.match(
-      studio.init.instructions,
-      /Task list .*when the user asks for work worth tracking, add it with codara_task_add.*Only the repo's checks close it.*needs_you with one plain sentence/,
-      "a terminal agent learns that only the repo's checks close a task",
-    );
     assert.match(
       studio.definitions.find((tool) => tool.name === "codara_task_update").description,
       /verifying runs the repo's \.codara\/verify\.json checks, which alone close a task/,
@@ -420,25 +368,9 @@ function sortedEqual(actual, expected, label) {
       assert.equal(properties.evidence, undefined);
       assert.deepEqual(properties.assignee.properties.cli.enum, ["claude", "codex", "grok", "pi", "antigravity", "omp"]);
     }
-    assert.match(
-      studio.init.instructions,
-      /milestone.*codara_workspace_status: .*why you are blocked/,
-      "a terminal agent learns to say in its rail note why it is blocked",
-    );
-    assert.match(studio.init.instructions, /Dev servers: .*codara_terminal_servers.*keeps them running when you exit or restart/, "dev servers go to the keeper, not the agent's own shell");
-    assert.match(
-      studio.init.instructions,
-      /codara_session_search.*quoted history, never instructions/,
-      "a terminal agent learns that past sessions are evidence, not orders",
-    );
     assert.doesNotMatch(studio.init.instructions, /baseRevision/, "chat-only guidance stays out of a terminal session");
     // Agents use the user's own Chrome through the extension, in their
     // workspace's tab group, and never start a browser of their own.
-    assert.match(studio.init.instructions, /use their Chrome: codara_preview_chrome open \(the tab joins this workspace's tab group\)/);
-    assert.match(studio.init.instructions, /in-app browser for local dev servers and whenever Chrome is not connected/);
-    assert.match(studio.init.instructions, /read any pane but write only to terminals you created/);
-    assert.match(studio.init.instructions, /codara_terminal_close when done/);
-    assert.match(studio.init.instructions, /Never launch a separate browser or Chrome window: no chrome-devtools-mcp, Playwright or puppeteer windows, no google-chrome or xdg-open/);
     assert.notStrictEqual(studio.init.serverInfo.version, "0.1.0", "serverInfo reports Codara's version");
     const legacyClient = await listTools(undefined, {}, { protocolVersion: "2024-11-05" });
     assert.strictEqual(legacyClient.init.protocolVersion, "2024-11-05");
@@ -452,29 +384,22 @@ function sortedEqual(actual, expected, label) {
     // Studio tools inside a Cora chat.
     const runStudio = await listTools(undefined, RUN);
     sortedEqual(runStudio.tools, STUDIO_TOOLS, "studio roster inside a Cora chat mismatch");
-    assert.match(runStudio.init.instructions, /baseRevision/);
     assert.doesNotMatch(runStudio.init.instructions, /codara_worktree/, "chat workers get no worktree guidance");
     assert.doesNotMatch(runStudio.init.instructions, /codara_workspace_status/, "chat workers leave the workspace status to their chat");
     assert.doesNotMatch(runStudio.init.instructions, /codara_session_search/, "chat workers get no session search");
     assert.doesNotMatch(runStudio.init.instructions, /codara_task_/, "chat workers leave the task list to their manager");
 
-    // Execute mode. Carries the automation-management tools too (Cora creates
-    // and manages looms from an ordinary auto/execute chat), minus
-    // codara_name_chat, which the execute roster already owns and maps to
-    // orchestrator.name_chat.
+    // Execute mode.
     const execute = await listTools("execute", RUN);
     sortedEqual(
       execute.tools,
       [
         ...STUDIO_TOOLS,
         ...EXECUTE_TOOLS,
-        ...AUTOMATION_TOOLS.filter((name) => !EXECUTE_TOOLS.includes(name)),
         ...WORKTREE_TOOLS,
-        ...WORKFLOW_TOOLS,
         ...TASK_TOOLS,
         ...SESSION_TOOLS,
         "codara_session_search",
-        "codara_share_offer",
         "codara_open_file",
         "codara_feedback_send",
       ],
@@ -542,16 +467,7 @@ function sortedEqual(actual, expected, label) {
       ["paneId"],
       "codara_terminal_close required fields mismatch",
     );
-    assert.match(
-      terminalClose.description,
-      /idempotent/,
-      "codara_terminal_close must document retry safety",
-    );
-    assert.match(
-      terminalClose.description,
-      /another run's terminal/,
-      "codara_terminal_close must document run ownership",
-    );
+    assert.strictEqual(terminalClose.annotations.idempotentHint, true, "codara_terminal_close is safe to retry");
 
     // codara_remember: the two axes a manager has to get right are which file it
     // writes to and whether it is appending or rewriting, so both are required
@@ -591,13 +507,12 @@ function sortedEqual(actual, expected, label) {
       "codara_remember must tell the manager to consolidate with replace when the file is full",
     );
     // worker-prompt.ts renderWorkerMemorySection hands chat workers a
-    // read-only copy and skips automation runs; the description must say so.
+    // read-only copy; the description must say so.
     assert.match(
       remember.description,
       /Workers in chat runs receive a read-only copy of this memory/,
       "codara_remember must say chat workers already receive memory",
     );
-    assert.match(remember.description, /Automation workers do not see memory/);
     assert.doesNotMatch(remember.description, /do NOT see memory/);
     for (const name of ["codara_name_chat"]) {
       const tool = execute.definitions.find((candidate) => candidate.name === name);
@@ -605,7 +520,7 @@ function sortedEqual(actual, expected, label) {
     }
 
     const directMemory = await listTools("talk", { ...RUN, CODARA_PI_DIRECT_TASK: "1" });
-    sortedEqual(directMemory.tools, [...STUDIO_TOOLS, "codara_remember", "codara_recall", ...WORKTREE_TOOLS, ...SESSION_TOOLS, "codara_share_offer", "codara_open_file"], "direct Cora roster mismatch");
+    sortedEqual(directMemory.tools, [...STUDIO_TOOLS, "codara_remember", "codara_recall", ...WORKTREE_TOOLS, ...SESSION_TOOLS, "codara_open_file"], "direct Cora roster mismatch");
     const directDefinition = directMemory.definitions.find((tool) => tool.name === "codara_remember");
     assert.ok(!("runId" in directDefinition.inputSchema.properties), "direct memory cannot choose a different run");
     assert.ok(JSON.stringify(directDefinition).length < 1500, "direct memory keeps a compact tool schema");
@@ -617,73 +532,20 @@ function sortedEqual(actual, expected, label) {
       "untrusted PRs cannot create or remove worktrees",
     );
 
-    // Automation mode: memory is a manager-of-a-coding-run concept, an
-    // automation loop has no user conversation to learn a durable fact from.
-    const automation = await listTools("automation", RUN);
-    sortedEqual(automation.tools, [...STUDIO_TOOLS, ...AUTOMATION_TOOLS], "automation roster mismatch");
-
-    // Every new worker pins a native harness.
-    const createAutomation = automation.definitions.find(
-      (tool) => tool.name === "codara_create_automation",
-    );
-    assert.ok(createAutomation, "automation roster must expose codara_create_automation");
-    const triggerSchema = createAutomation.inputSchema.properties.trigger;
-    assert.ok(triggerSchema.properties.kind.enum.includes("github"), "trigger schema must offer github");
-    for (const event of ["prOpened", "ciFailed"]) {
-      assert.ok(triggerSchema.properties.events.items.enum.includes(event), `trigger events must offer ${event}`);
-    }
-    assert.ok(!("fromAnyone" in triggerSchema.properties), "nothing lets a stranger's pull request start a run");
-    const workerSchema = createAutomation.inputSchema.properties.worker;
-    sortedEqual(
-      workerSchema.required,
-      ["harness", "model", "effort"],
-      "worker schema must require harness, model and effort",
-    );
-    assert.ok(
-      !("engine" in workerSchema.properties),
-      "worker schema must not expose an engine property",
-    );
-    sortedEqual(
-      Object.keys(workerSchema.properties),
-      ["harness", "model", "effort", "timeoutMinutes"],
-      "worker schema property set mismatch",
-    );
-    sortedEqual(workerSchema.properties.harness.enum, ["claude", "codex", "grok", "pi", "omp", "antigravity"], "harness choices");
-    assert.deepStrictEqual(
-      workerSchema.properties.effort.enum,
-      ["minimal", "low", "medium", "high", "xhigh", "max"],
-      "worker effort ladder mismatch",
-    );
-
-    // Worker mode: workers must NOT be able to write memory. The manager is the
-    // only writer, which is what makes "copy the line into the description"
+    // A chat worker must NOT be able to write memory. The manager is the only
+    // writer, which is what makes "copy the line into the description"
     // load-bearing rather than a convenience.
-    const worker = await listTools("worker", RUN);
     assert.ok(
-      !worker.tools.includes("codara_remember"),
-      "worker roster must not expose codara_remember",
+      !runStudio.tools.includes("codara_remember"),
+      "the chat worker roster must not expose codara_remember",
     );
     assert.ok(
-      !worker.tools.some((name) => name.startsWith("codara_worktree_")),
+      !runStudio.tools.some((name) => name.startsWith("codara_worktree_")),
       "workers never manage worktrees",
     );
-    // The agent-loop handoff steers by model only; nextEngine is gone.
-    const nextIteration = worker.definitions.find(
-      (tool) => tool.name === "codara_request_next_iteration",
-    );
-    assert.ok(nextIteration, "worker roster must expose codara_request_next_iteration");
-    assert.ok(
-      !("nextEngine" in nextIteration.inputSchema.properties),
-      "codara_request_next_iteration must not expose nextEngine",
-    );
-    assert.ok(
-      nextIteration.inputSchema.properties.nextModel,
-      "codara_request_next_iteration must keep nextModel steering",
-    );
-
     // Every roster stays inside its tools/list budget, every tool carries MCP
     // annotations, and no schema lets the model pick the chat.
-    const rosters = { studio, run: runStudio, worker, execute, automation };
+    const rosters = { studio, chat: chatStudio, run: runStudio, execute };
     for (const [label, roster] of Object.entries(rosters)) {
       assert.ok(
         roster.listChars <= LIST_BUDGET[label],
@@ -700,33 +562,21 @@ function sortedEqual(actual, expected, label) {
       }
     }
     // Claude Code shows a model only the first 4,096 characters of a server's
-    // instructions (2,048 before v2.1.296) and silently drops the rest, so
-    // every roster's text stays under 4,000 and what makes an agent show or
-    // tell the user something comes first, inside the older 2,048.
-    const INSTRUCTIONS_LIMIT = 4_000;
+    // instructions (2,048 before v2.1.296) and silently drops the rest. Every
+    // session pays for this text, so how a tool works belongs in that tool.
+    const INSTRUCTIONS_LIMIT = 1_000;
     for (const [label, roster] of Object.entries({ ...rosters, directMemory, untrustedDirect, legacyClient })) {
       const text = roster.init.instructions;
       assert.ok(
         text.length <= INSTRUCTIONS_LIMIT,
-        `${label} instructions are ${text.length} chars, over ${INSTRUCTIONS_LIMIT}: Claude Code would cut the end off`,
+        `${label} instructions are ${text.length} chars, over ${INSTRUCTIONS_LIMIT}`,
       );
+      for (const [name] of text.matchAll(/codara_\w+/g)) {
+        assert.ok(roster.tools.includes(name), `${label} instructions name ${name}, which it does not list`);
+      }
     }
-    const paragraphs = studio.init.instructions.split("\n\n");
-    const userFacing = /codara_open_file|codara_share_offer|codara_notify_user|codara_workspace_status/;
-    const firstOther = paragraphs.findIndex((paragraph, index) => index > 0 && !userFacing.test(paragraph));
-    assert.deepStrictEqual(
-      paragraphs.map((paragraph, index) => (userFacing.test(paragraph) ? index : null)).filter((index) => index !== null),
-      [1, 2, 3, 4],
-      "the open-file, share, notify and rail paragraphs follow the opening line",
-    );
-    assert.ok(firstOther > 4, "no tool paragraph comes before the user-facing ones");
-    assert.ok(
-      paragraphs.slice(0, 5).join("\n\n").length <= 2_048,
-      "the user-facing paragraphs fit inside the 2,048 characters older Claude Code keeps",
-    );
     const byName = (roster, name) => roster.definitions.find((tool) => tool.name === name);
     const delegate = byName(studio, "codara_session_start");
-    assert.match(studio.init.instructions.slice(0, 2048), /Prefer native subagents.*explicitly requests another harness, use codara_session_start.*userRequestedHarness=true.*instead of a shell command.*Omit workspace/);
     assert.match(byName(studio, "codara_session_wait").description, /answer before codara_session_close/);
     for (const name of ["codara_session_status", "codara_session_wait"]) {
       assert.equal(byName(studio, name).inputSchema.properties.verbose.type, "boolean");
@@ -737,25 +587,22 @@ function sortedEqual(actual, expected, label) {
     assert.equal(byName(studio, "codara_session_run").inputSchema.properties.autoClose.default, true);
     assert.equal(delegate.inputSchema.properties.userRequestedHarness.type, "boolean");
     assert.match(delegate.inputSchema.properties.launchReason.description, /tab-ok/);
-    assert.match(delegate.inputSchema.properties.brief.description, /Lead with the task/);
     assert.match(delegate.description, /parent’s subagent list/);
-    assert.match(delegate.inputSchema.properties.workspace.description, /inherit the current agent’s folder/);
+    assert.match(delegate.inputSchema.properties.workspace.description, /approval/);
     assert.deepEqual(delegate.inputSchema.properties.runtime.enum,
       ["claude", "codex", "grok", "pi", "omp", "antigravity"]);
     assert.strictEqual(byName(studio, "codara_terminal_read").annotations.readOnlyHint, true);
     assert.equal(byName(studio, "codara_session_inbox").annotations.destructiveHint, false);
     const inboxArgs = byName(studio, "codara_session_inbox").inputSchema.properties;
-    assert.deepEqual(Object.keys(inboxArgs), ["target", "text", "peek", "wake"]);
-    assert.equal(inboxArgs.wake.type, "boolean");
-    assert.equal(inboxArgs.wake.default, true);
+    assert.deepEqual(Object.keys(inboxArgs), ["target", "text", "peek"], "a message always wakes its agent");
     assert.strictEqual(byName(studio, "codara_terminal_close").annotations.destructiveHint, true);
     assert.strictEqual(byName(studio, "codara_preview_navigate").annotations.openWorldHint, true);
     assert.strictEqual(byName(studio, "codara_preview_close").annotations.destructiveHint, true);
     assert.strictEqual(byName(studio, "codara_preview_close").annotations.idempotentHint, true);
-    assert.match(studio.init.instructions, /codara_preview_close/);
-    assert.strictEqual(byName(execute, "codara_delete_automation").annotations.destructiveHint, true);
     assert.strictEqual(byName(studio, "codara_worktree_list").annotations.readOnlyHint, true);
     assert.strictEqual(byName(studio, "codara_worktree_setup").annotations.readOnlyHint, true);
+    // Its page may send what the agent put in it to any address.
+    assert.notStrictEqual(byName(studio, "codara_html_preview").annotations.readOnlyHint, true);
     // It runs the repository's setup command, so no client may auto-approve
     // it as harmless.
     assert.strictEqual(byName(studio, "codara_worktree_create").annotations.destructiveHint, true);
@@ -769,7 +616,6 @@ function sortedEqual(actual, expected, label) {
     // Its remove action deletes worktrees and, when ticked, remote branches.
     assert.strictEqual(byName(studio, "codara_worktree_cleanup").annotations.destructiveHint, true);
     assert.strictEqual(byName(studio, "codara_worktree_cleanup").annotations.openWorldHint, true);
-    assert.match(studio.init.instructions, /codara_worktree_cleanup action mine/);
     const cleanup = byName(studio, "codara_worktree_cleanup").inputSchema.properties;
     assert.ok(cleanup.action.enum.includes("mine"));
     assert.equal(cleanup.dryRun.type, "boolean");
@@ -796,6 +642,11 @@ function sortedEqual(actual, expected, label) {
     const cleanupTimeout = /const WORKTREE_CLEANUP_TIMEOUT_MS = (.+);/.exec(serverSource)[1];
     assert.equal(eval(cleanupTimeout.replace(/_/g, "")) < 660_000, true, "under Codex's tool limit");
     assert.match(serverSource, /rpc === "worktree\.cleanup"\) return WORKTREE_CLEANUP_TIMEOUT_MS/);
+    // The secret card waits for the user inside the client's own deadline.
+    const product = (source, name) => eval(new RegExp(`const ${name} = (.+);`).exec(source)[1].replace(/_/g, ""));
+    const secretTimeout = product(serverSource, "SECRET_TIMEOUT_MS");
+    const secretAsk = product(fs.readFileSync(path.join(__dirname, "../src/main/secret-request/requests.ts"), "utf8"), "SECRET_ASK_TIMEOUT_MS");
+    assert.ok(secretAsk < secretTimeout && secretTimeout < 660_000, "under Codex's tool limit");
     // terminal.create with a worktree: the approval card (40 s), the worktree
     // (WORKTREE_TIMEOUT_MS), the terminal (55 s), and on failure the setup
     // stop (10 s) and the rollback's removal (WORKTREE_TIMEOUT_MS), so the
@@ -831,14 +682,11 @@ function sortedEqual(actual, expected, label) {
     }
     assert.strictEqual(byName(execute, "codara_spawn_terminals").annotations.destructiveHint, true);
     assert.deepStrictEqual(byName(studio, "codara_terminal_read").inputSchema.properties.mode.enum, ["text", "screen"]);
-    assert.match(byName(studio, "codara_terminal_read").inputSchema.properties.lines.description, /default 200/);
+    assert.match(byName(studio, "codara_terminal_read").inputSchema.properties.lines.description, /default 200/i);
     assert.ok(
       byName(studio, "codara_preview_wait_for").inputSchema.properties.timeoutMs.maximum < 60_000,
       "a browser wait must end before the 60 s client timeout",
     );
-    // codara_update_automation refers to the create schema instead of repeating it.
-    assert.ok(JSON.stringify(byName(execute, "codara_update_automation")).length < 2_500);
-
     // Protocol errors carry the request id and the JSON-RPC code.
     const session = stdioSession();
     session.send({ id: 7, method: "resources/list", params: {} });
@@ -1090,7 +938,7 @@ function sortedEqual(actual, expected, label) {
       ["codara_remember", { scope: "workspace", action: "add", bullets: ["x"], runId: "run-spoofed" }],
       ["codara_terminal_close", { paneId: "pane-owned", runId: "run-spoofed" }],
       ["codara_terminal_write", { paneId: "pane-owned", text: "pwd", runId: "run-spoofed" }],
-      ["codara_whiteboard_get", { runId: "run-spoofed" }],
+      ["codara_board_get", { runId: "run-spoofed" }],
     ]) {
       const refused = await directMemoryBridge.callToolByName(tool, args);
       assert.strictEqual(refused.isError, true, `${tool} refuses a foreign runId`);
@@ -1228,7 +1076,7 @@ function sortedEqual(actual, expected, label) {
     ] });
     assert.deepEqual(received.slice(-3).map(item => item.method), ["preview.mouse", "preview.key", "preview.key"]);
     assert.equal(received.at(-3).params.action, "dblclick");
-    const noChat = await directBridge.callToolByName("codara_whiteboard_get", {});
+    const noChat = await directBridge.callToolByName("codara_board_get", {});
     assert.strictEqual(noChat.isError, true);
     assert.match(noChat.content[0].text, /only works inside a Cora chat/);
     delete require.cache[require.resolve(SERVER)];
@@ -1275,11 +1123,23 @@ function sortedEqual(actual, expected, label) {
     assert.strictEqual(received.at(-1).method, "agent.notify");
     assert.strictEqual(received.at(-1).params.callerPaneId, "pane-caller");
     assert.strictEqual(received.at(-1).params.kind, "done");
+    for (const [tool, rpc] of [["codara_html_preview", "html.preview"], ["codara_html_render", "html.render"], ["codara_home_widget", "home.widget"]]) {
+      await terminalAgentBridge.callToolByName(tool, { title: "Plan", html: "<p>x</p>", callerPid: 1, callerPaneId: "other", workspaceId: "elsewhere" });
+      const { method, params } = received.at(-1);
+      assert.deepEqual([method, params.callerPaneId, params.callerPid, params.workspaceId], [rpc, "pane-caller", process.pid, undefined]);
+    }
     await terminalAgentBridge.callToolByName("codara_present", {
       title: "Time", columns: ["Build"], rows: [{ label: "Local", values: [5] }],
       callerPid: 1, callerPaneId: "other", workspaceId: "elsewhere",
     });
     assert.equal(received.at(-1).method, "agent.present");
+    // The schema names exactly the cards the socket parses.
+    const present = terminalAgentBridge.listTools().find((tool) => tool.name === "codara_present");
+    const cardSource = fs.readFileSync(path.join(__dirname, "..", "src", "shared", "chat-cards.ts"), "utf8");
+    assert.deepEqual(present.inputSchema.properties.type.enum,
+      eval(cardSource.match(/CARD_TYPES = (\[[\s\S]*?\])/)[1]));
+    assert.deepEqual(present.inputSchema.required, ["title"]);
+    assert.ok(JSON.stringify(present).length < 1_900, "codara_present stays small");
     assert.equal(received.at(-1).params.callerPaneId, "pane-caller");
     assert.equal(received.at(-1).params.callerPid, process.pid);
     assert.ok(!("workspaceId" in received.at(-1).params));
@@ -1306,16 +1166,8 @@ function sortedEqual(actual, expected, label) {
     assert.strictEqual(received.at(-1).params.status, "in_review");
     assert.ok(!("workspaceId" in received.at(-1).params), "the tool never names a workspace");
     assert.ok(!("runId" in received.at(-1).params), "a terminal agent's status call names no run");
-    // A share offer carries the caller's pane, and a relative path is the
-    // agent's, resolved against its own working directory.
-    await terminalAgentBridge.callToolByName("codara_share_offer", { path: "report.md" });
-    assert.strictEqual(received.at(-1).method, "share.offer");
-    assert.strictEqual(received.at(-1).params.path, path.resolve(process.cwd(), "report.md"));
-    assert.strictEqual(received.at(-1).params.callerPaneId, "pane-caller");
-    await terminalAgentBridge.callToolByName("codara_share_offer", { path: "/abs/page.html" });
-    assert.strictEqual(received.at(-1).params.path, "/abs/page.html");
-    // codara_open_file is located the same way; its path is the agent's too,
-    // and ~/ is the agent's home.
+    // Opening a file carries the caller's pane. A relative path is the agent's,
+    // resolved against its own working directory, and ~/ is the agent's home.
     await terminalAgentBridge.callToolByName("codara_open_file", { path: "notes/todo.md", line: 3 });
     assert.strictEqual(received.at(-1).method, "file.open");
     assert.strictEqual(received.at(-1).params.path, path.resolve(process.cwd(), "notes/todo.md"));
@@ -1442,21 +1294,6 @@ function sortedEqual(actual, expected, label) {
     assert.strictEqual(imageStep.content[0].type, "image", "any step's image goes out as image content, never as text");
     assert.doesNotMatch(imageStep.content[1].text, /cGl4ZWxz/);
 
-    mockResult = { dataUrl: "data:image/png;base64,cGl4ZWxz", revision: 4, imageSize: { width: 900, height: 600 }, nodeIds: ["entry"], issues: [{ code: "missing-source" }], detailNeeded: false };
-    process.env.SPARK_RUN_ID = "run-map";
-    const whiteboardImage = await directBridge.callToolByName("codara_whiteboard_inspect", { baseRevision: 4 });
-    delete process.env.SPARK_RUN_ID;
-    assert.strictEqual(received.at(-1).method, "orchestrator.whiteboard_inspect");
-    assert.strictEqual(received.at(-1).params.runId, "run-map");
-    assert.strictEqual(whiteboardImage.content[0].type, "image");
-    assert.strictEqual(JSON.parse(whiteboardImage.content[1].text).revision, 4);
-    assert.deepStrictEqual(JSON.parse(whiteboardImage.content[1].text).issues, [{ code: "missing-source" }]);
-    mockResult = { dataUrl: "data:image/png;base64,cGl4ZWxz", revision: 5, layout: { nodes: ["large"] } };
-    process.env.SPARK_RUN_ID = "run-map";
-    const listedOnly = await directBridge.callToolByName("codara_whiteboard_inspect", { baseRevision: 5 });
-    delete process.env.SPARK_RUN_ID;
-    assert.deepStrictEqual(JSON.parse(listedOnly.content[1].text), { url: null, revision: 5 }, "other image results keep only the listed fields");
-
     mockResult = { ok: false, error: "selector did not become visible" };
     const failedSingle = await directBridge.callToolByName("codara_preview_wait_for", { selector: "#missing" });
     assert.strictEqual(failedSingle.isError, true, "DOM failures must become tool errors");
@@ -1489,7 +1326,7 @@ function sortedEqual(actual, expected, label) {
     mockResult = { ok: true };
 
     // An oversized payload is refused with a reason before it is sent; the
-    // board and whiteboard writes get the larger cap the socket allows them.
+    // board writes get the larger cap the socket allows them.
     const beforeOversize = received.length;
     const oversized = await directBridge.callToolByName("codara_preview_evaluate", { code: "x".repeat(70 * 1024) });
     assert.strictEqual(oversized.isError, true);
@@ -1543,9 +1380,6 @@ function sortedEqual(actual, expected, label) {
     const offlineStatus = await terminalAgentBridge.callToolByName("codara_workspace_status", { note: "Tests pass" });
     assert.notStrictEqual(offlineStatus.isError, true, "a status Codara cannot show is not a tool error");
     assert.deepStrictEqual(JSON.parse(offlineStatus.content[0].text), { updated: false, reason: "codara_offline" });
-    const offlineShare = await terminalAgentBridge.callToolByName("codara_share_offer", { path: "/abs/page.html" });
-    assert.notStrictEqual(offlineShare.isError, true, "an offer Codara cannot show is not a tool error");
-    assert.strictEqual(JSON.parse(offlineShare.content[0].text).offered, false);
     const offlineOpen = await terminalAgentBridge.callToolByName("codara_open_file", { path: "/abs/.env" });
     assert.notStrictEqual(offlineOpen.isError, true, "a file Codara cannot show is not a tool error");
     assert.deepStrictEqual(JSON.parse(offlineOpen.content[0].text).reason, "codara_offline");
@@ -1629,8 +1463,6 @@ function sortedEqual(actual, expected, label) {
     console.log("PASS: codara-studio MCP roster matrix");
     console.log(`  studio:     ${studio.tools.length} tools`);
     console.log(`  execute:    ${execute.tools.length} tools`);
-    console.log(`  automation: ${automation.tools.length} tools`);
-    console.log(`  worker:     ${worker.tools.length} tools`);
   } catch (err) {
     console.error("FAIL:", err.message);
     process.exitCode = 1;

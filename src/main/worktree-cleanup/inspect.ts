@@ -634,6 +634,23 @@ function programsText(processes: readonly ProcessUse[]): string {
 }
 
 /** Everything that keeps the worktree busy: open terminals, live Cora runs, dev servers, processes, Codara itself. */
+/** How many Cora runs that have not ended work in the worktree. */
+export async function runsInWorktree(all: readonly RunState[], workspaceIds: ReadonlySet<string>, real: string): Promise<number> {
+  let runs = 0;
+  for (const run of all) {
+    if (TERMINAL_RUN_STATUSES.has(run.status)) continue;
+    const snapshot = run.settingsSnapshot?.workspaceCwd;
+    const inside =
+      workspaceIds.has(run.workspaceId) ||
+      (typeof snapshot === "string" && !isRemotePath(snapshot) && isAtOrUnder(await canonicalPath(snapshot), real)) ||
+      (run.workerAttempts ?? []).some(
+        (attempt) => typeof attempt.sandboxBaseRepo === "string" && isAtOrUnder(resolve(attempt.sandboxBaseRepo), real),
+      );
+    if (inside) runs += 1;
+  }
+  return runs;
+}
+
 export async function usageOf(
   ctx: UsageContext,
   path: string,
@@ -686,18 +703,7 @@ export async function usageOf(
   const others = makerPane ? panes.size - 1 : panes.size;
   if (others) uses.push({ kind: "terminal", label: count(others, "open terminal") });
 
-  let runs = 0;
-  for (const run of ctx.runs) {
-    if (TERMINAL_RUN_STATUSES.has(run.status)) continue;
-    const snapshot = run.settingsSnapshot?.workspaceCwd;
-    const inside =
-      ids.has(run.workspaceId) ||
-      (typeof snapshot === "string" && !isRemotePath(snapshot) && isAtOrUnder(await canonicalPath(snapshot), real)) ||
-      (run.workerAttempts ?? []).some(
-        (attempt) => typeof attempt.sandboxBaseRepo === "string" && isAtOrUnder(resolve(attempt.sandboxBaseRepo), real),
-      );
-    if (inside) runs += 1;
-  }
+  const runs = await runsInWorktree(ctx.runs, ids, real);
   if (runs) uses.push({ kind: "run", label: count(runs, "active Cora run") });
 
   let servers = 0;
@@ -746,7 +752,7 @@ export interface MergeFacts {
   targetCommit?: string;
   ahead?: number;
   behind?: number;
-  pullRequest?: { number: number; url: string };
+  pullRequest?: { number: number; url: string; headRefName?: string };
   /** With a pull-request proof: the stacked pull requests that carried it into the base, nearest first. */
   via?: number[];
 }

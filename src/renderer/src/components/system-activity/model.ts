@@ -1,8 +1,10 @@
+import { isAgentHibernationRuntime } from "@shared/agent-hibernation";
 import type {
   NavigationTarget,
   SystemAppUsage,
   SystemProcessGroup,
   SystemProcessSnapshot,
+  SystemQuitTarget,
   SystemResource,
   Workspace,
 } from "@shared/types";
@@ -139,8 +141,9 @@ type WorkspaceRef = Pick<Workspace, "id" | "name" | "color"> & Partial<Pick<Work
 
 export interface GroupView {
   key: string;
-  kind: SystemProcessGroup["owner"];
-  /** "Claude Code · codara-studio"; "Codara"; "Other apps". What a closed pane left is named by rowName. */
+  /** "app" is one app split out of the processes outside Codara; "outside" the rest of them. */
+  kind: SystemProcessGroup["owner"] | "app";
+  /** "Claude Code · codara-studio"; "Codara"; "Google Chrome"; "Other apps". What a closed pane left is named by rowName. */
   name: string;
   /** The workspace the row belongs to. */
   workspace: string | null;
@@ -153,6 +156,8 @@ export interface GroupView {
   /** Where a click goes; null for Codara itself, other apps and closed panes. */
   target: NavigationTarget | null;
   group: SystemProcessGroup;
+  /** The app to ask when it may be asked to quit. */
+  quit?: SystemQuitTarget | null;
 }
 
 function oneLine(text: string | null | undefined): string | null {
@@ -233,10 +238,51 @@ const IDLE_CPU_PERCENT = 1;
 // worth a count, not a row of its own.
 const MIN_LEFT_RUNNING_BYTES = 64 * 1024 * 1024;
 
+/** Other apps with a row of their own, and the least that earns one. */
+const APP_ROWS = 6;
+const MIN_APP: Record<SystemResource, number> = {
+  cpu: 5,
+  memory: 128 * 1024 * 1024,
+  gpu: MIN_LISTED_BYTES,
+  swap: MIN_LISTED_BYTES,
+};
+
+/** The heaviest other apps as rows, the rest of them still one row, "Other apps". */
+export function splitOtherApps(views: readonly GroupView[], resource: SystemResource): GroupView[] {
+  return views.flatMap((view) => {
+    if (view.kind !== "outside") return [view];
+    const { group } = view;
+    const rows = topApps(group, resource, APP_ROWS).filter((app) => (valueOf(app, resource) ?? 0) >= MIN_APP[resource]);
+    if (rows.length === 0) return [view];
+    const less = (whole: number | null, pick: (app: SystemAppUsage) => number | null) =>
+      whole === null ? null : Math.max(0, rows.reduce((left, app) => left - (pick(app) ?? 0), whole));
+    const rest: SystemProcessGroup = {
+      ...group,
+      cpuPercent: less(group.cpuPercent, (app) => app.cpuPercent) ?? 0,
+      memoryBytes: less(group.memoryBytes, (app) => app.memoryBytes) ?? 0,
+      gpuMemoryBytes: less(group.gpuMemoryBytes, (app) => app.gpuMemoryBytes),
+      swapBytes: less(group.swapBytes, (app) => app.swapBytes),
+      processCount: less(group.processCount, (app) => app.processCount) ?? 0,
+      apps: group.apps.filter((app) => !rows.includes(app)),
+    };
+    const apps = rows.map((app): GroupView => ({
+      ...view,
+      key: `app:${app.name}`,
+      kind: "app",
+      // An agent CLI outside Studio's panes is known by its program alone.
+      name: isAgentHibernationRuntime(app.name) ? (runtimeLabel(app.name) ?? app.name) : app.name,
+      quit: app.quit ?? null,
+      group: { ...group, ...app, processes: app.processes ?? [], apps: [] },
+    }));
+    return rest.processCount > 0 ? [...apps, { ...view, group: rest }] : apps;
+  });
+}
+
 /**
  * Everything by one resource, heaviest first in a single list: what counts is
- * what is heavy, not whether it is an agent. Idle rows fold away but stay
- * findable. While CPU has no reading yet nothing can be called idle.
+ * what is heavy, not whether it is an agent. Only the folded rest of the other
+ * apps comes last: it is a sum, not something to act on. Idle rows fold away
+ * but stay findable. While CPU has no reading yet nothing can be called idle.
  */
 export function rankedRows(
   views: readonly GroupView[],
@@ -244,8 +290,9 @@ export function rankedRows(
   cpuMeasured = true,
 ): { busy: GroupView[]; idle: GroupView[] } {
   const value = (view: GroupView) => valueOf(view.group, resource) ?? 0;
+  const folded = (view: GroupView) => Number(view.kind === "outside");
   const ranked = [...views].sort(
-    (left, right) => value(right) - value(left) || left.name.localeCompare(right.name) || left.key.localeCompare(right.key),
+    (left, right) => folded(left) - folded(right) || value(right) - value(left) || left.name.localeCompare(right.name) || left.key.localeCompare(right.key),
   );
   if (resource === "cpu") {
     if (!cpuMeasured) return { busy: ranked, idle: [] };
@@ -299,7 +346,7 @@ export function rowWhere(view: GroupView, resource: SystemResource): string {
   }
   const count = view.group.processCount;
   const processes = `${count} process${count === 1 ? "" : "es"}`;
-  if (view.kind === "codara") return processes;
+  if (view.kind === "codara" || view.kind === "app") return processes;
   const programs = topApps(view.group, resource, WHERE_PROGRAMS).map(programLabel).join(", ");
   return programs || (view.kind === "outside" ? processes : (view.place ?? "Codara terminal"));
 }

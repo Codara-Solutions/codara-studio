@@ -104,10 +104,9 @@ test("the relay prompt keeps the oldest live request under the pointer and uses 
   assert.deepEqual(queue(entries), [pending.get("next")], "a stale row alone cannot bring a decision back");
 });
 
-test("only blocked automations offer an answer, archived runs are read-only", () => {
-  assert.equal(V.questionRunId(question()), null);
-  assert.equal(V.questionRunId(row({ kind: "automation.blocked", target: { type: "automation", jobId: "j", runId: "r" } })), "r");
-  assert.equal(V.questionRunId(row({ kind: "automation.blocked", target: { type: "automation", jobId: "j" } })), null);
+test("only blocked runs offer an answer, archived runs are read-only", () => {
+  assert.equal(V.questionRunId(question({ target: { type: "run", runId: "r", workspaceId: "w1" } })), "r");
+  assert.equal(V.questionRunId(row({})), null);
 });
 
 const build = (entries, extra = {}) =>
@@ -397,8 +396,8 @@ test("search reaches stack children, past messages, renamed workspaces and Histo
 });
 
 test("Failed counts current failures and keeps prior ones in History for both groupings", () => {
-  const failures = ["git.ci-failed", "run.failed", "terminal.agent.failed", "automation.failed"].map((kind) => row({ kind }));
-  const seen = row({ kind: "automation.failed", read: true });
+  const failures = ["git.ci-failed", "run.failed", "terminal.agent.failed", "git.actions-failed"].map((kind) => row({ kind }));
+  const seen = row({ kind: "run.failed", read: true });
   const entries = [...failures, seen, question({}), row({})];
   assert.equal(V.filterCounts(entries, { now: NOW, mutes: [] }).failed, 4);
   for (const grouping of ["workspace", "time"]) {
@@ -492,7 +491,7 @@ test("grouping by workspace makes one section per workspace with its name", () =
   const entries = [
     row({}),
     row({ target: { type: "workspace", workspaceId: "w2" }, kind: "git.teammate-push", title: "bob pushed" }),
-    row({ target: { type: "automation", jobId: "j" }, kind: "automation.finished", title: "Nightly", workspaceName: "ops" }),
+    row({ target: { type: "workspace", workspaceId: "gone" }, kind: "git.pull-request", title: "Nightly", workspaceName: "ops" }),
   ];
   const sections = build(entries, { grouping: "workspace" });
   assert.deepEqual(sections.map((s) => s.label), ["api", "web", "ops"]);
@@ -521,10 +520,6 @@ test("mute labels name what would go quiet", () => {
   assert.equal(V.sourceLabel(row({ kind: "git.teammate-push", sourceKey: "github-push:acme/api" })), "Pushes to api");
   assert.equal(V.sourceLabel(row({ kind: "git.pull-request", sourceKey: "github-pr:acme/api#12" })), "Pull request #12");
   assert.equal(V.sourceLabel(question({})), "This run");
-  assert.equal(
-    V.sourceLabel(row({ kind: "automation.finished", body: "\u201cNightly sweep\u201d finished after 3 iterations." })),
-    "Nightly sweep",
-  );
 });
 
 test("the mute menu offers the source, the agent everywhere, then the workspace", () => {
@@ -541,9 +536,6 @@ test("the mute menu offers the source, the agent everywhere, then the workspace"
   const done = row({ kind: "run.complete", title: "Codara Studio \u2014 done", sourceKey: "run:r1", target: { type: "run", runId: "r1", workspaceId: "w1" } });
   assert.deepEqual(keys(done).map(([k]) => k), ["agent:cora", "workspace:w1"]);
   assert.deepEqual(keys(question({ sourceKey: "run:r2" })).map(([, l]) => l), ["This run", "All runs", "Everything in api"]);
-  // An automation mutes by job, so every run it starts goes quiet.
-  const loom = row({ kind: "automation.blocked", title: "Automation \u2014 needs you", sourceKey: "run:r3", target: { type: "automation", jobId: "j1", runId: "r3" } });
-  assert.deepEqual(V.muteChoices(loom, { id: null, name: null }, false).map((c) => c.key), ["job:j1", "agent:automations"]);
 });
 
 test("until morning means the next 08:00", () => {
@@ -568,7 +560,6 @@ function harness(statusFor) {
     selectRun: (runId, ws) => calls.push(["run", runId, ws]),
     focusTerminal: (t) => calls.push(["terminal", t.paneId]),
     resumePane: (paneId) => calls.push(["resume", paneId]),
-    openAutomation: (t) => calls.push(["automation", t.jobId, t.runId, t.workspaceId]),
     openWorkspace: (ws, panel) => calls.push(["workspace", ws, panel]),
     describeTarget: statusFor,
     explain: (title) => calls.push(["explain", title]),
@@ -644,26 +635,15 @@ test("a malformed target is gone without calling anything", () => {
   assert.deepEqual(calls, []);
 });
 
-test("an automation opens in its own workspace, with or without a run", () => {
-  const { navigate, calls } = harness(() => ({ state: "live" }));
-  assert.equal(navigate({ type: "automation", jobId: "j1", workspaceId: "w2" }), "opened");
-  assert.equal(navigate({ type: "automation", jobId: "j1", runId: "r1", workspaceId: "w2" }), "opened");
-  assert.deepEqual(calls, [
-    ["automation", "j1", undefined, "w2"],
-    ["automation", "j1", "r1", "w2"],
-  ]);
-});
-
 test("every target type routes to its own handler", () => {
   const { navigate, calls } = harness(() => ({ state: "live" }));
   navigate({ type: "run", runId: "r1", workspaceId: "w1" });
   navigate({ type: "terminal", workspaceId: "w1", tabId: "t", paneId: "p1" });
-  navigate({ type: "automation", jobId: "j1", workspaceId: "w1" });
   navigate({ type: "workspace", workspaceId: "w1", panel: "git" });
   navigate({ type: "workspace", workspaceId: "w1" });
   assert.deepEqual(
     calls.map((call) => call[0]),
-    ["run", "terminal", "automation", "workspace", "workspace"],
+    ["run", "terminal", "workspace", "workspace"],
   );
 });
 

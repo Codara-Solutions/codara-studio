@@ -1,4 +1,5 @@
 import { watchRewind } from "./codexRewindStatus";
+import type { TmuxTarget } from "@shared/tmux";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -37,10 +38,11 @@ import { formatPaneExitLine } from "@shared/pane-format";
 import { isRemotePath, makeRemotePath, parseRemotePath } from "@shared/remote";
 import { pasteBody } from "@shared/terminal-text";
 import { applyUnicode11Widths } from "@shared/terminal-unicode";
+import { secretFieldHeld } from "../../lib/secretHold";
 import { detectMonoFontFamily } from "../../lib/fonts";
 import { subscribeAppTokens } from "../../lib/theme-tokens";
 import { createFileLinkProvider } from "./file-link-provider";
-import { disposeTerminalInstance } from "./terminalDispose";
+import { altArrowWordJump } from "./altArrows";
 import { createReplayTracker } from "./replayTracker";
 import {
   bytesAcceptedBefore,
@@ -59,13 +61,19 @@ import { registerTerminalReveal } from "./terminalReveal";
 import { buildTerminalTheme } from "./terminalTheme";
 import {
   ANTIGRAVITY_CONTINUE_SESSION_ID,
+  CLAUDE_LAUNCH_COMMAND,
+  CODEX_LAUNCH_COMMAND,
   antigravityRestoreCommand,
   buildAgentResumeCommand,
+  withAgentPermission,
+  type AgentPermission,
   buildGrokLaunch,
   isAgentSessionLaunchCommand,
+  withChatSettings,
 } from "../../workers/launch-commands";
 import { antigravityConversationsNamedElsewhere } from "../../workers/antigravity-panes";
 import { antigravityWakeRefusal } from "../../workers/session-resume";
+import type { ChatSettings } from "@shared/chat-engine";
 import type { TerminalAgentSession, TerminalLeafHibernation } from "../../tabs/types";
 import { isAgentHibernationRuntime, isSleepResumeKey } from "@shared/agent-hibernation";
 import { isSafeSessionId } from "@shared/session-search";
@@ -80,6 +88,7 @@ import {
   type ResumeProbe,
   type SessionStartRecord,
 } from "./resume-policy";
+import { bootResumeQueue } from "./bootResumeQueue";
 import { isAppTearingDown } from "../../lib/app-lifecycle";
 import { subscribeExternalTerminalSize } from "./terminalRegistry";
 import { subscribeTerminalAgentState } from "./terminalAgentEvents";
@@ -221,6 +230,23 @@ const WAKE_DELAY_MS = 450;
 // be told what the remote terminal is still doing.
 const rememberedScreenModes = new Map<string, TerminalScreenModes>();
 
+// Every mounted pane that takes input, with its wake. A layout that holds an
+// agent stays mounted (hasLiveAgentTerminal), so a sleeping one is always here.
+const mountedPanes = new Map<string, () => Promise<string | null>>();
+
+/**
+ * Starts a resting agent for a message: its tab stays where it is and nothing
+ * takes the focus. Resolves to why it did not start, or null.
+ */
+export async function wakePaneInBackground(paneId: string, asleep: boolean): Promise<string | null> {
+  const wake = mountedPanes.get(paneId);
+  if (!wake) return "Its tab is still loading.";
+  if (asleep) return wake();
+  // Restored with its workspace: it only waits for its turn.
+  bootResumeQueue.promote(paneId);
+  return null;
+}
+
 // These registries are remount guards, not durable terminal state. App calls
 // this only after a pane disappears from every active/inactive workspace
 // layout. Exact lifecycle cleanup keeps them bounded without an arbitrary cap
@@ -279,6 +305,26 @@ async function fetchSessionStartHeal(
   return mergeSessionStart(pointer, start);
 }
 
+// Claude writes no transcript until the first prompt, so a missing one is
+// either a conversation that is gone or one that never began. Only the hook
+// trail can tell them apart; without its word the session counts as gone.
+async function neverPrompted(paneId: string, sessionId: string): Promise<boolean> {
+  const start = await Promise.resolve(window.spark.agentSession.latestStart?.(paneId)).catch(() => null);
+  return start?.runtime === "claude" && start.sessionId === sessionId && start.unprompted === true;
+}
+
+// Two agy processes must never write one conversation: one opened it meanwhile
+// (another tab, a terminal outside Codara) keeps this pane from starting it,
+// and so does a pointer that names no conversation, which would reopen agy's
+// latest instead.
+async function antigravityHeldElsewhere(conversationId: string, paneId: string): Promise<string | null> {
+  const held =
+    conversationId && conversationId !== ANTIGRAVITY_CONTINUE_SESSION_ID
+      ? ((await window.spark.antigravity?.conversationHeld(conversationId).catch(() => null)) ?? null)
+      : null;
+  return antigravityWakeRefusal(conversationId, antigravityConversationsNamedElsewhere(paneId), held);
+}
+
 // Decide how to (re)start a saved Claude/Codex session: probe the transcript,
 // repair a sleep-truncated Claude tail so `--resume` accepts it (instead of
 // silently losing the conversation to a fresh session), and return the command
@@ -287,6 +333,7 @@ async function fetchSessionStartHeal(
 async function computeResumePlan(
   restore: TerminalAgentSession,
   paneId: string,
+  permission: AgentPermission | undefined,
   antigravityClaim: "take" | "check" = "check",
 ): Promise<ResumePlan> {
   if (
@@ -296,7 +343,7 @@ async function computeResumePlan(
   ) {
     // Resumed from the session picker: the pane names its conversation, so
     // it reopens that one and needs no claim on agy's latest.
-    const resumeCommand = buildAgentResumeCommand(restore);
+    const resumeCommand = buildAgentResumeCommand(restore, permission);
     logRestore(`plan antigravity pane=${paneId} cwd=${restore.cwd} -> ${resumeCommand}`);
     return { session: restore, resumeCommand, resumeIsFreshFallback: false, fallbackNotice: null, fallbackSession: null };
   }
@@ -310,7 +357,8 @@ async function computeResumePlan(
     const named = antigravityConversationsNamedElsewhere(paneId);
     const continues =
       (await window.spark.antigravity?.claimContinue(paneId, take, named, restore.cwd).catch(() => false)) ?? false;
-    const { command, notice } = antigravityRestoreCommand(continues);
+    const { command: plain, notice } = antigravityRestoreCommand(continues);
+    const command = withAgentPermission(plain, "antigravity", permission);
     logRestore(`plan antigravity pane=${paneId} cwd=${restore.cwd} -> ${command}`);
     return {
       session: restore,
@@ -337,7 +385,9 @@ async function computeResumePlan(
       exists: false,
       error: (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': /, "") || "unknown error",
     }));
-  const decision = decideResume(probe as ResumeProbe, restore.runtime);
+  const unprompted =
+    restore.runtime === "claude" && !(probe as ResumeProbe).exists && (await neverPrompted(paneId, restore.sessionId));
+  const decision = decideResume(probe as ResumeProbe, restore.runtime, unprompted);
   const p = probe as ResumeProbe;
   const relocated = relocateResumePointer(restore, p);
   const refreshed = refreshCodexTranscriptPath(restore, p);
@@ -349,7 +399,7 @@ async function computeResumePlan(
       (p.error ? ` error=${p.error.slice(0, 300)}` : ""),
   );
   if (decision.kind === "keep") {
-    const retry = buildAgentResumeCommand(restore);
+    const retry = buildAgentResumeCommand(restore, permission);
     const name = restore.runtime === "claude" ? "Claude" : "Codex";
     const reason = p.error
       ? `couldn't check ${restore.runtime} session ${restore.sessionId} (${p.error})`
@@ -361,6 +411,18 @@ async function computeResumePlan(
       fallbackNotice: `${reason}. Kept the session ID. Retry with ${retry}`,
       fallbackSession: null,
       keepPointer: true,
+    };
+  }
+  if (decision.kind === "fresh" && (restore.runtime === "claude" || restore.runtime === "codex")) {
+    // The agent was open but nothing was ever said to it, so there is nothing
+    // to bring back and nothing to report. Its next SessionStart or rollout
+    // gives the pane a new pointer.
+    return {
+      session: restore,
+      resumeCommand: restore.runtime === "claude" ? CLAUDE_LAUNCH_COMMAND : CODEX_LAUNCH_COMMAND,
+      resumeIsFreshFallback: true,
+      fallbackNotice: null,
+      fallbackSession: null,
     };
   }
   if (decision.kind === "resume" || decision.kind === "repair-resume") {
@@ -382,7 +444,7 @@ async function computeResumePlan(
     }
     return {
       session: target,
-      resumeCommand: buildAgentResumeCommand(target),
+      resumeCommand: buildAgentResumeCommand(target, permission),
       resumeIsFreshFallback: false,
       fallbackNotice: null,
       fallbackSession: null,
@@ -396,7 +458,7 @@ async function computeResumePlan(
       session: restore,
       resumeCommand: restore.runtime,
       resumeIsFreshFallback: true,
-      fallbackNotice: `previous ${restore.runtime === "omp" ? "Oh My Pi" : "Pi"} session couldn't be resumed, starting a fresh one`,
+      fallbackNotice: `no saved ${restore.runtime === "omp" ? "Oh My Pi" : "Pi"} conversation for this pane, started a new one`,
       fallbackSession: null,
     };
   }
@@ -404,9 +466,9 @@ async function computeResumePlan(
     const fresh = buildGrokLaunch();
     return {
       session: restore,
-      resumeCommand: fresh.command,
+      resumeCommand: withAgentPermission(fresh.command, "grok", permission),
       resumeIsFreshFallback: true,
-      fallbackNotice: "previous Grok session couldn't be resumed, starting a fresh one",
+      fallbackNotice: "no saved Grok conversation for this pane, started a new one",
       fallbackSession: {
         runtime: "grok",
         sessionId: fresh.sessionId,
@@ -507,8 +569,6 @@ const LOCAL_URL_RE =
 interface Options {
   container: React.RefObject<HTMLDivElement | null>;
   visible: boolean;
-  // Chat can resume its own pane while xterm stays hidden and unfocused.
-  chatVisible?: boolean;
   sessionId: string;
   shell: ShellInfo;
   scrollbackLineLimit: number;
@@ -538,10 +598,8 @@ interface Options {
   readOnly?: boolean;
   // Input-only mirror: forward NO keystrokes (like readOnly) but DO send
   // pty.resize so the underlying PTY tracks this xterm's cols/rows. Used
-  // when this pane OWNS the PTY's dimensions — either the sole view (no
-  // canonical sibling pane exists) or the CANONICAL pane of a watch-only
-  // surface (the automation Workers grid; its LiveBoard mirrors are readOnly
-  // and never resize) — so resizing is safe. The alternative is the PTY
+  // when this pane OWNS the PTY's dimensions as its sole view (no canonical
+  // sibling pane exists), so resizing is safe. The alternative is the PTY
   // staying at its tiny default size while the user's xterm fills the panel,
   // leaving most of the visible area unpainted. Everything else stays
   // canonical: raw-tail replay, snapshot capture, and runtime-state reports
@@ -554,8 +612,7 @@ interface Options {
   initialExternalCols?: number;
   initialExternalRows?: number;
   // Raw-tail reattach mode. Opt-in, default off — used by the hosts that attach
-  // an xterm onto a live Ink TUI (Claude/Codex): the automation Workers panes.
-  // Such a TUI
+  // an xterm onto a live Ink TUI (Claude/Codex). Such a TUI
   // repaints with cursor-relative sequences assuming its own prior frame is on
   // screen. In this mode every re-attach is made to behave exactly like the
   // known-good FIRST attach: on unmount we call pty.detach (not pty.pause) so
@@ -626,6 +683,8 @@ interface Options {
   // exists and, if so, types the `--resume` command to relaunch the session.
   // Fresh launches are captured elsewhere (the App-level agent-detection hook).
   agentSession?: TerminalAgentSession | null;
+  /** What the pane's session may do without asking (TerminalLeaf.agentPermission). */
+  agentPermission?: AgentPermission;
   /** Frozen profile while capture has not produced agentSession yet. */
   nativeCodexProfileId?: string;
   nativeClaudeProfileId?: string;
@@ -636,6 +695,8 @@ interface Options {
   // can only fire on the pane's first mount after app boot — later remounts
   // (workspace switches, pty death) see the consumed flag and stay quiet.
   bootResume?: boolean;
+  /** The tmux session this pane showed, attached again on its first spawn. */
+  tmux?: TmuxTarget;
   // Fires when a restore's saved transcript is gone (pruned / cwd moved) so the
   // owner can clear the stale pointer; the pane stays a plain shell.
   onResumeUnavailable?: () => void;
@@ -661,6 +722,14 @@ interface Options {
   onResumeRequest?: () => void;
   // The resume did not happen; the card says why and offers it again.
   onWakeFailed?: (message: string) => void;
+  // Set while the user moves this pane's session here from Chat: the mount
+  // starts its CLI at once, with Chat's model and effort, whatever the
+  // restore preference says.
+  fromChat?: ChatSettings | null;
+  // That start did not happen, and no shell was started in its place.
+  onFromChatFailed?: (message: string) => void;
+  /** The pane was saved in Chat: takes the session it comes back with, before anything starts. True when Chat has it. */
+  onSavedInChat?: (session: TerminalAgentSession | null) => boolean;
 }
 
 export interface TerminalSessionApi {
@@ -687,6 +756,7 @@ function modalDialogIsOpen(): boolean {
 
 // A new workspace starts its shell while the name field is already editing.
 function outsideEditorHasFocus(): boolean {
+  if (secretFieldHeld()) return true;
   const active = document.activeElement;
   return !!active?.matches("input, textarea, [contenteditable=true]") && !active.closest(".xterm");
 }
@@ -694,7 +764,6 @@ function outsideEditorHasFocus(): boolean {
 export function useTerminalSession({
   container,
   visible,
-  chatVisible = false,
   sessionId,
   shell,
   scrollbackLineLimit,
@@ -724,10 +793,12 @@ export function useTerminalSession({
   onAgentState,
   onRuntimeState,
   agentSession,
+  agentPermission,
   nativeCodexProfileId,
   nativeClaudeProfileId,
   nativeGrokProfileId,
   bootResume,
+  tmux,
   onResumeUnavailable,
   onResumeFallback,
   onBootResumeConsumed,
@@ -736,14 +807,12 @@ export function useTerminalSession({
   onAsleep,
   onResumeRequest,
   onWakeFailed,
+  fromChat = null,
+  onFromChatFailed,
+  onSavedInChat,
 }: Options): TerminalSessionApi {
   const hibernated = Boolean(hibernation);
   const resumeRequested = hibernation?.resumeRequested === true;
-  const wakeVisible = visible || chatVisible;
-  const wakeVisibleRef = useRef(wakeVisible);
-  useLayoutEffect(() => {
-    wakeVisibleRef.current = wakeVisible;
-  }, [wakeVisible]);
   // Latest-value ref so the input/resize closures (captured once per
   // sessionId) see the freshest readOnly flag without re-running the
   // expensive xterm setup effect.
@@ -793,6 +862,10 @@ export function useTerminalSession({
   useEffect(() => {
     agentSessionRef.current = agentSession;
   }, [agentSession]);
+  const tmuxRef = useRef(tmux);
+  tmuxRef.current = tmux;
+  const agentPermissionRef = useRef(agentPermission);
+  agentPermissionRef.current = agentPermission;
   // Whether an agent TUI is CURRENTLY foreground in this pane (alt-screen). Set
   // from the same running/not-running signal the owner derives `active` from, so
   // reading it at pty-exit time answers "did the agent die, or did the user
@@ -816,6 +889,12 @@ export function useTerminalSession({
   onResumeRequestRef.current = onResumeRequest;
   const onWakeFailedRef = useRef(onWakeFailed);
   onWakeFailedRef.current = onWakeFailed;
+  const fromChatRef = useRef(fromChat);
+  fromChatRef.current = fromChat;
+  const onFromChatFailedRef = useRef(onFromChatFailed);
+  onFromChatFailedRef.current = onFromChatFailed;
+  const onSavedInChatRef = useRef(onSavedInChat);
+  onSavedInChatRef.current = onSavedInChat;
 
   const detectedRef = useRef<string | null>(null);
   // Latest-callback refs so the effect can run exactly once per `sessionId`
@@ -1017,7 +1096,8 @@ export function useTerminalSession({
   const visibleRef = useRef<boolean>(visible);
   useLayoutEffect(() => {
     visibleRef.current = visible;
-  }, [visible]);
+    if (visible) bootResumeQueue.promote(sessionId);
+  }, [visible, sessionId]);
   // Non-null only while xterm is parsing bytes that must not be treated as a
   // fresh visible clear (a hidden-buffer flush or pty-manager's internal reset).
   // Tokens prevent a late callback from an old write/session clearing a newer
@@ -1563,6 +1643,13 @@ export function useTerminalSession({
           openSearch();
           return false;
         }
+        const wordJump = altArrowWordJump(event);
+        if (wordJump) {
+          event.preventDefault();
+          event.stopPropagation();
+          term.input(wordJump);
+          return false;
+        }
         // Shift+Enter: insert a line break instead of submitting. The right
         // byte sequence depends on what's reading the PTY:
         //   - Ink-based agent TUIs (Claude Code / Codex) read
@@ -1647,7 +1734,7 @@ export function useTerminalSession({
         return false;
       });
 
-      // Right-click quick edit and the quick command menu. The right button
+      // Right-click quick edit and the terminal menu. The right button
       // is Codara's: the input forwarder below drops its mouse reports; see
       // terminalRightClick.ts.
       const host = container.current;
@@ -2779,7 +2866,9 @@ export function useTerminalSession({
         if (!onAgentStateRef.current) return;
         const host = termRef.current;
         if (!host) return;
-        if (agentPhase === "idle" && !redetectSuppressedAfterExit) {
+        // tmux paints old banners and footers again on every redraw, so there
+        // main's process check alone names the agent.
+        if (agentPhase === "idle" && !redetectSuppressedAfterExit && !tmuxRef.current) {
           const live = liveRuntimeFromTail(readTerminalTail(host, STATE_TAIL_ROWS));
           if (live) {
             setAgentRunning(live);
@@ -2946,7 +3035,7 @@ export function useTerminalSession({
           // ring on every chunk of a busy shell.
           const sniffWindow = agentTextRing.slice(-(chunkText.length + AGENT_SNIFF_OVERLAP));
           const typed = sniffOsc633CommandRuntime(sniffWindow);
-          const runtime = typed ?? sniffLiveRuntime(sniffWindow);
+          const runtime = typed ?? (tmuxRef.current ? null : sniffLiveRuntime(sniffWindow));
           if (runtime) {
             setAgentRunning(runtime, typed !== null);
           } else if (chunkText.includes("\x1b[?1049h")) {
@@ -3024,6 +3113,7 @@ export function useTerminalSession({
           agentPhase === "agent" &&
           activeRuntime === null &&
           genericArmBudget > 0 &&
+          !tmuxRef.current &&
           !sawAltScreenLeave &&
           !sawPromptMarker
         ) {
@@ -3250,7 +3340,7 @@ export function useTerminalSession({
           watchTail = (watchTail + stripAnsi(text)).slice(-512);
           if (!CLAUDE_RESUME_FAILED_RE.test(watchTail)) return;
           watchDone = true;
-          const notice = `Claude declined to resume session ${restore.sessionId}. Retry with ${buildAgentResumeCommand(restore)}`;
+          const notice = `Claude declined to resume session ${restore.sessionId}. Retry with ${buildAgentResumeCommand(restore, agentPermissionRef.current)}`;
           logRestore(`pane=${sessionId} notice: ${notice}`);
           term.write(`\r\n\x1b[2m[${notice}]\x1b[0m\r\n`);
         });
@@ -3293,9 +3383,6 @@ export function useTerminalSession({
         let session = agentSessionRef.current;
         if (!session?.sessionId) return;
         if (readOnlyRef.current || inputBlockedRef.current) return;
-        const prefs = await window.spark.preferences.load().catch(() => null);
-        if (prefs?.restoreAgentSessions !== true) return;
-        if (disposed) return;
         // Heal from the SessionStart hook trail: the live-event path usually
         // keeps agentSessionRef current, but an id change that happened while
         // this pane's workspace was hidden only exists in the registry.
@@ -3310,7 +3397,7 @@ export function useTerminalSession({
           onResumeFallbackRef.current?.(healed);
         }
         logRestore(`pane=${sessionId} in-place re-arm after pty death (${session.runtime} id=${session.sessionId})`);
-        const plan = await computeResumePlan(session, sessionId);
+        const plan = await computeResumePlan(session, sessionId, agentPermissionRef.current);
         if (disposed) return;
         session = adoptPlanSession(session, plan);
         if (!plan.resumeCommand) {
@@ -3392,22 +3479,24 @@ export function useTerminalSession({
       };
 
       // Agent hibernation: bring a sleeping pane back once the user asked for
-      // it (its card's Resume, Enter in the pane) and it is on screen. Same
+      // it (its card's Resume, Enter in the pane) and it is on screen, or out
+      // of sight for a message, which is for the saved conversation only. Same
       // delivery as the death re-arm above (a same-id spawn whose shell runs
-      // the resume as its first action), but never gated on the restore
-      // preference: Codara stopped this agent itself and owes the user its
-      // session back. When the session cannot be resumed the pane still
-      // comes back as a working shell with a one-line notice.
-      let waking = false;
-      const wakeFromSleep = async () => {
-        if (disposed || waking || !sleepingRef.current || !wakeVisibleRef.current) return;
-        if (readOnlyRef.current || inputBlockedRef.current) return;
-        waking = true;
+      // the resume as its first action). When the session cannot be resumed the
+      // pane still comes back as a working shell with a one-line notice.
+      const closed = "Its tab closed.";
+      let wakeAfterMount = false;
+      const wakeFromSleep = async (background: boolean): Promise<string | null> => {
+        if (disposed || readOnlyRef.current || inputBlockedRef.current) return closed;
+        if (!sleepingRef.current) {
+          wakeAfterMount = background;
+          return null;
+        }
         try {
           let session = agentSessionRef.current?.sessionId ? agentSessionRef.current : null;
           if (session) {
             const healed = await fetchSessionStartHeal(sessionId, session);
-            if (disposed) return;
+            if (disposed) return closed;
             if (healed) {
               logRestore(
                 `pane=${sessionId} pointer healed from SessionStart hook before wake (${session.sessionId} -> ${healed.sessionId})`,
@@ -3425,32 +3514,24 @@ export function useTerminalSession({
               | Partial<TerminalAgentSession>
               | null
               | undefined;
-            if (disposed) return;
+            if (disposed) return closed;
             if (kept?.runtime === "antigravity" && typeof kept.sessionId === "string" && kept.sessionId !== session.sessionId) {
               logRestore(`pane=${sessionId} wakes with the Antigravity conversation main kept with the sleep`);
               session = { ...session, sessionId: kept.sessionId };
               agentSessionRef.current = session;
               onResumeFallbackRef.current?.(session);
             }
-            // Two agy processes must never write one conversation: one opened
-            // it meanwhile (another tab, a terminal outside Codara) keeps the
-            // pane asleep, and so does a pointer that names no conversation,
-            // which would reopen agy's latest instead.
-            const conversationId = session.sessionId;
-            const held =
-              conversationId && conversationId !== ANTIGRAVITY_CONTINUE_SESSION_ID
-                ? ((await window.spark.antigravity?.conversationHeld(conversationId).catch(() => null)) ?? null)
-                : null;
-            if (disposed) return;
-            const refusal = antigravityWakeRefusal(conversationId, antigravityConversationsNamedElsewhere(sessionId), held);
+            const refusal = await antigravityHeldElsewhere(session.sessionId, sessionId);
+            if (disposed) return closed;
             if (refusal) throw new Error(refusal);
           }
-          const plan = session ? await computeResumePlan(session, sessionId) : null;
-          if (disposed) return;
+          const plan = session ? await computeResumePlan(session, sessionId, agentPermissionRef.current) : null;
+          if (disposed) return closed;
           if (session && plan) session = adoptPlanSession(session, plan);
           // A failed check leaves the pane asleep: its card offers Resume again.
           if (plan?.keepPointer) throw new Error(plan.fallbackNotice ?? "the session could not be checked");
           const command = plan?.resumeCommand ?? null;
+          if (background && (!command || plan?.resumeIsFreshFallback)) throw new Error("it has no saved conversation to resume");
           logRestore(`pane=${sessionId} waking from sleep (${session?.runtime ?? "no session"}) cmd=${command ?? "none"}`);
           if (session && command && !plan?.resumeIsFreshFallback) {
             term.write(`\x1b[2m[waking up: resuming the ${session.runtime} session]\x1b[0m\r\n`);
@@ -3468,7 +3549,7 @@ export function useTerminalSession({
             nativeClaudeProfileId: session?.nativeClaudeProfileId ?? nativeClaudeProfileId,
             nativeGrokProfileId: session?.nativeGrokProfileId ?? nativeGrokProfileId,
           });
-          if (disposed) return;
+          if (disposed) return closed;
           sleepingRef.current = false;
           spawned = true;
           // Input opens only once a shell is there to take it; a failed spawn
@@ -3504,19 +3585,24 @@ export function useTerminalSession({
           }
           onWokeRef.current?.();
           refitAndResizeRef.current?.();
+          return null;
         } catch (err) {
           const message = (err as Error)?.message || "unknown error";
           term.write(`\r\n\x1b[31mcouldn't wake this pane: ${message}\x1b[0m\r\n`);
           // The pane is still asleep; the card offers Resume again.
           if (sleepingRef.current) onWakeFailedRef.current?.(message);
-        } finally {
-          waking = false;
+          return message;
         }
       };
-      const wake = () => void wakeFromSleep();
-      wakeRef.current = wake;
+      let waking: Promise<string | null> | null = null;
+      const wake = (background: boolean) => waking ??= wakeFromSleep(background).finally(() => { waking = null; });
+      const wakeOnScreen = () => void wake(false);
+      const wakeInBackground = () => wake(true);
+      wakeRef.current = wakeOnScreen;
+      if (!readOnlyRef.current) mountedPanes.set(sessionId, wakeInBackground);
       cleanups.push(() => {
-        if (wakeRef.current === wake) wakeRef.current = null;
+        if (wakeRef.current === wakeOnScreen) wakeRef.current = null;
+        if (mountedPanes.get(sessionId) === wakeInBackground) mountedPanes.delete(sessionId);
       });
 
       const offExit = window.spark.pty.onExit(sessionId, (info) => {
@@ -3553,18 +3639,20 @@ export function useTerminalSession({
         // PTY died unexpectedly — NOT an app quit/reload (appTearingDown), and
         // NOT a clean TUI exit (a clean quit emits the alt-screen-leave the
         // poller turns into running:false, so agentRunningRef would already be
-        // false) — silently relaunch it with `--resume`. The pref is checked in
-        // respawnWithResume; a crash-loop guard caps repeated attempts.
+        // false): silently relaunch it with `--resume`. A crash-loop guard caps
+        // repeated attempts.
         if (disposed || info.sanctioned || isAppTearingDown()) return;
         if (readOnlyRef.current || inputBlockedRef.current) return;
         if (!agentRunningRef.current) return;
+        // The agent is still alive inside tmux; a second one would share its session.
+        if (tmuxRef.current) return;
         const session = agentSessionRef.current;
         if (!session?.sessionId) return;
         const now = Date.now();
         const prior = pruneAttempts(autoResumeAttempts.get(sessionId) ?? [], now);
         if (!canAutoResume(prior, now)) {
           term.write(
-            `\x1b[2m[auto-resume paused after repeated exits. Run: ${buildAgentResumeCommand(session)}]\x1b[0m\r\n`,
+            `\x1b[2m[auto-resume paused after repeated exits. Run: ${buildAgentResumeCommand(session, agentPermissionRef.current)}]\x1b[0m\r\n`,
           );
           return;
         }
@@ -3624,12 +3712,19 @@ export function useTerminalSession({
       // main just started — but the delivery gate doesn't rely on that.)
       // The probe is one fs.access-grade IPC, so this delays spawn by
       // milliseconds, and only for panes that actually restore.
-      const cmd = initialCommand?.trim();
+      // A pane that showed a tmux session goes back to it: whatever ran there
+      // still does, so nothing is resumed. Once the session is gone the pane
+      // restores like any other.
+      const tmuxAttach =
+        tmuxRef.current && !remote && !initialCommand && !readOnlyRef.current && !inputBlockedRef.current && !autorunFiredSessions.has(sessionId)
+          ? await window.spark.tmux?.attachCommand(tmuxRef.current).catch(() => null)
+          : null;
+      if (disposed) return;
+      const cmd = tmuxAttach ?? initialCommand?.trim();
       let resumeCommand: string | null = null;
       let resumeIsFreshFallback = false;
       let fallbackNotice: string | null = null;
       let fallbackSession: TerminalAgentSession | null = null;
-      let keepPointer = false;
       // The one-per-run `agy --continue` claim this restore took. Given back
       // when the pane never runs it: closed before its spawn, or the spawn
       // failed or did not deliver the command.
@@ -3649,6 +3744,11 @@ export function useTerminalSession({
       };
       let bootSession = agentSession;
       let registryBootResume = false;
+      // A remount after the CLI was started attaches to it like any other.
+      const chatSettings =
+        !remote && !cmd && !readOnlyRef.current && !inputBlockedRef.current && bootSession?.sessionId && !autorunFiredSessions.has(sessionId)
+          ? fromChatRef.current
+          : null;
       // A pane that mounts while its agent sleeps (agent hibernation) has no
       // pty to spawn or attach to: it shows its saved output and waits for
       // wakeFromSleep, which resumes the session once the user asks.
@@ -3660,16 +3760,16 @@ export function useTerminalSession({
       // (after a window reload) the pane's newest output. Asked for every
       // pane that takes input, not only marked ones or ones with a session
       // pointer: after a reload the leaf has lost its runtime-only mark, and
-      // with session restore off its pointer too, and a plain spawn here
-      // would bring the pane back as a shell without its agent.
-      if (!remote && !readOnlyRef.current && !inputBlockedRef.current) {
+      // can have lost its pointer too, and a plain spawn here would bring the
+      // pane back as a shell without its agent.
+      if (!remote && !chatSettings && !readOnlyRef.current && !inputBlockedRef.current) {
         const asleep = await window.spark.agentHibernation
           ?.sleepingPane?.(sessionId, { freshView: !liveSnapshot })
           .catch(() => null);
         if (disposed) return;
         if (asleep) {
           if (asleep.output && asleep.output.byteLength > 0) term.write(asleep.output);
-          // No pointer left on the leaf (session restore off, then a reload):
+          // No pointer left on the leaf (a reload before it was saved):
           // main kept the one the pane fell asleep with.
           const kept = asleep.session as Partial<TerminalAgentSession> | null;
           if (
@@ -3696,6 +3796,8 @@ export function useTerminalSession({
             });
           }
         } else if (sleepingAtMount && hibernationRef.current) {
+          // Before main records it: a pane Chat takes must not stay asleep there.
+          if (onSavedInChatRef.current?.(agentSessionRef.current ?? null)) return;
           // Marked asleep by the layout but unknown to main: a pane that was
           // asleep when Codara quit (restoreAsleep). Main records it so
           // delivery refuses it and a reload or a quit keeps it asleep.
@@ -3710,7 +3812,7 @@ export function useTerminalSession({
       const spawnOrSleep: typeof window.spark.pty.spawn = sleepingAtMount
         ? async (args) => ({ id: args.id, pid: 0, attached: true, startupCommandHandled: false })
         : window.spark.pty.spawn;
-      if (!remote && !sleepingAtMount && !cmd && !readOnlyRef.current && !inputBlockedRef.current && !autorunFiredSessions.has(sessionId)) {
+      if (!remote && !chatSettings && !sleepingAtMount && !cmd && !readOnlyRef.current && !inputBlockedRef.current && !autorunFiredSessions.has(sessionId)) {
         const start = await window.spark.agentSession.latestStart?.(sessionId).catch(() => null);
         if (start?.restoreOnBoot && start.active) {
           const healed = mergeSessionStart(bootSession, start);
@@ -3722,7 +3824,28 @@ export function useTerminalSession({
           registryBootResume = bootSession?.runtime === start.runtime && bootSession.sessionId === start.sessionId;
         }
       }
-      if (
+      if (disposed) return;
+      const returning = sleepingAtMount || bootResume === true || registryBootResume;
+      if (onSavedInChatRef.current?.((returning && bootSession) || null)) return;
+      if (chatSettings && bootSession) {
+        // Chat closed this session a moment ago, so its id is the newest there
+        // is: nothing to heal.
+        let refusal = bootSession.runtime === "antigravity" ? await antigravityHeldElsewhere(bootSession.sessionId, sessionId) : null;
+        if (disposed) return;
+        const plan = refusal ? null : await computeResumePlan(bootSession, sessionId, agentPermissionRef.current);
+        if (disposed) return;
+        if (plan?.keepPointer) refusal = plan.fallbackNotice ?? "the session could not be checked";
+        if (refusal || !plan) {
+          onFromChatFailedRef.current?.(refusal ?? "the session could not be checked");
+          return;
+        }
+        const session = adoptPlanSession(bootSession, plan);
+        resumeCommand = plan.resumeCommand && withChatSettings(plan.resumeCommand, session.runtime, chatSettings);
+        resumeIsFreshFallback = plan.resumeIsFreshFallback;
+        fallbackNotice = plan.fallbackNotice;
+        fallbackSession = plan.fallbackSession;
+        logRestore(`pane=${sessionId} opens from Chat (${session.runtime})`);
+      } else if (
         !remote &&
         !sleepingAtMount &&
         (bootResume === true || registryBootResume) &&
@@ -3735,8 +3858,11 @@ export function useTerminalSession({
         bootResumeEntered = true;
         let restore = bootSession;
         logRestore(`pane=${sessionId} boot-resume gate entered (${restore.runtime} id=${restore.sessionId})`);
-        const prefs = await window.spark.preferences.load().catch(() => null);
-        if (prefs?.restoreAgentSessions === true) {
+        // A mount that is already gone must not take the queue place of the one
+        // that replaced it.
+        if (disposed) return;
+        cleanups.push(() => bootResumeQueue.cancel(sessionId));
+        if (await bootResumeQueue.acquire(sessionId, visibleRef.current)) {
           // Heal the pointer from the SessionStart hook trail first, so the
           // resume targets the session that ACTUALLY last ran here (in-TUI
           // `/resume` and `/clear` moved the id without discovery noticing).
@@ -3750,28 +3876,15 @@ export function useTerminalSession({
             onResumeFallbackRef.current?.(healed);
           }
           if (restore.active !== false) {
-            const plan = await computeResumePlan(restore, sessionId, "take");
+            const plan = await computeResumePlan(restore, sessionId, agentPermissionRef.current, "take");
             heldAntigravityClaim = plan.tookAntigravityClaim === true;
             restore = adoptPlanSession(restore, plan);
             resumeCommand = plan.resumeCommand;
             resumeIsFreshFallback = plan.resumeIsFreshFallback;
             fallbackNotice = plan.fallbackNotice;
             fallbackSession = plan.fallbackSession;
-            keepPointer = plan.keepPointer === true;
           } else {
             logRestore(`pane=${sessionId} process registry confirms the session was closed`);
-          }
-        } else {
-          logRestore(`pane=${sessionId} restore pref off; pointer deactivated`);
-          // Pref off: the pane stays a plain shell, but the hydrated pointer
-          // must not stay frozen at active:true — an idle shell emits no agent
-          // events to flip it back, so it would re-persist as "running" on
-          // every quit, and re-enabling the pref weeks later would resume this
-          // ancient session. Deactivate it now (same persist chain as the
-          // fallback pointer); it re-earns `active` the next time its agent is
-          // actually seen running.
-          if (restore.active) {
-            onResumeFallbackRef.current?.({ ...restore, active: false });
           }
         }
       }
@@ -3920,6 +4033,7 @@ export function useTerminalSession({
       } catch (err) {
         term.write(`\r\n\x1b[31mfailed to spawn: ${(err as Error).message}\x1b[0m\r\n`);
         releaseAntigravityClaim();
+        if (chatSettings && !disposed) onFromChatFailedRef.current?.((err as Error).message);
         if (!disposed) {
           onAgentStateRef.current?.({ runtime: null, running: false, exitConfirmed: true });
         }
@@ -3965,8 +4079,7 @@ export function useTerminalSession({
         !resumeHintShown.has(sessionId)
       ) {
         resumeHintShown.add(sessionId);
-        const hintPrefs = await window.spark.preferences.load().catch(() => null);
-        if (hintPrefs?.restoreAgentSessions === true && !disposed) {
+        if (!disposed) {
           // Heal before hinting, so the printed command reopens the session
           // the user actually left here (not one they `/resume`d away from).
           let hintSession = agentSession;
@@ -3982,7 +4095,7 @@ export function useTerminalSession({
           if (!disposed) {
             logRestore(`pane=${sessionId} hint: inactive pointer (${hintSession.runtime} id=${hintSession.sessionId})`);
             term.write(
-              `\x1b[2m[previous ${hintSession.runtime} session available. Resume: ${buildAgentResumeCommand(hintSession)}]\x1b[0m\r\n`,
+              `\x1b[2m[previous ${hintSession.runtime} session available. Resume: ${buildAgentResumeCommand(hintSession, agentPermissionRef.current)}]\x1b[0m\r\n`,
             );
           }
         }
@@ -3996,7 +4109,7 @@ export function useTerminalSession({
         }
         if (fallbackSession) {
           onResumeFallbackRef.current?.(fallbackSession);
-        } else if (fallbackNotice && !keepPointer) {
+        } else if (resumeIsFreshFallback) {
           onResumeUnavailableRef.current?.();
         }
       } else if (!attachedExistingSession) {
@@ -4006,8 +4119,7 @@ export function useTerminalSession({
       }
       // Boot restore attempted — every outcome lands here (resume riding the
       // spawn, undelivered resume, fresh fallback, codex clear-pointer,
-      // prefs-disabled, probe failure), so the marker is consumed exactly
-      // once per boot.
+      // probe failure), so the marker is consumed exactly once per boot.
       //
       // "Exactly once" has a caveat: a pane mounted in a HIDDEN workspace
       // layer gets a noop'd consumption callback (App's isActive gate), so the
@@ -4315,10 +4427,11 @@ export function useTerminalSession({
         armClaudeRefusalWatch(agentSessionRef.current ?? agentSession);
       }
 
-      // A Resume pressed while this mount was still under way.
-      if (sleepingRef.current && wakeVisibleRef.current && hibernationRef.current?.resumeRequested) {
+      // A Resume pressed, or a message sent, while this mount was still under way.
+      if (sleepingRef.current && wakeAfterMount) void wake(true);
+      if (sleepingRef.current && visibleRef.current && hibernationRef.current?.resumeRequested) {
         const timer = window.setTimeout(() => {
-          if (!disposed && wakeVisibleRef.current) wakeRef.current?.();
+          if (!disposed && visibleRef.current) wakeRef.current?.();
         }, WAKE_DELAY_MS);
         cleanups.push(() => window.clearTimeout(timer));
       }
@@ -4435,7 +4548,11 @@ export function useTerminalSession({
       // process. Terminal panes unmount during workspace switches and hidden
       // tab restoration; those are view lifecycle events, not user intent to
       // close the shell. Explicit close actions dispose the PTY in useTabs.
-      disposeTerminalInstance(termRef.current);
+      try {
+        termRef.current?.dispose();
+      } catch {
+        /* ignore */
+      }
       termRef.current = null;
       sliceWriterRef.current = null;
       fitRef.current = null;
@@ -4470,16 +4587,16 @@ export function useTerminalSession({
     }
   }, [visible]);
 
-  // Agent hibernation: a sleeping pane resumes only once the user asked for
+  // Agent hibernation: for the user, a sleeping pane resumes only once they asked for
   // it (Resume, Enter) and it is on screen. Showing it alone never does:
   // opening a workspace full of sleeping agents must not relaunch them all.
   useEffect(() => {
-    if (!wakeVisible || !resumeRequested || !(hibernated || sleepingRef.current)) return;
+    if (!visible || !resumeRequested || !(hibernated || sleepingRef.current)) return;
     const timer = window.setTimeout(() => {
-      if (wakeVisibleRef.current) wakeRef.current?.();
+      if (visibleRef.current) wakeRef.current?.();
     }, WAKE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [wakeVisible, hibernated, resumeRequested]);
+  }, [visible, hibernated, resumeRequested]);
 
   // Let the newly selected workspace paint once, then coalesce and enqueue its
   // hidden output. requestAnimationFrame + a zero-delay task is intentional:

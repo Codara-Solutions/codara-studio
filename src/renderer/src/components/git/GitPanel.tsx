@@ -10,34 +10,45 @@ import type {
   GitDiffStats,
   GitFileChange,
   GitOpResult,
+  GitLogRow,
   GitStatus,
   Workspace,
 } from "@shared/types";
 import type { GitHubWorkQueueItem } from "@shared/github";
+import type { SourceLane } from "@shared/source-lanes";
 import type { WorktreeRailCleanupResult, WorktreeRailExternal } from "@shared/worktree-cleanup";
 import type { RailCleanUpAnswer } from "../rail/RailCleanUp";
 import SectionHeader, { type SectionHeaderDragProps } from "../../panels/SectionHeader";
-import { ReviewNotesIcon } from "../review/ReviewNotesIcon";
 import ChangeList from "./ChangeList";
 import ChangeSection from "./ChangeSection";
 import UntrackedNotListed from "./UntrackedNotListed";
 import BranchMenu from "./BranchMenu";
-import CommitComposer, { GitSyncButtons, GitSyncNote } from "./CommitComposer";
+import CommitComposer from "./CommitComposer";
 import CommitDetail from "./CommitDetail";
-import SplitCommitsDialog from "./SplitCommitsDialog";
-import CommitHistory from "./CommitHistory";
+import CommitMenu from "./CommitMenu";
 import DiscardRecovery from "./DiscardRecovery";
 import GitHubSection, { type GitHubSnapshot } from "./GitHubSection";
+import MoreMenu, { type MoreItem } from "./MoreMenu";
 import StashSection from "./StashSection";
-import SourceControlTabs, { tabPanelProps, type SourceControlTab } from "./SourceControlTabs";
-import SourceLanesList from "./lanes/SourceLanesList";
+import SourceControlTabs, { tabPanelProps, type SourceControlView } from "./SourceControlTabs";
 import SourceRepoLine from "./SourceRepoLine";
 import type { SourceRepo } from "../../git/useSourceRepo";
+import { usePullRequestWatches } from "../../git/pullRequestWatchStore";
+import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import { useSourceLanes, type SourceLanesContext } from "./lanes/useSourceLanes";
+import { openLaneFile } from "./lanes/lane-file-open";
+import NewAgentDialog from "./lanes/NewAgentDialog";
+import FixWithAgentButton from "./fix/FixWithAgentButton";
 import { CommitHookFix, ConflictFixBanner } from "./fix/GitPanelFixes";
-import { setRailFold } from "../rail/railFolds";
-import { laneOverlaps, overlapLabel } from "./lanes/overlaps";
+import { laneOverlaps } from "./lanes/overlaps";
 import { useLaneCollisions } from "./lanes/LaneCollisions";
+import "./lanes/lanes.css";
+import MergedWorktrees from "./tree/MergedWorktrees";
+import PullArea from "./tree/PullArea";
+import SourceTree from "./tree/SourceTree";
+import { CommitDetails, TipDetails, type TipDetailActions } from "./tree/TreeDetails";
+import { branchNeeds, branchTip, type BranchSources, type BranchTip } from "./tree/branch-tips";
+import { layoutTree, remoteShortName } from "./tree/tree-layout";
 import {
   OPEN_SECTIONS,
   readDraft,
@@ -49,24 +60,23 @@ import {
   type SourceControlSections,
 } from "./sourceControlMemory";
 import type { SharedGitStatus } from "../../git/useSharedGitStatus";
-import {
-  CommitIcon,
-  IconButton,
-  InitRepoIcon,
-  MinusGlyph,
-  PlusGlyph,
-  RefreshIcon,
-  Spinner,
-  UndoIcon,
-} from "./git-ui";
+import { openAgents } from "./github/given-tasks";
+import { SourceAgents, type SourceAgentsValue } from "./github/SourceAgents";
+import { useMergeDialog } from "./useMergeDialog";
+import { IconButton, InitRepoIcon, MinusGlyph, PlusGlyph, RefreshIcon, Spinner, UndoIcon } from "./git-ui";
 
-// How long the scroll restore keeps re-applying itself while the list above
-// History finishes loading. Long enough for a local git read, short enough that
+/** Main's commits shown at first, and how many more each "Show more" brings. */
+const TREE_STEP = 20;
+
+// How long the scroll restore keeps re-applying itself while the tree finishes
+// loading. Long enough for a local git read, short enough that
 // it can never feel like the panel is scrolling on its own.
 const RESTORE_SETTLE_MS = 1_000;
 // The same for a repository opened again: its status is read anew first, and
 // a large repository's read takes longer than a commit's.
 const REPO_RESTORE_SETTLE_MS = 2_000;
+// Line counts while files are being written: read at most this often.
+const DIFF_STATS_THROTTLE_MS = 2_000;
 
 interface Props extends SourceLanesContext {
   /** The folder every action runs in: the repository shown (`sourceRepo`). */
@@ -93,8 +103,8 @@ interface Props extends SourceLanesContext {
   onOpenFile?: (absolutePath: string) => void;
 }
 
-// Changes always acts on the selected checkout. Agents compares its work
-// with the rest of the project. GitHub shares one read across both views.
+// Everything here acts on the selected checkout; the tree also shows the rest
+// of the project's branches. GitHub is read once for the tree and both lists.
 export default function GitPanel({
   cwd,
   workspace,
@@ -140,19 +150,7 @@ export default function GitPanel({
   const laneKey = laneContext.workspace?.id ?? cwd;
   const collisions = useLaneCollisions(lanes);
   const overlaps = useMemo(() => laneOverlaps(lanes, status), [lanes, status]);
-  const shared = lanes.own ? overlaps.get(lanes.own.id) : undefined;
-  const collision = lanes.own ? collisions[lanes.own.path] : undefined;
-  const laneActions = useMemo(
-    () => ({
-      onOpenWorkspace: onActivateWorkspace,
-      onOpenExternalWorktree,
-      onCleanUpWorkspace,
-      externalWorktrees,
-      onChanged: notifyChanged,
-      ...(workspace && !workspace.remote ? { newAgent: { workspaceId: workspace.id, cwd: cwd ?? workspace.cwd } } : {}),
-    }),
-    [onActivateWorkspace, onOpenExternalWorktree, onCleanUpWorkspace, externalWorktrees, notifyChanged, workspace, cwd],
-  );
+  const watches = usePullRequestWatches();
   const [opError, setOpError] = useState<string | null>(null);
   // The last failed commit, so a hook's rejection can go to an agent.
   const [commitFailure, setCommitFailure] = useState<{ output: string; message: string } | null>(null);
@@ -163,17 +161,26 @@ export default function GitPanel({
     () => (cwd ? recallRepo(cwd).sections : undefined) ?? OPEN_SECTIONS,
   );
   const [githubRefreshNonce, setGitHubRefreshNonce] = useState(0);
-  const [tab, setTab] = useState<SourceControlTab>(() => (cwd ? readView(cwd) : "changes"));
+  const [view, setView] = useState<SourceControlView>(() => (cwd ? readView(cwd) : "tree"));
   const [github, setGitHub] = useState<GitHubSnapshot | null>(null);
-  const [reviewStaged, setReviewStaged] = useState(false);
+  const [githubItems, setGitHubItems] = useState<readonly GitHubWorkQueueItem[] | null>(null);
+  const [githubLoading, setGitHubLoading] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const [stashCount, setStashCount] = useState(0);
+  const [canRestore, setCanRestore] = useState(false);
+  const [newAgentOpen, setNewAgentOpen] = useState(false);
+  // The tree: the row left unfolded, the folds opened, how far down main goes.
+  const [openRow, setOpenRow] = useState<string | null>(() => (cwd ? (recallRepo(cwd).openRow ?? null) : null));
+  const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(new Set());
+  const [limit, setLimit] = useState(TREE_STEP);
+  const [changesOpen, setChangesOpen] = useState(() => (cwd ? (recallRepo(cwd).changesOpen ?? false) : false));
+  // The commit box, for who wants to commit by hand.
+  const [composing, setComposing] = useState(false);
+  const [focusComposer, setFocusComposer] = useState(false);
+  const [commitMenu, setCommitMenu] = useState<{ row: GitLogRow; x: number; y: number } | null>(null);
   // A commit selected for inspection — when set, the body shows CommitDetail
   // (the history/inspection agent builds that view).
   const [detailHash, setDetailHash] = useState<string | null>(null);
-  // "Split into commits" review dialog.
-  // The repository the split dialog was opened for: a plan made in one is
-  // never shown, or committed, in another the panel moved to.
-  const [splitFor, setSplitFor] = useState<string | null>(null);
   // Per-file +added/−removed counts (Hermes-style). Re-read whenever the
   // shared status version bumps; a fetch failure just leaves rows without
   // numbers, so errors are swallowed.
@@ -193,9 +200,9 @@ export default function GitPanel({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const savedScrollRef = useRef<number | null>(null);
-  // The Changes scroller's position while another tab is showing: a hidden
+  // The tree's position while another view is showing: a hidden
   // element drops its scrollTop, so it is read before the switch.
-  const changesScrollRef = useRef<number | null>(null);
+  const treeScrollRef = useRef<number | null>(null);
   // The next scroll restore is for a repository opened again (see the restore).
   const repoRestoreRef = useRef(false);
   // Until then a repository's restored scroll may still be landing, so the
@@ -214,9 +221,9 @@ export default function GitPanel({
       ? null
       : detailHash !== null
         ? savedScrollRef.current
-        : tab === "changes"
+        : view === "tree"
           ? (bodyRef.current?.scrollTop ?? null)
-          : changesScrollRef.current;
+          : treeScrollRef.current;
   }
   // A commit that failed after the panel moved to another repository waits
   // here, by the repository it ran in, and is shown with its message on return.
@@ -241,25 +248,28 @@ export default function GitPanel({
     setMessage(cwd ? readDraft(cwd) : "");
     setAmend(false);
     setDiffStats(null);
-    setReviewStaged(false);
     const kept = cwd ? recallRepo(cwd) : {};
     const sectionsKept = kept.sections ?? OPEN_SECTIONS;
     setSections((current) =>
       current.staged === sectionsKept.staged &&
-      current.changes === sectionsKept.changes &&
-      current.history === sectionsKept.history
+      current.changes === sectionsKept.changes
         ? current
         : sectionsKept,
     );
-    const view = cwd ? readView(cwd) : "changes";
-    setTab(view);
+    setOpenRow(kept.openRow ?? null);
+    setChangesOpen(kept.changesOpen ?? false);
+    setOpenFolds(new Set());
+    setLimit(TREE_STEP);
+    setComposing(false);
+    setCommitMenu(null);
+    const view = cwd ? readView(cwd) : "tree";
+    setView(view);
     // A repository seen for the first time starts at the top. The panel's
     // first one has nothing to undo.
     const scroll = kept.scrollTop ?? (left ? 0 : null);
-    savedScrollRef.current = view === "changes" ? scroll : null;
-    repoRestoreRef.current = view === "changes" && scroll !== null;
-    changesScrollRef.current = view === "changes" ? null : scroll;
-    setSplitFor(null);
+    savedScrollRef.current = view === "tree" ? scroll : null;
+    repoRestoreRef.current = view === "tree" && scroll !== null;
+    treeScrollRef.current = view === "tree" ? null : scroll;
     const parked = cwd ? parkedCommitFailuresRef.current.get(cwd) : undefined;
     if (cwd && parked) {
       parkedCommitFailuresRef.current.delete(cwd);
@@ -287,13 +297,13 @@ export default function GitPanel({
     else if (headHash !== amendHeadRef.current) setAmend(false);
   }, [amend, headHash]);
 
-  const changeTab = useCallback(
-    (next: SourceControlTab) => {
-      if (tab === "changes" && next !== "changes") changesScrollRef.current = bodyRef.current?.scrollTop ?? null;
-      setTab(next);
+  const changeView = useCallback(
+    (next: SourceControlView) => {
+      if (view === "tree" && next !== "tree") treeScrollRef.current = bodyRef.current?.scrollTop ?? null;
+      setView(next);
       if (cwd) writeView(cwd, next);
     },
-    [tab, cwd],
+    [view, cwd],
   );
 
   const changeMessage = useCallback(
@@ -314,33 +324,47 @@ export default function GitPanel({
   );
 
   useLayoutEffect(() => {
-    if (tab !== "changes") return;
-    const saved = changesScrollRef.current;
-    changesScrollRef.current = null;
+    if (view !== "tree") return;
+    const saved = treeScrollRef.current;
+    treeScrollRef.current = null;
     if (saved !== null && bodyRef.current) bodyRef.current.scrollTop = saved;
-  }, [tab]);
+  }, [view]);
 
-  // Per-file counts follow the shared status poll: every gitVersion bump
-  // re-reads the cached numstat (same 2s TTL as status, so this coalesces
-  // with the panel's normal polling instead of adding git traffic).
+  // Per-file counts are read again on every gitVersion bump, when the list of
+  // changed files moves, and while an agent edits files already in it: that
+  // changes neither of the two, only the files on disk.
   useEffect(() => {
     if (!cwd || !status?.isRepo) {
       setDiffStats(null);
       return;
     }
+    if (collapsed) return;
     let cancelled = false;
-    void window.spark.git.diffStats(cwd).then(
-      (stats) => {
-        if (!cancelled) setDiffStats(stats);
-      },
-      () => {
-        /* decoration only — keep the previous stats on a failed read */
-      },
-    );
+    const read = (): void => {
+      void window.spark.git.diffStats(cwd).then(
+        (stats) => {
+          if (!cancelled) setDiffStats((prev) => (JSON.stringify(prev) === JSON.stringify(stats) ? prev : stats));
+        },
+        () => {
+          /* decoration only: keep the previous stats on a failed read */
+        },
+      );
+    };
+    read();
+    let timer: number | null = null;
+    const unsubscribe = window.spark.fs.onChanged((event) => {
+      if (event.root !== cwd || timer !== null) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        read();
+      }, DIFF_STATS_THROTTLE_MS);
+    });
     return () => {
       cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+      unsubscribe();
     };
-  }, [cwd, status?.isRepo, gitVersion]);
+  }, [cwd, status, gitVersion, collapsed]);
 
   // Run one git mutation: block re-entrancy, surface failures, refresh after.
   // Returns false if skipped because another git action is already in flight.
@@ -378,7 +402,12 @@ export default function GitPanel({
   );
   const unstageOne = useCallback(
     (file: GitFileChange) => {
-      if (cwd) void runAction("unstage", () => window.spark.git.unstage(cwd, [file.path]));
+      if (!cwd) return;
+      // A rename is staged under both names. The old one has a row of its own
+      // only when the file was copied, and that row is not this one's.
+      const { path, oldPath } = file;
+      const both = oldPath && !statusRef.current?.staged.some((other) => other.path === oldPath);
+      void runAction("unstage", () => window.spark.git.unstage(cwd, both ? [path, oldPath] : [path]));
     },
     [cwd, runAction],
   );
@@ -469,6 +498,7 @@ export default function GitPanel({
     if (cwd) void runAction("init", () => window.spark.git.init(cwd));
   }, [cwd, runAction]);
   const handleRefresh = useCallback(() => {
+    setReloading(true);
     setGitHubRefreshNonce((value) => value + 1);
     void refresh(false);
   }, [refresh]);
@@ -530,6 +560,7 @@ export default function GitPanel({
           return;
         }
         setOpError(error);
+        setChangesOpen(true);
         if (hookOutput !== null) setCommitFailure({ output: hookOutput, message: text });
         // The box was emptied while the commit ran: the message comes back.
         setMessage((current) => current || text);
@@ -601,8 +632,8 @@ export default function GitPanel({
   // prev/next it may be nowhere near the saved position, and seeing it beats
   // honouring a stale scrollTop.
   //
-  // One pass is not enough. The sections above History (branch, GitHub, stash)
-  // finish loading on their own schedule, so at the moment of the restore the
+  // One pass is not enough. Unfolded rows and
+  // the changed files finish loading on their own schedule, so at the moment of the restore the
   // list can still be short enough to clamp the saved offset. The restore
   // re-applies as the list resizes until the anchor row is genuinely in view,
   // then stops — bounded by a deadline so it can never keep fighting the user,
@@ -613,7 +644,7 @@ export default function GitPanel({
   // shared poll clears it after this), so landing on that content proves
   // nothing. The offset is re-applied until the deadline instead.
   useLayoutEffect(() => {
-    if (detailHash !== null || tab !== "changes") return;
+    if (detailHash !== null || view !== "tree") return;
     const body = bodyRef.current;
     const list = listRef.current;
     const saved = savedScrollRef.current;
@@ -658,6 +689,8 @@ export default function GitPanel({
       }
       body.removeEventListener("wheel", byPerson);
       body.removeEventListener("pointerdown", byPerson);
+      body.removeEventListener("keydown", byPerson);
+      body.removeEventListener("scroll", apply);
     };
     const byPerson = (): void => {
       repoRestoreUntilRef.current = 0;
@@ -668,7 +701,7 @@ export default function GitPanel({
     const settleMs = untilDeadline ? REPO_RESTORE_SETTLE_MS : RESTORE_SETTLE_MS;
     if (untilDeadline) repoRestoreUntilRef.current = performance.now() + settleMs;
     // The scroll container's own box never changes, so the content wrapper is
-    // what has to be watched for the sections above History settling.
+    // what has to be watched for the rows settling.
     observer = new ResizeObserver(() => {
       if (apply() && !untilDeadline) finish();
     });
@@ -676,8 +709,12 @@ export default function GitPanel({
     timer = window.setTimeout(finish, settleMs);
     body.addEventListener("wheel", byPerson, { passive: true });
     body.addEventListener("pointerdown", byPerson);
+    body.addEventListener("keydown", byPerson);
+    // A list emptied and filled again within a frame ends at the same height,
+    // which the observer does not report, but its scroll went to the top.
+    if (untilDeadline) body.addEventListener("scroll", apply, { passive: true });
     return finish;
-  }, [detailHash, returnHighlightHash, cwd, tab]);
+  }, [detailHash, returnHighlightHash, cwd, view]);
 
   // The flash is a one-shot cue, not a selection — let it go once it has faded.
   useEffect(() => {
@@ -700,17 +737,24 @@ export default function GitPanel({
       : null;
 
   const disabled = busy !== null;
-  const displayError = opError ?? status?.error ?? log?.error ?? readError ?? null;
+  const readFailure = status?.error ?? log?.error ?? readError ?? null;
+  // The read repeats, and its error with it: a dismissed one stays away until
+  // it changes or a read succeeds.
+  const [dismissedFailure, setDismissedFailure] = useState<string | null>(null);
+  useEffect(() => {
+    if (readFailure !== dismissedFailure) setDismissedFailure(null);
+  }, [readFailure, dismissedFailure]);
+  const displayError = opError ?? (readFailure === dismissedFailure ? null : readFailure);
   const staged = status?.staged ?? [];
   const unstaged = status?.unstaged ?? [];
   const stagedCount = staged.length;
   const notListed = status?.untrackedNotListed;
   const unstagedCount = unstaged.length + (notListed?.count ?? 0);
   const changeCount = stagedCount + unstagedCount;
-  const canCommit = message.trim().length > 0 && (amend || changeCount > 0);
+  const canCommit = message.trim().length > 0 && !status?.hasConflicts && (amend || changeCount > 0);
   const canGenerateMessage = changeCount > 0;
   const commitLabel = stagedCount === 0 && unstagedCount > 0 ? "Commit All" : "Commit";
-  // Tabs only make sense over a repository; a folder that is not one keeps
+  // Views only make sense over a repository; a folder that is not one keeps
   // the single page that offers to initialize it.
   const showTabs = !collapsed && Boolean(cwd) && Boolean(status?.isRepo);
   // A rejected commit's hook output and its Fix with agent sit with the error
@@ -723,6 +767,7 @@ export default function GitPanel({
           <ErrorStrip
             text={displayError}
             onDismiss={() => {
+              if (opError === null) setDismissedFailure(readFailure);
               setOpError(null);
               setCommitFailure(null);
             }}
@@ -733,36 +778,325 @@ export default function GitPanel({
         ) : null}
       </>
     ) : null;
+  const onGitHub = github && github.cwd === cwd && github.branch === status?.branch ? github.status : null;
+  const repository = onGitHub?.kind === "ready" ? onGitHub.repository.nameWithOwner : null;
+  const defaultBranch = onGitHub?.kind === "ready" ? (onGitHub.repository.defaultBranch ?? null) : null;
+  const ownPullRequest = onGitHub?.kind === "ready" ? (onGitHub.pullRequest ?? null) : null;
+
+  // The tree. Each step is remembered on its own inputs, so typing a commit
+  // message or a poll that found nothing new draws none of it again.
+  const rows = log?.rows;
+  const laneList = useMemo(() => [...(lanes.own ? [lanes.own] : []), ...lanes.others], [lanes]);
+  const sources = useMemo<BranchSources>(
+    () => ({ lanes: laneList, watches, repository, own: ownPullRequest, items: githubItems ?? [], clashes: collisions }),
+    [laneList, watches, repository, ownPullRequest, githubItems, collisions],
+  );
+  const headBranch = status?.detached ? null : (status?.branch ?? null);
+  const upstream = status?.upstream ?? null;
+  const composerShown = composing || message !== "" || amend || commitFailure !== null;
+  const changesShown = changeCount > 0 || composerShown ? true : (lanes.own?.agents.length ?? 0) > 0 ? "trunk" : false;
+  const layout = useMemo(
+    () =>
+      layoutTree({
+        rows: rows ?? [],
+        defaultBranch,
+        headBranch,
+        upstream,
+        checkouts: laneList.map((lane) => ({
+          id: lane.id,
+          branch: lane.own ? headBranch : lane.branch,
+          own: lane.own,
+          idle: lane.agents.length === 0 && (lane.changes?.fileCount ?? 0) === 0,
+        })),
+        landed: new Set(lanes.merged.flatMap((lane) => lane.branch ?? [])),
+        needs: branchNeeds(sources),
+        limit,
+        opened: openFolds,
+        changes: changesShown,
+      }),
+    [rows, defaultBranch, headBranch, upstream, laneList, lanes.merged, sources, limit, openFolds, changesShown],
+  );
+  const pushed = useMemo(
+    () =>
+      new Set(
+        (rows ?? []).flatMap((row) => (row.refs ?? []).filter((ref) => row.refKinds?.[ref] === "remote").map(remoteShortName)),
+      ),
+    [rows],
+  );
+  const listed = repository !== null && githubItems !== null;
+  const tips = useMemo(() => {
+    const byId = new Map(laneList.map((lane) => [lane.id, lane]));
+    const out = new Map<string, BranchTip>();
+    for (const row of layout.rows) {
+      for (const tip of row.kind === "tip" ? [row.tip] : row.kind === "more" ? row.tips : []) {
+        const place = { local: tip.remote === null, pushed: tip.branch !== null && pushed.has(tip.branch), listed, unsaved: row.kind === "tip" && row.here ? changeCount : 0 };
+        out.set(tip.key, branchTip(tip.branch, tip.checkoutId ? (byId.get(tip.checkoutId) ?? null) : null, place, sources));
+      }
+    }
+    return out;
+  }, [layout, laneList, pushed, listed, sources, changeCount]);
+
+  const changesOpenRef = useRef(changesOpen);
+  changesOpenRef.current = changesOpen;
+  const showChanges = useCallback(
+    (open: boolean) => {
+      setChangesOpen(open);
+      if (cwd) rememberRepo(cwd, { changesOpen: open });
+    },
+    [cwd],
+  );
+  const toggleRow = useCallback(
+    (key: string) => {
+      setOpenRow((current) => {
+        const next = current === key ? null : key;
+        if (cwd) rememberRepo(cwd, { openRow: next });
+        return next;
+      });
+    },
+    [cwd],
+  );
+  const toggleFold = useCallback((key: string) => {
+    setOpenFolds((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+  const openCommitMenu = useCallback((row: GitLogRow, x: number, y: number) => {
+    if (row.hash) setCommitMenu({ row, x, y });
+  }, []);
+  // Any press elsewhere takes the menu away. The press that opened it is
+  // stopped at its row, so it never gets here.
   useEffect(() => {
-    if (!stagedCount) setReviewStaged(false);
-  }, [stagedCount]);
-  const summary = github && github.cwd === cwd && github.branch === status?.branch ? github.status : null;
-  const pr = summary?.kind === "ready" ? summary.pullRequest : null;
-  const checks = pr?.state === "OPEN" ? pr.checks : null;
-  const warning = collision || (shared?.length ? overlapLabel(shared) : "");
-  const commitBox =
-    cwd && status?.isRepo ? (
-      <CommitComposer
-        message={message}
-        onMessageChange={changeMessage}
-        onCommit={(nextAmend) => void handleCommit(nextAmend)}
-        amend={amend}
-        onAmendChange={setAmend}
-        onGenerateMessage={() => void handleGenerateMessage()}
-        canCommit={canCommit}
-        canGenerateMessage={canGenerateMessage}
-        commitLabel={commitLabel}
-        stagedCount={stagedCount}
-        busy={busy}
-        branch={status.branch}
-        repoName={otherRepo && cwd ? cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : undefined}
-        detached={status.detached}
-        onSplit={() => setSplitFor(cwd)}
-        canSplit={status.staged.length + status.unstaged.length >= 2 && !status.hasConflicts}
-      />
+    if (!commitMenu) return;
+    const close = (): void => setCommitMenu(null);
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("resize", close);
+    window.addEventListener("contextmenu", close, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("contextmenu", close, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [commitMenu]);
+
+  const afterMerge = useCallback(() => {
+    setGitHubRefreshNonce((value) => value + 1);
+    notifyChanged();
+  }, [notifyChanged]);
+  const { mergeLane, mergePullRequest, dialog: mergeDialog } = useMergeDialog(afterMerge);
+  const mergeTip = useCallback(
+    (info: BranchTip) => {
+      if (info.lane?.pullRequest) mergeLane(info.lane);
+      else if (cwd && info.pr?.summary) mergePullRequest({ cwd, repository: info.pr.repository, pullRequest: info.pr.summary });
+    },
+    [cwd, mergeLane, mergePullRequest],
+  );
+  const openAgent = useCallback((info: BranchTip) => {
+    const target = info.lane?.agents[0]?.target;
+    if (target) void getAgentBoardSources().navigate?.(target);
+  }, []);
+  const openWorktree = useCallback(
+    (lane: SourceLane) => {
+      if (lane.workspaceId) {
+        onActivateWorkspace(lane.workspaceId);
+        return;
+      }
+      const entry = externalWorktrees?.find((item) => item.path === lane.path);
+      if (entry?.branch) onOpenExternalWorktree?.(entry);
+    },
+    [externalWorktrees, onActivateWorkspace, onOpenExternalWorktree],
+  );
+  const agentsHere = useMemo<SourceAgentsValue>(
+    () => ({
+      workspaceId: workspace && !workspace.remote ? workspace.id : null,
+      agents: openAgents(laneList),
+      onOpenChat: (paneId) => {
+        const target = laneList.flatMap((lane) => lane.agents).find((line) => line.target?.type === "terminal" && line.target.paneId === paneId)?.target;
+        if (target) void getAgentBoardSources().navigate?.(target);
+      },
+      onOpenWorktree: openWorktree,
+    }),
+    [workspace, laneList, openWorktree],
+  );
+  const tipActions: TipDetailActions = {
+    onOpenChat: openAgent,
+    onOpenWorktree: (info) => {
+      if (info.lane) openWorktree(info.lane);
+    },
+    onMerge: mergeTip,
+    onOpenLaneFile: (info, file) => {
+      const { lane } = info;
+      if (!lane) return;
+      const workspaceId = lane.own ? workspace?.id : lane.workspaceId;
+      if (workspaceId) void openLaneFile({ workspaceId, path: lane.path }, file.path, { deleted: file.status === "deleted" });
+      else openWorktree(lane);
+    },
+    onReviewCopy: (file) => {
+      showChanges(true);
+      openDiff(file);
+    },
+    onOpenFileDiff: onOpenCommitDiffTab,
+    onInspect: openCommitDetail,
+  };
+
+  const commitByHand = (): void => {
+    changeView("tree");
+    setDetailHash(null);
+    showChanges(true);
+    setComposing(true);
+    setFocusComposer(true);
+  };
+  useEffect(() => {
+    if (!focusComposer) return;
+    setFocusComposer(false);
+    const box = bodyRef.current?.querySelector<HTMLTextAreaElement>(".scm-commit-message");
+    box?.scrollIntoView({ block: "nearest" });
+    box?.focus();
+  }, [focusComposer]);
+
+  // The arrow turns until everything the click asked for has been read.
+  useEffect(() => {
+    if (!reloading || loading || githubLoading) return;
+    const timer = window.setTimeout(() => setReloading(false), 300);
+    return () => window.clearTimeout(timer);
+  }, [reloading, loading, githubLoading]);
+
+  const canStartAgent = Boolean(workspace && !workspace.remote);
+  const waiting = layout.rows.some((row) => row.kind === "more");
+  const more: MoreItem[][] = [
+    [
+      { id: "fetch", label: "Fetch", title: "Look for new changes without taking them", disabled, run: handleFetch },
+      { id: "pull", label: "Pull", title: "Take the new changes from the remote", disabled, run: handlePull },
+      { id: "push", label: "Push", title: "Send your changes to the remote", disabled, run: handlePush },
+    ],
+    [
+      { id: "commit", label: "Commit by hand", run: commitByHand },
+      { id: "stashes", label: "Stashes", note: stashCount ? String(stashCount) : undefined, title: "Put changes aside and take them back", run: () => changeView("stashes") },
+      ...(canRestore ? [{ id: "restore", label: "Restore discarded changes", run: () => changeView("stashes") }] : []),
+    ],
+    [
+      ...(waiting
+        ? [
+            {
+              id: "branches",
+              label: "Show all branches",
+              run: () => {
+                changeView("tree");
+                setOpenFolds((current) => new Set([...current, "more"]));
+              },
+            },
+          ]
+        : []),
+      ...(canStartAgent
+        ? [{ id: "new-agent", label: "New agent", title: "Start an agent on a task, in its own worktree. Spends that agent's usage", run: () => setNewAgentOpen(true) }]
+        : []),
+    ],
+  ];
+
+  const pullRequestCount = githubItems?.filter((item) => item.kind === "pull-request").length ?? (ownPullRequest?.state === "OPEN" ? 1 : 0);
+  const issueCount = githubItems?.filter((item) => item.kind === "issue").length ?? 0;
+  const ownAgent = lanes.own?.agents[0];
+  const ownTip = layout.rows.find((row) => row.kind === "tip" && row.here);
+  const ownInfo = lanes.own && !ownTip ? branchTip(null, lanes.own, { local: true, pushed: true, listed: true }, sources) : null;
+  const conflicted = status?.hasConflicts ?? false;
+
+  const changesDetail =
+    cwd && status?.isRepo && changesOpen ? (
+      <div className="tree-changes" data-testid="source-changes-detail">
+        <div className="tree-actions">
+          {changeCount > 0 && !conflicted ? (
+            <FixWithAgentButton cwd={cwd} kind="commit" label="Ask an agent to commit" title="An agent reads the changes, writes the message and commits" className="tree-do is-main" />
+          ) : null}
+          {ownAgent?.target && ownInfo ? (
+            <button type="button" className="tree-do" onClick={() => openAgent(ownInfo)}>
+              Open its chat
+            </button>
+          ) : null}
+          {composerShown || workspace?.remote ? null : (
+            <button type="button" className="tree-do" data-testid="commit-by-hand" onClick={commitByHand}>
+              Commit by hand
+            </button>
+          )}
+        </div>
+        {composerShown || workspace?.remote ? (
+          <CommitComposer
+            message={message}
+            onMessageChange={changeMessage}
+            onCommit={(nextAmend) => void handleCommit(nextAmend)}
+            amend={amend}
+            onAmendChange={setAmend}
+            onGenerateMessage={() => void handleGenerateMessage()}
+            canCommit={canCommit}
+            canGenerateMessage={canGenerateMessage}
+            commitLabel={commitLabel}
+            stagedCount={stagedCount}
+            busy={busy}
+            branch={status.branch}
+            repoName={otherRepo && cwd ? cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : undefined}
+            detached={status.detached}
+          />
+        ) : null}
+        {[true, false].map((indexed) => {
+          const count = indexed ? stagedCount : unstagedCount;
+          const key = indexed ? "staged" : "changes";
+          if (!count) return null;
+          return (
+            <ChangeSection
+              key={key}
+              title={indexed ? "Staged" : "Unstaged"}
+              count={count}
+              collapsed={sections[key]}
+              onToggle={() => toggleSection(key)}
+              disabled={disabled}
+              actions={
+                indexed
+                  ? [{ key: "unstage-all", title: "Unstage all changes", icon: <MinusGlyph />, onClick: unstageAll }]
+                  : [
+                      {
+                        key: "discard-all",
+                        title: notListed ? "Discard the listed changes" : "Discard all changes",
+                        icon: <UndoIcon />,
+                        onClick: discardAll,
+                        confirm: {
+                          question: unstaged.length === 1 ? "Discard 1 file?" : `Discard ${unstaged.length} files?`,
+                          title: "Throw these changes away. This cannot be undone",
+                        },
+                      },
+                      { key: "stage-all", title: "Stage all changes", icon: <PlusGlyph />, onClick: stageAll },
+                    ]
+              }
+            >
+              <ChangeList
+                files={indexed ? staged : unstaged}
+                staged={indexed}
+                prefix={prefix}
+                disabled={disabled}
+                stats={indexed ? diffStats?.staged : diffStats?.unstaged}
+                selectedPath={activeDiffTarget?.staged === indexed ? activeDiffTarget.path : null}
+                onOpenDiff={openDiff}
+                onPinDiff={pinDiff}
+                onStage={stageOne}
+                onUnstage={unstageOne}
+                onDiscard={discardOne}
+                onOpenFile={onOpenFile ? openFile : undefined}
+                onStageFolder={stageFolder}
+                onDiscardFolder={discardFolder}
+              />
+              {!indexed && notListed ? <UntrackedNotListed notListed={notListed} /> : null}
+            </ChangeSection>
+          );
+        })}
+      </div>
     ) : null;
 
-  return (
+  const panel = (
     <div
       style={{
         height: "100%",
@@ -785,27 +1119,6 @@ export default function GitPanel({
             </span>
           ) : undefined
         }
-        actions={
-          <>
-            {status?.isRepo ? (
-              <IconButton
-                title="Review all changes and leave notes for an agent"
-                onClick={() => window.dispatchEvent(new CustomEvent("spark:open-review"))}
-                size={22}
-              >
-                <ReviewNotesIcon />
-              </IconButton>
-            ) : null}
-            <IconButton
-              title="Refresh"
-              onClick={handleRefresh}
-              disabled={disabled}
-              size={22}
-            >
-              <RefreshIcon />
-            </IconButton>
-          </>
-        }
       />
 
       {!collapsed && sourceRepo ? (
@@ -818,43 +1131,41 @@ export default function GitPanel({
 
       {showTabs && cwd && status ? (
         <>
-          <SourceControlTabs
-            tab={tab}
-            counts={{ changes: changeCount, agents: lanes.others.length, github: checks?.failed }}
-            onChange={changeTab}
+          <BranchMenu
+            key={cwd}
+            fallbackBranch={status.branch}
+            cwd={cwd}
+            onChanged={handleGitChanged}
+            refreshKey={gitVersion}
+            disabled={disabled}
+            trailing={
+              <span className="scm-head-actions">
+                <IconButton title="Reload" onClick={handleRefresh} disabled={disabled || reloading} size={26}>
+                  <span style={{ display: "inline-flex", animation: reloading ? "spark-spin 0.8s linear infinite" : undefined }}>
+                    <RefreshIcon />
+                  </span>
+                </IconButton>
+                <MoreMenu groups={more} />
+              </span>
+            }
           />
-          {/* A conflict or a failed git action shows on every tab, under the
+          <SourceControlTabs view={view} counts={{ "pull-requests": pullRequestCount, issues: issueCount }} onChange={changeView} />
+          {/* A conflict or a failed git action shows on every view, under the
               strip: a stash pop that conflicts happens on Stashes. */}
           {notices}
-          <div className="scm-tabpanel" {...tabPanelProps(["agents"], tab)}>
-            <SourceLanesList
-              key={laneKey}
-              lanes={lanes}
-              projectKey={laneKey ?? cwd}
-              actions={{
-                ...laneActions,
-                onReviewCopy: (file) => {
-                  setReviewStaged(false);
-                  changeTab("changes");
-                  openDiff(file);
-                },
-              }}
-              collisions={collisions}
-              overlaps={overlaps}
-              onShowChanges={() => changeTab("changes")}
-            />
-          </div>
-          {/* Issues and Pull request share one GitHub block, so GitHub is read
-              once for both. Like Stashes it stays mounted behind its tab, so
-              the tab counts are known before a tab is opened. */}
-          <div className="scm-tabpanel" {...tabPanelProps(["issues", "pull-request"], tab)}>
+          {/* Pull requests and Issues share one block, so GitHub is read once
+              for both. It stays mounted behind its tab: the counts and the
+              tree's branches come from the same read. */}
+          <div className="scm-tabpanel" {...tabPanelProps(["pull-requests", "issues"], view)}>
             <GitHubSection
               cwd={cwd}
               gitStatus={status}
-              view={tab === "pull-request" ? "pull-request" : "issues"}
-              onView={changeTab}
+              view={view === "issues" ? "issues" : "pull-requests"}
+              sources={sources}
               onSnapshot={setGitHub}
-              onShowChanges={() => changeTab("changes")}
+              onItems={setGitHubItems}
+              onLoading={setGitHubLoading}
+              onMerge={(repositoryName, pullRequest) => mergePullRequest({ cwd, repository: repositoryName, pullRequest })}
               refreshKey={gitVersion}
               userRefreshKey={githubRefreshNonce}
               queue={
@@ -866,25 +1177,25 @@ export default function GitPanel({
                     }
                   : null
               }
-              onRefresh={() => setGitHubRefreshNonce((value) => value + 1)}
-              onPublished={() => {
-                setGitHubRefreshNonce((value) => value + 1);
-                notifyChanged();
-              }}
+              onPublished={afterMerge}
             />
           </div>
-          <div className="scm-tabpanel" {...tabPanelProps(["stashes"], tab)}>
-            <div className="scm-tools">
-              <button type="button" onClick={() => changeTab("changes")}>‹ Back to changes</button>
-            </div>
+          <div className="scm-tabpanel" {...tabPanelProps(["stashes"], view)}>
+            <button type="button" className="tree-link scm-back" onClick={() => changeView("tree")}>
+              ‹ Back
+            </button>
             <StashSection
               cwd={cwd}
               onChanged={handleGitChanged}
               refreshKey={gitVersion}
               disabled={disabled}
+              hasChanges={changeCount > 0}
               alwaysShow
               onCount={setStashCount}
             />
+            {!prefix && workspaces.some((w) => !w.remote && w.cwd === cwd) && (
+              <DiscardRecovery key={cwd} cwd={cwd} disabled={disabled} runAction={runAction} onAvailable={setCanRestore} />
+            )}
           </div>
         </>
       ) : null}
@@ -892,7 +1203,7 @@ export default function GitPanel({
       {!collapsed && (
         <div
           ref={bodyRef}
-          {...(showTabs ? tabPanelProps(["changes"], tab) : {})}
+          {...(showTabs ? tabPanelProps(["tree"], view) : {})}
           style={{
             flex: 1,
             minHeight: 0,
@@ -914,167 +1225,91 @@ export default function GitPanel({
                   onOpenFileDiff={onOpenCommitDiffTab}
                 />
               )}
-              {/* The list is hidden, never unmounted, while a commit is open.
-                  Unmounting it would tear down the GitHub block and the work
-                  queue on every inspection, so each trip back would re-run
-                  `gh` and flash the spinner — the same reason the GitHub
-                  section hides its own queue rather than dropping it. */}
+              {/* Hidden, never unmounted, while a commit's full view is open,
+                  so the way back finds the tree as it was. */}
               <div ref={listRef} style={{ display: detailHash ? "none" : "block" }}>
-                {status === null ? (
+                {!status?.isRepo && readFailure ? (
+                  <ReadFailed text={readFailure} busy={disabled || loading} onRetry={handleRefresh} />
+                ) : status === null ? (
                   <PanelMessage text="" />
                 ) : !status.isRepo ? (
-                  <NonRepoState busy={disabled} onInit={handleInit} repoCount={sourceRepo?.choices.length ?? 0} />
+                  <>
+                    {opError && <ErrorStrip text={opError} onDismiss={() => setOpError(null)} />}
+                    <NonRepoState busy={disabled} onInit={handleInit} repoCount={sourceRepo?.choices.length ?? 0} />
+                  </>
                 ) : (
                   <>
-                    <div className="scm-own-commit">
-                      <BranchMenu
-                        key={cwd}
-                        fallbackBranch={status.branch}
-                        cwd={cwd}
-                        onChanged={handleGitChanged}
-                        refreshKey={gitVersion}
-                        disabled={disabled}
-                        note={
-                          <GitSyncNote
-                            upstream={status.upstream}
-                            ahead={status.ahead}
-                            behind={status.behind}
-                            detached={status.detached}
-                          />
-                        }
-                        trailing={
-                          <GitSyncButtons
-                            busy={busy}
-                            upstream={status.upstream}
-                            ahead={status.ahead}
-                            behind={status.behind}
-                            onPush={handlePush}
-                            onPull={handlePull}
-                            onFetch={handleFetch}
-                          />
-                        }
-                      />
-
-                      <button type="button" className="scm-pr" title={pr?.title} onClick={() => changeTab("pull-request")}>
-                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden>
-                          <circle cx="3" cy="3" r="1.75" /><circle cx="3" cy="13" r="1.75" />
-                          <circle cx="13" cy="13" r="1.75" /><path d="M3 5v6M13 11V6q0-3-3-3H8m2-2L8 3l2 2" />
-                        </svg>
-                        {pr ? (
-                          <>
-                            <span>{pr.isDraft ? "Draft " : ""}#{pr.number}</span>
-                            <span className="scm-truncate">into {pr.baseBranch}</span>
-                            <span data-check={checks?.failed ? "failed" : checks?.pending ? "pending" : checks?.successful ? "passed" : ""}>
-                              {!checks ? pr.state.toLowerCase() : checks.failed ? `${checks.failed} failed` :
-                                checks.pending ? `${checks.pending} pending` : checks.successful ? "Checks passed" : "No checks"}
-                            </span>
-                          </>
-                        ) : !summary ? "Checking GitHub…" : summary.kind === "ready" ? "No pull request" : "GitHub unavailable"}
-                        <span aria-hidden>›</span>
-                      </button>
-                      {warning && (
-                        <button
-                          type="button"
-                          className="scm-pr scm-overlap"
-                          onClick={() => {
-                            if (shared?.length) setRailFold(`lane:${shared[0].other.id}`, true);
-                            changeTab("agents");
-                          }}
-                        >
-                          {warning} ›
-                        </button>
-                      )}
-                      {commitBox}
-                    </div>
-                    <div className="scm-tools">
-                      <button type="button" onClick={() => changeTab("stashes")}>
-                        Stashes{stashCount ? ` · ${stashCount}` : ""}
-                      </button>
-                      {stagedCount > 0 && (
-                        <button
-                          type="button"
-                          className="scm-review-staged"
-                          aria-pressed={reviewStaged}
-                          onClick={() => {
-                            if (!reviewStaged) {
-                              if (sections.staged) toggleSection("staged");
-                              openDiff(staged[0]);
-                            }
-                            setReviewStaged(!reviewStaged);
-                          }}
-                        >
-                          {reviewStaged ? "All changes" : "Review staged"} · {stagedCount}
-                        </button>
-                      )}
-                    </div>
-                    {[false, true].map((indexed) => {
-                      const count = indexed ? stagedCount : unstagedCount;
-                      const key = indexed ? "staged" : "changes";
-                      if (!count || (!indexed && reviewStaged && stagedCount > 0)) return null;
-                      return (
-                        <ChangeSection
-                          key={key}
-                          title={indexed ? "Staged" : "Unstaged"}
-                          count={count}
-                          collapsed={sections[key]}
-                          onToggle={() => toggleSection(key)}
-                          disabled={disabled}
-                          actions={indexed ? [
-                            { key: "unstage-all", title: "Unstage all changes", icon: <MinusGlyph />, onClick: unstageAll },
-                          ] : [
-                            {
-                              key: "discard-all",
-                              title: notListed ? "Discard the listed changes" : "Discard all changes",
-                              icon: <UndoIcon />,
-                              onClick: discardAll,
-                              danger: true,
-                            },
-                            { key: "stage-all", title: "Stage all changes", icon: <PlusGlyph />, onClick: stageAll },
-                          ]}
-                        >
-                          <ChangeList
-                            files={indexed ? staged : unstaged}
-                            staged={indexed}
-                            prefix={prefix}
-                            disabled={disabled}
-                            stats={indexed ? diffStats?.staged : diffStats?.unstaged}
-                            selectedPath={activeDiffTarget?.staged === indexed ? activeDiffTarget.path : null}
-                            onOpenDiff={openDiff}
-                            onPinDiff={pinDiff}
-                            onStage={stageOne}
-                            onUnstage={unstageOne}
-                            onDiscard={discardOne}
-                            onOpenFile={onOpenFile ? openFile : undefined}
-                            onStageFolder={stageFolder}
-                            onDiscardFolder={discardFolder}
-                          />
-                          {!indexed && notListed ? <UntrackedNotListed notListed={notListed} /> : null}
-                        </ChangeSection>
-                      );
-                    })}
-
-                    {changeCount === 0 && <CleanState />}
-
-                    {!prefix && workspaces.some((w) => !w.remote && w.cwd === cwd) && (
-                      <DiscardRecovery key={cwd} cwd={cwd} disabled={disabled} runAction={runAction} />
-                    )}
-
-                    <CommitHistory
-                      cwd={cwd}
-                      rows={log?.rows ?? []}
-                      loading={loading && !log}
-                      collapsed={sections.history}
-                      onToggle={() => toggleSection("history")}
-                      disabled={disabled}
-                      onCheckout={handleCheckout}
-                      onRevert={handleRevert}
-                      onUndoLastCommit={handleUndoLastCommit}
-                      onOpenCommit={openCommitDetail}
-                      onOpenFileDiff={onOpenCommitDiffTab}
-                      onFetch={handleFetch}
-                      onRefresh={handleRefresh}
-                      highlightHash={returnHighlightHash}
+                    <PullArea
+                      status={status}
+                      hasRemote={pushed.size > 0}
+                      hasCommits={(rows?.length ?? 0) > 0}
+                      busy={busy}
+                      onPull={handlePull}
+                      onPush={handlePush}
                     />
+                    {!log ? <PanelMessage text="Reading the history…" /> : null}
+                    <SourceTree
+                      layout={layout}
+                      tips={tips}
+                      changes={
+                        changesShown
+                          ? {
+                              title: conflicted
+                                ? "Some files have conflicts"
+                                : changeCount > 0
+                                  ? `${changeCount} file${changeCount === 1 ? "" : "s"} not saved yet`
+                                  : "Everything is saved",
+                              line: ownInfo?.agent ? `${ownInfo.agent} · ${ownInfo.state.text}` : null,
+                              tone: conflicted ? "bad" : (ownInfo?.state.tone ?? "quiet"),
+                              live: ownInfo?.state.live ?? false,
+                              open: changesOpen,
+                              onToggle: () => showChanges(!changesOpenRef.current),
+                              detail: changesDetail,
+                            }
+                          : null
+                      }
+                      openKey={openRow}
+                      onOpen={toggleRow}
+                      opened={openFolds}
+                      onFold={toggleFold}
+                      onMore={() => setLimit((value) => value + TREE_STEP)}
+                      highlightHash={returnHighlightHash}
+                      onMenu={openCommitMenu}
+                      tipDetail={(tip, commit) => {
+                        const info = tips.get(tip.key);
+                        if (!info) return null;
+                        return (
+                          <TipDetails
+                            cwd={cwd}
+                            tip={tip}
+                            info={info}
+                            commit={commit ?? rows?.find((row) => row.hash === tip.hash) ?? null}
+                            author={commit?.author ?? null}
+                            overlaps={info.lane ? overlaps.get(info.lane.id) : undefined}
+                            collision={info.lane ? collisions[info.lane.path] : undefined}
+                            actions={tipActions}
+                          />
+                        );
+                      }}
+                      commitDetail={(commit) => (
+                        <CommitDetails
+                          cwd={cwd}
+                          commit={commit}
+                          disabled={disabled}
+                          mine={layout.mine.has(commit.hash!)}
+                          onOpenFileDiff={onOpenCommitDiffTab}
+                          onInspect={openCommitDetail}
+                          onUndo={handleRevert}
+                        />
+                      )}
+                    >
+                      <MergedWorktrees
+                        merged={lanes.merged}
+                        projectKey={laneKey ?? cwd}
+                        onOpen={openWorktree}
+                        onCleanUpWorkspace={onCleanUpWorkspace}
+                      />
+                    </SourceTree>
                   </>
                 )}
               </div>
@@ -1082,20 +1317,30 @@ export default function GitPanel({
           )}
         </div>
       )}
-      {splitFor && splitFor === cwd ? (
-        <SplitCommitsDialog
-          key={splitFor}
-          cwd={splitFor}
-          onClose={() => setSplitFor(null)}
-          onDone={() => {
-            // New commits exist and the working tree shrank — refresh both
-            // the change lists and the history graph.
-            notifyChanged();
-          }}
+      {commitMenu ? (
+        <CommitMenu
+          x={commitMenu.x}
+          y={commitMenu.y}
+          row={commitMenu.row}
+          onView={openCommitDetail}
+          onCheckout={handleCheckout}
+          onRevert={handleRevert}
+          onUndoLastCommit={handleUndoLastCommit}
+          onClose={() => setCommitMenu(null)}
+        />
+      ) : null}
+      {mergeDialog}
+      {newAgentOpen && workspace && cwd ? (
+        <NewAgentDialog
+          workspaceId={workspace.id}
+          cwd={cwd}
+          defaultBase={lanes.own?.changes?.base ?? null}
+          onClose={() => setNewAgentOpen(false)}
         />
       ) : null}
     </div>
   );
+  return <SourceAgents.Provider value={agentsHere}>{panel}</SourceAgents.Provider>;
 }
 
 function PanelMessage({ text }: { text: string }): React.ReactElement {
@@ -1104,23 +1349,16 @@ function PanelMessage({ text }: { text: string }): React.ReactElement {
   );
 }
 
-// Working tree clean — a calm confirmation, not an error.
-function CleanState(): React.ReactElement {
+// Git could not say what this folder is (a lost SSH connection, a folder owned
+// by someone else): never offer to initialize a repository over it.
+function ReadFailed({ text, busy, onRetry }: { text: string; busy: boolean; onRetry: () => void }): React.ReactElement {
   return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 8,
-        padding: "14px 14px",
-        color: "var(--muted)",
-        fontSize: 11,
-      }}
-    >
-      <span style={{ color: "var(--ok)", display: "inline-flex" }}>
-        <CommitIcon />
-      </span>
-      No changes, working tree clean.
+    <div role="alert" style={{ padding: "16px 14px", display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8 }}>
+      <div style={{ fontSize: 13, fontWeight: 600, color: "var(--ink-dim)" }}>Could not read this folder with Git</div>
+      <div style={{ fontSize: 11, lineHeight: 1.5, color: "var(--muted)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{text}</div>
+      <button type="button" className="tree-do" disabled={busy} onClick={onRetry}>
+        Try again
+      </button>
     </div>
   );
 }

@@ -3,15 +3,19 @@ import { AGENT_CLI_TOOL_IDS, type AgentCliToolId } from "@shared/agent-cli-updat
 import type { MachineAgentTools } from "@shared/machines";
 import { AGENT_TOOLS_CHANGED } from "../agent-install/setupToolsStore";
 
+// The last answer, shown while it is read again.
+let known: AgentCliToolId[] | null = null;
+
 /** This computer's tools, read again after an external install. Without `local` nothing is read or filtered. */
 export function useInstalledAgentTools(local: boolean): readonly AgentCliToolId[] | null {
-  const [tools, setTools] = useState<AgentCliToolId[] | null>(null);
+  const [tools, setTools] = useState(known);
   useEffect(() => {
     if (!local) return;
     let request = 0;
     const refresh = () => {
       const current = ++request;
       void window.spark.agentCliUpdates.installed().then((found) => {
+        known = found;
         if (request === current) setTools(found);
       }).catch(() => {
         if (request === current) setTools([]);

@@ -17,6 +17,7 @@ import {
 import { writeFileAtomic } from "./fs-atomic";
 import { claudeHookSettings, ensureHookScript, resolvePythonBinary } from "./hook-installer";
 import {
+  CHAT_ENV,
   CODEX_STUDIO_TIMEOUTS,
   codaraStudioServerSpec,
   readSparkBuiltinOptOuts,
@@ -51,7 +52,7 @@ import { extraLaunchArgs } from "./servers/launch-args";
 
 export type AgentMcpMode = SparkMcpMode;
 
-const MCP_MODES: readonly AgentMcpMode[] = ["studio", "execute", "automation", "worker"];
+const MCP_MODES: readonly AgentMcpMode[] = ["studio", "execute"];
 
 // First arguments that are not sessions: management subcommands and version
 // or help flags go through untouched.
@@ -180,9 +181,10 @@ function tomlStringArray(values: readonly string[]): string {
 }
 
 /** The `-c` value that adds codara-studio to a Codex launch. The key is unquoted: a quoted segment keeps its quotes. */
-export function codexStudioServerOverride(mode: AgentMcpMode): string {
+export function codexStudioServerOverride(mode: AgentMcpMode, chat = false): string {
   const spec = codaraStudioServerSpec(mode);
-  const env = Object.entries(spec.env)
+  // Codex starts MCP servers with a cleared environment, so the chat mark goes here.
+  const env = Object.entries({ ...spec.env, ...(chat ? CHAT_ENV : {}) })
     .map(([key, value]) => `${key}=${tomlString(value)}`)
     .join(",");
   return (
@@ -545,13 +547,15 @@ export function codexLaunchArgs(input: {
   mode?: AgentMcpMode;
   /** A directory Codara itself launches Codex in; the user's own folders are never pre-trusted. */
   trustCwd?: string | null;
+  /** The session runs in Studio's Chat, not in a terminal. */
+  chat?: boolean;
 }): string[] {
   if (!state) return [];
   const first = input.userArgs[0];
   if (first !== undefined && CODEX_PASS_THROUGH.has(first)) return [];
   const out: string[] = [];
   if (!readSparkBuiltinOptOuts().has("codex")) {
-    out.push("-c", codexStudioServerOverride(input.mode ?? "studio"));
+    out.push("-c", codexStudioServerOverride(input.mode ?? "studio", input.chat));
   }
   for (const server of state.separateBrowserTools?.codexServers ?? []) {
     try {

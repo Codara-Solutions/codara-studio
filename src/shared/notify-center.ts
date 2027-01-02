@@ -17,7 +17,6 @@ import type {
 const NEEDS_YOU_KINDS: ReadonlySet<NotifyKind> = new Set([
   "run.blocked",
   "terminal.agent.needs-input",
-  "automation.blocked",
   "worktree.setup-approval",
   "session.relay",
   "git.actions-approval",
@@ -26,7 +25,6 @@ const NEEDS_YOU_KINDS: ReadonlySet<NotifyKind> = new Set([
 const FAILED_KINDS: ReadonlySet<NotifyKind> = new Set([
   "run.failed",
   "terminal.agent.failed",
-  "automation.failed",
   "git.ci-failed",
   "git.actions-failed",
 ]);
@@ -34,7 +32,6 @@ const FAILED_KINDS: ReadonlySet<NotifyKind> = new Set([
 const DONE_KINDS: ReadonlySet<NotifyKind> = new Set([
   "run.complete",
   "terminal.agent.done",
-  "automation.finished",
   "git.actions-complete",
 ]);
 
@@ -91,9 +88,8 @@ export function notificationLink(value: unknown): string | null {
 export const workspaceMuteKey = (workspaceId: string): string => `workspace:${workspaceId}`;
 export const sourceMuteKey = (sourceKey: string): string => `source:${sourceKey}`;
 export const agentMuteKey = (agentId: string): string => `agent:${agentId}`;
-export const jobMuteKey = (jobId: string): string => `job:${jobId}`;
 // The mute keys main accepts from a renderer.
-export const MUTE_KEY_PATTERN = /^(?:workspace|source|agent|job):./;
+export const MUTE_KEY_PATTERN = /^(?:workspace|source|agent):./;
 
 export type MuteEvent = Pick<NotifyEvent, "kind" | "sourceKey" | "target" | "title">;
 
@@ -103,11 +99,9 @@ export type MuteEvent = Pick<NotifyEvent, "kind" | "sourceKey" | "target" | "tit
 const AGENT_STATUS = /\s+(?:[\u2014\u2013-]\s+)?(?:finished\b.*|needs (?:you|input)\b.*|stopped\b.*|failed\b.*|is waiting\b.*)$/i;
 
 // Who raised an event, across panes and workspaces: the agent CLI in a
-// terminal, Cora for runs, the automation loop for automations. Null when a
-// title names no agent (a bare "Agent" from an unknown runtime).
+// terminal, Cora for runs. Null when a title names no agent (a bare "Agent" from an unknown runtime).
 export function agentOf(event: Pick<NotifyEvent, "kind" | "title">): { id: string; label: string } | null {
   if (event.kind.startsWith("run.")) return { id: "cora", label: "Plan runs" };
-  if (event.kind.startsWith("automation.")) return { id: "automations", label: "Automations" };
   if (!event.kind.startsWith("terminal.agent.")) return null;
   const head = (event.title || "").split(" \u00b7 ")[0].trim();
   const label = head.replace(AGENT_STATUS, "").trim();
@@ -126,7 +120,6 @@ export function muteKeysFor(event: MuteEvent): string[] {
   if (workspaceId) keys.push(workspaceMuteKey(workspaceId));
   const agent = agentOf(event);
   if (agent) keys.push(agentMuteKey(agent.id));
-  if (event.target.type === "automation" && event.target.jobId) keys.push(jobMuteKey(event.target.jobId));
   return keys;
 }
 
@@ -149,8 +142,7 @@ export function isOpenQuestion(entry: Pick<NotificationCenterEntry, "kind" | "se
 export type IsGone = (entry: NotificationCenterEntry) => boolean;
 
 // A notice that asks nothing (finished work, a push, a pull request opened,
-// green checks, a loom's own message) stops mattering a day after it
-// arrived, seen or not.
+// green checks) stops mattering a day after it arrived, seen or not.
 export const NOTICE_MAX_AGE_MS = 24 * 60 * 60_000;
 
 // Whether a row still matters now, and so sits in the center's main list;
@@ -239,19 +231,14 @@ export function summarizeCenter(
   return { ...countCenter(list, mutes, now), mutes: activeMutes(mutes, now) };
 }
 
-// Whether a row's target is the exact surface on screen. Only a visible run,
-// the selected terminal pane and the page of the automation itself count:
-// being in a workspace, or on the Automations hub showing another
-// automation, says nothing about whether a particular alert was seen.
-// A loom "Notify" step is the user's own message to themselves and a
-// teammate push has no single surface, so neither is ever acknowledged by
-// looking.
+// Whether a row's target is the exact surface on screen. Only a visible run
+// and the selected terminal pane count: being in a workspace says nothing
+// about whether a particular alert was seen. A teammate push has no single
+// surface, so it is never acknowledged by looking.
 export function isTargetViewed(
   target: NavigationTarget,
   view: NotificationViewSnapshot,
-  kind?: NotifyKind,
 ): boolean {
-  if (kind === "automation.step") return false;
   if (target.type === "workspace") return false;
   if (target.type === "terminal") {
     return (
@@ -260,17 +247,6 @@ export function isTargetViewed(
       target.tabId === view.terminal.tabId &&
       target.paneId === view.terminal.paneId
     );
-  }
-  // A loom's own alerts (finished, failed, blocked) carry its pass's run,
-  // which has no chat tab, so its page is the surface they are seen on.
-  if (
-    target.type === "automation" &&
-    target.jobId &&
-    view.automation &&
-    target.jobId === view.automation.jobId &&
-    (!target.workspaceId || target.workspaceId === view.automation.workspaceId)
-  ) {
-    return true;
   }
   const runId = target.runId;
   if (!runId || runId !== view.visibleRunId) return false;

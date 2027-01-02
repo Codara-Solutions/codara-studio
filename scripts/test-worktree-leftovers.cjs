@@ -602,7 +602,7 @@ async function main() {
       try {
         const result = await click("unplaced");
         assert.equal(result.status, "refused");
-        assert.equal(result.message, "node server.js (pid 6363) runs in it, and its folder cannot be read. Stop it yourself, then Clean up again.");
+        assert.equal(result.message, "node server.js (pid 6363) runs in it, and its folder cannot be read. Stop it yourself, then try again.");
         assert.equal(fake.signals.length, signalled);
         assert.equal(fs.existsSync(unplaced), true);
       } finally {
@@ -840,7 +840,7 @@ async function main() {
           const facts = await real.facts(child.pid);
           assert.equal(facts.cwd, null, "unknown, not the look-alike");
           const [entry] = await leftovers.describeLeftovers(real, lookalike, [child.pid], new Map());
-          assert.equal(entry.blocked, "its folder cannot be read. Stop it yourself, then Clean up again");
+          assert.equal(entry.blocked, "its folder cannot be read. Stop it yourself, then try again");
           const scan = await agent.scanProcessesUnderCwds([lookalike], { appPid: 0x3ffffe, sessionPids: [] });
           assert.equal(scan.get(lookalike).some((use) => use.pid === child.pid), false, "not placed inside");
           assert.equal(scan.cwdUnknown?.get(lookalike)?.some((use) => use.pid === child.pid), true, "kept as unknown");

@@ -136,7 +136,7 @@ test("merged and missing worktrees leave the rail cleanly", async ({}, testInfo)
 
     // Merged worktrees fold under their project: one line says how many.
     const fold = page.locator('[data-rail-children-of="ws-repo"]').getByTestId("workspace-merged-fold");
-    await expect(fold).toContainText("1 merged", { timeout: 30_000 });
+    await expect(fold).toContainText("1 already in main", { timeout: 30_000 });
     await expect(page.locator('[data-workspace-id="ws-merged"]')).toHaveCount(0);
     await fold.getByTestId("workspace-merged-toggle").click();
     await expect(row("ws-merged").getByTestId("workspace-merged")).toBeVisible({ timeout: 30_000 });
@@ -264,8 +264,8 @@ test("Clean up on the merged fold always says what it did", async ({}, testInfo)
     const notice = (id: string) => page.locator(`[data-rail-children-of="${id}"]`).getByTestId("workspace-merged-notice");
     const list = page.locator(".spark-workspace-list").first();
     await expect(row("ws-repo")).toBeVisible({ timeout: 30_000 });
-    await expect(fold("ws-repo")).toContainText("1 merged", { timeout: 30_000 });
-    await expect(fold("ws-other")).toContainText("1 merged", { timeout: 45_000 });
+    await expect(fold("ws-repo")).toContainText("1 already in main", { timeout: 30_000 });
+    await expect(fold("ws-other")).toContainText("1 already in main", { timeout: 45_000 });
     await takeScreenshot(list, { path: testInfo.outputPath("rail-clean-up-before.png") });
 
     await test.step("test output alone does not hold a merged worktree back", async () => {
@@ -328,7 +328,7 @@ test("Clean up on the merged fold always says what it did", async ({}, testInfo)
 
     await test.step("the maker's tab working inside a merged worktree holds it, and is named", async () => {
       await cdTo(held.path, 40);
-      await expect(fold("ws-repo")).toContainText("1 merged", { timeout: 30_000 });
+      await expect(fold("ws-repo")).toContainText("1 already in main", { timeout: 30_000 });
       await fold("ws-repo").getByTestId("workspace-merged-clean-up").click();
       await expect(notice("ws-repo")).toContainText("The agent in the tab “usage agent” in Repo works in it. Close that tab first.", { timeout: 30_000 });
       await takeScreenshot(list, { path: testInfo.outputPath("rail-clean-up-held.png") });
@@ -387,7 +387,6 @@ test("Clean up stops a program left running in a merged worktree, after naming i
   const served = await mergedTree("served", "feature/demo");
   const plain = await mergedTree("plain", "feature/plain");
   const drafted = await mergedTree("drafted", "feature/drafted");
-  await writeFile(join(drafted, "notes.txt"), "draft\n");
   // The server script lives outside the worktree, which holds nothing uncommitted.
   await writeFile(join(bin, "server.js"), "setInterval(() => {}, 1000);\n");
   const server = spawn(process.execPath, [join(bin, "server.js")], { cwd: served, detached: true, stdio: "ignore" });
@@ -433,7 +432,7 @@ test("Clean up stops a program left running in a merged worktree, after naming i
     const setTheme = (page: Page, mode: "dark" | "light") =>
       page.evaluate((next) => {
         const root = document.documentElement;
-        root.dataset.theme = next === "light" ? "codara-daylight" : "codara-classic";
+        root.dataset.theme = next === "light" ? "graphite-light" : "graphite";
         root.dataset.themeMode = next;
         root.classList.toggle("light", next === "light");
       }, mode);
@@ -454,12 +453,14 @@ test("Clean up stops a program left running in a merged worktree, after naming i
       await page.waitForLoadState("domcontentloaded");
       const fold = page.locator('[data-rail-children-of="ws-repo"]').getByTestId("workspace-merged-fold");
       const notice = page.locator('[data-rail-children-of="ws-repo"]').getByTestId("workspace-merged-notice");
-      await expect(fold).toContainText("3 merged", { timeout: 30_000 });
+      await expect(fold).toContainText("3 already in main", { timeout: 30_000 });
+      // Written after the rail read it as merged: Remove is what finds it.
+      await writeFile(join(drafted, "notes.txt"), "draft\n");
 
       const confirm = page.getByTestId("workspace-merged-clean-up-confirm");
       const ask = async () => {
         await fold.getByTestId("workspace-merged-clean-up").click();
-        await expect(confirm).toContainText("Clean up 2 merged worktrees?", { timeout: 30_000 });
+        await expect(confirm).toContainText("Remove 2 merged worktrees?", { timeout: 30_000 });
         await expect(confirm).toContainText(`Demo server: stops node server.js (pid ${serverPid}), running`);
         await expect(confirm.locator("li", { hasText: "Plain copy" })).toHaveText("Plain copy");
         await expect(notice).toContainText("Drafted copy: It has uncommitted work (notes.txt). Commit it, or use Delete to review it.");
@@ -475,16 +476,15 @@ test("Clean up stops a program left running in a merged worktree, after naming i
       await shots(page, "rail-clean-up-stop-confirm", 1280);
       expect(alive(serverPid)).toBe(true);
 
-      await confirm.getByRole("button", { name: "Stop and clean up" }).click();
+      await confirm.getByRole("button", { name: "Stop and remove" }).click();
       // The button counts through them while it works.
-      await expect(fold.getByTestId("workspace-merged-clean-up")).toHaveText(/^Cleaning [12] of 2…$/);
-      await expect(fold).toContainText("1 merged", { timeout: 60_000 });
-      await expect(fold.getByTestId("workspace-merged-clean-up")).toHaveText("Clean up");
+      await expect(fold.getByTestId("workspace-merged-clean-up")).toHaveText(/^Removing [12] of 2…$/);
+      // Uncommitted work takes the third out of the group; why it stayed is still said.
+      await expect(fold).toHaveCount(0, { timeout: 60_000 });
       await expect.poll(() => alive(serverPid), { timeout: 10_000 }).toBe(false);
       expect(existsSync(served)).toBe(false);
       expect(existsSync(plain)).toBe(false);
       expect(branchExists(repo, "feature/demo", gitEnv)).toBe(false);
-      await fold.getByTestId("workspace-merged-toggle").click();
       await expect(page.locator('[data-workspace-id="ws-drafted"]')).toBeVisible();
       await expect(page.locator('[data-workspace-id="ws-served"]')).toHaveCount(0);
       await expect(page.locator('[data-workspace-id="ws-plain"]')).toHaveCount(0);

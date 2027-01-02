@@ -1,7 +1,7 @@
 // Cora Board model — the pure card/board logic for the PER-CHAT kanban.
 //
 // The board itself now lives on RunState.board and is persisted by run-store
-// through commitRunChange (exactly like the whiteboard), so this module holds
+// through commitRunChange, so this module holds
 // no storage of its own. It owns three things:
 //
 //   1. Normalization: coercing untrusted card lists (renderer IPC payloads,
@@ -314,34 +314,6 @@ export function applyUserBoardUpdate(
     stampAuthor: "user",
     carryMissingText: true,
   });
-}
-
-// ── Board nudge note ────────────────────────────────────────────────────────
-
-/**
- * The synthetic note run-store's nudge injects when queued cards are handed to
- * the chat's manager. WORDING IS LOAD-BEARING: the note is delivered as a
- * user-authored turn, and run-store's plan-rewrite heuristics
- * (user-intent.ts hasExplicitParallelAgentIntent) key on phrases like
- * "spawn ... workers" and "parallel" in user text. Those heuristics skip
- * boardNote messages at the root, but the instruction sentence still avoids
- * the trigger vocabulary so a copy of it (a compaction summary, a quote in a
- * reply) can never arm them either. Pinned by scripts/test-board-nudge.cjs.
- */
-export function composeBoardNudgeMessage(cards: BoardCard[]): string {
-  const shown = cards.slice(0, 20);
-  const lines = shown.map((card) => `- "${card.title}" (card ${card.id})`);
-  const extra = cards.length > shown.length ? `\n...and ${cards.length - shown.length} more.` : "";
-  const lead =
-    cards.length === 1
-      ? "[Cora Board] A card is queued on this chat's board:"
-      : `[Cora Board] ${cards.length} cards are queued on this chat's board:`;
-  return (
-    `${lead}\n${lines.join("\n")}${extra}\n\n` +
-    "Read the board with codara_board_get, enrich each queued card into a well scoped brief, " +
-    "delegate the cards with codara_spawn_workers (independently where possible), and keep the " +
-    "card lanes updated with codara_board_update as the work progresses."
-  );
 }
 
 // ── Legacy workspace-board adoption ─────────────────────────────────────────

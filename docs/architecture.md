@@ -3,7 +3,7 @@
 Codara Studio is an Electron app. This page explains how its parts fit
 together and why they are built that way. To find a file, use the
 [codebase tour](./codebase-tour.md). For the words used here (run, step,
-worker, loom, account), see the [glossary](./glossary.md).
+worker, account), see the [glossary](./glossary.md).
 
 ## Processes and trust boundaries
 
@@ -11,7 +11,7 @@ worker, loom, account), see the [glossary](./glossary.md).
 |---|---|---|
 | Main | `src/main/` | Windows, IPC, terminals (node-pty), the agent socket, orchestration, notifications, remote access, auto-update. |
 | Preload | `src/preload/index.ts` | Exposes `window.spark`, a typed bridge of about 280 methods. Each method wraps one IPC call (almost always `ipcRenderer.invoke`) or an event subscription with a channel prefix. The raw `ipcRenderer` is never exposed. |
-| Renderer | `src/renderer/src/` | React 18 UI. xterm.js with the WebGL addon draws terminals, CodeMirror is the editor, and `@xyflow/react` draws run graphs and looms. |
+| Renderer | `src/renderer/src/` | React 18 UI. xterm.js with the WebGL addon draws terminals and CodeMirror is the editor. |
 | Preview guests | `<webview>` tags | Chromium pages with node integration off and a locked preload. Agents drive them through the `codara_preview_*` tools. |
 | Child processes | spawned by main | Shells and agent CLIs in PTYs, Cora's Pi processes, `git`, `gh`, `ripgrep`. The CLIs start the MCP server themselves. |
 
@@ -35,7 +35,8 @@ Only the app's own page may call main:
 
 - **16 ms coalescing.** Output is batched and sent to the renderer as one
   `Uint8Array` per pane, which keeps IPC traffic bounded when an agent
-  repaints its screen many times a second.
+  repaints its screen many times a second. Output within 100 ms of a keystroke
+  waits 2 ms instead (at most once per 16 ms), so typing echoes at once.
 - **Backpressure at 256,000 unacknowledged bytes.** The renderer acknowledges
   what it has drawn. Past that mark main pauses the PTY, and it resumes it
   below 64,000 bytes. A fast producer therefore cannot flood a slow window.
@@ -101,8 +102,8 @@ start. That file is how anything running on the machine for you finds the
 app: the MCP server, the `cora` CLI, Cora's Pi processes. Terminals get only
 their pane id (`SPARK_AGENT_PANE_ID`), never the token, so programs a pane
 runs do not inherit it; a program running as you can still read the file. The
-methods cover terminals, preview, chat, accounts, runs, workers,
-automations and boards. A dev-only `app.*` namespace lets you inspect the UI
+methods cover terminals, preview, chat, accounts, runs, workers
+and boards. A dev-only `app.*` namespace lets you inspect the UI
 from a terminal. Runs of imported pull requests get a scoped token instead,
 limited to a list of methods (`agent-socket-capabilities.ts`).
 
@@ -155,11 +156,11 @@ checks the same permission before its storage tool touches page storage),
 and no command that reaches other tabs. Large results (screenshots, bodies, traces) go to
 `<codaraHome>/workspace-data/<workspace>/` and the tool returns the path.
 
-What the user sends from the UI (a picked element, a comment, a screenshot)
+What the user sends from the UI (a review, a git problem to fix)
 goes through `agent-delivery.ts`: one bracketed paste into the chosen pane's
 agent, whatever its runtime, not submitted unless the user pressed Send; a
 message in a Cora chat; or an inbox an agent pulls with
-`codara_preview_inbox`. Page text in it (element names, text, titles) loses
+`codara_preview_inbox`. The text loses
 its control characters first, and every bracketed paste Codara writes goes
 through `src/shared/terminal-text.ts`, which removes paste markers until none
 is left, so text from a page can never end the paste and run as keystrokes.
@@ -168,10 +169,8 @@ is left, so text from a page can never end the paste and run as keystrokes.
 
 | Mode | Who gets it | Tools |
 |---|---|---|
-| unset (studio) | a CLI you run yourself, and Cora's chat workers (the worker extension narrows it further, `worker-policy.ts`) | preview, terminals, board, whiteboard; a CLI outside a Cora chat also gets the worktree tools |
-| `execute` | Cora's manager in a chat | the studio tools plus orchestration (spawn and wait for workers, ask the user, complete), managing automations, and the worktree tools |
-| `automation` | Cora's manager in an automation run | the studio tools plus the automation tools |
-| `worker` | workers of automation (loom) runs | the studio tools without board and whiteboard writes, plus `codara_ask_user` and `codara_request_next_iteration` |
+| unset (studio) | a CLI you run yourself, and Cora's chat workers (the worker extension narrows it further, `worker-policy.ts`) | preview, terminals, board; a CLI outside a Cora chat also gets the worktree tools |
+| `execute` | Cora's manager in a chat | the studio tools plus orchestration (spawn and wait for workers, ask the user, complete) and the worktree tools |
 
 The full list is in [mcp-tools.md](./mcp-tools.md). `cli/cora.cjs` speaks
 the same JSON-RPC (`cli/lib/rpc.cjs`). When the app is closed, it reads run
@@ -188,9 +187,9 @@ fakes, against real throwaway repositories.
 Who is asking comes from the launch environment only. The MCP server stamps
 `runId` (from `SPARK_RUN_ID`), the caller's pane and pid, the client name from
 `initialize`, and a role from its mode: `manager` for `execute` and a direct
-Cora chat, `worker`, `automation`, `talk` for any other process with a run id,
-and `studio` otherwise. The socket refuses workers and automation, and accepts
-a run id only from a manager whose run is active and is not an automation.
+Cora chat, `talk` for any other process with a run id (a chat's workers
+included), and `studio` otherwise. The socket refuses `talk`, and accepts a
+run id only from a manager whose run is active.
 The repository is the caller's: its run's workspace, or the workspace of the
 pane it runs in, resolved to the repository root (a caller inside an agent
 worktree acts on the same repository). Imported pull-request runs are refused
@@ -336,8 +335,8 @@ ride the manager's system prompt (`resources/pi-cora/user-rules.ts`), read
 once per process. A direct chat gets the same file, appended to its worker's
 prompt (`resources/pi-cora/worker.ts`), and the Cora manager's MCP servers
 rather than the Pi worker list (`isDirectChatLaunch` in
-`pi-runtime-electron.ts`). A worker the manager delegates to, a workflow
-agent and a loom worker get neither; imported pull requests get no rules
+`pi-runtime-electron.ts`). A worker the manager delegates to
+gets neither; imported pull requests get no rules
 and no skills.
 
 **Manager and workers.** Each chat has one manager Pi process, loaded with
@@ -364,18 +363,21 @@ terminals: interactive Claude Code, Codex, Grok or Pi sessions for you to drive
 (`codara_spawn_terminals`), and terminals the agent drives itself
 (`codara_terminal_create`, tracked by `agent-terminal-lifecycle.ts` and
 closed when the run ends).
-Any agent can also start a session (`codara_session_start`): a real agent CLI
-in a tab of any workspace, with its brief submitted and its final message
-reported back (`agent-sessions.ts`). It is such a terminal, kept after its
-caller ends.
+Any agent can also start a session (`codara_session_start`): a real agent in
+any workspace, with its brief submitted and its final message reported back
+(`agent-sessions.ts`), kept after its caller ends. It runs on the Chat engine
+and has no tab. Its session id (`as-...`) is also its pane id, so the engine,
+Subagents, permission limits and the delivery of its answer find it the way they
+find any pane, and "Open as tab" gives a real tab that same pane id.
+`record.chat` marks such a session. One the engine cannot run is a terminal.
 
 **Direct lane.** A chat's first message goes through `shouldUseDirectExecution`
 (`direct-execution.ts`). A bounded request (a question, a focused fix) runs as
 one direct worker that answers you itself, without a manager turn or a
 verifier. That worker is the chat, so it knows what the manager would: the
 user's global rules, the project's instruction files (Pi loads them for the
-working folder) and the manager's MCP servers. Broad, parallel, plan-shaped or Studio-surface requests (whiteboard,
-board, scheduling) start the manager instead, and a direct chat switches to
+working folder) and the manager's MCP servers. Broad, parallel, plan-shaped or Studio-surface requests
+(board, scheduling) start the manager instead, and a direct chat switches to
 the manager in place when a follow-up needs it. In Auto mode the manager also
 makes small, low-risk edits (one to three files) itself and spawns workers
 only for real work; the `coraAlwaysVerifyEdits` setting (Capability Center > Behavior) restores
@@ -419,7 +421,7 @@ verbatim user messages forward into later compactions. `scripts/test-compaction-
 240-tool-call runs through all of it.
 
 **Run store.** `run-store.ts` is the state machine for runs: steps, worker
-tasks and attempts, human messages, questions, the board, the whiteboard.
+tasks and attempts, human messages, questions, the board.
 At about 20,000 lines it is the largest file in the repository. A run lives
 in `~/.codarastudio/runs/<id>/run.json`, and every change is also appended to
 `events.jsonl` (`event-log.ts`). The same events stream to the UI, so the
@@ -444,81 +446,15 @@ previous reply. A request covers the messages queued when it was made, so a
 turn that already took them is never stopped for a later message. Workers
 keep running, and Pi's process is reused once it confirms it is idle;
 `resources/pi-cora/index.ts` passes the turn's abort to
-`codara_wait_for_workers` and `codara_wait_for_automation` so a long wait
-does not keep Pi busy. Waiting for Pi to accept the prompt matters: a turn
+`codara_wait_for_workers` so a long wait does not keep Pi busy. Waiting for Pi to accept the prompt matters: a turn
 stopped in its preflight can still record that prompt after the next turn
 sent it again.
 
-**Automations and looms.** `scheduler.ts` arms triggers (cron, interval,
-folder, git, pull requests, manual, and others). `automation-loop.ts` starts
-iterations.
-`loom-graph.ts`, `loom-resolve.ts` and `loom-steps.ts` run a loom's graph of
-workers, guards, merges and fixed steps (shell, script, HTTP, file,
-notification).
-
-An automation can opt in to its own branch (`automation-branch.ts`): each cycle
-gets a new branch in a separate worktree under the managed worktrees folder, and
-when the loop ends its work is committed and, if it went well and the automation
-asked, pushed as a draft pull request. It never falls back to the user's
-checkout: if the worktree cannot be made, the run does not start. Pull requests
-from these branches never start a pull request trigger.
-
-The pull request trigger (`github-trigger.ts`) polls the repository behind the
-workspace's origin remote through the user's own `gh`, with conditional reads so
-a quiet minute costs no rate limit. It keeps what it acted on in the job, so
-events from while the app was closed still fire and nothing fires twice. Only
-authors GitHub lists as owner, member or collaborator count, and a pull
-request's title, branch and check names reach a worker only as labelled data and
-never reach a step's shell command.
-
-Before a pass that a trigger or a cadence loop starts, `automation-loop.ts`
-runs the automation's optional precheck (`automation-precheck.ts`: one shell
-command with a timeout, its process tree killed on timeout). A non-zero exit
-records a skip in the job's `skips` list instead of starting a run. Cron and
-interval fires go through `scheduler.ts`'s `onScheduledFire`, which uses
-`automation-catchup.ts` to tell a punctual fire from a late one (croner fires
-the time it was waiting for when the computer wakes up). At start and on the
-`powerMonitor` resume event, `catchUpScheduledJobs` counts the scheduled times
-since each job's last check (`scheduleCheckedAt`, persisted in
-`scheduler.json`) and applies the job's missed-run policy: one catch-up pass
-or one skip record, never a burst.
-
-**Workflows.** A workflow is a JavaScript file that fans work out to many
-agents: `agent(prompt, {schema, label, isolation, model})`, `parallel`,
-`pipeline`, `phase`, `log` and `args`, with a literal `meta` header.
-`workflow-sandbox.ts` runs the script in QuickJS (WebAssembly) inside a
-worker thread (`workflow-sandbox-worker.ts`, built to `out/main/`) with no
-`require`, filesystem, network, timers or randomness; every `agent` call
-becomes a message to the main process. The thread bounds what reaches main:
-the size of one call, the calls still waiting for an answer, and the number
-of `log`/`phase` notes. `workflow-runtime.ts` journals each call's issue
-and result (`workflow-journal.ts`), so a resumed run replays the finished
-calls from the journal and runs only the rest; a script edited between runs
-replays up to the first call that differs. `workflow-driver.ts` owns runs: it
-creates a `direct` run with a `workflow` block, launches each agent as an
-ordinary worker attempt (`launchWorkflowAgentTask` in `run-store.ts`),
-validates schema results with ajv (`workflow-schema.ts`), and maps a failed
-or invalid agent to `null` so one failure never ends the script.
-`isolation: "worktree"` gives the agent its own checkout of `HEAD`
-(`workflow-worktree.ts`). Caps (agents, concurrency, token and dollar
-ceilings, machine slots) are checked when a call is issued and when it
-launches (`workflow-admission.ts`, `workflow-estimate.ts`); a script that
-keeps calling `agent()` after its calls were refused fails. The spend counts
-agents a Stop cut off and results a resumed run could not reuse (journaled as
-`abandoned`), so it survives Stop and Resume. Cancel and Delete remove the
-isolated checkouts an app restart left behind, committing their edits to
-their branches first. `codara-heavy` serializes builds and test runs across agents under a memory
-cap. A quit suspends live workflow runs (`suspendWorkflowRunsForQuit`) before
-the run store kills their agents, so a killed agent is never journaled as an
-answer. On boot `recoverWorkflowRuns` salvages finished reports and parks every
-live workflow run as paused; nothing restarts until the user resumes. Saved
-workflows come from the app's built-ins, the user's Codara home and
-`<repo>/.codara/workflows` (`workflow-registry.ts`). Cora proposes and runs
-them through `codara_workflow_*` (execute roster only; `workflow.run` and
-`workflow.save` ask the user first, `workflow.resume` asks before switching a
-run to an edited saved script, and both start only the source the user was
-shown), and the Automations hub's Workflows tab
-shows saved workflows, runs and a progress tree with Stop and Resume.
+**Runs left by Automations.** Studio had automations and workflows until
+December 2026. Their definitions (`scheduler.json`) and runs stay on disk
+untouched, but nothing reads or starts them: `isRetiredRun` in `run-store.ts`
+hides a saved run that carries an `automationId` or a `workflow` block, so it
+is never listed, resumed, recovered or deleted.
 
 **Prompts.** Cora's system prompt is built by `buildCoraPiSystemPrompt` in
 `resources/pi-cora/prompt.ts`. Worker briefs come from `worker-prompt.ts`.
@@ -632,8 +568,8 @@ pointer. No step adds, pairs or adopts an account.
 
 ## Notifications
 
-`src/main/notify/` is one pipeline for run events, terminal-agent turns and
-automations:
+`src/main/notify/` is one pipeline for run events and terminal-agent
+turns:
 
 - `policy.ts` decides whether to deliver. Nothing is shown while you watch
   the exact source; for a finished terminal turn, a split that is on screen
@@ -660,7 +596,7 @@ automations:
   question the window finds gone for two seconds is settled in main too
   (`notify:settle`), so the dock badge never counts a question the bell
   does not. Mutes match by source, workspace, agent (`agent:claude-code`,
-  `agent:cora`, from the event's kind and title) and automation job.
+  `agent:cora`, from the event's kind and title).
 
 Phone delivery goes through `remote-access/phone-notify.ts`.
 

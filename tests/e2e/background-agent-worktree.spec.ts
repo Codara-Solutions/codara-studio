@@ -101,8 +101,8 @@ test("a background agent working in another workspace's repository shows on that
       const external = page.locator(`[data-rail-children-of="ws-repo"] [data-testid="workspace-external-worktree"]`);
       await expect(external).toHaveCount(1, { timeout: 30_000 });
       await expect(external).toHaveAttribute("data-path", outside);
-      await expect(external).toContainText("feat/by-hand");
-      await expect(external.getByTestId("external-worktree-line")).toContainText("External worktree");
+      await expect(external).toContainText("by-hand");
+      await expect(external.getByTestId("external-worktree-line")).toHaveText("External");
     });
 
     await test.step("codara_worktree_create with workspace asks once, then makes the worktree in Repo", async () => {
@@ -137,7 +137,7 @@ test("a background agent working in another workspace's repository shows on that
       await expect(row.getByTestId("worktree-background-agent")).toHaveText(/^Claude subagent · from Notes/, { timeout: 15_000 });
       const line = row.getByTestId("worktree-agent-line");
       await expect(line).toHaveAttribute("data-state", "working");
-      await expect(line).toContainText("working");
+      await expect(line).toContainText("Working");
       await expect(line).toContainText("Tests pass, opening the PR");
       // Notes' own row does not carry it: the coordinator's terminal is there, the work is in Repo.
       await expect(page.locator('[data-workspace-id="ws-notes"]')).not.toContainText("Tests pass");
@@ -151,17 +151,13 @@ test("a background agent working in another workspace's repository shows on that
       expect(refused.hint).toMatch(/codara_worktree_create/);
     });
 
-    await test.step("in review, it reads done; the Agents tab lists it under Repo", async () => {
+    await test.step("in review, it reads done; the Agents tab, for open agents only, does not list it", async () => {
       await request("workspace.status", { ...caller, worktree: made.path, status: "in_review", note: "PR #1 is up" });
       const row = page.locator(`[data-workspace-id="${made.workspaceId}"]`);
       await expect(row.getByTestId("worktree-agent-line")).toHaveAttribute("data-state", "done", { timeout: 15_000 });
       await page.getByRole("tablist", { name: "Rail view" }).getByRole("tab", { name: /^Agents/ }).click();
-      const card = page.locator(`[data-agent-card="worktree:${made.workspaceId}"]`);
-      await expect(card).toBeVisible({ timeout: 15_000 });
-      // A row in Done is one line: its workspace and state are spoken.
-      await expect(card).toContainText("Fix the parser");
-      await expect(card.locator("[data-agent-card-open]")).toHaveAttribute("aria-label", /, done, .* in Repo/);
-      await shot(page, "agents-tab-background-agent.png", ".agent-inbox", ".agent-inbox");
+      await expect(page.locator(".agent-inbox")).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator(`[data-agent-card="worktree:${made.workspaceId}"]`)).toHaveCount(0);
       await page.getByRole("tablist", { name: "Rail view" }).getByRole("tab", { name: /^Workspaces/ }).click();
     });
 
@@ -210,7 +206,7 @@ test("a background agent working in another workspace's repository shows on that
       await expect(external).toContainText("Need the staging key", { timeout: 15_000 });
       await external.click();
       await expect(external).toHaveCount(0, { timeout: 30_000 });
-      const adopted = page.locator(`[data-rail-children-of="ws-repo"] [data-copy-branch="true"]`, { hasText: "feat/by-hand" });
+      const adopted = page.locator(`[data-rail-children-of="ws-repo"] [data-copy-branch="true"]`, { hasText: "by-hand" });
       await expect(adopted).toBeVisible({ timeout: 15_000 });
       const line = adopted.getByTestId("worktree-agent-line");
       await expect(line).toHaveAttribute("data-state", "needs-you", { timeout: 15_000 });

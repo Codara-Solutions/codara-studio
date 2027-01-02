@@ -14,6 +14,7 @@ interface Props {
   gitStatus: GitStatus | null;
   defaultShell: ShellInfo | null;
   platform: string;
+  home: string;
   workerCount: number;
   onOpenUsage: () => void;
 }
@@ -33,7 +34,6 @@ function BranchGlyph(): React.ReactElement {
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden
-      style={{ flex: "0 0 auto" }}
     >
       <circle cx="3.5" cy="3" r="1.6" />
       <circle cx="3.5" cy="11" r="1.6" />
@@ -44,15 +44,30 @@ function BranchGlyph(): React.ReactElement {
   );
 }
 
+// "~/work/app" for a folder inside the home folder; the tooltip has the rest.
+function shortPath(cwd: string, home: string): string {
+  if (!home || !cwd.startsWith(home)) return cwd;
+  const rest = cwd.slice(home.length);
+  return rest === "" || /^[\\/]/.test(rest) ? `~${rest}` : cwd;
+}
+
+// Squeezed, a name keeps this many letters before the bar clips anything else.
+function keepLetters(text: string): React.CSSProperties {
+  return { "--keep": Math.min(text.length, 9) } as React.CSSProperties;
+}
+
 // Memoized: App passes a memoized `workspace`, the shared git snapshot, the
-// `defaultShell`/`platform` state values, and a memoized `workerCount`. So the
-// status bar only re-renders when one of those genuinely changes — not on
-// every App re-render driven by unrelated state (run polls, color drags,
+// `defaultShell`/`platform`/`home` state values, and a memoized `workerCount`.
+// So the status bar only re-renders when one of those genuinely changes, not
+// on every App re-render driven by unrelated state (run polls, color drags,
 // orchestration events).
-function StatusBar({ workspace, gitStatus, defaultShell, platform, workerCount, onOpenUsage }: Props) {
+//
+// Four groups: the place, the machine, usage limits, activity. DESIGN.md,
+// "Status bar", says what each holds and what leaves first in a narrow window.
+function StatusBar({ workspace, gitStatus, defaultShell, platform, home, workerCount, onOpenUsage }: Props) {
   // Branch of the active workspace's repo. Detached HEAD shows the short hash
   // (GitStatus.branch already carries it) marked "detached"; a non-repo or
-  // still-loading workspace shows no branch segment at all rather than "—".
+  // still-loading workspace shows no branch segment at all.
   const branch = gitStatus?.isRepo ? gitStatus.branch : undefined;
   const branchSuffix =
     gitStatus?.detached && branch
@@ -60,141 +75,62 @@ function StatusBar({ workspace, gitStatus, defaultShell, platform, workerCount, 
       : gitStatus && (gitStatus.ahead > 0 || gitStatus.behind > 0)
         ? ` ${gitStatus.ahead > 0 ? `↑${gitStatus.ahead}` : ""}${gitStatus.behind > 0 ? `↓${gitStatus.behind}` : ""}`
         : "";
+  const name = workspace?.name ?? "No workspace";
+  const place = [
+    workspace ? `Workspace: ${workspace.name}` : "No workspace",
+    workspace?.cwd ? `Path: ${workspace.cwd}` : null,
+    defaultShell ? `Shell: ${defaultShell.label}` : null,
+    platform ? `OS: ${platform}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
 
-  const items: {
-    l: string;
-    v: string;
-    mono: boolean;
-    icon?: React.ReactElement;
-    title?: string;
-  }[] = [
-    { l: "WORKSPACE", v: workspace?.name ?? "—", mono: false },
-    ...(branch
-      ? [
-          {
-            l: "BRANCH",
-            v: `${branch}${branchSuffix}`,
-            mono: true,
-            icon: <BranchGlyph />,
-            title: gitStatus?.upstream
-              ? `${branch}, tracking ${gitStatus.upstream}`
-              : branch,
-          },
-        ]
-      : []),
-    { l: "PATH", v: workspace?.cwd ?? "—", mono: true },
-    { l: "SHELL", v: defaultShell?.label ?? "—", mono: true },
-    { l: "OS", v: platform || "—", mono: true },
-  ];
-  const right = [
-    { l: "AGENTS", v: String(workerCount).padStart(2, "0") },
-  ];
   return (
-    <div
-      className="studio-status"
-      style={{
-        flex: "0 0 auto",
-        height: 24,
-        background: "var(--panel)",
-        display: "flex",
-        alignItems: "stretch",
-        color: "var(--ink-dim)",
-      }}
-    >
-      <div
-        style={{
-          flex: "0 0 6px",
-          height: 6,
-          marginLeft: 10,
-          borderRadius: "50%",
-          alignSelf: "center",
-          background: workspace?.color || "var(--accent)",
-        }}
-        title={workspace?.name ? `Workspace: ${workspace.name}` : "No workspace"}
-      />
-      {items.map((it, i) => (
-        <div
-          key={i}
-          data-status-field={it.l}
-        >
-          {it.icon ?? (
+    <div className="studio-status">
+      <div className="studio-status__place">
+        <div className="studio-status__ident">
+          <div data-status-field="WORKSPACE" style={keepLetters(name)} title={place}>
             <span
-              style={{
-                color: "var(--muted)",
-                fontFamily: "var(--font-sans)",
-                fontWeight: 600,
-                fontSize: 9,
-                letterSpacing: "0.14em",
-                textTransform: "uppercase",
-              }}
+              className="studio-status__dot"
+              style={{ background: workspace?.color || "var(--accent)" }}
+              aria-hidden
+            />
+            <span className="studio-status__text">{name}</span>
+          </div>
+          {branch ? (
+            <div
+              data-status-field="BRANCH"
+              style={keepLetters(branch)}
+              title={gitStatus?.upstream ? `${branch}, tracking ${gitStatus.upstream}` : branch}
             >
-              {it.l}
-            </span>
-          )}
-          <span
-            style={{
-              color: "var(--ink-dim)",
-              fontSize: 10,
-              fontFamily: it.mono ? "var(--font-mono)" : "inherit",
-              fontWeight: it.mono ? 400 : 500,
-              fontVariantNumeric: "tabular-nums",
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              maxWidth: 360,
-            }}
-            title={it.title ?? String(it.v)}
-          >
-            {it.v}
-          </span>
+              <BranchGlyph />
+              <span className="studio-status__text">{`${branch}${branchSuffix}`}</span>
+            </div>
+          ) : null}
         </div>
-      ))}
-      <div style={{ flex: 1 }} />
-      <SystemMeters />
-      <KeepAwakeControl />
-      <UsageMeters onOpenUsage={onOpenUsage} />
-      <DevUpdateItem />
-      {/* Update control: invisible until a new version exists, then the
-          download glyph with progress ring / ready badge, one click to
-          restart into the update. Lives here at the bottom-right so the
-          chrome stays quiet. */}
-      <PortsChip workspace={workspace} />
-      <StatusChip workspace={workspace} />
-      <UpdateChip />
-      {right.map((it, i) => (
-        <div
-          key={i}
-          style={{
-            padding: "0 14px",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-          }}
-        >
-          <span
-            style={{
-              color: "var(--muted)",
-              fontFamily: "var(--font-sans)",
-              fontWeight: 600,
-              fontSize: 9,
-              letterSpacing: "0.14em",
-              textTransform: "uppercase",
-            }}
-          >
-            {it.l}
-          </span>
-          <span
-            style={{
-              color: "var(--ink-dim)",
-              fontSize: 10,
-              fontFamily: "var(--font-mono)",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {it.v}
-          </span>
-        </div>
-      ))}
+        {workspace?.cwd ? (
+          <div data-status-field="PATH" title={place}>
+            <span className="studio-status__text">{shortPath(workspace.cwd, home)}</span>
+          </div>
+        ) : null}
+      </div>
+      <div className="studio-status__group" data-status-group="machine">
+        <SystemMeters />
+        <KeepAwakeControl />
+      </div>
+      <div className="studio-status__group" data-status-group="usage">
+        <UsageMeters onOpenUsage={onOpenUsage} />
+      </div>
+      <div className="studio-status__group" data-status-group="activity">
+        <DevUpdateItem />
+        <PortsChip workspace={workspace} />
+        <StatusChip workspace={workspace} workerCount={workerCount} />
+        {/* Update control: invisible until a new version exists, then the
+            download glyph with progress ring / ready badge, one click to
+            restart into the update. Lives here at the bottom-right so the
+            chrome stays quiet. */}
+        <UpdateChip />
+      </div>
     </div>
   );
 }

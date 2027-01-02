@@ -40,8 +40,8 @@ type ListedProcess = Omit<OwnedProcessIdentity, "depth"> & {
   // them as unknown.
   sessionId?: number;
   processGroupId?: number;
-  // Exited and not yet reaped by its parent (state Z in /proc). Only the
-  // /proc listing says so; absent means running or unknown.
+  // Exited and not yet reaped by its parent. The /proc listing and the macOS
+  // `ps` say so; absent means running or unknown.
   zombie?: true;
 };
 
@@ -64,10 +64,32 @@ export function psTimeEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.
 
 // The command-line listing is shared between polling callers (the terminal
 // notifier's sweep, once per pane) instead of forked per pane per tick.
-let cachedWithCommands: { at: number; list: readonly ListedProcess[] } | null =
+let cachedWithCommands: { startedAt: number; at: number; list: readonly ListedProcess[] } | null =
   null;
 let inflightWithCommands: Promise<readonly ListedProcess[] | null> | null =
   null;
+
+// The pollers ask every 2 to 3 s for as long as a terminal is open, and `ps`
+// reads every process of the machine each time. An agent that starts or ends
+// prints something, so while the asked panes neither print nor take input the
+// last listing still holds. One that slips through is found when it ages out.
+const QUIET_LISTING_MAX_AGE_MS = 15_000;
+// A program just launched may take this long to show in the listing.
+const QUIET_SETTLE_MS = 2_000;
+let paneActivityAt: ((rootPids: readonly number[]) => number | null) | null = null;
+
+/** `read`: when any of these panes last printed or took input; null when one is not a known pane. */
+export function setPaneActivityReader(read: typeof paneActivityAt): void {
+  paneActivityAt = read;
+}
+
+function quietListing(rootPids: readonly number[]): readonly ListedProcess[] | null {
+  if (!cachedWithCommands || Date.now() - cachedWithCommands.startedAt > QUIET_LISTING_MAX_AGE_MS) return null;
+  const activeAt = paneActivityAt?.(rootPids) ?? null;
+  return activeAt !== null && activeAt + QUIET_SETTLE_MS < cachedWithCommands.startedAt
+    ? cachedWithCommands.list
+    : null;
+}
 
 function safePid(pid: unknown): pid is number {
   return (
@@ -77,6 +99,10 @@ function safePid(pid: unknown): pid is number {
     pid !== process.pid
   );
 }
+
+// macOS has no arguments left for a program that has exited: `ps` prints
+// "<defunct>", or the bare name in parentheses while it is still going.
+const MAC_EXITED_RE = /^(?:<defunct>|\([^()]+\))$/;
 
 function parsePsOutput(stdout: string, lineRe: RegExp): ListedProcess[] {
   const processes: ListedProcess[] = [];
@@ -93,7 +119,9 @@ function parsePsOutput(stdout: string, lineRe: RegExp): ListedProcess[] {
       !startedAt
     )
       continue;
-    processes.push({ pid, parentPid, startedAt, command: match[4] ?? "" });
+    const command = match[4] ?? "";
+    const exited = process.platform === "darwin" && MAC_EXITED_RE.test(command.trim());
+    processes.push({ pid, parentPid, startedAt, command, ...(exited ? { zombie: true as const } : {}) });
   }
   return processes;
 }
@@ -381,7 +409,10 @@ export function processesUnder(
   rootPids: readonly number[],
   maxAgeMs = 0,
 ): Promise<readonly ListedProcess[] | null> {
-  if (!linuxChildrenFiles()) return listProcessesWithCommands(maxAgeMs);
+  if (!linuxChildrenFiles()) {
+    const quiet = maxAgeMs > 0 ? quietListing(rootPids) : null;
+    return quiet ? Promise.resolve(quiet) : listProcessesWithCommands(maxAgeMs);
+  }
   // An incomplete subtree is never an answer: the whole listing instead
   // (from /proc when that reads in full, else `ps`).
   return linuxSubtrees(rootPids).then((subtree) => subtree ?? listProcessesWithCommands(maxAgeMs));
@@ -405,13 +436,14 @@ export function listProcessesWithCommands(
     return Promise.resolve(cachedWithCommands.list);
   }
   if (inflightWithCommands) return inflightWithCommands;
+  const startedAt = Date.now();
   const read =
     process.platform === "linux"
       ? linuxProcessTable().then((list) => list ?? psListingWithCommands())
       : psListingWithCommands();
   inflightWithCommands = read
     .then((list) => {
-      if (list) cachedWithCommands = { at: Date.now(), list };
+      if (list) cachedWithCommands = { startedAt, at: Date.now(), list };
       return list;
     })
     .finally(() => {
@@ -608,6 +640,15 @@ export async function descendantProcessesWithCommands(
   const tree = buildTree(listed, rootPid);
   if (!tree) return null;
   return tree.members.filter((member) => member.pid !== rootPid);
+}
+
+/** Like descendantProcessesWithCommands, for several roots, which are listed too. */
+export async function processTreesWithCommands(
+  rootPids: readonly number[],
+  maxAgeMs = 0,
+): Promise<OwnedProcessIdentity[] | null> {
+  const listed = await processesUnder(rootPids, maxAgeMs);
+  return listed && rootPids.flatMap((pid) => buildTree(listed, pid)?.members ?? []);
 }
 
 /** `pid` and then its ancestors, nearest first. Null when `pid` is not listed. */

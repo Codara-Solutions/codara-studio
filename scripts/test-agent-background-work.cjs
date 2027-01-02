@@ -124,6 +124,9 @@ async function main() {
     const tracked = new BackgroundWork();
     tracked.applyHookList([{ id: "srv", type: "shell", status: "running", command: "npm run dev" }], 0);
     check("a lone service is known but not active", tracked.size === 1 && !tracked.isActive(0) && tracked.live(0).length === 0);
+    tracked.applyHookList([{ id: "srv", type: "shell", status: "running", command: "npm run dev", awaited: true }], 0);
+    check("the agent's own word beats the guess", tracked.isActive(0));
+    tracked.applyHookList([{ id: "srv", type: "shell", status: "running", command: "npm run dev", awaited: false }], 0);
     check("a service is left out of the summary", tracked.summary(0).shells === 0);
   }
 

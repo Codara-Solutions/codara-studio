@@ -193,6 +193,22 @@ function git(cwd, ...args) {
     const clean = await api.computeLaneChanges(repo, deps);
     assert.equal(clean.fileCount, 0);
 
+    // One file's lines, compared the way its counts are.
+    const linesOf = async (cwd, file) => {
+      const diff = await api.readLaneFileDiff(cwd, file, deps);
+      return diff.error ?? diff.lines.filter((line) => line.kind === "add" || line.kind === "del").map((line) => line.text);
+    };
+    const listed = (await api.computeLaneChanges(tree, deps)).files;
+    for (const file of listed.filter((entry) => !entry.binary && entry.additions + entry.deletions > 0)) {
+      const lines = await linesOf(tree, file.path);
+      assert.equal(lines.length, file.additions + file.deletions, `${file.path} shows as many lines as it counts`);
+    }
+    fs.writeFileSync(path.join(tree, "*.ts"), "star\n");
+    assert.equal((await linesOf(tree, "*.ts")).length, 1, "a name is a name, never a pattern");
+    fs.rmSync(path.join(tree, "*.ts"));
+    assert.deepEqual(await linesOf(tree, "../outside.txt").then((lines) => (Array.isArray(lines) ? lines : [])), [], "nothing outside the checkout is read");
+    assert.equal(typeof await linesOf("ssh://host/x", "a.txt"), "string", "an SSH folder is not read here");
+
     const empty = path.join(root, "empty");
     execFileSync("git", ["init", "-q", "-b", "main", empty]);
     fs.writeFileSync(path.join(empty, "first.txt"), "x\n");
@@ -225,6 +241,16 @@ function git(cwd, ...args) {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+
+  for (const name of ["origin/main", "feature/x-1"]) assert.equal(api.isSafeRefName(name), true, name);
+  for (const name of ["../etc", "-x", "a b", "main.lock"]) assert.equal(api.isSafeRefName(name), false, name);
+  assert.deepEqual(api.parseNumstatZ("3\t1\ta.txt\0-\t-\tbin.dat\0" + "1\t0\t\0old.txt\0new.txt\0"), [
+    { path: "a.txt", additions: 3, deletions: 1, binary: false },
+    { path: "bin.dat", additions: 0, deletions: 0, binary: true },
+    { path: "new.txt", oldPath: "old.txt", additions: 1, deletions: 0, binary: false },
+  ]);
+  const statuses = api.parseNameStatusZ("M\0a.txt\0A\0b.txt\0D\0c.txt\0R087\0d.txt\0e.txt\0T\0link\0");
+  assert.deepEqual([...statuses], [["a.txt", "modified"], ["b.txt", "added"], ["c.txt", "deleted"], ["e.txt", "renamed"], ["link", "modified"]]);
 
   console.log("source lanes: ok");
 })().catch((error) => {

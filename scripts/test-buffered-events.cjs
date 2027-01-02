@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const esbuild = require("esbuild");
+const { waitUntil } = require("./wait-until.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const EVENT_LOG = path.join(ROOT, "src", "main", "orchestration", "event-log.ts");
@@ -70,7 +71,7 @@ async function main() {
   await test("the flush timer drains without an explicit flush", async () => {
     const log = await load();
     log.appendBufferedEvent(input("timer", "chat.assistant_block"));
-    await sleep(120);
+    await waitUntil(() => fs.existsSync(log.eventsPath("timer")) && readJournal(log, "timer").length > 0, "the timer's flush");
     assert.deepEqual(readJournal(log, "timer").map((e) => e.type), ["chat.assistant_block"]);
   });
 

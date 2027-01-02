@@ -1132,23 +1132,9 @@ async function main() {
     }
   }
   {
-    // The forecast keeps the worker between its scans; turning it off must
-    // not leave the worker holding the memo for the rest of that time.
     const analytics = await bundle(ANALYTICS_TS, path.join(tmp, "analytics.bundle.cjs"));
-    const kinds = async forecast => [...new Set((await analytics.resolveProviderRoots(forecast)).map(r => r.provider))];
-    eq("Usage history excludes Studio's managed runs", (await kinds(false)).join(","), "claude,codex,grok,pi,omp,antigravity");
-    eq("The existing quota forecast keeps its original inputs", (await kinds(true)).join(","), "claude,codex,cora");
-    const now = Date.now();
-    analytics.keepWorkerFor(20 * 60_000, now);
-    eq("worker: a forecast scan keeps it 20 minutes", analytics.workerIdleDelayMs(now), 20 * 60_000);
-    analytics.releaseForecastWorker();
-    eq("worker: turning the forecast off drops that to the idle delay", analytics.workerIdleDelayMs(now), 3 * 60_000);
-    // A scan that checked the flag, then waited while it was turned off,
-    // asks for the keep-alive after the release already ran.
-    let forecastOn = true;
-    analytics.keepWorkerFor(20 * 60_000, now, () => forecastOn);
-    forecastOn = false;
-    eq("worker: a keep-alive asked for just before the forecast turned off does not hold it", analytics.workerIdleDelayMs(now), 3 * 60_000);
+    const kinds = [...new Set((await analytics.resolveProviderRoots()).map(r => r.provider))];
+    eq("Usage history excludes Studio's managed runs", kinds.join(","), "claude,codex,grok,pi,omp,antigravity");
   }
   {
     // Codex moves finished sessions to archived_sessions beside sessions.
@@ -1181,6 +1167,53 @@ async function main() {
       2,
     );
     eq("codex roots: each folder has its own source row", summary.sources.map((source) => source.status).join(","), "ok,ok");
+
+    // Codex compresses older sessions; one may sit beside its original meanwhile.
+    const zstd = require("node:zlib").zstdCompressSync;
+    fs.writeFileSync(path.join(archivedRoot, `${oldName}.zst`), zstd(oldBody));
+    const [packedName, packedBody] = rollout("rollout-2026-06-10T09-00-00-019efba8-0000-7fa2-b182-66ae4ed19232.jsonl", "gpt-5.3");
+    fs.writeFileSync(path.join(archivedRoot, `${packedName}.zst`), zstd(packedBody));
+    fs.writeFileSync(path.join(archivedRoot, "rollout-broken.jsonl.zst"), "not zstd");
+    const packed = await scanUsage({
+      roots,
+      cachePath: path.join(tmp, "scan-cache-zst.json"),
+      input: { sinceDay: "2026-06-01", untilDay: "2026-08-31", timeZone: "UTC" },
+    });
+    eq(
+      "codex: compressed sessions count, once each",
+      packed.buckets.map((bucket) => `${bucket.model}:${bucket.recordCount}`).sort().join(","),
+      "gpt-5.3:1,gpt-5.4:1,gpt-5.5:1",
+    );
+    check("codex: a damaged compressed session is reported", /Could not read 1 session file\./.test(packed.sources[1].message));
+  }
+  {
+    // Claude Code deletes old transcripts and keeps their daily totals.
+    const home = path.join(tmp, "claude-stats-home");
+    fs.mkdirSync(path.join(home, "projects"), { recursive: true });
+    fs.writeFileSync(path.join(home, "projects", "kept.jsonl"), JSON.stringify({
+      type: "assistant", timestamp: "2026-06-24T10:00:00.000Z", sessionId: "kept",
+      message: { id: "m1", model: "claude-opus-5", usage: { input_tokens: 5, output_tokens: 5 } },
+    }) + "\n");
+    const scan = (stats, name) => {
+      fs.writeFileSync(path.join(home, "stats-cache.json"), stats);
+      return scanUsage({
+        roots: [{ provider: "claude", dir: path.join(home, "projects"), error: null }],
+        cachePath: path.join(tmp, name),
+        input: { sinceDay: "2026-06-01", untilDay: "2026-08-31", timeZone: "UTC" },
+      });
+    };
+    const day = (date, tokens) => ({ date, tokensByModel: { "claude-opus-5": tokens } });
+    const summary = await scan(JSON.stringify({
+      dailyModelTokens: [day("2026-05-01", 1000), day("2026-06-10", 1000), day("2026-06-24", 1000)],
+      modelUsage: { "claude-opus-5": { inputTokens: 300, outputTokens: 600, cacheReadInputTokens: 1800, cacheCreationInputTokens: 300 } },
+    }), "scan-cache-stats.json");
+    eq(
+      "claude: a day without transcripts comes from the daily totals, a day with them does not",
+      summary.buckets.map((bucket) => `${bucket.day}:${usage.totalTokens(bucket.totals)}`).join(","),
+      "2026-06-10:1000,2026-06-24:10",
+    );
+    eq("claude: a day's total is split like the model's own totals", summary.buckets[0].totals.outputTokens, 200);
+    eq("claude: an unknown stats file changes nothing", (await scan('{"dailyModelTokens":7}', "scan-cache-stats-odd.json")).buckets.length, 1);
   }
   {
     // Codex moves a just-finished rollout to archived_sessions between the

@@ -1,4 +1,5 @@
 // test-runner: heavy (boots Electron)
+// test-runner: built
 // Integration test for the agent-socket RPC layer + MCP discovery contract.
 //
 // Unlike the esbuild-stub harnesses, this drives the REAL app: it launches the
@@ -11,10 +12,8 @@
 //   npm run build && node scripts/test-agent-socket.cjs
 //
 // Covers: handshake discovery, auth rejection, unknown-method error, headless
-// Cora chat create/send/wait, workspace auto-registration, the one-way
-// automation-mode gate (execute tools rejected on automation chats, while an
-// ordinary execute chat may manage automations), fabricated-run reads, and
-// preview op reachability (no-tab error — headless boot has no preview tab,
+// Cora chat create/send/wait, workspace auto-registration, fabricated-run reads, and preview
+// op reachability (no-tab error: headless boot has no preview tab,
 // which is itself the assertion).
 //
 // Exits non-zero on any failed assertion.
@@ -341,10 +340,6 @@ async function main() {
       SPARK_NO_SHELL_INTEGRATION: "1",
       // Keeps the booted app off the user's desktop (headless on Linux).
       SPARK_E2E_BACKGROUND: "1",
-      // A share service address turns Share as link on, so the share.offer
-      // checks below reach the path gates. An offer never uploads, so nothing
-      // listens there.
-      CODARA_SHARE_URL: "http://127.0.0.1:9",
       // Main counts the window ready only once this file exists, so the early
       // terminal.list below reaches it before the window is ready on any
       // machine (index.ts, under test only).
@@ -777,11 +772,8 @@ async function main() {
       runId: automationResumeRunId,
     });
     check(
-      "chat.resume never treats an automation run as a Cora conversation",
-      automationResume.result?.runId === automationResumeRunId &&
-        automationResume.result?.recoveryId === null &&
-        automationResume.result?.outcome === "stale" &&
-        /Automation runs/i.test(automationResume.result?.reason ?? ""),
+      "chat.resume does not find a run left by the removed Automations",
+      Boolean(automationResume.error) && automationResume.result === undefined,
       JSON.stringify(automationResume).slice(0, 240),
     );
 
@@ -832,7 +824,6 @@ async function main() {
       switchedResume,
       staleResume,
       noRecovery,
-      automationResume,
       nativeResume,
     ]);
     check(
@@ -932,33 +923,11 @@ async function main() {
       JSON.stringify(preview).slice(0, 140),
     );
 
-    // Automation-mode gate, side A: execute-roster tool on an automation chat.
-    // The gate is now ONE-WAY: an automation chat still may not drive workers,
-    // but an ordinary auto/execute chat MAY manage automations (side B below).
-    // orchestrator.complete validates the run before any other params, so it
-    // exercises the rejectIfAutomationRun gate directly.
-    fabricateRun("run-automation-chat", { chatMode: "automation" });
-    const gateA = await rpc(handshake, "orchestrator.complete", { runId: "run-automation-chat" });
-    check(
-      "execute tool rejected on automation chat",
-      Boolean(gateA.error) && /automation/i.test(gateA.error?.message ?? ""),
-      JSON.stringify(gateA).slice(0, 140),
-    );
-
-    // Side B: automation tool on a non-automation run. Cora manages looms from
-    // the chat the user is already in, so this must ANSWER (workspace-scoped),
-    // not reject.
     fabricateRun("run-execute-chat", { chatMode: "execute" });
-    const gateB = await rpc(handshake, "automation.list", { runId: "run-execute-chat" });
-    check(
-      "automation tool answers on execute chat",
-      Array.isArray(gateB.result?.automations),
-      JSON.stringify(gateB).slice(0, 140),
-    );
 
     // Imported PR runs are an enforceable socket policy, not merely a hidden
     // tool roster. Direct bearer-authenticated calls carrying the authoritative
-    // run id must still fail for execution, persistence, and automation APIs.
+    // run id must still fail for execution and persistence APIs.
     fabricateRun("run-untrusted-pr", {
       chatMode: "execute",
       projectPolicyMode: "untrusted-pull-request",
@@ -979,7 +948,6 @@ async function main() {
       ["agent.notify", { runId: "run-untrusted-pr", kind: "done" }],
       ["project.context", { runId: "run-untrusted-pr" }],
       ["workspace.action", { runId: "run-untrusted-pr", action: "list" }],
-      ["share.offer", { runId: "run-untrusted-pr", path: "/tmp/page.html" }],
       ["orchestrator.spawn_terminals", { runId: "run-untrusted-pr", terminals: [] }],
       ["orchestrator.remember", {
         runId: "run-untrusted-pr",
@@ -988,8 +956,6 @@ async function main() {
         bullets: ["poison"],
       }],
       ["orchestrator.recall", { runId: "run-untrusted-pr", query: "preferences" }],
-      ["automation.list", { runId: "run-untrusted-pr" }],
-      ["automation.create", { runId: "run-untrusted-pr" }],
       ["worktree.create", { runId: "run-untrusted-pr", callerRole: "manager" }],
       ["worktree.list", { runId: "run-untrusted-pr", callerRole: "manager" }],
       ["worktree.remove", { runId: "run-untrusted-pr", callerRole: "manager", workspaceId: "ws-x" }],
@@ -1067,23 +1033,18 @@ async function main() {
         placeless.result?.reason === "not_in_codara_terminal",
       JSON.stringify(placeless).slice(0, 180),
     );
-    // A share offer only ever names a page in a folder the app may read, and
-    // a refusal is an answer for the agent, not an error.
-    const shareDir = fs.mkdtempSync(path.join(os.tmpdir(), "cora-share-offer-"));
-    fs.writeFileSync(path.join(shareDir, "notes.txt"), "plain");
-    for (const [label, offerPath, reason] of [
-      ["a relative path", "page.html", "invalid"],
-      ["a file that is not a page", path.join(shareDir, "notes.txt"), "not_shareable"],
-      ["a missing file", path.join(shareDir, "gone.md"), "missing"],
-    ]) {
-      const refused = await rpc(handshake, "share.offer", { path: offerPath, callerPid: 1 });
-      check(
-        `share.offer refuses ${label}`,
-        !refused.error && refused.result?.offered === false && refused.result?.reason === reason,
-        JSON.stringify(refused).slice(0, 180),
-      );
-    }
-    fs.rmSync(shareDir, { recursive: true, force: true });
+    const badCard = await rpc(handshake, "agent.present", { type: "pie", title: "Share", columns: ["a"], rows: [], callerPid: 1 });
+    check(
+      "agent.present names the field to fix",
+      badCard.error?.code === -32602 && /rows of a pie chart needs 2 to 8 entries/.test(badCard.error?.message ?? ""),
+      JSON.stringify(badCard).slice(0, 180),
+    );
+    const homeless = await rpc(handshake, "agent.present", { type: "diagram", title: "Flow", mermaid: "flowchart LR", callerPid: 1 });
+    check(
+      "agent.present outside a Codara pane asks for a text answer",
+      homeless.result?.sent === false && /text answer/.test(homeless.result?.note ?? ""),
+      JSON.stringify(homeless).slice(0, 180),
+    );
     // The workspace status passes the same gates in the real app: an
     // imported pull request cannot write the rail, and a caller outside every
     // pane gets an answer, never the workspace on screen.
@@ -1207,40 +1168,6 @@ async function main() {
       JSON.stringify(unknownStanding).slice(0, 180),
     );
 
-    // Cora's visual explanation is a first-class run artifact. Exercise the
-    // exact RPC path used by the bundled Pi/Claude/Codex bridge, then read it
-    // back from durable run state rather than trusting the update response.
-    const whiteboardUpdated = await rpc(handshake, "orchestrator.whiteboard_update", {
-      runId: "run-execute-chat",
-      action: "replace",
-      title: "Socket architecture map",
-      summary: "A durable manager-authored board.",
-      nodes: [
-        { id: "manager", kind: "topic", title: "Cora", x: 80, y: 100 },
-        { id: "worker", kind: "flow", title: "Pi worker", x: 420, y: 100 },
-      ],
-      edges: [
-        { id: "delegates", from: "manager", to: "worker", label: "delegates", tone: "accent" },
-      ],
-    });
-    // The write answers with a summary, not the whole graph the agent sent.
-    check(
-      "whiteboard update reaches durable run state",
-      whiteboardUpdated.result?.whiteboard?.title === "Socket architecture map" &&
-        whiteboardUpdated.result?.whiteboard?.nodeCount === 2 &&
-        whiteboardUpdated.result?.whiteboard?.nodes === undefined,
-      JSON.stringify(whiteboardUpdated).slice(0, 220),
-    );
-    const whiteboardRead = await rpc(handshake, "orchestrator.whiteboard_get", {
-      runId: "run-execute-chat",
-    });
-    check(
-      "whiteboard read returns the persisted graph",
-      whiteboardRead.result?.whiteboard?.edges?.[0]?.from === "manager" &&
-        whiteboardRead.result?.whiteboard?.edges?.[0]?.to === "worker",
-      JSON.stringify(whiteboardRead).slice(0, 220),
-    );
-
     const emptyComplete = await rpc(handshake, "orchestrator.complete", {
       runId: "run-execute-chat",
       summary: "spawning workers",
@@ -1251,135 +1178,6 @@ async function main() {
         /before any worker task exists/i.test(emptyComplete.error?.message ?? "") &&
         /reply in natural language/i.test(emptyComplete.error?.message ?? ""),
       JSON.stringify(emptyComplete).slice(0, 200),
-    );
-
-    // Automation roster on a proper automation run reaches the scheduler.
-    const list = await rpc(handshake, "automation.list", { runId: "run-automation-chat" });
-    check(
-      "automation.list answers on automation chat",
-      Boolean(list.result) || Boolean(list.error),
-      JSON.stringify(list).slice(0, 140),
-    );
-    check("automation.list returns a jobs payload", Array.isArray(list.result?.automations ?? list.result?.jobs ?? (Array.isArray(list.result) ? list.result : null)), JSON.stringify(list.result ?? list.error).slice(0, 140));
-
-    // Looms on Pi: automation.create validation. The worker is model + effort
-    // only; a supplied engine field, a missing effort, and an off-family model
-    // are each rejected with instructive errors. Validation runs before the
-    // workspace binding, so these fire even on the fabricated run.
-    const createBase = {
-      runId: "run-automation-chat",
-      name: "validation probe",
-      trigger: { kind: "manual" },
-      loop: { kind: "once", stop: {} },
-      prompt_template: "do the thing",
-    };
-    const engineRejected = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: { engine: "claude", model: "claude-opus-5", effort: "medium" },
-    });
-    check(
-      "automation.create rejects a worker that still picks an engine",
-      Boolean(engineRejected.error) && /use harness, model and effort/i.test(engineRejected.error?.message ?? ""),
-      JSON.stringify(engineRejected.error ?? engineRejected.result).slice(0, 200),
-    );
-    const effortRejected = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: { model: "claude-opus-5" },
-    });
-    check(
-      "automation.create rejects a worker without an effort",
-      Boolean(effortRejected.error) && /explicit effort/i.test(effortRejected.error?.message ?? ""),
-      JSON.stringify(effortRejected.error ?? effortRejected.result).slice(0, 200),
-    );
-    const modelRejected = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: { model: "llama-3-70b", effort: "medium" },
-    });
-    check(
-      "automation.create rejects an off-family model id",
-      Boolean(modelRejected.error) && /claude-\* or gpt-\*/i.test(modelRejected.error?.message ?? ""),
-      JSON.stringify(modelRejected.error ?? modelRejected.result).slice(0, 200),
-    );
-    // A concrete model + effort worker passes validation; the fabricated run
-    // has no settingsSnapshot, so the NEXT gate (workspace binding) answers.
-    const workerAccepted = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: { model: "claude-opus-5", effort: "medium" },
-    });
-    check(
-      "automation.create accepts model+effort (fails later on the workspace gate)",
-      Boolean(workerAccepted.error) && /workspace directory/i.test(workerAccepted.error?.message ?? ""),
-      JSON.stringify(workerAccepted.error ?? workerAccepted.result).slice(0, 200),
-    );
-    // Mixed-case claude ids are accepted and normalized, never persisted
-    // verbatim (Pi's provider gate is case-sensitive, so a verbatim
-    // "Claude-Opus-5" would brick every launch of the loom).
-    const mixedCaseAccepted = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: { model: "Claude-Opus-5", effort: "medium" },
-    });
-    check(
-      "automation.create accepts a mixed-case claude id (validation passes to the workspace gate)",
-      Boolean(mixedCaseAccepted.error) && /workspace directory/i.test(mixedCaseAccepted.error?.message ?? ""),
-      JSON.stringify(mixedCaseAccepted.error ?? mixedCaseAccepted.result).slice(0, 200),
-    );
-
-    // Precheck and missed-run policy: a malformed value is an error, never
-    // silently saved as "none"; well-formed ones pass to the workspace gate.
-    const okWorker = { model: "claude-opus-5", effort: "medium" };
-    const precheckRejected = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: okWorker,
-      precheck: { command: 42 },
-    });
-    check(
-      "automation.create rejects a precheck without a command string",
-      Boolean(precheckRejected.error) && /precheck must be/i.test(precheckRejected.error?.message ?? ""),
-      JSON.stringify(precheckRejected.error ?? precheckRejected.result).slice(0, 200),
-    );
-    const longRejected = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: okWorker,
-      precheck: { command: `test -f ${"x".repeat(4100)}` },
-    });
-    check(
-      "automation.create refuses an over-long precheck command instead of cutting it",
-      Boolean(longRejected.error) && /longer than 4000 characters/i.test(longRejected.error?.message ?? ""),
-      JSON.stringify(longRejected.error ?? longRejected.result).slice(0, 200),
-    );
-    const missedRejected = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: okWorker,
-      missed_runs: { policy: "always" },
-    });
-    check(
-      "automation.create rejects an unknown missed_runs policy",
-      Boolean(missedRejected.error) && /missed_runs\.policy/i.test(missedRejected.error?.message ?? ""),
-      JSON.stringify(missedRejected.error ?? missedRejected.result).slice(0, 200),
-    );
-    const gateAccepted = await rpc(handshake, "automation.create", {
-      ...createBase,
-      worker: okWorker,
-      precheck: { command: "test -f TODO.md", timeoutSeconds: 30 },
-      missed_runs: { policy: "runOnce", graceMinutes: 60 },
-    });
-    check(
-      "automation.create accepts a precheck and missed_runs (validation passes to the workspace gate)",
-      Boolean(gateAccepted.error) && /workspace directory/i.test(gateAccepted.error?.message ?? ""),
-      JSON.stringify(gateAccepted.error ?? gateAccepted.result).slice(0, 200),
-    );
-
-    // The agent-loop handoff lowercases nextModel for the same reason; the
-    // accepted echo proves what the loop driver will consume.
-    const handoff = await rpc(handshake, "orchestrator.request_next_iteration", {
-      runId: "run-automation-chat",
-      done: false,
-      nextModel: "Claude-Opus-5",
-    });
-    check(
-      "request_next_iteration lowercases a mixed-case nextModel",
-      handoff.result?.accepted?.nextModel === "claude-opus-5",
-      JSON.stringify(handoff.result ?? handoff.error).slice(0, 200),
     );
 
     // codara_complete guard: a coordinator must not complete a run while a
@@ -2381,18 +2179,17 @@ async function main() {
       bigBody?.id === 7 && /request too large: 71 KB is over the 64 KB limit/.test(bigBody?.error?.message ?? ""),
       JSON.stringify(big).slice(0, 200),
     );
-    const bigWhiteboard = await rpc(handshake, "orchestrator.whiteboard_update", {
+    // baseRevision -1 never matches, so the write is refused for that and the
+    // chat's board stays as it is.
+    const bigBoard = await rpc(handshake, "orchestrator.board_update", {
       runId: "run-execute-chat",
-      action: "replace",
-      title: "Large map",
-      summary: "s".repeat(70 * 1024),
-      nodes: [{ id: "only", kind: "topic", title: "Only", x: 0, y: 0 }],
-      edges: [],
+      baseRevision: -1,
+      cards: [{ id: "only", title: "Only", status: "idea", order: 0, description: "d".repeat(70 * 1024) }],
     });
     check(
-      "a whiteboard write over 64 KB is not refused for its size",
-      !/request too large/.test(bigWhiteboard.error?.message ?? "") && !bigWhiteboard.parseError,
-      JSON.stringify(bigWhiteboard).slice(0, 200),
+      "a board write over 64 KB is not refused for its size",
+      !/request too large/.test(bigBoard.error?.message ?? "") && !bigBoard.parseError,
+      JSON.stringify(bigBoard).slice(0, 200),
     );
   } catch (error) {
     // A reset connection alone does not say whether the app died or only

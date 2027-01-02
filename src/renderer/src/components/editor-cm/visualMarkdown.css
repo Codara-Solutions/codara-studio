@@ -39,22 +39,32 @@
   text-decoration: underline;
   text-underline-offset: .18em;
 }
-.cm-editor.md-writing .cm-line.md-item { padding-block: .1em; }
+.cm-editor.md-writing .cm-line.md-item {
+  padding-block: .1em;
+  padding-inline-start: calc(var(--md-depth) * 1.7em);
+  text-indent: -1.7em;
+}
 .cm-editor.md-writing .cm-line .md-marker {
   display: inline-block;
-  min-width: 1.5em;
+  box-sizing: border-box;
+  min-width: 1.7em;
+  padding-inline: .3em .4em;
   text-align: center;
+  text-indent: 0;
   color: var(--muted);
 }
 .md-writing .md-item input[type="checkbox"] {
-  margin: 0 .6em .1em .2em;
+  width: 1em;
+  height: 1em;
+  font-size: inherit;
+  margin: 0 .5em .15em .2em;
   vertical-align: middle;
   accent-color: var(--accent-text);
   cursor: pointer;
 }
 .cm-editor.md-writing .cm-line.md-quote {
   background: var(--accent-soft);
-  border-left: 3px solid var(--accent-edge);
+  border-inline-start: 3px solid var(--accent-edge);
   padding: .3em 1em;
 }
 .md-writing .md-rule { background: linear-gradient(var(--rule), var(--rule)) center/100% 1px no-repeat; }
@@ -68,10 +78,13 @@
 .cm-editor.md-writing .cm-line:is(.md-fence, .md-metadata) { color: var(--muted); font-size: .8em; }
 .cm-editor.md-writing .cm-line.md-row {
   display: flex;
+  /* Every row grows to the same width, so the columns line up past the pane too. */
+  min-width: max-content;
   border-bottom: 1px solid var(--rule-soft);
+  font-size: .92em;
 }
 .cm-editor.md-writing .cm-line.md-header { font-weight: 600; background: var(--panel); }
-.cm-editor.md-writing .cm-line .md-cell { flex: 1 1 0; min-width: 0; padding: .45em .65em; overflow-wrap: anywhere; }
+.cm-editor.md-writing .cm-line .md-cell { flex: 1 0 6.4em; width: 0; padding: .45em .65em; overflow-wrap: anywhere; }
 .cm-editor.md-writing .cm-line.md-separator { font-size: 1px; line-height: 1; }
 
 .cm-editor.md-writing .cm-tooltip:is(.md-commands, .md-formats) {

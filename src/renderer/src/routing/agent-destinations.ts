@@ -2,7 +2,7 @@ import type { RunState } from "@shared/types";
 import type { PaneNode, Tab, TerminalLeaf } from "../tabs/types";
 import type { RoutingDestination } from "./SelectionRoutingContext";
 
-// Where a picked element, a comment on the page or a tab reference can go:
+// Where something the user sends from Codara can go:
 // the agent in any terminal pane of the workspace, whatever CLI it runs (a
 // detected one is labelled by name, an unrecognised one is still offered as
 // "Terminal"), a new Chat draft, or the workspace inbox any agent can pull from.

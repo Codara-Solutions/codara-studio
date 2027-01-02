@@ -99,14 +99,13 @@ agent ── MCP stdio ──▶ server.js ── agent socket ──▶ main: b
    snippet with acorn and rewrites top-level declarations into session
    globals and the last expression into a `return`, inside an async
    function. A syntax error comes back with its line and column.
-2. **Kernel (worker thread).** The same sandbox shape as workflows
-   (`workflow-sandbox-worker.ts`): `kernel-worker.ts` runs QuickJS compiled
+2. **Kernel (worker thread).** `kernel-worker.ts` runs QuickJS compiled
    to WebAssembly in a worker thread started from source text with an empty
    environment. The guest has the JS built-ins, the browser API, `console`
    and timers, nothing else: no file system, network, `require`, `import`,
    `process` or host object. A 64 MB guest heap, a stack limit, and an
-   interrupt for synchronous code that runs 5 s without awaiting. Unlike a
-   workflow, the context lives on between snippets: that is the session.
+   interrupt for synchronous code that runs 5 s without awaiting. The
+   context lives on between snippets: that is the session.
    The host functions the API needs (`__cbCall`, `__cbSleep`, `__cbLog`,
    `__cbDone`) are captured by the prelude and deleted from the global
    object before any snippet runs, and they exchange strings only.

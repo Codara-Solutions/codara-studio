@@ -1,11 +1,9 @@
-// window.spark.review: the renderer side of src/main/review/ (the combined
-// diff of the review tab, the per-workspace review notes, and the file a
-// newly launched agent reads its notes from).
+// window.spark.review: the renderer side of src/main/review/ (reviews by an
+// agent, and starting an agent on a task).
 
 import { ipcRenderer } from "electron";
 import { AGENT_REVIEW_CHANGED_CHANNEL, type AgentReviewState } from "@shared/agent-review";
 import type { AgentSessionRuntime } from "@shared/agent-sessions";
-import type { ReviewDiff, ReviewDiffRequest, ReviewNote } from "@shared/review-notes";
 import { subscribe } from "../subscribe";
 
 export interface AgentReviewRequest {
@@ -15,6 +13,8 @@ export interface AgentReviewRequest {
   base: string | null;
   reviewer: string;
   runtime?: "claude" | "codex";
+  /** The pane of a reviewer that is already running. */
+  reviewerPaneId?: string;
 }
 
 export interface NewAgentRequest {
@@ -26,15 +26,7 @@ export interface NewAgentRequest {
 }
 
 export const reviewApi = {
-  diff: (request: ReviewDiffRequest): Promise<ReviewDiff> => ipcRenderer.invoke("review:diff", request),
-  listNotes: (workspaceId: string): Promise<ReviewNote[]> => ipcRenderer.invoke("review:notes:list", workspaceId),
-  /** Replaces the workspace's notes; returns them as stored. */
-  saveNotes: (workspaceId: string, notes: ReviewNote[]): Promise<ReviewNote[]> =>
-    ipcRenderer.invoke("review:notes:save", { workspaceId, notes }),
-  /** Saves the text under the workspace's data folder and returns the file's path. */
-  handoff: (workspaceId: string, text: string): Promise<string> =>
-    ipcRenderer.invoke("review:handoff", { workspaceId, text }),
-  /** Reviews by an agent: running, finished with notes not yet added, or failed. */
+  /** Reviews by an agent: running, finished with what they found, or failed. */
   agentReviews: (): Promise<AgentReviewState[]> => ipcRenderer.invoke("agentReview:list"),
   /** Opens a review and returns its prompt, for a running agent or Cora to receive. */
   prepareAgentReview: (request: AgentReviewRequest): Promise<{ state: AgentReviewState; brief: string }> =>
@@ -42,8 +34,6 @@ export const reviewApi = {
   /** Starts a new Claude Code or Codex session as the reviewer. */
   startAgentReview: (request: AgentReviewRequest): Promise<AgentReviewState> =>
     ipcRenderer.invoke("agentReview:start", request),
-  acknowledgeAgentReview: (id: string, savedIds: readonly string[]): Promise<void> =>
-    ipcRenderer.invoke("agentReview:acknowledge", id, savedIds),
   dismissAgentReview: (id: string): Promise<void> => ipcRenderer.invoke("agentReview:dismiss", id),
   onAgentReviewChanged: subscribe<AgentReviewState>(AGENT_REVIEW_CHANGED_CHANNEL),
   /** Starts an agent on the user's task, through the same path agents use. */

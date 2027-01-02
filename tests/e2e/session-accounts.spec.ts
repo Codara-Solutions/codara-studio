@@ -79,6 +79,8 @@ esac
 if [ "$1" = "--version" ]; then echo 1.7.0; exit 0; fi
 if [ -n "$OPENAI_API_KEY$XAI_API_KEY" ]; then echo "key leaked" > "$HOME/launch"; exit 1; fi
 printf '%s\\n' "$PI_CODING_AGENT_DIR" "$@" > "$HOME/launch"
+# Studio removes the temporary login once Pi exits.
+sleep 10
 `, { mode: 0o755 });
     await writeFile(join(home, ".zshrc"), "export OPENAI_API_KEY=FAKE_shell XAI_API_KEY=FAKE_shell\n");
     app = await electron.launch({ args: ["."], env: {
@@ -92,9 +94,8 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" "$@" > "$HOME/launch"
     } });
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1200, height: 900 });
-    const meter = page.locator('[data-usage-hairline][data-provider="antigravity"]');
-    await expect(meter).toHaveAttribute("title", /^Antigravity: Gemini Models week at >99%, resets /);
-    await expect(meter).not.toHaveAttribute("data-risk", "true");
+    const meter = page.locator('[data-usage-meter][data-provider="antigravity"]');
+    await expect(meter).toHaveAttribute("title", /Gemini week >99% used, almost used up, resets /);
     await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click({ force: true });
@@ -105,11 +106,10 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" "$@" > "$HOME/launch"
     const card = google.locator(".st-acct.is-active");
     await expect(card.getByText("google@example.com", { exact: true })).toBeVisible({ timeout: 12000 });
     await expect(dialog.getByText("google@example.com", { exact: true })).toHaveCount(1);
-    await expect(card.getByRole("meter")).toHaveCount(4);
+    await expect(card.getByRole("meter")).toHaveCount(2);
     await expect(card.getByRole("meter", { name: "Gemini Models 7-day quota used" })).toHaveAttribute("aria-valuetext", ">99% used");
     await expect(card.getByRole("meter", { name: "Gemini Models 5-hour quota used" })).toHaveAttribute("aria-valuenow", "0");
-    await expect(card.getByRole("meter", { name: "Claude and GPT models 7-day quota used" })).toHaveAttribute("aria-valuenow", "24");
-    await expect(card.getByText("Limit reached")).toHaveCount(1);
+    await expect(card).not.toContainText("GPT");
     await expect(card.getByText("Almost used up")).toHaveCount(1);
     await takeScreenshot(page, { path: testInfo.outputPath("account-picker.png") });
     await google.getByRole("button", { name: "Add Google account" }).click();
@@ -190,7 +190,7 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" "$@" > "$HOME/launch"
     await writeFile(state, "offline");
     await refresh.click();
     await expect(card.getByText(/Unavailable/)).toBeVisible();
-    await expect(meter).toHaveAttribute("data-state", "retrying");
+    await expect(meter).toHaveAttribute("data-state", "unread");
     await app.evaluate(() => { delete process.env.CODARA_E2E_BIN_AGY; });
     await refresh.click();
     // The setup service still finds the fake on PATH; the row needs it gone there too.
@@ -214,7 +214,7 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" "$@" > "$HOME/launch"
     await expect(setup.getByText("agy logout")).toHaveCount(0);
     await writeFile(state, "signed-in");
     await setup.getByRole("button", { name: "Refresh" }).click();
-    await expect(card.getByRole("meter")).toHaveCount(4);
+    await expect(card.getByRole("meter")).toHaveCount(2);
     await expect(setup).not.toBeVisible();
     await expect(readFile(join(home, "unexpected"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     const piAccount = dialog.getByRole("button", { name: "Pi session account" });

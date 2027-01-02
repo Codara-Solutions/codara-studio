@@ -263,26 +263,12 @@ async function main() {
       step: "welcome",
       dismissed: false,
     });
-    assert.equal(
-      normalizeOnboardingProgress({
-        version: 1,
-        step: "account",
-        dismissed: true,
-      }).step,
-      "account",
-    );
-    assert.equal(
-      normalizeOnboardingProgress({
-        version: 2,
-        step: "ready",
-        dismissed: true,
-      }).dismissed,
-      false,
-    );
-    assert.equal(
-      normalizeOnboardingProgress({ version: 1, step: "malformed" }).step,
-      "welcome",
-    );
+    const step = (value) => normalizeOnboardingProgress({ version: 1, dismissed: false, ...value }).step;
+    assert.equal(step({ step: "setup" }), "setup");
+    // Left halfway in the older, longer guide: not asked again.
+    for (const old of ["tools", "account", "workspace", "tour", "ready", "malformed"]) assert.equal(step({ step: old }), "welcome");
+    assert.equal(normalizeOnboardingProgress({ version: 1, step: "ready", dismissed: true }).dismissed, true);
+    assert.equal(normalizeOnboardingProgress({ version: 2, dismissed: true }).dismissed, false);
 
     const fresh = fixture();
     let snapshot = await fresh.service.check();

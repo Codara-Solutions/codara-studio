@@ -75,11 +75,13 @@ const HARNESS = `
   window.emitUsage = (type = "usage", over = {}) => listeners.forEach((listener) => listener({ type, ...over }));
   window.readAntigravity = readAntigravityQuota;
   window.spark = {
-    preferences: { load: async () => ({ ...DEFAULT_PREFERENCES, usageForecast: false }), onChanged: off },
-    usageAnalytics: { forecast: async () => null },
+    preferences: { load: async () => ({ ...DEFAULT_PREFERENCES, ...state.preferences }), onChanged: off },
     antigravity: {
       account: async () => state.antigravity === "signed-in"
-        ? { state: "signed-in", email: "google@example.com", quotas: state.noQuotas ? [] : [{ group: "Gemini Models", window: "weekly", remaining: 0.5, resetAt: Date.now() + DAY }] }
+        ? { state: "signed-in", email: "google@example.com", quotas: state.noQuotas ? [] : [
+            { group: "Gemini Models", window: "weekly", remaining: 0.5, resetAt: Date.now() + DAY },
+            ...(state.otherModels ? [{ group: "Claude and GPT models", window: "weekly", remaining: 0, resetAt: Date.now() + DAY }] : []),
+          ] }
         : { state: state.antigravity },
     },
     nativeCliAccounts: { inspect: async () => ({ runtimes: [] }), onChanged: off },
@@ -157,9 +159,9 @@ async function main() {
       const page = await browser.newPage();
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto("file://" + path.join(directory, "index.html"));
-      const meter = page.locator(`[data-usage-hairline][data-provider="${provider}"]`);
+      const meter = page.locator(`[data-usage-meter][data-provider="${provider}"]`);
       const panel = page.getByRole("dialog", { name: "Usage", exact: true });
-      await expect(page.locator("[data-usage-hairline]")).toHaveCount(3);
+      await expect(page.locator("[data-usage-meter]")).toHaveCount(3);
       await meter.click();
       await expect(panel.locator(`.usage-prov[data-provider="${provider}"]`)).toBeVisible();
       await run({ page, meter, panel });
@@ -172,10 +174,10 @@ async function main() {
       await page.clock.install();
       await page.addInitScript((value) => { window.initialState = value; }, initialState);
       await page.goto("file://" + path.join(directory, "index.html"));
-      return { page, meter: (provider) => page.locator(`[data-usage-hairline][data-provider="${provider}"]`) };
+      return { page, meter: (provider) => page.locator(`[data-usage-meter][data-provider="${provider}"]`) };
     };
 
-    // Every signed-in provider has its place before the first read answers,
+    // Every connected provider has its place before the first read answers,
     // and a first read that fails is tried again in seconds, not at the next
     // five-minute poll.
     {
@@ -185,14 +187,14 @@ async function main() {
       await expect(meter("anthropic")).toHaveAttribute("data-state", "loading");
       await expect(meter("openai-codex")).toHaveAttribute("data-state", "loading");
       await page.evaluate(() => { window.state.holdUsage = false; window.state.releaseUsage(); });
-      await expect(meter("anthropic")).toHaveAttribute("data-state", "retrying");
+      await expect(meter("anthropic")).toHaveAttribute("data-state", "unread");
       await meter("anthropic").click();
       await expect(page.getByRole("dialog").getByRole("button", { name: "Try again" })).toBeVisible();
       await page.keyboard.press("Escape");
       await page.evaluate(() => { window.state.failed = {}; });
       await page.clock.runFor(13_000);
-      await expect(meter("anthropic").locator(".usage-hairline__text")).toHaveText("Claude91%");
-      await expect(meter("openai-codex")).toHaveAttribute("data-state", "limit");
+      await expect(meter("anthropic")).toHaveText("7d91%");
+      await expect(meter("openai-codex")).toHaveAttribute("data-state", "limits");
       assert.deepEqual(await page.evaluate(() => window.state.lastRead), { force: false, retryFailed: true }, "a retry is for the failed accounts only");
       const reads = await page.evaluate(() => window.state.reads);
       await page.clock.runFor(120_000);
@@ -204,7 +206,7 @@ async function main() {
     // read already in flight for it cannot bring the reading back.
     {
       const { page, meter } = await open({});
-      await expect(meter("anthropic")).toHaveAttribute("data-state", "limit");
+      await expect(meter("anthropic")).toHaveAttribute("data-state", "limits");
       await page.evaluate(() => {
         Object.assign(window.state, { holdUsage: true, answerEarly: true });
         window.emitUsage();
@@ -214,39 +216,50 @@ async function main() {
         Object.assign(window.state, { holdUsage: false, failed: { anthropic: true } });
         window.emitUsage("changed", { provider: "anthropic", signedIn: true });
       });
-      await expect(meter("anthropic")).toHaveAttribute("data-state", "retrying");
+      await expect(meter("anthropic")).toHaveAttribute("data-state", "unread");
       await page.evaluate(async () => {
         window.state.releaseUsage();
         await Promise.resolve();
       });
       await page.clock.runFor(100);
-      await expect(meter("anthropic")).toHaveAttribute("data-state", "retrying");
+      await expect(meter("anthropic")).toHaveAttribute("data-state", "unread");
       await page.close();
     }
 
     // A first read that rejects names no accounts and can still be retried.
     {
       const { page, meter } = await open({ rejectUsage: true });
-      await expect(meter("anthropic")).toHaveAttribute("data-state", "retrying");
+      await expect(meter("anthropic")).toHaveAttribute("data-state", "unread");
       await meter("anthropic").click();
       await page.evaluate(() => { window.state.rejectUsage = false; });
       await page.getByRole("dialog").getByRole("button", { name: "Try again" }).click();
-      await expect(meter("anthropic")).toHaveAttribute("data-state", "limit");
+      await expect(meter("anthropic")).toHaveAttribute("data-state", "limits");
       await page.close();
     }
 
-    // Only the CLI's own login: a place that leads to Connect. An API key and
-    // a provider nobody is signed in to show nothing.
+    // Not connected to Studio: the CLI's own login, an API key and a provider
+    // nobody is signed in to have no meter, and with nobody connected the bar
+    // is empty.
     {
-      const { page, meter } = await open({ rows: [], offers: { anthropic: { email: "own@example.com" }, "openai-codex": { apiKey: true } } });
-      await expect(meter("antigravity")).toHaveAttribute("data-state", "limit");
-      await expect(meter("anthropic")).toHaveAttribute("data-state", "connect");
-      await expect(page.locator("[data-usage-hairline]")).toHaveCount(2);
-      await meter("anthropic").focus();
-      await page.keyboard.press("Enter");
-      await page.evaluate(() => addEventListener("spark:open-settings", (event) => { window.opened = event.detail.section; }));
-      await page.getByRole("dialog").getByRole("button", { name: "Connect" }).click();
-      assert.equal(await page.evaluate(() => window.opened), "agents");
+      const offers = { anthropic: { email: "own@example.com" }, "openai-codex": { apiKey: true } };
+      const { page, meter } = await open({ rows: [], offers });
+      await expect(meter("antigravity")).toHaveAttribute("data-state", "limits");
+      await expect(page.locator("[data-usage-meter]")).toHaveCount(1);
+      await page.evaluate(() => {
+        window.state.antigravity = "signed-out";
+        return window.readAntigravity();
+      });
+      await expect(page.locator("#root")).toBeEmpty();
+      await page.close();
+    }
+
+    // Antigravity's own Claude and GPT limits are never shown.
+    {
+      const { page, meter } = await open({ otherModels: true });
+      await expect(meter("antigravity")).toHaveText("7d50%");
+      await expect(meter("antigravity")).not.toHaveAttribute("title", /GPT/);
+      await meter("antigravity").click();
+      await expect(page.getByRole("dialog").getByRole("meter")).toHaveCount(1);
       await page.close();
     }
 
@@ -254,8 +267,8 @@ async function main() {
     await scenario("anthropic", async ({ page, meter, panel }) => {
       await panel.getByRole("button", { name: "Switch Claude account" }).click();
       await panel.getByRole("menuitemradio", { name: /Claude Code/ }).click();
-      await expect(meter).toHaveAttribute("data-state", "connect");
-      await expect(meter.locator(".usage-hairline__value")).toHaveText("connect");
+      await expect(meter).toHaveAttribute("data-state", "unread");
+      await expect(meter.locator(".usage-meter__value")).toHaveText("n/a");
       await expect(panel).toContainText(/Claude Code keeps these private/i);
       await expect(panel.getByRole("button", { name: "Connect" })).toBeVisible();
       await panelHasFocus(page);
@@ -285,14 +298,14 @@ async function main() {
       });
       // The last good number stays, marked as old, with the reason.
       await expect(meter).toHaveAttribute("data-state", "stale");
-      await expect(meter.locator(".usage-hairline__value")).toHaveText("91%");
+      await expect(meter.locator(".usage-meter__value")).toHaveText("91%");
       await expect(meter).toHaveAttribute("title", /Read at .*could not be reached/);
       await expect(panel).toContainText("could not be reached");
       await expect(panel.getByRole("meter")).toHaveCount(1);
       await panelHasFocus(page);
       await page.evaluate(() => { window.state.failed = {}; });
       await panel.getByRole("button", { name: "Try again" }).click();
-      await expect(meter).toHaveAttribute("data-state", "limit");
+      await expect(meter).toHaveAttribute("data-state", "limits");
       await expect(meter).toHaveAttribute("aria-expanded", "true");
       await expect(panel.getByRole("meter")).toHaveCount(1);
     });
@@ -308,7 +321,7 @@ async function main() {
         await expect(panel).toBeHidden();
         await meter.click();
         await expect(panel.getByRole("button", { name: "Using…" })).toBeDisabled();
-        const claude = page.locator('[data-usage-hairline][data-provider="anthropic"]');
+        const claude = page.locator('[data-usage-meter][data-provider="anthropic"]');
         await claude.click();
         await meter.click();
         await expect(panel.getByRole("button", { name: "Using…" })).toBeDisabled();
@@ -341,7 +354,7 @@ async function main() {
         await switchButton.click();
         const other = panel.getByRole("menuitemradio", { name: /Other/ });
         await other.click();
-        const codex = page.locator('[data-usage-hairline][data-provider="openai-codex"]');
+        const codex = page.locator('[data-usage-meter][data-provider="openai-codex"]');
         await codex.click();
         await meter.click();
         await switchButton.click();
@@ -365,7 +378,7 @@ async function main() {
         }, state);
         // The same login keeps its last limits; an unconfirmed one does not.
         const kept = state === "signed-in";
-        await expect(meter).toHaveAttribute("data-state", kept ? "stale" : "retrying");
+        await expect(meter).toHaveAttribute("data-state", kept ? "stale" : "unread");
         if (kept) await expect(panel).toContainText("Could not check the limits.");
         else await expect(panel.getByRole("status")).toHaveText("Antigravity: limits unavailable");
         await expect(panel.getByRole("meter")).toHaveCount(kept ? 1 : 0);
@@ -375,7 +388,7 @@ async function main() {
           window.state.noQuotas = false;
         });
         await panel.getByRole("button", { name: "Try again" }).click();
-        await expect(meter).toHaveAttribute("data-state", "limit");
+        await expect(meter).toHaveAttribute("data-state", "limits");
         await expect(meter).toHaveAttribute("aria-expanded", "true");
         await expect(panel.getByRole("meter")).toHaveCount(1);
       }
@@ -384,7 +397,7 @@ async function main() {
         return window.readAntigravity();
       });
       await expect(panel).toHaveCount(0);
-      await expect(page.locator("[data-usage-hairline]").first()).toBeFocused();
+      await expect(page.locator("[data-usage-meter]").first()).toBeFocused();
     });
 
     // Gone for good: the last account removed, Antigravity signed out.
@@ -394,7 +407,7 @@ async function main() {
         window.emitUsage("changed");
       });
       await expect(panel).toHaveCount(0);
-      await expect(page.locator("[data-usage-hairline]").first()).toBeFocused();
+      await expect(page.locator("[data-usage-meter]").first()).toBeFocused();
     });
     await scenario("antigravity", async ({ page, panel }) => {
       await page.evaluate(() => {

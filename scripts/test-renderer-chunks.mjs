@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // test-runner: serial (a full production Vite build of the renderer, about 3 GB)
+// test-runner: once (one production build; its output is the same on every system)
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -143,7 +144,7 @@ assert(!genericVendor, `generic vendor chunk returned as ${genericVendor?.fileNa
 
 const normalizeId = (id) => id.replaceAll("\\", "/");
 // The React runtime. react-dom/server is a separate renderer with no state
-// of its own, used only by the Share packager; it gets its own lazy chunk
+// of its own, used only by Copy as rich text; it gets its own lazy chunk
 // (react-dom-server-vendor) and is checked below as feature-only.
 const reactServerPattern = /\/node_modules\/react-dom\/(?:server|cjs\/react-dom-server)/;
 const reactModulePattern = { test: (id) => /\/node_modules\/(?:react|react-dom)\//.test(id) && !reactServerPattern.test(id) };
@@ -180,7 +181,7 @@ const featureOnlyPackages = [
     pattern: /\/node_modules\/(?:mermaid|@mermaid-js)\//,
   },
   {
-    label: "React server rendering (Share packager)",
+    label: "React server rendering (Copy as rich text)",
     pattern: reactServerPattern,
   },
   {
@@ -192,12 +193,8 @@ const featureOnlyPackages = [
     pattern: /\/node_modules\/(?:rehype-raw|rehype-sanitize|parse5)\//,
   },
   {
-    label: "Excel preview parsing",
-    pattern: /\/node_modules\/(?:read-excel-file|worker-f|saxen|fflate)\//,
-  },
-  {
-    label: "React Flow (run graphs, looms, whiteboards)",
-    pattern: /\/node_modules\/@xyflow\//,
+    label: "Office file reading",
+    pattern: /\/node_modules\/(?:jszip|pako)\//,
   },
 ];
 const closedSurfaceModules = [
@@ -207,14 +204,11 @@ const closedSurfaceModules = [
   "components/CopyBranchDialogs.tsx",
   "shortcuts/ShortcutsDialog.tsx",
   "components/file-preview/SpreadsheetPreview.tsx",
-  "components/review/ReviewTabHost.tsx",
-  "components/review/ReviewNoteCards.tsx",
   "components/jump/jump-model.ts",
   "components/system-activity/SystemActivityPopover.tsx",
   "components/system-activity/model.ts",
-  "components/Terminal/PaneChat.tsx",
-  "components/Terminal/PaneChatComposer.tsx",
-  "components/whiteboard/CoraWhiteboardCanvas.tsx",
+  "components/chat-engine/EngineChat.tsx",
+  "components/chat-engine/Composer.tsx",
 ];
 const allModuleIds = chunks.flatMap((chunk) => Object.keys(chunk.modules));
 const staticModuleIds = staticChunks.flatMap((chunk) => Object.keys(chunk.modules));
@@ -278,7 +272,7 @@ const staticBrotliBytes = staticChunks.reduce(
 
 console.log("PASS renderer chunk graph has no generic vendor chunk or circular imports");
 console.log(`PASS React is owned only by ${reactOwners[0].fileName}`);
-console.log("PASS Mermaid, QR code, Markdown, Excel preview and React Flow packages remain outside the static closure");
+console.log("PASS Mermaid, QR code, Markdown, office file and React Flow packages remain outside the static closure");
 console.log("PASS closed dialogs and pickers remain outside the startup closure");
 console.log(
   `PASS static renderer JS closure ${staticRawBytes.toLocaleString()} raw / ${staticGzipBytes.toLocaleString()} gzip / ${staticBrotliBytes.toLocaleString()} Brotli (${staticChunks.length} chunks, ${STATIC_RAW_BUDGET_BYTES.toLocaleString()}-byte raw budget)`,

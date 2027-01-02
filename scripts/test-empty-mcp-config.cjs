@@ -130,6 +130,21 @@ async function main() {
   }
   console.log("ok 3 so does the built-in Studio tools switch");
 
+  // A chat hands the server over itself, unless these settings already name one.
+  for (const text of [...BLANK, ...BROKEN, '{"mcpServers":{"other":{"command":"x"}}}']) {
+    write(agy, text);
+    assert.equal(installer.antigravityChatServer().name, "codara-studio", text);
+    assert.equal(read(agy), text);
+  }
+  for (const entry of [{ command: "mine" }, { command: "mine", disabled: true }]) {
+    write(agy, JSON.stringify({ mcpServers: { "codara-studio": entry } }));
+    assert.equal(installer.antigravityChatServer(), null);
+  }
+  fs.rmSync(agy);
+  assert.equal(installer.antigravityChatServer().name, "codara-studio");
+  assert.equal(installer.antigravityChatServer().env.SPARK_IN_CHAT, "1");
+  console.log("ok 3b an Antigravity chat gets Studio's server without a change to those settings");
+
   const claude = targets().find((target) => target.runtime === "claude").path;
   write(claude, "");
   assert.deepEqual(await installer.uninstallSparkBuiltin("codara-studio", "claude", { otherApps: true }), { ok: true });

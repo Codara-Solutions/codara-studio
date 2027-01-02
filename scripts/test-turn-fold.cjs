@@ -16,8 +16,7 @@ async function loadBundle() {
   const out = await esbuild.build({
     stdin: {
       contents:
-        `export * from ${JSON.stringify(path.join(CHAT, "turn-fold.ts"))};\n` +
-        `export { toolActivityKind } from ${JSON.stringify(path.join(CHAT, "tool-labels.ts"))};`,
+        `export * from ${JSON.stringify(path.join(CHAT, "turn-fold.ts"))};`,
       resolveDir: ROOT,
       loader: "ts",
     },
@@ -46,7 +45,7 @@ function test(name, run) {
 }
 
 (async () => {
-  const { splitSettledTurn, foldHoldsMatch, shouldCollapseUserMessage, toolActivityKind } = await loadBundle();
+  const { splitSettledTurn, foldHoldsMatch, shouldCollapseUserMessage } = await loadBundle();
 
   test("tools and narration fold when the answer renders below", () => {
     const segments = [text("Looking first."), tool("Read"), text("Now the tests."), tool("Bash")];
@@ -121,18 +120,6 @@ function test(name, run) {
     assert.equal(shouldCollapseUserMessage("x".repeat(601)), true);
     assert.equal(shouldCollapseUserMessage(Array(8).fill("line").join("\n")), false);
     assert.equal(shouldCollapseUserMessage(Array(9).fill("line").join("\n")), true);
-  });
-
-  test("a call's icon follows its tool, Pi's lower-case names included", () => {
-    assert.equal(toolActivityKind("Read"), "read");
-    assert.equal(toolActivityKind("read"), "read");
-    assert.equal(toolActivityKind("Grep"), "search");
-    assert.equal(toolActivityKind("Bash"), "run");
-    assert.equal(toolActivityKind("Edit"), "edit");
-    assert.equal(toolActivityKind("write"), "edit");
-    assert.equal(toolActivityKind("WebFetch"), "web");
-    assert.equal(toolActivityKind("mcp__codara-studio__codara_spawn_workers"), "worker");
-    assert.equal(toolActivityKind("codara_whiteboard_get"), "other");
   });
 
   console.log(`\n${passed} passed`);

@@ -51,8 +51,8 @@ async function main() {
             const removing = useContext(RailRemovingContext).has(name);
             return <div data-testid="harness-row" data-name={name}>{removing ? name + ": Removing…" : name}</div>;
           }
-          import { keyInsideModal } from "./src/renderer/src/shortcuts/modal-keys";
-          window.keyInsideModal = keyInsideModal;
+          import { modalForKey } from "./src/renderer/src/shortcuts/modal-keys";
+          window.modalForKey = modalForKey;
           function Harness() {
             const [names, setNames] = useState(["widgets · feat/old", "widgets · feat/older"]);
             const [open, setOpen] = useState(false);
@@ -66,6 +66,7 @@ async function main() {
                 active={[]}
                 merged={{
                   count: names.length,
+                  targets: [],
                   open,
                   onToggle: () => {},
                   cleanUps: names.map((name) => ({
@@ -115,7 +116,7 @@ async function main() {
           window.boardEscapes = 0;
           window.boardOpen = false;
           window.addEventListener("keydown", (event) => {
-            if (!window.boardOpen || event.key !== "Escape" || keyInsideModal(event)) return;
+            if (!window.boardOpen || event.key !== "Escape" || modalForKey(event)) return;
             event.preventDefault();
             event.stopPropagation();
             window.boardEscapes += 1;
@@ -225,7 +226,7 @@ async function main() {
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
         let owned = null;
         const probe = (event) => {
-          owned = window.keyInsideModal(event);
+          owned = window.modalForKey(event) !== null;
         };
         window.addEventListener("keydown", probe, true);
         document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -238,7 +239,7 @@ async function main() {
 
     // Confirming runs it.
     await cleanUp.click();
-    await confirm.getByRole("button", { name: "Clean up" }).click();
+    await confirm.getByRole("button", { name: "Remove" }).click();
     await expect(confirm).toHaveCount(0);
     // Each worktree the confirm named runs once, in order.
     await expect.poll(() => page.evaluate(() => window.cleaned.slice(1))).toEqual(["a", "c"]);
@@ -261,14 +262,14 @@ async function main() {
     // line per worktree; the yes carries both fingerprints back.
     await page.evaluate(() => window.setMergedNames(["server", "secret", "plain"]));
     await cleanUp.click();
-    await expect(confirm).toContainText("Clean up 3 merged worktrees?");
+    await expect(confirm).toContainText("Remove 3 merged worktrees?");
     await expect(confirm.locator("li")).toHaveText([
       "server: stops node server.js (pid 4242), running 3 h, started by an agent that is still open: the tab “dev”",
       "secret: deletes .env",
       "plain",
     ]);
     await page.evaluate(() => (window.answers = []));
-    await confirm.getByRole("button", { name: "Stop and clean up" }).click();
+    await confirm.getByRole("button", { name: "Stop and remove" }).click();
     await expect(confirm).toHaveCount(0);
     await expect
       .poll(() => page.evaluate(() => window.answers))
@@ -293,7 +294,7 @@ async function main() {
       window.holdPreviews = false;
       window.releasePreviews();
     });
-    await expect(confirm).toContainText("Clean up 4 merged worktrees?");
+    await expect(confirm).toContainText("Remove 4 merged worktrees?");
 
     // On yes, before the first removal has finished, the button counts and
     // the row being removed says so; each row leaves as soon as its own
@@ -305,8 +306,8 @@ async function main() {
       window.setFoldOpen(true);
     });
     const rows = page.getByTestId("harness-row");
-    await confirm.getByRole("button", { name: "Clean up" }).click();
-    await expect(cleanUp).toHaveText("Cleaning 1 of 4…");
+    await confirm.getByRole("button", { name: "Remove" }).click();
+    await expect(cleanUp).toHaveText("Removing 1 of 4…");
     await expect(cleanUp).toBeDisabled();
     await expect(rows).toHaveText(["a: Removing…", "b", "c", "d"]);
     assert.deepEqual(await page.evaluate(() => Object.keys(window.releases)), ["a"], "the first removal is still running");
@@ -314,13 +315,13 @@ async function main() {
       window.releases.a();
       window.setMergedNames((names) => names.filter((name) => name !== "a"));
     });
-    await expect(cleanUp).toHaveText("Cleaning 2 of 4…");
+    await expect(cleanUp).toHaveText("Removing 2 of 4…");
     await expect(rows).toHaveText(["b: Removing…", "c", "d"]);
     await page.evaluate(() => {
       window.hold = false;
       window.releases.b();
     });
-    await expect(cleanUp).toHaveText("Clean up");
+    await expect(cleanUp).toHaveText("Remove");
     await expect(rows).toHaveText(["b", "c", "d"]);
 
     // A row READY at the check that gained a program before the click is
@@ -332,14 +333,14 @@ async function main() {
       window.lateGained = false;
     });
     await cleanUp.click();
-    await expect(confirm).toContainText("Clean up 2 merged worktrees?");
+    await expect(confirm).toContainText("Remove 2 merged worktrees?");
     await expect(confirm.locator("li")).toHaveText(["late", "plain"]);
     await page.evaluate(() => (window.lateGained = true));
-    await confirm.getByRole("button", { name: "Clean up" }).click();
+    await confirm.getByRole("button", { name: "Remove" }).click();
     await expect(confirm).toContainText("late still runs vite");
     await expect(confirm).toContainText("It changed since you were asked. Check the list again.");
     assert.deepEqual(await page.evaluate(() => window.cleaned), ["plain"], "late was not removed on the first yes");
-    await confirm.getByRole("button", { name: "Stop and clean up" }).click();
+    await confirm.getByRole("button", { name: "Stop and remove" }).click();
     await expect(confirm).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => window.cleaned)).toEqual(["plain", "late"]);
     assert.deepEqual(

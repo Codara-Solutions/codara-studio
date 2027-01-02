@@ -207,8 +207,6 @@ async function testBuilder() {
     }),
     run({ id: "r-failed-recent", status: "failed", completedAt: iso(NOW - 2 * HOUR) }),
     run({ id: "r-failed-old", status: "failed", completedAt: iso(NOW - 48 * HOUR), updatedAt: iso(NOW - 48 * HOUR) }),
-    run({ id: "r-loom-running", status: "running", automationId: "job-1" }),
-    run({ id: "r-loom-done", status: "complete", automationId: "job-1", completedAt: iso(NOW - MIN) }),
     run({ id: "r-board-card", status: "running", boardCardId: "card-1" }),
     run({
       id: "r-backend-park",
@@ -276,9 +274,9 @@ async function testBuilder() {
     keys(model.needsYou),
   );
   check(
-    "working holds the running chat, Loom pass, board card and terminals, latest start first",
+    "working holds the running chat, board card and terminals, latest start first",
     JSON.stringify(keys(model.working)) ===
-      JSON.stringify(["pane:p-moved", "pane:p-working", "run:r-running", "run:r-board-card", "run:r-loom-running", "pane:p-plain"]),
+      JSON.stringify(["pane:p-moved", "pane:p-working", "run:r-running", "run:r-board-card", "pane:p-plain"]),
     keys(model.working),
   );
   check(
@@ -290,7 +288,6 @@ async function testBuilder() {
   check("total counts every card", model.total === model.needsYou.length + model.working.length + model.done.length);
   check("a seen run finished days ago drops off", !find("run:r-seen-old"));
   check("a failed run outside the window drops off", !find("run:r-failed-old"));
-  check("a finished Loom pass stays in the Automations hub", !find("run:r-loom-done"));
   check("cards of a removed workspace are left out", !find("run:r-gone-ws") && !find("pane:p-elsewhere"));
   check("a working terminal card carries its step as one clean line", find("pane:p-working").step === "Editing a.ts", find("pane:p-working").step);
   check("a card waiting on the user carries no step", find("pane:p-blocked").step === undefined);
@@ -383,14 +380,14 @@ async function testBuilder() {
   const bgCard = background.working.find((card) => card.key === "pane:p-bg");
   check(
     "a pane working in the background sits with the working agents and says what runs",
-    bgCard && bgCard.status === "In background" && bgCard.detail === "2 agents and 1 shell running" && bgCard.since === NOW - 20 * MIN,
+    bgCard && bgCard.status === "In background" && bgCard.detail === "2 agents and 1 command running" && bgCard.since === NOW - 20 * MIN,
     bgCard,
   );
   check(
     "without counts (an older main) it still says background work runs",
     background.working.find((card) => card.key === "pane:p-bg-old")?.detail === "Background work running",
   );
-  check("describing background work", board.describeAgentBackground({ agents: 1, shells: 2, other: 1 }) === "1 agent, 2 shells and 1 task");
+  check("describing background work", board.describeAgentBackground({ agents: 1, shells: 2, other: 1 }) === "1 agent, 2 commands and 1 task");
   check("nothing running is described as nothing", board.describeAgentBackground({ agents: 0, shells: 0, other: 0 }) === null);
   check(
     "a pane card opens its terminal",
@@ -428,7 +425,7 @@ async function testBuilder() {
   check("a Cora question shows the question", coraQuestion.message === "Postgres or SQLite?");
   check("a Cora question measures from when it was asked", coraQuestion.since === NOW - 30 * MIN);
   check("a Cora card opens its chat", coraQuestion.target.type === "run" && coraQuestion.target.runId === "r-blocked");
-  check("an automation has a readable label", coraQuestion.runtime === "cora" && coraQuestion.agentLabel === "Automation");
+  check("a Cora chat is labelled Cora", coraQuestion.runtime === "cora" && coraQuestion.agentLabel === "Cora");
 
   const paused = find("run:r-paused");
   check("a paused chat takes a message", paused.reply.kind === "message" && paused.status === "Paused");
@@ -440,9 +437,6 @@ async function testBuilder() {
   check("a running chat counts its running workers", running.detail === "1 worker running");
   check("a running chat measures from the current call", running.since === NOW - 3 * MIN);
 
-  const loom = find("run:r-loom-running");
-  check("a Loom pass opens in the Automations hub", loom.target.type === "automation" && loom.target.jobId === "job-1");
-  check("a Loom pass says it is an automation", loom.detail === "Automation");
   check("a board card run opens as a chat", find("run:r-board-card").target.type === "run");
 
   const park = find("run:r-backend-park");
@@ -495,6 +489,32 @@ async function testRendererHelpers(board) {
     JSON.stringify(boardIcons) === JSON.stringify([null, "branch", "server", "server", "rocket"]),
     boardIcons,
   );
+  // Closed, the view reads main at most every two seconds, but a question on
+  // show goes as soon as it is answered.
+  {
+    const saved = { window: global.window, document: global.document };
+    global.window = { setTimeout, clearTimeout, setInterval, clearInterval };
+    global.document = { visibilityState: "visible", addEventListener() {}, removeEventListener() {} };
+    let state = "working";
+    let changed = () => {};
+    const shown = [];
+    const stop = helpers.followActivity({
+      activity: async () => [{ paneId: "p", state }],
+      onChanged: (fn) => { changed = fn; return () => {}; },
+    }, false, ([pane]) => shown.push(pane.state));
+    const becomes = async (next, ms) => { state = next; changed(); await sleep(ms); };
+    await sleep(20);
+    await becomes("idle", 100);
+    check("a closed Agents view does not read on every change", shown.join() === "working", shown);
+    await becomes("blocked", 2_100);
+    check("it still shows a question within its two seconds", shown.at(-1) === "blocked", shown);
+    await becomes("working", 100);
+    check("an answered question leaves the rail and Catch-up at once", shown.at(-1) === "working", shown);
+    await becomes("idle", 100);
+    check("and then the reads are spaced again", shown.at(-1) === "working", shown);
+    stop();
+    Object.assign(global, saved);
+  }
   const leaf = (paneId, worker, extra = {}) => ({ kind: "leaf", paneId, worker, ...extra });
   const manual = (runtime, runtimeState = "working") => ({
     runtime,
@@ -629,20 +649,10 @@ async function testRendererHelpers(board) {
       askedBoard.needsYou.length === 0,
     askedBoard,
   );
-  // The rail's Agents view: the sleeper is a quiet row with its moon (no
-  // status word, so no "Input"), and the switch's badge does not count it.
+  // The rail's Agents view lists open agents only.
   const inbox = await bundle(path.join(SHARED_DIR, "agent-inbox.ts"), "agent-inbox-asleep");
   const askedView = inbox.buildAgentInbox(askedBoard, inbox.emptyAgentInboxPrefs(), { now: NOW, pullRequests: {} });
-  const askedRow = askedView.done.find((entry) => entry.key === "pane:s1");
-  check(
-    "the Agents view files a sleeper that asks with the quiet rows, not under Needs you, and its badge stays 0",
-    Boolean(askedRow) &&
-      askedRow.statusWord === null &&
-      askedRow.status === "age" &&
-      askedView.needs.length === 0 &&
-      askedView.needsYou === 0,
-    askedView,
-  );
+  check("the Agents view leaves out a sleeper, also one that asks", askedView.total === 0 && askedView.needsYou === 0, askedView);
   const wokenBoard = board.buildAgentBoard({
     now: NOW,
     workspaces: WORKSPACES,
@@ -787,7 +797,8 @@ const notifierStubs = {
         "./owned-process-tree":
           "export function descendantsStartedAfter(){ return []; }\n" +
           "export function aliveProcesses(){ return []; }\n" +
-          "export async function descendantProcessesWithCommands(){ return null; }\n",
+          "export async function descendantProcessesWithCommands(){ return null; }\n" +
+          "export async function processTreesWithCommands(){ return null; }\n",
         "./agent-board-signal": "export function signalAgentBoardChanged(){ globalThis.__AB.signals += 1; }\n",
         "./pty-manager":
           "export function hasSession(){ return true; }\n" +

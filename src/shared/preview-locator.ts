@@ -48,7 +48,7 @@ export function createPreviewLocator(createDOM: typeof createPreviewDOM) {
 
   function isUnique(selector: string, el: Element): boolean {
     try {
-      const matches = document.querySelectorAll(selector);
+      const matches = dom.all(selector);
       return matches.length === 1 && matches[0] === el;
     } catch {
       return false;
@@ -101,15 +101,12 @@ export function createPreviewLocator(createDOM: typeof createPreviewDOM) {
   }
 
   function box(el: Element): LocatorBox {
-    const rect = el.getBoundingClientRect();
-    const inViewport = rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight;
+    const rect = dom.box(el);
+    const inViewport = rect.x + rect.width > 0 && rect.y + rect.height > 0 && rect.x < innerWidth && rect.y < innerHeight;
     return {
-      x: rect.left,
-      y: rect.top,
-      width: rect.width,
-      height: rect.height,
-      pageX: rect.left + scrollX,
-      pageY: rect.top + scrollY,
+      ...rect,
+      pageX: rect.x + scrollX,
+      pageY: rect.y + scrollY,
       visible: dom.visible(el),
       inViewport,
     };
@@ -138,7 +135,7 @@ export function createPreviewLocator(createDOM: typeof createPreviewDOM) {
   function accessibleName(el: Element): string {
     const labelledBy = (el.getAttribute("aria-labelledby") || "")
       .split(/\s+/)
-      .map((id) => (id ? document.getElementById(id)?.textContent : ""))
+      .map((id) => (id ? (el.getRootNode() as Document | ShadowRoot).getElementById(id)?.textContent : ""))
       .filter(Boolean)
       .join(" ");
     const labels = "labels" in el
@@ -150,7 +147,7 @@ export function createPreviewLocator(createDOM: typeof createPreviewDOM) {
     const imgAlt = el.querySelector(":scope img[alt]")?.getAttribute("alt");
     return clean(
       el.getAttribute("aria-label") || labelledBy || labels || el.getAttribute("alt") || el.getAttribute("title") ||
-      buttonValue || (el as HTMLElement).innerText || el.getAttribute("placeholder") || svgTitle || imgAlt || "",
+      buttonValue || dom.text(el) || el.getAttribute("placeholder") || svgTitle || imgAlt || "",
     ).slice(0, 200);
   }
 

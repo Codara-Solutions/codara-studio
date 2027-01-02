@@ -61,14 +61,6 @@ const LIVE_PANE_ID = "pane-live-agent";
 test("over a live agent pane Ctrl+M types /model and Ctrl+N types /effort", async () => {
   test.setTimeout(120_000);
   const fixture = await prepareFixture();
-  // Restoring a persisted agentSession is gated on this preference; without it
-  // the layout is re-saved with the session stripped and the pane reads as a
-  // plain shell.
-  await writeFile(
-    join(fixture.userDataDir, "spark-preferences.json"),
-    JSON.stringify({ restoreAgentSessions: true }, null, 2),
-    "utf8",
-  );
   const app = await launchApp(fixture.userDataDir);
   try {
     const page = await app.firstWindow();

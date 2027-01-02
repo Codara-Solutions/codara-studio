@@ -178,6 +178,10 @@ test("the rail's button opens the picker, which finds past agent sessions and re
     const launched = await launch(fixture);
     app = launched.app;
     const { page } = launched;
+    // This spec is about terminals; new sessions open in Chat by default.
+    await page.evaluate(() => localStorage.setItem("codara.sessions.launchView", "terminal"));
+    await page.reload();
+    await page.waitForLoadState("domcontentloaded");
     // e2e runs never see the first-run dialog unless a spec asks for it.
     await page.waitForTimeout(500);
     await expect(page.getByTestId("session-search-intro")).toHaveCount(0);

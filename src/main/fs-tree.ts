@@ -1,9 +1,10 @@
 import { app, shell } from "electron";
-import { promises as fs } from "node:fs";
+import { constants, promises as fs } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
-import type { FileListResult, FsEntry, FsFileContent, FsReadResult, FsWriteResult } from "@shared/types";
+import type { FileListResult, FsEntry, FsFileContent, FsReadResult, FsWriteResult, TextEncoding } from "@shared/types";
 import { FS_READ_BYTES_LIMIT_BYTES, FS_READ_TEXT_LIMIT_BYTES } from "@shared/types";
 import { writeFileAtomic } from "./fs-atomic";
+import { decodeText, encodeText } from "./text-encoding";
 import { isRemotePath } from "@shared/remote";
 import * as remoteFs from "./remote/remote-fs";
 import { outsideWriteCapability } from "./outside-write-guard";
@@ -107,58 +108,6 @@ export async function readTextFile(path: string): Promise<FsFileContent> {
   };
 }
 
-// Tail read for the live log viewers, which poll a growing worker stdout log
-// and only ever render the last few tens of KB. Reading the whole file (up to
-// MAX_TEXT_FILE_BYTES) and shipping it over IPC every tick is wasteful, so we
-// positioned-read only the trailing window.
-//
-// Deliberately UNLIKE readTextFile, there is no NUL-byte binary rejection:
-// pty-derived logs can legitimately contain stray control bytes, and refusing
-// the whole tail over one of them would blank the activity view mid-run. Don't
-// assume the two functions are symmetric.
-const MAX_TAIL_READ_BYTES = 512 * 1024;
-
-export async function readTextFileTail(path: string, maxBytes: number): Promise<FsFileContent> {
-  const limit = Math.max(1, Math.min(Math.floor(maxBytes) || 0, MAX_TAIL_READ_BYTES));
-  // Remote reads have no positioned-read primitive; fetch and trim locally.
-  if (isRemotePath(path)) {
-    const file = await remoteFs.remoteReadText(path);
-    const truncated = file.content.length > limit;
-    return {
-      ...file,
-      content: trimTornFirstLine(truncated ? file.content.slice(-limit) : file.content, truncated),
-    };
-  }
-
-  const handle = await fs.open(path, "r");
-  try {
-    const st = await handle.stat();
-    if (!st.isFile()) {
-      throw new Error("Path is not a file.");
-    }
-    const length = Math.min(st.size, limit);
-    const buffer = Buffer.allocUnsafe(length);
-    const { bytesRead } = await handle.read(buffer, 0, length, st.size - length);
-    const chunk = buffer.subarray(0, bytesRead);
-    return {
-      path,
-      content: trimTornFirstLine(chunk.toString("utf8"), st.size > length),
-      size: st.size,
-      mtimeMs: st.mtimeMs,
-    };
-  } finally {
-    await handle.close();
-  }
-}
-
-// A read that starts mid-file almost certainly lands inside a line (and inside
-// a multi-byte character), so drop everything up to the first newline.
-function trimTornFirstLine(text: string, truncated: boolean): string {
-  if (!truncated) return text;
-  const nl = text.indexOf("\n");
-  return nl === -1 ? "" : text.slice(nl + 1);
-}
-
 // Lightweight metadata probe for the file previewers (image/pdf/media):
 // they load content via file:// URLs, so all they need from IPC is size +
 // mtime for captions and cache-busting — never the buffer itself.
@@ -200,47 +149,75 @@ export async function readFileEx(path: string): Promise<FsReadResult> {
   if (st.size > MAX_TEXT_FILE_BYTES) {
     return { kind: "toolarge", path, size: st.size, limit: MAX_TEXT_FILE_BYTES };
   }
-  const buffer = await fs.readFile(path);
-  if (buffer.includes(0)) {
+  const text = decodeText(await fs.readFile(path));
+  if (!text) {
     return { kind: "binary", path, size: st.size };
   }
   return {
     kind: "text",
     path,
-    content: buffer.toString("utf8"),
+    ...text,
     size: st.size,
     mtimeMs: st.mtimeMs,
   };
 }
 
-// Conflict-aware editor save. When `expectedMtimeMs` is provided (autosave),
+async function changedSince(path: string, expectedMtimeMs: number | undefined): Promise<FsWriteResult | null> {
+  if (expectedMtimeMs == null) return null;
+  let before;
+  try {
+    before = await fs.stat(path);
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return { kind: "conflict", path, reason: "deleted", diskMtimeMs: null };
+    }
+    throw err;
+  }
+  return before.mtimeMs === expectedMtimeMs
+    ? null
+    : { kind: "conflict", path, reason: "modified", diskMtimeMs: before.mtimeMs };
+}
+
+// The save renames a new file into place: through a link it must land on the
+// file the link names, keep that file's permissions, and respect a lock.
+async function saveBytes(path: string, bytes: Uint8Array, expectedMtimeMs: number | undefined): Promise<FsWriteResult> {
+  const conflict = await changedSince(path, expectedMtimeMs);
+  if (conflict) return conflict;
+  const target = await fs.realpath(path).catch(() => path);
+  const mode = await fs.stat(target).then((st) => st.mode & 0o777, () => undefined);
+  if (mode !== undefined) {
+    await fs.access(target, constants.W_OK).catch(() => {
+      throw new Error("This file is read-only.");
+    });
+  }
+  await writeFileAtomic(target, bytes, { mode, outsideWrite: USER_FILE_SAVE });
+  const st = await fs.stat(path);
+  return { kind: "ok", path, size: st.size, mtimeMs: st.mtimeMs };
+}
+
+// Conflict-aware editor save. When `expectedMtimeMs` is provided,
 // the write is refused if the file on disk changed since the buffer was
 // loaded — an agent in a terminal, a git operation, or a checkpoint restore
-// may have rewritten it, and a stale buffer must not silently win. Manual
-// Ctrl+S omits the option and always writes (explicit user intent).
+// may have rewritten it, and a stale buffer must not silently win. Only
+// "Keep my edits" omits the option.
 export async function writeTextFile(
   path: string,
   content: string,
-  opts?: { expectedMtimeMs?: number },
+  opts?: { expectedMtimeMs?: number; encoding?: TextEncoding },
 ): Promise<FsWriteResult> {
   if (isRemotePath(path)) return remoteFs.remoteWriteText(path, content, opts);
-  if (opts?.expectedMtimeMs != null) {
-    let before;
-    try {
-      before = await fs.stat(path);
-    } catch (err: unknown) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-        return { kind: "conflict", path, reason: "deleted", diskMtimeMs: null };
-      }
-      throw err;
-    }
-    if (before.mtimeMs !== opts.expectedMtimeMs) {
-      return { kind: "conflict", path, reason: "modified", diskMtimeMs: before.mtimeMs };
-    }
-  }
-  await writeFileAtomic(path, content, { outsideWrite: USER_FILE_SAVE });
-  const st = await fs.stat(path);
-  return { kind: "ok", path, size: st.size, mtimeMs: st.mtimeMs };
+  const { bytes, encoding } = encodeText(content, opts?.encoding);
+  const result = await saveBytes(path, bytes, opts?.expectedMtimeMs);
+  return result.kind === "ok" ? { ...result, encoding } : result;
+}
+// The save of a previewer that edits a binary file (a Word document, a workbook).
+export async function writeFileBytes(
+  path: string,
+  bytes: Uint8Array,
+  opts?: { expectedMtimeMs?: number },
+): Promise<FsWriteResult> {
+  if (isRemotePath(path)) return remoteFs.remoteWriteText(path, Buffer.from(bytes), opts);
+  return saveBytes(path, bytes, opts?.expectedMtimeMs);
 }
 
 export async function renameFile(path: string, newName: string): Promise<FsEntry> {

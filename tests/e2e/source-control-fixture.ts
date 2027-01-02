@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
 // Shared by the Source Control specs: a real repository with two commits, a
-// scripted `gh` with two open issues and no pull request, and an isolated
+// scripted `gh` with two open issues and no pull request (pulls.json), and an isolated
 // Codara home. SOURCE_CONTROL_SHOTS=<dir> makes shots() save the panel in a
 // dark and a light theme.
 
@@ -35,7 +35,10 @@ export async function prepare(): Promise<Fixture> {
   const gitConfig = join(root, "gitconfig");
   await writeFile(gitConfig, "[user]\n\tname = Codara E2E\n\temail = e2e@example.invalid\n");
   const base: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) base[key] = value;
+  for (const [key, value] of Object.entries(process.env)) {
+    // The pane a test run was started from is not this app's, nor its git identity this repository's.
+    if (value !== undefined && (!/^(SPARK|CODARA|GIT)_/.test(key) || key === "SPARK_E2E_BACKGROUND" || key === "CODARA_DISABLE_KEYCHAIN")) base[key] = value;
+  }
   delete base.ELECTRON_RUN_AS_NODE;
   delete base.ELECTRON_RENDERER_URL;
   const gitEnv = { ...base, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: "1" };
@@ -56,11 +59,22 @@ export async function prepare(): Promise<Fixture> {
   git(repo, ["config", "branch.main.remote", "origin"], gitEnv);
   git(repo, ["config", "branch.main.merge", "refs/heads/main"], gitEnv);
 
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  // As `gh` answers with the panel's --jq: comments counted, text cut.
   const issues = JSON.stringify([
-    { number: 7, title: "Rows jump when a file is staged", url: "https://github.com/acme/widgets/issues/7", labels: [], updatedAt: "2026-11-15T10:00:00Z" },
-    { number: 5, title: "Explain what U means in the change list", url: "https://github.com/acme/widgets/issues/5", labels: [], updatedAt: "2026-11-12T10:00:00Z" },
+    {
+      number: 7, title: "Rows jump when a file is staged", url: "https://github.com/acme/widgets/issues/7", labels: [{ name: "bug" }, { name: "panel" }],
+      author: { login: "sam" }, assignees: [], comments: 2, createdAt: hoursAgo(1), updatedAt: hoursAgo(1),
+      body: "I stage two files and the list jumps to the top. It happens with a long list only.",
+    },
+    {
+      number: 5, title: "Explain what U means in the change list", url: "https://github.com/acme/widgets/issues/5", labels: [],
+      author: { login: "lena" }, assignees: [{ login: "marco" }], comments: 0, createdAt: hoursAgo(30), updatedAt: hoursAgo(30),
+      body: "It says <b>U</b> and nothing else.",
+    },
   ]);
   await writeFile(join(root, "issues.json"), issues);
+  await writeFile(join(root, "pulls.json"), "[]");
   await writeExecutable(
     join(binDir, "gh"),
     `#!/bin/sh
@@ -69,7 +83,7 @@ case "$1" in
   auth) echo "github.com: Logged in to github.com account e2e"; exit 0 ;;
   repo) printf '%s' '{"nameWithOwner":"acme/widgets","url":"https://github.com/acme/widgets","defaultBranchRef":{"name":"main"}}'; exit 0 ;;
   issue) [ "$2" = "list" ] && { cat '${join(root, "issues.json")}'; exit 0; }; echo "not found" >&2; exit 1 ;;
-  pr) [ "$2" = "list" ] && { printf '[]'; exit 0; }; echo "no pull requests found" >&2; exit 1 ;;
+  pr) case "$*" in *"--state merged"*|*"--state closed"*) printf '[]'; exit 0 ;; esac; [ "$2" = "list" ] && { cat '${join(root, "pulls.json")}'; exit 0; }; [ "$2" = "view" ] && [ -f '${root}'/pull-"$3".json ] && { cat '${root}'/pull-"$3".json; exit 0; }; echo "no pull requests found" >&2; exit 1 ;;
   api) printf 'HTTP/2.0 404 Not Found\\r\\n\\r\\n{"message":"Not Found"}'; exit 1 ;;
   *) echo "unknown command: $*" >&2; exit 1 ;;
 esac
@@ -86,7 +100,7 @@ esac
       workspaces: [{ id: "ws-widgets", name: "widgets", cwd: repo, color: "#2AA298", workers: [] }],
     }),
   );
-  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "codara-classic" }));
+  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "graphite" }));
 
   return {
     root,
@@ -114,16 +128,56 @@ esac
 export const tab = (page: Page, name: string) =>
   page.getByRole("tablist", { name: "Source Control views" }).getByRole("tab", { name: new RegExp(`^${name}(,|$)`) });
 
+/** Unfolds the tree's first row, the files that are not committed yet. */
+export async function openChanges(page: Page): Promise<void> {
+  const row = page.getByTestId("source-changes").getByRole("button");
+  await expect(row).toBeVisible({ timeout: 45_000 });
+  if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
+  await expect(row).toHaveAttribute("aria-expanded", "true");
+}
+
+export async function openCommitBox(page: Page): Promise<void> {
+  await openChanges(page);
+  const box = page.getByTestId("commit-box");
+  if ((await box.count()) === 0) await page.getByTestId("commit-by-hand").click();
+  await expect(box).toBeVisible();
+}
+
+/** One item of the panel's "..." menu. */
+export async function chooseMore(page: Page, item: string): Promise<void> {
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menu", { name: "More" }).getByRole("menuitem", { name: item }).click();
+}
+
 export async function shots(page: Page, name: string): Promise<void> {
   const dir = process.env.SOURCE_CONTROL_SHOTS;
   if (!dir) return;
   const panel = page.getByRole("tablist", { name: "Source Control views" }).locator("..");
-  for (const theme of ["codara-classic", "codara-daylight"] as const) {
+  for (const theme of ["graphite", "graphite-light"] as const) {
     await page.evaluate((value) => window.spark.preferences.set("theme", value), theme);
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
     await panel.screenshot({ path: join(dir, `${name}-${theme}.png`) });
   }
-  await page.evaluate(() => window.spark.preferences.set("theme", "codara-classic"));
+  await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
+}
+
+/** The rail's list, without its resize handle; the handle is dragged, as a user would. */
+export async function setRailWidth(page: Page, width: number): Promise<void> {
+  const listWidth = () =>
+    page.evaluate(() => {
+      const panel = document.querySelector<HTMLElement>("[data-responsive-panel=left]")!;
+      const handle = panel.querySelector<HTMLElement>('[aria-label="Resize the workspaces panel"]')!;
+      return Math.round(panel.getBoundingClientRect().width - handle.getBoundingClientRect().width);
+    });
+  const box = (await page.getByRole("separator", { name: "Resize the workspaces panel" }).boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const delta = width - (await listWidth());
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + delta, y, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(listWidth, { timeout: 10_000 }).toBe(width);
 }
 
 // Room for the panel: a taller window and the Workspaces section folded, so

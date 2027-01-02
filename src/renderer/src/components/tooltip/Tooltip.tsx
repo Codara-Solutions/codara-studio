@@ -144,7 +144,7 @@ export default function TooltipHost() {
   }, []);
 
   // While a tooltip is up: it goes with its control (a closed tab's ×), and
-  // follows a name that changes under it (an automation starting).
+  // follows a name that changes under it (a terminal renamed).
   useEffect(() => {
     if (!target) return;
     const observer = new MutationObserver((records) => {

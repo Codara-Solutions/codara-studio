@@ -11,7 +11,6 @@ import type { GuestSessionAgent } from "@shared/guest-sessions";
 import GuestSessionHistory from "./GuestSessionHistory";
 import SessionPicker from "./SessionPicker";
 import { agentBrandColor } from "../../lib/agent-brand";
-import { IS_WINDOWS } from "../../shortcuts/platform";
 import { keyBelongsToOtherModal } from "../../shortcuts/modal-keys";
 import { setLaunchView } from "./launch-view";
 import LaunchViewSwitch from "./LaunchViewSwitch";
@@ -23,7 +22,7 @@ const LABELS = { ...SESSION_SEARCH_AGENT_LABEL, ...AGENT_CLI_LABELS };
 
 function navigate(event: ReactKeyboardEvent<HTMLElement>) {
   if (!event.currentTarget.contains(event.target as Node)) return;
-  if (event.defaultPrevented || (event.target as Element).closest(".sp-controls, .sp-detail, .sp-list, .session-transfer")) return;
+  if (event.defaultPrevented || (event.target as Element).closest(".sp-controls, .sp-detail, .sp-list")) return;
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   if (event.key === "/") {
     const search = event.currentTarget.querySelector<HTMLInputElement>(".sp-search");
@@ -62,7 +61,7 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
   onStart: (command: string) => void;
   onGuestResume?: (agent: GuestSessionAgent, ticket: string, workspaceId: string) => void;
   onShell: () => void;
-  onClose?: () => void;
+  onClose: () => void;
 }) {
   const hostId = guest?.hostId ?? null;
   const { tools: installed, state, refresh } = useWorkspaceAgentTools(hostId);
@@ -80,7 +79,6 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
     : state ? `Couldn’t check agents on ${hostId}.` : `Checking agents on ${hostId}…`;
   const heading = draft ? "Choose an agent" : "Start a session";
   const hint = !cwd ? "Remote agents open in Terminal."
-    : IS_WINDOWS ? (draft ? "Copy your draft from Transcript and paste it into Terminal." : "Send messages in Terminal. Read replies in Transcript.")
     : draft ? "Review the draft in Chat before sending it." : null;
   const dialog = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLButtonElement>(null);
@@ -99,7 +97,7 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
     };
   }, []);
   useEffect(() => {
-    if (!onClose || expanded) return;
+    if (expanded) return;
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || keyBelongsToOtherModal(event, dialog.current)) return;
       event.preventDefault();
@@ -120,7 +118,7 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
     else refresh();
   }
   function choose(action: () => void) {
-    if (!draft) onClose?.();
+    if (!draft) onClose();
     action();
   }
   const content = (
@@ -128,11 +126,9 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
       <header className="session-heading">
         <h1>{heading}</h1>
         {!draft && cwd && <LaunchViewSwitch launcher />}
-        {onClose && (
-          <button type="button" className="session-link session-close" aria-label="Close" onClick={onClose}>
-            <CloseIcon />
-          </button>
-        )}
+        <button type="button" className="session-link session-close" aria-label="Close" onClick={onClose}>
+          <CloseIcon />
+        </button>
       </header>
       {hint && <p>{hint}</p>}
       {!agents.length && <p role="status">{status}
@@ -145,6 +141,10 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
         {agents.map(([agent, command], index) => (
           <button type="button" key={agent} ref={index === 0 ? first : null} className="session-choice"
             style={{ "--choice-tint": agentBrandColor(agent) } as CSSProperties}
+            // The keys go on from the agent under the pointer, except while the user types somewhere.
+            onPointerEnter={(event) => {
+              if (event.pointerType === "mouse" && !document.activeElement?.matches("input, textarea, [contenteditable]")) event.currentTarget.focus({ preventScroll: true });
+            }}
             onClick={() => choose(() => onStart(command))}>
             <SessionAgentMark agent={agent} size={22} />
             <span>{LABELS[agent]}</span>
@@ -164,7 +164,7 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
       {!draft && cwd && (
         <SessionPicker
           launcher={{ cwd, expanded, expand: () => setExpanded(true), collapse }}
-          onClose={() => onClose?.()}
+          onClose={onClose}
         />
       )}
       {!draft && guest && onGuestResume && (
@@ -188,7 +188,7 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
     </section>
   );
   // Match Resume's layer so the portaled action menu and transcript can sit above it.
-  return onClose ? createPortal(
+  return createPortal(
     <div className="ss-dialog-layer" role="presentation" onMouseDown={onClose}>
       <div className="spark-scrim spark-scrim--clear spark-scrim--palette" style={{ zIndex: 0 }} />
       <div ref={dialog} className="session-dialog spark-glass--strong spark-overlay-surface"
@@ -207,5 +207,5 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
         {content}
       </div>
     </div>, document.body,
-  ) : <div className="session-home"><div className="session-card spark-glass--strong spark-overlay-surface">{content}</div></div>;
+  );
 }

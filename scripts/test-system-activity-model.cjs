@@ -18,6 +18,7 @@ const out = esbuild.buildSync({
   stdin: {
     contents: [
       'export * from "./src/renderer/src/components/system-activity/model";',
+      'export * from "./src/renderer/src/components/system-activity/actions";',
       'export { appendHistory, historyPoint } from "./src/renderer/src/components/system-activity/history";',
     ].join("\n"),
     resolveDir: ROOT,
@@ -216,8 +217,8 @@ const names = (list) => list.map((view) => view.name);
 const cpuRows = model.rankedRows(views, "cpu");
 assert.deepEqual(
   names(cpuRows.busy),
-  ["Left running", "Codara", "Claude Code · codara-studio", "Codex · client-site", "Other apps", "Left running"],
-  "heaviest first, panes among the rest",
+  ["Left running", "Codara", "Claude Code · codara-studio", "Codex · client-site", "Left running", "Other apps"],
+  "heaviest first, panes among the rest, the folded rest of the other apps last",
 );
 assert.deepEqual(names(cpuRows.idle), ["Dev server · client-site", "Terminal · codara-studio"], "idle panes fold away, still reachable");
 assert.equal(model.idleLabel(cpuRows.idle), "2 idle panes");
@@ -227,7 +228,7 @@ assert.deepEqual(model.rankedRows(views, "cpu", false).idle, [], "before the fir
 const memoryRows = model.rankedRows(views, "memory");
 assert.deepEqual(
   names(memoryRows.busy),
-  ["Other apps", "Codara", "Codex · client-site", "Claude Code · codara-studio", "Terminal · codara-studio", "Dev server · client-site"],
+  ["Codara", "Codex · client-site", "Claude Code · codara-studio", "Terminal · codara-studio", "Dev server · client-site", "Other apps"],
 );
 assert.deepEqual(memoryRows.idle.map((view) => view.key), ["left-running:pane-gone", "left-running:pane-gone-2"], "a few MB left behind is a count, not a row");
 assert.deepEqual(names(model.rankedRows(views, "gpu").busy), ["Codex · client-site", "Codara"], "only what holds video memory");
@@ -286,6 +287,97 @@ const apps = group({
 assert.deepEqual(model.topApps(apps, "memory", 3).map((app) => app.name), ["chrome", "slack"], "an app using none of it is left out");
 assert.deepEqual(model.topApps(apps, "cpu", 2).map((app) => app.name), ["chrome", "kernel"]);
 
+// ── Other apps, one row each ────────────────────────────────────────────────
+
+const quitOf = (pid) => ({ pid, startedAt: "2026/12/28 09:00:00" });
+const usage = (name, memoryBytes, extra = {}) => ({ name, processCount: 1, cpuPercent: 0, memoryBytes, gpuMemoryBytes: null, swapBytes: null, ...extra });
+const elsewhere = model.describeGroup(
+  group({
+    owner: "outside",
+    cpuPercent: 60,
+    memoryBytes: 14 * GiB,
+    processCount: 700,
+    apps: [
+      usage("Mail", 300 * MiB),
+      usage("Google Chrome", 6.2 * GiB, { processCount: 57, cpuPercent: 40, quit: quitOf(812), processes: [proc(812, { memoryBytes: GiB })] }),
+      usage("macOS", 3 * GiB, { processCount: 400, quit: null }),
+      usage("node", 90 * MiB, { processCount: 3 }),
+      ...["A", "B", "C", "D"].map((name, index) => usage(name, (900 - index) * MiB)),
+    ],
+  }),
+  panes,
+  workspaces,
+);
+const splitMemory = model.splitOtherApps([codara, elsewhere], "memory");
+assert.deepEqual(names(splitMemory), ["Codara", "Google Chrome", "macOS", "A", "B", "C", "D", "Other apps"], "six apps at most, the rest in one row");
+const chromeRow = splitMemory[1];
+assert.deepEqual([chromeRow.kind, chromeRow.key, model.formatValue(chromeRow.group, "memory", 8), model.rowWhere(chromeRow, "memory")], ["app", "app:Google Chrome", "6.2 GB", "57 processes"]);
+assert.deepEqual(model.topProcesses(chromeRow.group, "memory", 4).map((entry) => entry.pid), [812], "a row opens on its own processes");
+const restRow = splitMemory.at(-1);
+assert.deepEqual(restRow.group.apps.map((app) => app.name), ["Mail", "node"], "what has no row of its own is listed in the last one");
+const total = (list) => list.reduce((sum, view) => sum + view.group.memoryBytes, 0);
+assert.ok(Math.abs(total(splitMemory) - total([codara, elsewhere])) < 1, "splitting loses and invents nothing");
+assert.equal(splitMemory.slice(1).reduce((sum, view) => sum + view.group.processCount, 0), 700);
+assert.deepEqual(names(model.splitOtherApps([elsewhere], "cpu")), ["Google Chrome", "Other apps"], "an app idle on this resource gets no row");
+assert.deepEqual(model.splitOtherApps([outside], "memory"), [outside], "no app listed: one row, as it was");
+assert.deepEqual(
+  names(model.splitOtherApps([{ ...elsewhere, group: { ...elsewhere.group, apps: [usage("claude", GiB)] } }], "memory")),
+  ["Claude Code", "Other apps"],
+  "an agent outside Studio by its own name",
+);
+assert.deepEqual(names(model.rankedRows(splitMemory, "memory").busy).slice(-1), ["Other apps"]);
+
+// ── What a row offers ───────────────────────────────────────────────────────
+
+const agentLeaf = (paneId, extra = {}) =>
+  leaf(paneId, { agentSession: { runtime: "claude", sessionId: `s-${paneId}`, cwd: "/w", capturedAt: "", active: true }, ...extra });
+const agentTab = (id, ...leaves) => ({ kind: "terminal", id, title: id, root: leaves.reduce((a, b) => ({ kind: "split", a, b })) });
+const agentLayouts = [
+  {
+    workspaceId: "ws-1",
+    tabs: [
+      agentTab("t1", agentLeaf("idle-1"), leaf("plain")),
+      agentTab("t2", agentLeaf("idle-2"), agentLeaf("busy", { worker: { source: "terminal", runtimeState: "working" } })),
+      agentTab("t3", agentLeaf("asleep", { hibernation: { runtime: "claude", sleptAt: 1 } }), agentLeaf("pinned", { keepAwake: true })),
+      agentTab("t4", agentLeaf("phone", { origin: { kind: "phone" } }), agentLeaf("worker", { worker: { source: "spark" } })),
+      agentTab("t5", agentLeaf("ended", { agentSession: { runtime: "claude", sessionId: "x", active: false } }), agentLeaf("chat", { engineChat: {} })),
+      { ...agentTab("t6", agentLeaf("run-worker")), scope: { kind: "workers" } },
+    ],
+  },
+  { workspaceId: "ws-2", tabs: [agentTab("t7", agentLeaf("away"))] },
+];
+const sleepers = model.sleepTargets(agentLayouts, { workspaceId: "ws-1", paneId: "idle-1" });
+assert.deepEqual(
+  [...sleepers.values()].map((target) => [target.paneId, target.placement, target.pinned]),
+  [["idle-1", "visible", false], ["idle-2", "hidden-tab", false], ["pinned", "hidden-tab", true], ["away", "background-workspace", false]],
+  "only idle agents Studio can bring back",
+);
+const paneView = (paneId, memoryBytes, extra = {}) => model.describeGroup(group({ paneId, memoryBytes, ...extra }), panes, workspaces);
+const actionOf = (view) => model.rowAction(view, sleepers)?.kind ?? null;
+assert.deepEqual(
+  [chromeRow, splitMemory[2], restRow, codara, left, paneView("idle-1", 1), paneView("busy", 1), paneView("plain", 1)].map(actionOf),
+  ["quit", null, null, null, null, "sleep", null, null],
+);
+assert.deepEqual(model.rowAction(chromeRow, sleepers).request, { ...quitOf(812), name: "Google Chrome" });
+assert.deepEqual(model.rowAction(server, sleepers), { kind: "stop-server", workspaceId: "ws-2", serverId: "web" });
+assert.equal(actionOf(paneView("idle-1", 1, { serverId: "web" })), null, "a server in no known workspace cannot be stopped from here");
+
+// ── Under memory pressure ───────────────────────────────────────────────────
+
+const agents = [paneView("idle-1", 300 * MiB), paneView("idle-2", 320 * MiB), paneView("away", 320 * MiB), paneView("pinned", 4 * GiB), paneView("busy", 4 * GiB)];
+const finished = new Set(["idle-1", "idle-2", "away", "pinned", "busy"]);
+const helpFor = (list, now = {}) => model.memoryHelp(list, sleepers, { level: "low", finished, focusedPaneId: null, ...now });
+assert.equal(helpFor(agents, { level: "ok" }), null, "no pressure, no line");
+const help = helpFor(agents);
+assert.deepEqual([help.text, help.button, help.actions.length], ["Put 3 idle agents to sleep: frees about 940 MB", "Put to sleep", 3], "never a pinned or a working one");
+assert.equal(helpFor(agents, { focusedPaneId: "idle-1" }).text, "Put 2 idle agents to sleep: frees about 640 MB", "nor the one with the keyboard");
+assert.equal(helpFor(agents, { finished: new Set(["away"]) }).text, "Put 1 idle agent to sleep: frees about 320 MB", "only what main found finished");
+assert.equal(helpFor(agents, { finished: new Set() }), null, "no guess");
+assert.equal(helpFor([paneView("idle-1", 50 * MiB)]), null, "too little to say anything");
+const heavyServer = paneView("pty-9", 2 * GiB, { workspaceId: "ws-2", serverId: "web" });
+assert.deepEqual([helpFor([...agents, heavyServer]).text, helpFor([...agents, heavyServer]).button], ["Stop the dev server web: frees about 2.0 GB", "Stop"], "what frees the most");
+assert.equal(helpFor([chromeRow]), null, "another app is never suggested");
+
 // ── History ─────────────────────────────────────────────────────────────────
 
 const snapshot = (at, fields = {}) => ({
@@ -300,7 +392,7 @@ const snapshot = (at, fields = {}) => ({
   diskWriteBytesPerSecond: null,
   networkReceiveBytesPerSecond: null,
   networkSendBytesPerSecond: null,
-  gpus: [{ id: "0000:01:00.0", utilizationPercent: 39 }],
+  gpuPercent: 39,
   ...fields,
 });
 const point = model.historyPoint(snapshot(1_000, { swapInBytesPerSecond: 5, swapOutBytesPerSecond: 7 }));
@@ -313,7 +405,7 @@ assert.deepEqual(point, {
   pressure: null,
   disk: 100,
   network: null,
-  gpus: { "0000:01:00.0": 39 },
+  gpu: 39,
 });
 
 let history = [];

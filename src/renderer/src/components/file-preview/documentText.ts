@@ -327,12 +327,18 @@ function partPath(dir: string, target: string): string {
   return out.join("/");
 }
 
-/** Reads the parts docxText needs out of a .docx package, as its relationships name them. */
-export async function readDocxParts(bytes: Uint8Array, parse: Parse): Promise<DocxParts> {
+/** Opens a .docx package and finds its main document, as its relationships name it. */
+export async function openDocx(bytes: Uint8Array, parse: Parse) {
+  // The older .doc and a password-protected .docx are both this container.
+  if (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) {
+    throw new Error("This file has a password or is in the older .doc format. Open it in Word.");
+  }
   // Loaded here, not at the top: a PDF tab imports this file for its page text.
   const { default: JSZip } = await import("jszip");
-  const zip = await JSZip.loadAsync(bytes);
-  const read = (name: string) => zip.file(name)?.async("string");
+  const zip = await JSZip.loadAsync(bytes).catch(() => {
+    throw new Error("This is not a Word document, or it is damaged.");
+  });
+  const read = async (name: string) => zip.file(name)?.async("string");
   const target = (xml: string | undefined, type: string) =>
     xml
       ? Array.from(parse(xml).getElementsByTagName("Relationship"))
@@ -340,16 +346,21 @@ export async function readDocxParts(bytes: Uint8Array, parse: Parse): Promise<Do
           ?.getAttribute("Target") ?? undefined
       : undefined;
   const main = partPath("", target(await read("_rels/.rels"), "officeDocument") ?? "word/document.xml");
+  if (!zip.file(main)) throw new Error("No document in this file");
   const slash = main.lastIndexOf("/");
   const dir = slash < 0 ? "" : main.slice(0, slash);
-  const document = await read(main);
-  if (document === undefined) throw new Error("No document in this file");
   const rels = await read(`${dir ? `${dir}/` : ""}_rels/${main.slice(slash + 1)}.rels`);
   const part = async (type: string) => {
     const at = target(rels, type);
     return at ? read(partPath(dir, at)) : undefined;
   };
-  return { document, rels, styles: await part("styles"), numbering: await part("numbering") };
+  return { zip, main, rels, part };
+}
+
+/** Reads the parts docxText needs out of a .docx package. */
+export async function readDocxParts(bytes: Uint8Array, parse: Parse): Promise<DocxParts> {
+  const { zip, main, rels, part } = await openDocx(bytes, parse);
+  return { document: await zip.file(main)!.async("string"), rels, styles: await part("styles"), numbering: await part("numbering") };
 }
 
 /**

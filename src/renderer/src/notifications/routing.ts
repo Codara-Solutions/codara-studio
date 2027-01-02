@@ -1,12 +1,11 @@
 import { useEffect } from "react";
 import type { NavigationTarget, TerminalAgentTarget } from "@shared/types";
 import { notificationLink, targetWorkspaceId } from "@shared/notify-center";
+import { releaseSecretField } from "../lib/secretHold";
 
 // Click-routing for the unified notifications pipeline: one navigateTo()
 // shared by the toast cards, the notification center, and native
 // notification clicks (which arrive as "notify:focus" pushes from main).
-
-export type AutomationTarget = Extract<NavigationTarget, { type: "automation" }>;
 
 export interface NavigationHandlers {
   selectRun: (runId: string, workspaceId?: string) => void;
@@ -14,9 +13,6 @@ export interface NavigationHandlers {
   // Ask a sleeping agent pane for its agent back (agent hibernation): a
   // target that says `resume` is the user's explicit request.
   resumePane?: (paneId: string) => void;
-  // Switch to the automation's workspace and open its Automations hub on the
-  // automation, or on the workflow run when the target names one.
-  openAutomation: (target: AutomationTarget) => void;
   // Switch to the workspace and, for panel "git", reveal its Source Control
   // section (teammate-push alerts from the background auto-fetcher); for
   // "notifications", open the notification center, where a relayed message
@@ -103,9 +99,6 @@ export function createNavigateTo(handlers: NavigationHandlers): NavigateTo {
         });
         if (target.resume === true) handlers.resumePane?.(target.paneId);
         break;
-      case "automation":
-        handlers.openAutomation(target);
-        break;
       case "workspace":
         handlers.openWorkspace(target.workspaceId, target.panel);
         break;
@@ -121,6 +114,8 @@ export function useNotifyFocusRouting(navigateTo: NavigateTo, enabled = true): v
   useEffect(() => {
     if (!enabled) return;
     return window.spark.notifications.onFocusTarget?.((target, entryId) => {
+      // A click outside this page, and still the user's.
+      releaseSecretField();
       const outcome = navigateTo(target);
       if (entryId && outcome !== "gone") {
         void window.spark.notifications.markRead(entryId).catch(() => undefined);

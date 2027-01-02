@@ -234,33 +234,12 @@ export function RefreshIcon(): React.ReactElement {
   );
 }
 
-export function PushIcon(): React.ReactElement {
-  return svg(
-    <>
-      <path d="M7 11V3.4" />
-      <path d="M3.6 6.4 7 3l3.4 3.4" />
-      <path d="M3.4 12.2h7.2" />
-    </>,
-  );
-}
-
 export function PullIcon(): React.ReactElement {
   return svg(
     <>
       <path d="M7 2.6v7.6" />
       <path d="M3.6 6.8 7 10.2l3.4-3.4" />
       <path d="M3.4 12.4h7.2" />
-    </>,
-  );
-}
-
-export function SyncIcon(): React.ReactElement {
-  return svg(
-    <>
-      <path d="M2.6 6a4.4 4.4 0 0 1 7.6-2.4" />
-      <path d="M10.6 1.6v2.6H8" />
-      <path d="M11.4 8a4.4 4.4 0 0 1-7.6 2.4" />
-      <path d="M3.4 12.4V9.8H6" />
     </>,
   );
 }
@@ -277,20 +256,6 @@ export function SparkleIcon(): React.ReactElement {
       <path d="M3 9.8l.3.9.9.3-.9.3-.3.9-.3-.9-.9-.3.9-.3.3-.9Z" />
     </>,
     1.15,
-  );
-}
-
-// "Split into commits": one change line branching into three commit rows.
-// Deliberately NOT the sparkle — ✦ is reserved for "AI writes text for you";
-// this action reorganizes work, so it gets its own glyph.
-export function SplitCommitsIcon(): React.ReactElement {
-  return svg(
-    <>
-      <path d="M2.5 7H5" />
-      <path d="M8.5 3.5h3M8.5 7h3M8.5 10.5h3" />
-      <path d="M5 7c2 0 1.5-3.5 3.5-3.5M5 7h3.5M5 7c2 0 1.5 3.5 3.5 3.5" />
-    </>,
-    1.2,
   );
 }
 

@@ -503,11 +503,6 @@ async function prepareFixture(): Promise<{
     '{"type":"user","message":{"role":"user","content":"hello"}}\n',
     "utf8",
   );
-  await writeFile(
-    join(userDataDir, "spark-preferences.json"),
-    JSON.stringify({ restoreAgentSessions: true }),
-    "utf8",
-  );
 
   await writeFile(
     join(userDataDir, "spark-state.json"),

@@ -1,16 +1,18 @@
 import { ipcMain, dialog, BrowserWindow, app, shell, webContents, clipboard, nativeImage, type WebContents } from "electron";
 import { randomUUID } from "node:crypto";
 import { registerNotebookIpc } from "./notebook-ipc";
+import { registerSavedNotesIpc } from "./saved-notes";
 import { promises as fs } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { isSecretFileOnDisk } from "./secret-file-check";
+import { readMarkdownImage } from "./markdown-image";
 import { readSqlitePreview } from "./sqlite-preview";
 import { kernelPath } from "./open-file";
 import { takeOpenPaths } from "./open-with";
 import { listShells, defaultShell } from "./shells";
-import { createFile, createFolder, deleteFile, deleteToStash, importEntries, listDir, listFiles, moveEntries, purgeDeleteStash, readFileBytes, readFileEx, readTextFile, readTextFileTail, renameFile, statFile, undoDeleteFromStash, writeTextFile } from "./fs-tree";
+import { createFile, createFolder, deleteFile, deleteToStash, importEntries, listDir, listFiles, moveEntries, purgeDeleteStash, readFileBytes, readFileEx, readTextFile, renameFile, statFile, undoDeleteFromStash, writeFileBytes, writeTextFile } from "./fs-tree";
 import {
   assertAllowedReadPathResolved,
   grantReadFile,
@@ -52,9 +54,10 @@ import { isRemotePath } from "@shared/remote";
 import { RUN_ID_SHAPE } from "@shared/run-delete-guard";
 import type { LaneChanges } from "@shared/source-lanes";
 import type { SourceRepoScan } from "@shared/source-repo";
-import type { WorkerActivity, WorkerFeedSnapshot } from "@shared/worker-feed";
+import type { WorkerFeedSnapshot } from "@shared/worker-feed";
 import { MUTE_KEY_PATTERN } from "@shared/notify-center";
 import type { UsageSummaryInput } from "@shared/usage-analytics";
+import type { UsageDayInput } from "@shared/usage-day";
 import type {
   CodaraBoxConnectInfoResult,
   CodaraBoxesListResult,
@@ -66,7 +69,7 @@ import type {
   SshConfigHostAction,
 } from "@shared/remote";
 
-// Managed orchestration (Cora chat backend, automations, autopilot,
+// Managed orchestration (Cora chat backend, autopilot,
 // checkpoints) is wired to local file side-channels — the CLI's on-disk
 // transcript, the hook queue/turn files, the checkpoint temp index — all of
 // which assume the agent runs on the same machine as the app. Those don't hold
@@ -84,7 +87,6 @@ import { cachedState, loadSettings, loadState, saveSettings, saveState } from ".
 import { workspaceAllowedRoots } from "./workspace-state-edits";
 import { loadOnboardingProgress, saveOnboardingProgress, setupService } from "./onboarding";
 import { codaraHome } from "./codara-home";
-import type { MoneyRate } from "@shared/money";
 import { logMain } from "./file-log";
 import { isTrustedOnSender, requireTrustedSender } from "./main-window-trust";
 import { getPreferenceCached, loadPreferences, onPreferenceChange, setPreference } from "./preferences-store";
@@ -93,6 +95,8 @@ import * as pty from "./pty-manager";
 import { readSystemCpuTimes, systemResourceSnapshot, type PaneRoot } from "./system-metrics";
 import { serversService } from "./servers/service";
 import { registerKeepAwakeIpc } from "./keep-awake";
+import { tmuxAttachCommand, tmuxSessions } from "./tmux";
+import { registerHomeIpc } from "./home";
 import { registerGpuDrawingIpc } from "./gpu-drawing";
 import { registerCpuDrawingHintIpc } from "./browser/cpu-drawing-hint";
 import {
@@ -103,14 +107,6 @@ import { isLoopbackPreviewServerUp } from "./preview-navigation";
 import * as fsWatcher from "./fs-watcher";
 import type { StreamGrepHandle } from "./search/grep";
 import { listEvents, subscribeToEvents } from "./orchestration/event-log";
-import type {
-  SavedWorkflow,
-  SavedWorkflowSummary,
-  StartWorkflowRunInput,
-  WorkflowCaps,
-  WorkflowCheckResult,
-  WorkflowRunStatus,
-} from "@shared/workflow";
 import {
   claudeSessionTranscriptPath,
   claudeTranscriptHasUser,
@@ -201,11 +197,10 @@ import {
 } from "./terminal-agent-notify";
 import { agentBoardActivity, registerAgentBoardIpc } from "./agent-board";
 import { catchUpInput, catchUpRevision, forgetCatchUpPane, forgetCatchUpSession, provideCatchUpMessages, registerCatchUpIpc, syncCatchUpPanes } from "./catch-up-ipc";
+import { registerChatVisualsIpc } from "./chat-visuals/ipc";
+import { forgetSessionVisuals } from "./chat-visuals/store";
+import { registerChatVisualFramesIpc } from "./chat-visuals/html-ipc";
 import { registerSessionRelayIpc } from "./session-relay";
-import type {
-  InlineAiCompletionRequest,
-  InlineAiCompletionResponse,
-} from "./inline-ai";
 import type {
   RemoteAccessStatus,
   RemotePairedDevice,
@@ -276,12 +271,6 @@ async function getGitHubShare(): Promise<typeof import("./github-share")> {
   return githubShareMod;
 }
 
-let gitSplitMod: typeof import("./git-split-commits") | undefined;
-async function getGitSplit(): Promise<typeof import("./git-split-commits")> {
-  gitSplitMod ??= await import("./git-split-commits");
-  return gitSplitMod;
-}
-
 let githubMergeMod: typeof import("./github-merge") | undefined;
 async function getGitHubMerge(): Promise<typeof import("./github-merge")> {
   githubMergeMod ??= await import("./github-merge");
@@ -315,12 +304,6 @@ async function getAgentSync(): Promise<typeof import("./agent-sync")> {
   return agentSyncMod;
 }
 
-let inlineAiMod: typeof import("./inline-ai") | undefined;
-async function getInlineAi(): Promise<typeof import("./inline-ai")> {
-  inlineAiMod ??= await import("./inline-ai");
-  return inlineAiMod;
-}
-
 let piSubscriptionAuthMod: typeof import("./orchestration/pi-subscription-auth") | undefined;
 async function getPiSubscriptionAuth(): Promise<typeof import("./orchestration/pi-subscription-auth")> {
   piSubscriptionAuthMod ??= await import("./orchestration/pi-subscription-auth");
@@ -331,12 +314,6 @@ let runStoreMod: typeof import("./orchestration/run-store") | undefined;
 async function getRunStore(): Promise<typeof import("./orchestration/run-store")> {
   runStoreMod ??= await import("./orchestration/run-store");
   return runStoreMod;
-}
-
-let schedulerMod: typeof import("./orchestration/scheduler") | undefined;
-async function getScheduler(): Promise<typeof import("./orchestration/scheduler")> {
-  schedulerMod ??= await import("./orchestration/scheduler");
-  return schedulerMod;
 }
 
 
@@ -420,13 +397,6 @@ import type {
   AgentMcpServerDraft,
   AppState,
   CreateEntryInput,
-  AutomationDetail,
-  AutomationWorkerInfo,
-  LoomStepResult,
-  TestStepInput,
-  AutomationPrecheckResult,
-  TestPrecheckInput,
-  CreateScheduledJobInput,
   CreateStepInput,
   CreateRunInput,
   CreateWorkerTaskInput,
@@ -439,6 +409,7 @@ import type {
   FsFileContent,
   FsReadResult,
   FsWriteResult,
+  TextEncoding,
   GitBranchList,
   GitCommitDetailResult,
   GitCommitMessageResult,
@@ -461,10 +432,6 @@ import type {
   AgentSkillCreateInput,
   AgentSkillImportSource,
   UpdateChatBackendInput,
-  UpdateCoraWhiteboardInput,
-  ExportCoraWhiteboardFileInput,
-  ExportFileDialogInput,
-  ImportedCoraWhiteboardFile,
   NativeCliAccountDeleteResult,
   NativeCliAccountMutationResult,
   NativeCliAccountProfileInput,
@@ -495,7 +462,6 @@ import type {
   RenameFileInput,
   RunState,
   RuntimeState,
-  ScheduledJob,
   SearchHit,
   SearchOptions,
   SearchSummary,
@@ -510,7 +476,6 @@ import type {
   UiAttentionSnapshot,
   UndoToCheckpointInput,
   UndoToCheckpointResult,
-  UpdateScheduledJobInput,
   DeleteWorkerSessionInput,
   DeleteWorkerSessionResult,
   WorkerSessionSummary,
@@ -519,17 +484,13 @@ import { isPiSubscriptionProvider } from "../shared/agent-families";
 import { isPiResetCreditId } from "@shared/types";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "../shared/agent-delivery";
 import { agentDelivery } from "./agent-delivery";
-import { AGENT_SESSION_RUNTIMES } from "@shared/agent-sessions";
-import type { PaneChatInfoTarget } from "@shared/pane-chat-info";
-import type { PaneChatAction, PaneChatDelegate, PaneChatTarget } from "@shared/pane-chat";
-import type { PaneChatDiscoveryTarget } from "@shared/pane-chat-discovery";
-import type { PaneChatModelChange, PaneChatModelTarget } from "@shared/pane-chat-models";
-import type { PaneChatTaskStop } from "@shared/pane-chat-tasks";
+import { AGENT_SESSION_RUNTIMES, type AgentSessionRuntime, type ChatParent } from "@shared/agent-sessions";
+import type { PaneAgentTarget } from "@shared/pane-agent";
 import { registerCaptureIpc } from "./browser/capture/ipc";
 import { registerPreviewTabsIpc } from "./browser/preview-tabs";
 import { registerChromeLinkIpc } from "./browser/chrome";
-import { registerPointIpc } from "./browser/point";
-import { registerReviewIpc, reviewBaseDeps } from "./review";
+import { laneBaseDeps } from "./lane-base";
+import { registerReviewIpc } from "./review";
 import { registerGitFixIpc } from "./git-fix-ipc";
 import { registerDiagnosticsIpc } from "./diagnostics";
 import { registerFeatureTipsIpc } from "./feature-tips";
@@ -547,7 +508,12 @@ import {
   trackTerminalScrollbackPanes,
 } from "./terminal-scrollback";
 import { agentPaneAsleep, onAgentHibernationMessage, registerAgentHibernationIpc } from "./agent-hibernation";
+import { registerChatHandoffIpc } from "./chat-engine/handoff";
 import { registerAntigravityIpc } from "./antigravity-cli";
+import { chatOwnsSession, forgetChatSession, registerChatEngineIpc } from "./chat-engine/ipc";
+import { registerComputersIpc } from "./computers/ipc";
+import { registerSimulatorIpc } from "./devices/panel-ipc";
+import { openChats } from "./chat-engine/studio-panes";
 import { isAntigravityConversationId } from "./antigravity-presence";
 import { currentAntigravityConversations } from "./session-search/antigravity-summaries";
 import { registerWorktreeCleanupIpc } from "./worktree-cleanup";
@@ -556,8 +522,8 @@ import { registerTabActionIpc } from "./tab-action-ipc";
 import { registerWorktreeSetupIpc } from "./worktree-setup";
 import { createGuestSessions } from "./remote/guest-sessions";
 import { registerPortForwardIpc } from "./remote/port-forward-runtime";
-import { registerShareIpc } from "./share/ipc";
 import { registerFeedbackIpc } from "./feedback/ipc";
+import { notePointedAgents } from "./pointed-agents";
 
 function nativeCliAccountRuntimeFromIpc(value: unknown): NativeCliAccountRuntime {
   if (value === "claude" || value === "codex" || value === "grok") return value;
@@ -678,13 +644,6 @@ async function inspectAfterPiAccountMetadataChange(
   return inspectPiSubscriptions();
 }
 
-import {
-  parseCoraWhiteboard,
-  parseCoraWhiteboardFile,
-  serializeCoraWhiteboardFile,
-  whiteboardFileName,
-} from "@shared/cora-whiteboard-file";
-
 // A small document glyph used as the drag image for `webContents.startDrag`.
 // Windows rejects an empty icon ("Must specify non-empty 'icon' option"), so
 // we ship a tiny generated PNG and build the NativeImage once, lazily.
@@ -739,8 +698,6 @@ export function broadcastGitRemoteUpdated(cwds: string[]): void {
     if (wc.isDestroyed()) continue;
     wc.send("git:remote-updated", payload);
   }
-  // Same pass also feeds the automation scheduler's `git` triggers.
-  void import("./git-events").then((m) => m.emitGitRemoteUpdated(cwds));
 }
 
 // ── Privileged-channel sender gating ────────────────────────────────────────
@@ -778,9 +735,8 @@ function systemPaneRoots(): PaneRoot[] {
     keeper = null;
   }
   const agents = new Map(terminalAgentActivitySnapshot().map((entry) => [entry.paneId, entry]));
-  return pty
-    .resourceSnapshot()
-    .sessions.filter((session) => !session.remote && session.pid > 0)
+  const chats = openChats().flatMap(({ paneId, pid }) => (paneId !== null && pid !== null ? [{ id: paneId, pid }] : []));
+  return [...pty.resourceSnapshot().sessions.filter((session) => !session.remote && session.pid > 0), ...chats]
     .map((session) => {
       const placement = terminalPanePlacement(session.id);
       const server = keeper?.serverOfPane(session.id) ?? null;
@@ -844,18 +800,16 @@ function notifyViewFromIpc(
   const workspaceId = str(terminal?.workspaceId);
   const tabId = str(terminal?.tabId);
   const paneId = str(terminal?.paneId);
-  const automationWorkspaceId = str(raw.automation?.workspaceId);
-  const jobId = str(raw.automation?.jobId);
   return {
     workspaceId: str(raw.workspaceId),
     visibleRunId: str(raw.visibleRunId),
     terminal: workspaceId && tabId && paneId ? { workspaceId, tabId, paneId } : null,
-    automation: automationWorkspaceId && jobId ? { workspaceId: automationWorkspaceId, jobId } : null,
   };
 }
 
 export function registerIpc(): void {
   registerNotebookIpc(handle);
+  registerSavedNotesIpc(handle);
   handle("onboarding:load", () => loadOnboardingProgress());
   handle("onboarding:save", (_event, value: unknown) => saveOnboardingProgress(value));
   handle("onboarding:check", (_event, rebuildPath: unknown) => setupService.check(rebuildPath !== false));
@@ -1162,11 +1116,9 @@ export function registerIpc(): void {
     await unifiedAccountsReady();
     const { inspectPiSubscriptionUsage } = await import("./orchestration/pi-subscription-usage");
     const overview = await inspectPiSubscriptionUsage(input?.force === true, input?.retryFailed === true);
-    if (getPreferenceCached("usageForecast") === true) {
-      void import("./usage-forecast")
-        .then(({ recordUsageReadings }) => recordUsageReadings(overview))
-        .catch((err: unknown) => logMain("usage", `forecast reading not recorded: ${String(err).slice(0, 200)}`));
-    }
+    void import("./limit-history")
+      .then(({ recordOverview }) => recordOverview(overview))
+      .catch((err: unknown) => logMain("usage", `limit reading not kept: ${String(err).slice(0, 200)}`));
     return overview;
   });
   // Open Codara shells follow "Continue Claude sessions after a switch"
@@ -1181,22 +1133,6 @@ export function registerIpc(): void {
     void import("./claude-follow/claude-follow-service")
       .then(({ refreshClaudeFollowFlag }) => refreshClaudeFollowFlag())
       .catch(() => undefined);
-  });
-  onPreferenceChange((key, prefs) => {
-    if (key !== "usageForecast" || prefs.usageForecast === true) return;
-    void import("./usage-analytics")
-      .then(({ releaseForecastWorker }) => releaseForecastWorker())
-      .catch(() => undefined);
-  });
-  handle("usage-forecast:read", async () => {
-    if (getPreferenceCached("usageForecast") !== true) return null;
-    await unifiedAccountsReady();
-    const [{ inspectPiSubscriptionUsage }, { buildUsageForecastReport }] = await Promise.all([
-      import("./orchestration/pi-subscription-usage"),
-      import("./usage-forecast"),
-    ]);
-    const overview = await inspectPiSubscriptionUsage(false);
-    return buildUsageForecastReport(overview, getPreferenceCached("usageForecastIdeas"));
   });
   // Spends one Codex rate-limit reset of one account, after the user
   // confirmed it in the usage panel. Every window then re-reads that
@@ -1223,6 +1159,10 @@ export function registerIpc(): void {
   handle("usage-analytics:summary", async (_event, input: UsageSummaryInput) => {
     const { readUsageSummary } = await import("./usage-analytics");
     return readUsageSummary(input);
+  });
+  handle("usage-analytics:day", async (_event, input: UsageDayInput) => {
+    const { readUsageDay } = await import("./usage-analytics");
+    return readUsageDay({ day: String(input?.day ?? ""), timeZone: String(input?.timeZone ?? "") });
   });
   // The chat and manager pickers read the same discovered list as the worker
   // models page, so a model the provider lists for the account is pickable
@@ -1500,23 +1440,6 @@ export function registerIpc(): void {
     },
   );
 
-  // Inline-AI editor autocomplete proxy. Renderer-side fetch to OpenRouter
-  // hits CORS in dev; routing through main bypasses that.
-  handle(
-    "inline-ai:complete",
-    async (_e, req: InlineAiCompletionRequest): Promise<InlineAiCompletionResponse> => {
-      // The editor turns completion off for a .env or key file by its name;
-      // a link named notes.txt that points at a .env is caught here.
-      if (await isSecretFileOnDisk(req?.filename)) return { text: "", error: "Inline completion is off for files with secrets." };
-      const { runInlineAiCompletion } = await getInlineAi();
-      return runInlineAiCompletion(req);
-    },
-  );
-  handle("inline-ai:abort", async (_e, requestId: string): Promise<void> => {
-    const { abortInlineAiCompletion } = await getInlineAi();
-    abortInlineAiCompletion(requestId);
-  });
-
   handle("shells:list", async (): Promise<ShellInfo[]> => {
     return listShells();
   });
@@ -1572,89 +1495,6 @@ export function registerIpc(): void {
   });
 
   handle(
-    "dialog:exportWhiteboard",
-    async (e, input: ExportCoraWhiteboardFileInput): Promise<string | null> => {
-      const win = BrowserWindow.fromWebContents(e.sender);
-      const board = parseCoraWhiteboard(input?.board);
-      const suggestedName = whiteboardFileName(input?.suggestedName || board.title);
-      const result = await dialog.showSaveDialog(win!, {
-        title: "Export Cora whiteboard",
-        defaultPath: input?.defaultPath || join(app.getPath("documents"), suggestedName),
-        filters: [{ name: "Codara Whiteboard", extensions: ["coraboard"] }],
-      });
-      if (result.canceled || !result.filePath) return null;
-      const destination = result.filePath.toLowerCase().endsWith(".coraboard")
-        ? result.filePath
-        : `${result.filePath}.coraboard`;
-      await fs.writeFile(destination, serializeCoraWhiteboardFile(board), "utf8");
-      return destination;
-    },
-  );
-
-  handle(
-    "dialog:importWhiteboard",
-    async (e, defaultPath?: string): Promise<ImportedCoraWhiteboardFile | null> => {
-      const win = BrowserWindow.fromWebContents(e.sender);
-      const result = await dialog.showOpenDialog(win!, {
-        title: "Import Cora whiteboard",
-        properties: ["openFile"],
-        defaultPath: defaultPath || app.getPath("documents"),
-        filters: [
-          { name: "Codara Whiteboard", extensions: ["coraboard"] },
-          { name: "JSON", extensions: ["json"] },
-        ],
-      });
-      if (result.canceled || result.filePaths.length === 0) return null;
-      const path = result.filePaths[0];
-      const stat = await fs.stat(path);
-      if (stat.size > 4 * 1024 * 1024) throw new Error("Whiteboard files must be smaller than 4 MB.");
-      const board = parseCoraWhiteboardFile(await fs.readFile(path, "utf8"));
-      return { path, board };
-    },
-  );
-
-  // Generic dialog-based export: prompt for a destination and write a
-  // renderer-produced payload (board SVG/PNG images today). One narrow channel
-  // instead of one IPC surface per format; the extension is forced onto the
-  // chosen name exactly like dialog:exportWhiteboard does for .coraboard.
-  handle(
-    "dialog:exportFile",
-    async (e, input: ExportFileDialogInput): Promise<string | null> => {
-      const win = BrowserWindow.fromWebContents(e.sender);
-      if (typeof input?.data !== "string") throw new Error("Export payload must be a string.");
-      if (input.data.length > 64 * 1024 * 1024) throw new Error("Export payload is too large.");
-      const filters = (Array.isArray(input.filters) ? input.filters : []).filter(
-        (filter) =>
-          filter &&
-          typeof filter.name === "string" &&
-          Array.isArray(filter.extensions) &&
-          filter.extensions.every((ext) => typeof ext === "string" && /^[a-z0-9]+$/i.test(ext)) &&
-          filter.extensions.length > 0,
-      );
-      if (filters.length === 0) throw new Error("Export requires at least one file filter.");
-      const extensions = filters.flatMap((filter) => filter.extensions.map((ext) => ext.toLowerCase()));
-      const result = await dialog.showSaveDialog(win!, {
-        title: input.title || "Export file",
-        defaultPath:
-          input.defaultPath ||
-          join(app.getPath("documents"), input.suggestedName || `export.${extensions[0]}`),
-        filters,
-      });
-      if (result.canceled || !result.filePath) return null;
-      const lower = result.filePath.toLowerCase();
-      const destination = extensions.some((ext) => lower.endsWith(`.${ext}`))
-        ? result.filePath
-        : `${result.filePath}.${extensions[0]}`;
-      if (input.encoding === "base64") {
-        await fs.writeFile(destination, Buffer.from(input.data, "base64"));
-      } else {
-        await fs.writeFile(destination, input.data, "utf8");
-      }
-      return destination;
-    },
-  );
-
-  handle(
     "attachments:savePastedImage",
     async (_e, input: { dataUrl?: unknown; name?: unknown }): Promise<string> => {
       const parsed = parsePastedImageDataUrl(input?.dataUrl);
@@ -1668,32 +1508,6 @@ export function registerIpc(): void {
       await fs.mkdir(dir, { recursive: true });
       const path = join(dir, `${Date.now()}-${randomUUID()}-${pastedImageStem(input?.name)}${ext}`);
       await fs.writeFile(path, parsed.buffer, { flag: "wx" });
-      return path;
-    },
-  );
-
-  // Save a draw-mode screenshot (page capture + freehand annotation, both
-  // already composited in the renderer) under <tmp>/spark-drawings as a PNG.
-  // Returning the path — not the base64 bytes — keeps the chat message small
-  // and lets Claude Code use its native image-read tool on the file. Inputs
-  // are validated as a `data:image/png;base64,...` URL; everything else is
-  // rejected so a compromised webview can't drop arbitrary bytes on disk.
-  handle(
-    "drawing:save",
-    async (_e, input: { dataUrl?: unknown }): Promise<string> => {
-      const value = input?.dataUrl;
-      if (typeof value !== "string") throw new Error("Missing drawing data.");
-      const match = value.match(/^data:image\/png;base64,([A-Za-z0-9+/=\s]+)$/);
-      if (!match) throw new Error("Drawing must be a PNG data URL.");
-      const buffer = Buffer.from(match[1].replace(/\s/g, ""), "base64");
-      if (buffer.byteLength === 0) throw new Error("Drawing is empty.");
-      if (buffer.byteLength > MAX_PASTED_IMAGE_BYTES) {
-        throw new Error("Drawing is too large.");
-      }
-      const dir = join(tmpdir(), "spark-drawings");
-      await fs.mkdir(dir, { recursive: true });
-      const path = join(dir, `${Date.now()}-${randomUUID()}.png`);
-      await fs.writeFile(path, buffer, { flag: "wx" });
       return path;
     },
   );
@@ -1717,14 +1531,6 @@ export function registerIpc(): void {
     await assertAllowedReadPathResolved(path);
     return readTextFile(path);
   });
-
-  handle(
-    "fs:readTextTail",
-    async (_e, args: { path: string; maxBytes: number }): Promise<FsFileContent> => {
-      await assertAllowedReadPathResolved(args.path);
-      return readTextFileTail(args.path, args.maxBytes);
-    },
-  );
 
   handle("fs:readEx", async (_e, path: string): Promise<FsReadResult> => {
     await assertAllowedReadPathResolved(path);
@@ -1780,6 +1586,7 @@ export function registerIpc(): void {
   // notes.html that points at a .env): such a file opens as plain text, with
   // no preview, share or inline completion. Answers yes or no, never content.
   handle("fs:isSecretFile", async (_e, file: unknown): Promise<boolean> => isSecretFileOnDisk(file));
+  handle("fs:readMarkdownImage", (_e, request: unknown) => readMarkdownImage(request, assertAllowedReadPathResolved));
 
   // Quick Open's "Elsewhere on this computer": file names under the home
   // folder. One search per window at a time; the pick grants the read sandbox
@@ -1860,7 +1667,7 @@ export function registerIpc(): void {
     "fs:writeText",
     async (
       _event,
-      args: { path: string; content: string; expectedMtimeMs?: number },
+      args: { path: string; content: string; expectedMtimeMs?: number; encoding?: TextEncoding },
     ): Promise<FsWriteResult> => {
       // Write/create/delete/rename/import/move take arbitrary destination paths
       // and are intentionally NOT read-sandboxed; they rely on the default-on
@@ -1868,6 +1675,21 @@ export function registerIpc(): void {
       return writeTextFile(
         args.path,
         args.content,
+        {
+          ...(typeof args.expectedMtimeMs === "number" ? { expectedMtimeMs: args.expectedMtimeMs } : {}),
+          encoding: args.encoding,
+        },
+      );
+    },
+  );
+
+  handle(
+    "fs:writeBytes",
+    async (_event, args: { path: string; bytes: Uint8Array; expectedMtimeMs?: number }): Promise<FsWriteResult> => {
+      if (!(args?.bytes instanceof Uint8Array)) throw new Error("Invalid write request.");
+      return writeFileBytes(
+        args.path,
+        args.bytes,
         typeof args.expectedMtimeMs === "number" ? { expectedMtimeMs: args.expectedMtimeMs } : undefined,
       );
     },
@@ -2140,7 +1962,15 @@ export function registerIpc(): void {
     if (!Array.isArray(cwds)) return {};
     const wanted = cwds.filter((cwd): cwd is string => typeof cwd === "string" && cwd.length > 0 && cwd.length <= 16_384);
     const { readLaneChanges } = await import("./git-lanes");
-    return readLaneChanges(wanted, reviewBaseDeps);
+    return readLaneChanges(wanted, laneBaseDeps);
+  });
+
+  handle("git:laneFileDiff", async (_e, cwd: unknown, path: unknown): Promise<GitDiff> => {
+    if (typeof cwd !== "string" || !cwd || cwd.length > 16_384 || typeof path !== "string" || !path || path.length > 16_384) {
+      return { path: "", binary: false, lines: [], error: "Choose a changed file." };
+    }
+    const { readLaneFileDiff } = await import("./git-lanes");
+    return readLaneFileDiff(cwd, path, laneBaseDeps);
   });
 
   handle("git:laneCollisions", async (_e, cwds: unknown) => {
@@ -2279,40 +2109,6 @@ export function registerIpc(): void {
       }
       const { shareGitHubWorktree } = await getGitHubShare();
       return shareGitHubWorktree(cwd, request?.input);
-    },
-  );
-  // "Split into commits": plan is read-only (model call over the diff);
-  // execute mutates the repo but only through file-level add+commit, gated by
-  // the shared plan validator. Local workspaces only, like share.
-  handle(
-    "git:splitPlan",
-    async (_e, request: { cwd?: unknown } | null) => {
-      const cwd = request?.cwd;
-      if (typeof cwd !== "string" || !cwd.trim() || cwd.length > 16_384) {
-        throw new Error("Splitting commits requires a valid local workspace.");
-      }
-      if (isRemotePath(cwd)) {
-        throw new Error("Splitting commits is currently available for local workspaces only.");
-      }
-      const { planSplitCommits } = await getGitSplit();
-      return planSplitCommits(cwd);
-    },
-  );
-  handle(
-    "git:splitExecute",
-    async (_e, request: { cwd?: unknown; groups?: unknown } | null) => {
-      const cwd = request?.cwd;
-      if (typeof cwd !== "string" || !cwd.trim() || cwd.length > 16_384) {
-        throw new Error("Splitting commits requires a valid local workspace.");
-      }
-      if (isRemotePath(cwd)) {
-        throw new Error("Splitting commits is currently available for local workspaces only.");
-      }
-      if (!Array.isArray(request?.groups)) {
-        throw new Error("A reviewed split plan is required.");
-      }
-      const { executeSplitCommits } = await getGitSplit();
-      return executeSplitCommits(cwd, request.groups as never);
     },
   );
   handle(
@@ -2728,20 +2524,6 @@ export function registerIpc(): void {
   );
 
   handle(
-    "orchestration:readWorkerLog",
-    async (
-      _e,
-      input: { runId: string; attemptId: string },
-    ): Promise<{ text: string; truncated: boolean } | null> => {
-      if (!input || typeof input.runId !== "string" || typeof input.attemptId !== "string") {
-        throw new Error("Invalid worker log request.");
-      }
-      const { readWorkerAttemptLog } = await getRunStore();
-      return readWorkerAttemptLog(input.runId, input.attemptId);
-    },
-  );
-
-  handle(
     "orchestration:readWorkerFeed",
     async (_e, input: { runId: string; attemptId: string }): Promise<WorkerFeedSnapshot> => {
       if (!input || typeof input.runId !== "string" || typeof input.attemptId !== "string") {
@@ -2751,12 +2533,6 @@ export function registerIpc(): void {
       return readWorkerAttemptFeed(input.runId, input.attemptId);
     },
   );
-
-  handle("orchestration:readWorkerActivity", async (_e, runId: unknown): Promise<WorkerActivity[]> => {
-    if (typeof runId !== "string" || !runId || runId.length > 200) throw new Error("Invalid worker activity request.");
-    const { readRunWorkerActivity } = await getRunStore();
-    return readRunWorkerActivity(runId);
-  });
 
   handle(
     "orchestration:messageWorker",
@@ -2775,28 +2551,6 @@ export function registerIpc(): void {
       }
       const { messageWorkerAttempt } = await getRunStore();
       return messageWorkerAttempt(input.runId, input.attemptId, input.text);
-    },
-  );
-
-  handle(
-    "orchestration:stopWorkerAttempt",
-    async (_e, input: { runId: string; attemptId: string }): Promise<RunState> => {
-      if (!input || typeof input.runId !== "string" || typeof input.attemptId !== "string") {
-        throw new Error("Invalid worker stop request.");
-      }
-      const { stopWorkerAttempt } = await getRunStore();
-      return stopWorkerAttempt(input.runId, input.attemptId);
-    },
-  );
-
-  handle(
-    "orchestration:retryWorkerTask",
-    async (_e, input: { runId: string; workerTaskId: string }): Promise<RunState> => {
-      if (!input || typeof input.runId !== "string" || typeof input.workerTaskId !== "string") {
-        throw new Error("Invalid worker retry request.");
-      }
-      const { retryWorkerTask } = await getRunStore();
-      return retryWorkerTask(input.runId, input.workerTaskId);
     },
   );
 
@@ -2821,7 +2575,7 @@ export function registerIpc(): void {
 
 
   handle("orchestration:startAutopilot", async (_e, input: StartAutopilotInput): Promise<RunState> => {
-    assertLocalWorkspace(input.cwd, "Automations and autopilot");
+    assertLocalWorkspace(input.cwd, "Autopilot");
     const { startAutopilot } = await getRunStore();
     // initialNoteTypedByUser arrives only from the chat composer's first send
     // (OrchestrationSidebar.tsx startChat); selections, plans and imports
@@ -2899,14 +2653,6 @@ export function registerIpc(): void {
   });
 
   handle(
-    "orchestration:updateWhiteboard",
-    async (_e, input: UpdateCoraWhiteboardInput): Promise<RunState> => {
-      const { updateCoraWhiteboard } = await getRunStore();
-      return updateCoraWhiteboard(input);
-    },
-  );
-
-  handle(
     "orchestration:updateChatBackend",
     async (_e, input: UpdateChatBackendInput): Promise<RunState> => {
       const { updateChatBackend } = await getRunStore();
@@ -2936,21 +2682,11 @@ export function registerIpc(): void {
     return launchWorkerAttempt(input);
   });
 
-  handle("orchestration:readWorkerReport", async (_e, path: string) => {
-    // The renderer only ever passes an attempt's recorded finalReportPath,
-    // which lives under the runs root. Gating it keeps this from doubling as an
-    // arbitrary-path existence oracle, and matches the confinement its sibling
-    // orchestration:readWorkerPrompt already enforces internally.
-    await assertAllowedReadPathResolved(path);
-    const { readWorkerReport } = await getRunStore();
-    return readWorkerReport(path);
-  });
-
-  handle("orchestration:deleteRun", async (_e, runId: unknown, options?: { refuseLive?: unknown }): Promise<void> => {
+  handle("orchestration:deleteRun", async (_e, runId: unknown): Promise<void> => {
     // The id names a folder under runs/ that is removed whole.
     if (typeof runId !== "string" || !RUN_ID_SHAPE.test(runId)) throw new Error("Not a run id.");
     const { deleteRun } = await getRunStore();
-    await deleteRun(runId, { refuseLive: options?.refuseLive === true });
+    await deleteRun(runId);
   });
 
   // ── Cora Board ──────────────────────────────────────────────────────────
@@ -3007,196 +2743,6 @@ export function registerIpc(): void {
         .catch((err: unknown) => console.warn("[board] change push failed:", err));
     });
   })().catch((err: unknown) => console.error("[board] change push wiring failed:", err));
-
-  // ── Scheduler ───────────────────────────────────────────────────────────
-  // Thin IPC over the scheduler registry stub (scheduler.ts). Cron firing is
-  // stubbed for the scaffold; these channels manage the job registry and let
-  // the renderer trigger a job immediately via runNow.
-  handle("scheduler:list", async (): Promise<ScheduledJob[]> => {
-    const { listJobs } = await getScheduler();
-    return listJobs();
-  });
-
-  handle(
-    "scheduler:create",
-    async (_e, input: CreateScheduledJobInput): Promise<ScheduledJob> => {
-      const { createAutomation } = await getScheduler();
-      return createAutomation(input);
-    },
-  );
-
-  handle("scheduler:delete", async (_e, id: string): Promise<void> => {
-    const { deleteJob } = await getScheduler();
-    await deleteJob(id);
-  });
-
-  handle(
-    "scheduler:setEnabled",
-    async (_e, input: { id: string; enabled: boolean }): Promise<ScheduledJob> => {
-      const { setEnabled } = await getScheduler();
-      return setEnabled(input.id, input.enabled);
-    },
-  );
-
-  handle("scheduler:runNow", async (_e, id: string): Promise<RunState> => {
-    const { runJobNow } = await getScheduler();
-    return runJobNow(id);
-  });
-
-  // Edit an automation's definition (name / trigger / input / loop / prompt).
-  handle(
-    "scheduler:update",
-    async (_e, input: UpdateScheduledJobInput): Promise<ScheduledJob> => {
-      const { updateJob } = await getScheduler();
-      return updateJob(input);
-    },
-  );
-
-  // Remove one recorded pass from an automation's history (live pass refused).
-  handle(
-    "scheduler:deleteHistoryEntry",
-    async (
-      _e,
-      input: { jobId: string; runId: string; startedAt: string },
-    ): Promise<ScheduledJob | undefined> => {
-      const { deleteHistoryEntry } = await getScheduler();
-      return deleteHistoryEntry(input.jobId, input.runId, input.startedAt);
-    },
-  );
-
-  // Pause an automation's loop (trigger stays armed).
-  handle("scheduler:pause", async (_e, id: string): Promise<ScheduledJob | undefined> => {
-    const { pauseJob } = await getScheduler();
-    return pauseJob(id);
-  });
-
-  // Resume a paused loop.
-  handle("scheduler:resume", async (_e, id: string): Promise<ScheduledJob | undefined> => {
-    const { resumeJob } = await getScheduler();
-    return resumeJob(id);
-  });
-
-  // Stop an automation's loop now (finalize + force-pause the live run).
-  handle("scheduler:stop", async (_e, id: string): Promise<ScheduledJob | undefined> => {
-    const { stopJob } = await getScheduler();
-    return stopJob(id);
-  });
-
-  // Resolve an automation + its live worker run for the Hub detail pane.
-  handle("scheduler:getDetail", async (_e, id: string): Promise<AutomationDetail | null> => {
-    const { getDetail } = await getScheduler();
-    return getDetail(id);
-  });
-
-  // Looms v3: run ONE step node standalone (the editor's "Run step" console).
-  // Same executor the pass engine uses, so the console shows exactly what a
-  // pass would record. Never rejects: failures come back as ok:false results.
-  handle("automations:testStep", async (_e, input: TestStepInput): Promise<LoomStepResult> => {
-    const { executeStep, sampleStepVars } = await import("./orchestration/loom-steps");
-    const nodeOutputs = input.nodeOutputs ?? {};
-    return executeStep(input.node, {
-      cwd: input.cwd,
-      vars: sampleStepVars(input.vars?.name ?? "automation", input.vars),
-      nodeOutputs,
-      incoming: Object.values(nodeOutputs),
-      env: { SPARK_NODE_ID: input.node.id, SPARK_STEP_TEST: "1" },
-    });
-  });
-
-  // The editor's "Test check": run an automation's precheck once, exactly as
-  // the loop driver would before a pass. Never rejects.
-  handle(
-    "automations:testPrecheck",
-    async (_e, input: TestPrecheckInput): Promise<AutomationPrecheckResult> => {
-      const { normalizeAutomationPrecheck } = await import("@shared/automation-catchup");
-      const precheck = normalizeAutomationPrecheck(input?.precheck);
-      if (!precheck) {
-        return { passed: false, exitCode: null, timedOut: false, durationMs: 0, outputTail: "", error: "no command" };
-      }
-      // A missing or relative folder is the runner's to report, in its words.
-      const cwd = typeof input.cwd === "string" ? input.cwd : "";
-      const { runAutomationPrecheck } = await import("./orchestration/automation-precheck");
-      return runAutomationPrecheck(precheck, { cwd, env: { CODARA_AUTOMATION_PRECHECK: "1" } });
-    },
-  );
-
-  // The euro rate behind the Automations money display (ECB, cached daily).
-  handle("money:rate", async (): Promise<MoneyRate> => {
-    const { refreshFxRate } = await import("./fx-rate");
-    return refreshFxRate(codaraHome());
-  });
-
-  // Looms v2: live direct-worker inventory for the Hub's Workers sub-tab.
-  handle("automations:listActiveWorkers", async (): Promise<AutomationWorkerInfo[]> => {
-    const { listActiveAutomationWorkers } = await import("./orchestration/direct-worker");
-    return listActiveAutomationWorkers();
-  });
-
-  // Workflows: the hub's saved workflows, run form and progress tree. Running
-  // from here is the user acting, so there is no consent card.
-  handle("workflows:list", async (_e, cwd?: string): Promise<SavedWorkflowSummary[]> => {
-    const { listWorkflows } = await import("./orchestration/workflow-driver");
-    return listWorkflows(cwd || undefined);
-  });
-  handle("workflows:get", async (_e, input: { ref: string; cwd?: string }): Promise<SavedWorkflow | null> => {
-    const { getWorkflow } = await import("./orchestration/workflow-driver");
-    return getWorkflow(input.ref, input.cwd || undefined);
-  });
-  handle(
-    "workflows:check",
-    async (
-      _e,
-      input: { workflow?: string; source?: string; args?: unknown; caps?: Partial<WorkflowCaps>; cwd?: string },
-    ): Promise<WorkflowCheckResult> => {
-      const { checkWorkflow } = await import("./orchestration/workflow-driver");
-      return checkWorkflow(input);
-    },
-  );
-  handle("workflows:start", async (_e, input: StartWorkflowRunInput): Promise<RunState> => {
-    const { startWorkflowRun } = await import("./orchestration/workflow-driver");
-    return startWorkflowRun(input);
-  });
-  handle("workflows:status", async (_e, runId: string): Promise<WorkflowRunStatus> => {
-    const { workflowRunStatus } = await import("./orchestration/workflow-driver");
-    return workflowRunStatus(runId, { includeResult: true });
-  });
-  handle("workflows:listRuns", async (_e, workspaceId?: string): Promise<RunState[]> => {
-    const { listWorkflowRuns } = await import("./orchestration/workflow-driver");
-    return listWorkflowRuns(workspaceId || undefined);
-  });
-  handle("workflows:stop", async (_e, runId: string): Promise<void> => {
-    const { stopWorkflowRun } = await import("./orchestration/workflow-driver");
-    await stopWorkflowRun(runId, "Stopped by the user");
-  });
-  handle(
-    "workflows:resume",
-    async (_e, input: { runId: string; useLatestScript?: boolean }): Promise<void> => {
-      const { resumeWorkflowRun } = await import("./orchestration/workflow-driver");
-      await resumeWorkflowRun(input.runId, { useLatestScript: input.useLatestScript === true });
-    },
-  );
-  handle("workflows:cancel", async (_e, runId: string): Promise<void> => {
-    const { cancelWorkflowRun } = await import("./orchestration/workflow-driver");
-    await cancelWorkflowRun(runId, "Cancelled by the user");
-  });
-  handle("workflows:skip", async (_e, input: { runId: string; seq: number }): Promise<boolean> => {
-    const { skipWorkflowCall } = await import("./orchestration/workflow-driver");
-    return skipWorkflowCall(input.runId, input.seq);
-  });
-  handle(
-    "workflows:save",
-    async (
-      _e,
-      input: { sourceText: string; scope: "user" | "project"; cwd?: string; overwrite?: boolean },
-    ): Promise<SavedWorkflowSummary> => {
-      const { saveWorkflow } = await import("./orchestration/workflow-driver");
-      return saveWorkflow(input);
-    },
-  );
-  handle("workflows:delete", async (_e, input: { ref: string; cwd?: string }): Promise<boolean> => {
-    const { deleteWorkflow } = await import("./orchestration/workflow-driver");
-    return deleteWorkflow(input.ref, input.cwd || undefined);
-  });
 
   const guestSessions = createGuestSessions({
     workspace: (id) => cachedState()?.workspaces.find((ws) => ws.id === id),
@@ -3291,47 +2837,37 @@ export function registerIpc(): void {
     if (!pty.hasSession(id)) await pty.waitForSpawn(id, 10_000);
   };
 
-  const paneChat = () => import("./pane-chat");
-  handle("paneChat:info", async (_e, target: PaneChatInfoTarget) => (await paneChat()).readPaneChatInfo(target));
-  handle("paneChat:children", async (_e, target: PaneChatTarget) => (await paneChat()).readPaneChildren(target));
-  handle("paneChat:inspectChild", async (_e, target: PaneChatTarget, id: string) =>
-    (await import("./pane-chat-child")).inspectNativeChild(target, id));
-  handle("paneChat:delegateDefaults", async (_e, runtime: PaneChatDelegate["runtime"]) => {
+  const paneAgent = () => import("./pane-agent");
+  handle("paneAgent:children", async (_e, target: PaneAgentTarget) => (await paneAgent()).readPaneChildren(target));
+  handle("paneAgent:inspectChild", async (_e, target: PaneAgentTarget, id: string) =>
+    (await import("./pane-agent-child")).inspectNativeChild(target, id));
+  handle("paneAgent:delegateDefaults", async (_e, runtime: AgentSessionRuntime) => {
     if (!AGENT_SESSION_RUNTIMES.includes(runtime)) return {};
     return (await import("./delegate-defaults")).readDelegateDefaults(runtime);
   });
-  handle("paneChat:delegateIdentity", async (_e, target: PaneChatTarget) =>
-    (await import("./agent-socket")).paneDelegateIdentity(target));
-  handle("paneChat:delegate", async (_e, input: PaneChatDelegate) =>
-    (await import("./agent-socket")).delegateFromPane(input));
-  handle("paneChat:read", async (_e, target: PaneChatTarget) => {
-    const snapshot = await (await paneChat()).readPaneChat(target);
-    if (snapshot.revision !== undefined && snapshot.revision !== target.revision) catchUpRevision(target.paneId);
-    return snapshot;
-  });
-  handle("paneChat:act", async (_e, action: PaneChatAction) => (await paneChat()).actOnPaneChat(action));
-  handle("paneChat:discover", async (_e, target: PaneChatDiscoveryTarget) =>
-    (await paneChat()).paneChatEntries(target));
-  handle("paneChat:models", async (_e, target: PaneChatModelTarget) =>
-    (await paneChat()).handlePaneChatModels(target));
-  handle("paneChat:toggleFast", async (_e, target: PaneChatModelTarget) =>
-    (await paneChat()).togglePaneChatFastMode(target));
-  handle("paneChat:applyModel", async (_e, change: PaneChatModelChange) =>
-    (await (await paneChat()).handlePaneChatModels(change, change)).refusal);
-  handle("paneChat:tasks", async (_e, target: PaneChatInfoTarget) =>
-    (await import("./pane-chat-tasks")).readPaneChatTasks(target));
-  handle("paneChat:stopTask", async (_e, target: PaneChatTaskStop) =>
-    (await import("./pane-chat-tasks")).stopPaneChatTask(target));
+  handle("chatStudio:children", async (_e, parent: ChatParent) => (await import("./agent-session-actions")).readChatChildren(parent));
+  handle("chatStudio:stopChild", async (_e, parent: ChatParent, sessionId: string) =>
+    (await import("./agent-socket")).stopChatChild(parent, sessionId));
+  handle("chatStudio:continueChild", async (_e, parent: ChatParent, sessionId: string) =>
+    (await import("./agent-session-actions")).continueSessionForUser(parent, sessionId));
+  handle("chatStudio:openSession", async (_e, sessionId: string) => (await import("./agent-session-actions")).openSessionForUser(sessionId));
+  handle("paneAgent:reply", async (_e, target: PaneAgentTarget, text: string) =>
+    (await paneAgent()).replyToPaneAgent(target, text));
+  handle("paneAgent:give", async (_e, paneId: unknown, text: unknown) =>
+    (await import("./agent-task-queue-live")).giveToAgent(paneId, text));
+  handle("paneAgent:remoteBrief", async (_e, target: Pick<PaneAgentTarget, "paneId" | "runtime">) =>
+    (await import("./remote/agent-brief")).readRemoteAgentBrief(pty, target));
   handle("pty:write", async (_e, args: { id: string; data: string; typed?: boolean }) => {
     await awaitPendingSpawn(args.id);
     pty.write(args.id, args.data, { typed: args.typed === true });
+    notePointedAgents(args.id, args.data);
     // A submit starts the pane's next agent turn; other keys can answer a
     // prompt or interrupt (see noteTerminalUserInput).
     const picker = noteTerminalUserInput(args.id, args.data);
     if (picker) {
       const session = latestSessionStart(args.id);
       if (session?.runtime === "codex") {
-        void paneChat().then(chat => chat.followTerminalRewind(session, picker)).then(changed => {
+        void paneAgent().then(agent => agent.followTerminalRewind(session, picker)).then(changed => {
           if (changed) catchUpRevision(args.id);
         }).catch(() => { /* regular session discovery can retry */ });
       }
@@ -3393,6 +2929,8 @@ export function registerIpc(): void {
     return pty.exists(args.id);
   });
   handle("pty:shellBusyIds", async () => pty.shellBusyIds());
+  handle("tmux:sessions", () => tmuxSessions());
+  handle("tmux:attachCommand", (_e, target: unknown) => tmuxAttachCommand(target));
   handle("pty:workCwds", async (_e, ids: unknown): Promise<Record<string, string | null>> => {
     if (!Array.isArray(ids)) return {};
     const wanted = ids.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 256).slice(0, 256);
@@ -3417,8 +2955,12 @@ export function registerIpc(): void {
     const focus = SYSTEM_RESOURCES.find((resource) => resource === options.focus);
     return systemResourceSnapshot({ detail: options.detail === true, focus }, systemPaneRoots);
   });
+  // Asks another app to quit, for the popover's own window only: no agent
+  // tool, page or phone reaches this channel.
+  handle("system:quitApp", async (_e, request: unknown) => (await import("./system-apps")).quitApp(request));
   // Keep awake, the control beside the system meters.
   registerKeepAwakeIpc(handle);
+  registerHomeIpc(handle);
   // Drawing with the graphics card: Settings, General, Window.
   registerGpuDrawingIpc(handle);
   // The browser pane's line about a busy page drawn without it.
@@ -3498,6 +3040,13 @@ export function registerIpc(): void {
   handle(
     "agentSession:delete",
     async (_e, input: DeleteWorkerSessionInput): Promise<DeleteWorkerSessionResult> => {
+      if (typeof input?.sessionId === "string" && chatOwnsSession(input.runtime, input.sessionId)) {
+        throw new Error("Close this session’s chat before deleting it.");
+      }
+      const forgotten = async (result: DeleteWorkerSessionResult) => {
+        await forgetChatSession(input.runtime, input.sessionId).catch(() => undefined);
+        return result;
+      };
       if (typeof input?.cwd === "string") {
         assertLocalWorkspace(input.cwd, "Worker session deletion");
       }
@@ -3505,25 +3054,25 @@ export function registerIpc(): void {
         const execution = await resolveFrozenNativeClaudeProfile(
           input.nativeClaudeProfileId,
         );
-        return deleteWorkerSession(input, {
+        return forgotten(await deleteWorkerSession(input, {
           claudeStateDir:
             execution.env.CLAUDE_CONFIG_DIR ?? null,
-        });
+        }));
       }
       if (input.runtime === "grok") {
         const execution = await resolveFrozenNativeGrokProfile(
           input.nativeGrokProfileId,
         );
-        return deleteWorkerSession(input, {
+        return forgotten(await deleteWorkerSession(input, {
           grokHome: execution.env.GROK_HOME,
-        });
+        }));
       }
       const execution = await resolveFrozenNativeCodexProfile(
         input.nativeCodexProfileId,
       );
-      return deleteWorkerSession(input, {
+      return forgotten(await deleteWorkerSession(input, {
         codexHome: execution.stateHome,
-      });
+      }));
     },
   );
 
@@ -3597,6 +3146,10 @@ export function registerIpc(): void {
           ? await resolveFrozenNativeGrokProfile(nativeGrokProfileId)
           : null;
       for (;;) {
+        // A chat's conversation is in the same folder, and is never this terminal's.
+        for (const id of [...agentSessions().chatConversations(), ...openChats().map((chat) => chat.nativeSessionId)]) {
+          if (id) exclude.add(id.toLowerCase());
+        }
         let found: {
           sessionId: string;
           transcriptPath: string;
@@ -3912,9 +3465,11 @@ export function registerIpc(): void {
   // The rail's Agents view: per-pane activity and its change ping.
   registerAgentBoardIpc(handle);
   // The Catch-up panel: agents' reports, read only while its setting is on.
-  provideCatchUpMessages(async (...args) => (await import("./pane-chat-messages")).paneTranscript(...args));
-  provideClaudeStopTranscript(async (pane, id) => (await import("./pane-chat-messages")).paneTranscript(pane, "claude", id));
+  provideCatchUpMessages(async (...args) => (await import("./pane-transcript-reader")).paneTranscript(...args));
+  provideClaudeStopTranscript(async (pane, id) => (await import("./pane-transcript-reader")).paneTranscript(pane, "claude", id));
   registerCatchUpIpc(handle);
+  registerChatVisualsIpc(handle);
+  registerChatVisualFramesIpc(handle);
   // Messages an outside caller asked to send, waiting for the user's Send.
   registerSessionRelayIpc(handle);
 
@@ -4032,7 +3587,7 @@ export function registerIpc(): void {
     async (e, theme: { color?: unknown; symbolColor?: unknown }): Promise<void> => {
       const win = BrowserWindow.fromWebContents(e.sender);
       if (!win) return;
-      const color = typeof theme?.color === "string" && theme.color ? theme.color : "#171513";
+      const color = typeof theme?.color === "string" && theme.color ? theme.color : "#131313";
       try {
         // All platforms: keep the window's own background in key with the
         // active theme so resize exposes theme-colored (not hardcoded-dark)
@@ -4483,23 +4038,26 @@ export function registerIpc(): void {
   registerChromeLinkIpc(handle);
   registerCaptureIpc(handle);
   registerPreviewTabsIpc(handle);
-  registerPointIpc(handle);
   registerWorkspaceStatusIpc(handle);
   registerPullRequestWatchIpc(handle);
   registerCosTasksIpc(handle);
   registerReviewIpc(handle);
   registerTerminalScrollbackIpc(handle);
   registerAgentHibernationIpc(handle);
+  registerChatHandoffIpc(handle);
   registerAntigravityIpc(handle);
+  registerChatEngineIpc(handle);
+  registerComputersIpc(handle);
+  registerSimulatorIpc(handle);
   registerWorktreeCleanupIpc(handle);
   registerCrossWorkspaceIpc(handle);
   registerTabActionIpc(handle);
   registerFeatureTipsIpc(handle);
   registerPortForwardIpc(handle);
-  registerShareIpc(handle);
   registerSessionSearchIpc(handle, {
     assertClosed(agent, id) {
-      if (agentBoardActivity().some((pane) => pane.runtime === agent && pane.conversationId === id)) {
+      if (chatOwnsSession(agent, id) ||
+          agentBoardActivity().some((pane) => pane.runtime === agent && pane.conversationId === id)) {
         throw new Error("Close this session’s tab before deleting it.");
       }
     },
@@ -4508,6 +4066,8 @@ export function registerIpc(): void {
         forgetSessionStart(agent, id),
         agentSessions().forgetConversation(agent, id),
         Promise.resolve().then(() => forgetCatchUpSession(agent, id)),
+        forgetChatSession(agent, id),
+        forgetSessionVisuals(id),
       ]);
       if (results.some((result) => result.status === "rejected")) throw new Error("Session cleanup incomplete.");
     },

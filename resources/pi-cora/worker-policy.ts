@@ -1,32 +1,24 @@
 // Pure policy for Cora's Pi worker extension: which bridge tools a worker may
-// register, and which tool calls its automation access fence vetoes. Depends
+// register, and which tool calls its access fence vetoes. Depends
 // only on node builtins so the test harness can load it in isolation;
 // worker.ts is the only production consumer.
 //
-// A chat worker's launch plan runs with SPARK_MCP_MODE=talk, an automation
-// (loom) worker's with SPARK_MCP_MODE=worker plus SPARK_AUTOMATION_ID. Either
-// way the bridge exposes a bounded roster, but this allowlist, not the
+// A worker's launch plan runs with SPARK_MCP_MODE=talk, so the bridge exposes
+// a bounded roster, but this allowlist, not the
 // env-selected roster, is what keeps manager orchestration tools
 // (spawn_workers, complete, message_workers, ...) out of workers even if a
-// future launch plan changes the mode. Whiteboard/board stay read-only for
-// EVERY worker: the board is the calling chat's own kanban (scoped by
+// future launch plan changes the mode. The board stays read-only for
+// EVERY worker: it is the calling chat's own kanban (scoped by
 // SPARK_RUN_ID), so reading it is harmless context, while edits are the
-// manager's call. Automation workers additionally get the two run-lifecycle
-// tools their loop prompt references: codara_ask_user (blocked on a genuinely
-// human decision) and codara_request_next_iteration (agent-loop continuation).
+// manager's call.
 
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
 
 export type WorkerEnv = Record<string, string | undefined>;
 
-export function isAutomationWorker(env: WorkerEnv = process.env): boolean {
-  return Boolean(env.SPARK_AUTOMATION_ID?.trim());
-}
-
 export function isWorkerSafeBridgeTool(
   name: string,
-  automationWorker: boolean,
   env: WorkerEnv = process.env,
 ): boolean {
   if (env.CODARA_PI_PROJECT_POLICY === "untrusted-pull-request") return false;
@@ -34,34 +26,19 @@ export function isWorkerSafeBridgeTool(
     name.startsWith("codara_preview_") ||
     name === CODE_TOOL ||
     name.startsWith("codara_terminal_") ||
-    name === "codara_whiteboard_get" ||
-    name === "codara_whiteboard_inspect" ||
     name === "codara_board_get"
   ) {
     return true;
   }
-  // A workflow agent runs on the direct lane but answers a script: it neither
-  // touches the user's memory nor manages their worktrees.
-  const chatDirectTask = env.CODARA_PI_DIRECT_TASK === "1" && env.CODARA_PI_WORKFLOW !== "1";
-  if (name === "codara_remember" || name === "codara_recall") {
-    return !automationWorker && chatDirectTask;
-  }
+  const directTask = env.CODARA_PI_DIRECT_TASK === "1";
+  if (name === "codara_remember" || name === "codara_recall") return directTask;
   // A direct task is the user's own chat run as a single worker, so it
   // manages worktrees like a manager; a worker a manager spawned never does.
-  if (name.startsWith("codara_worktree_")) {
-    return !automationWorker && chatDirectTask;
-  }
-  if (automationWorker) {
-    return (
-      name === "codara_ask_user" ||
-      name === "codara_request_next_iteration"
-    );
-  }
-  return false;
+  return name.startsWith("codara_worktree_") && directTask;
 }
 
-// ── Automation tool-access fence ────────────────────────────────────────────
-// Loom worker nodes can pin an access preset ("edits" removes shell + web,
+// ── Tool-access fence ───────────────────────────────────────────────────────
+// A launch can pin an access preset ("edits" removes shell + web,
 // "readonly" additionally removes the edit tool) and extra blockedTools. The
 // launcher stamps them into CODARA_PI_WORKER_ACCESS /
 // CODARA_PI_WORKER_BLOCKED_TOOLS and the extension's tool_call hook is the
@@ -104,6 +81,8 @@ const FENCE_BRIDGE_SHELL = [
   "codara_terminal_close",
   // servers stream: starts and stops the workspace's dev servers.
   "codara_terminal_servers",
+  // Drives apps on simulators.
+  "codara_device",
   "codara_preview_evaluate",
   "codara_preview_run",
   CODE_TOOL,
@@ -261,7 +240,7 @@ export function fenceDecision(
     return {
       block: true,
       reason:
-        "codara_browser_use is disabled for this automation worker because its config blocks browser tools a snippet could call. " +
+        "codara_browser_use is disabled for this worker because its config blocks browser tools a snippet could call. " +
         "Use the single codara_preview_* tools that remain, or note the limitation in your final report.",
     };
   }
@@ -270,7 +249,7 @@ export function fenceDecision(
     return {
       block: true,
       reason:
-        `The ${String(toolName)} tool is disabled for this automation worker` +
+        `The ${String(toolName)} tool is disabled for this worker` +
         `${access ? ` (access preset "${access}")` : " (blocked by its worker config)"}. ` +
         "Use the remaining tools, or note the limitation in your final report.",
     };

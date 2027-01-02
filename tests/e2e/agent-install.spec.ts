@@ -14,7 +14,7 @@ type Tool = { id: string; installed: boolean; version: string | null; notStartin
 type Install = { tool: string; state: string; message: string; output: string } | null;
 type Fake = { checks: unknown[]; tools: Tool[]; install: Install; asked: unknown[]; google: string; finish: ((value: Install) => void) | null };
 
-for (const theme of ["codara-daylight", "codara-classic"] as const) {
+for (const theme of ["graphite-light", "graphite"] as const) {
   test(`agents install with a review, progress and a next step (${theme})`, async ({}, testInfo) => {
     test.setTimeout(120_000);
     const root = await mkdtemp(join(tmpdir(), "codara-agent-install-"));
@@ -76,21 +76,23 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
         await page.evaluate(() => window.dispatchEvent(new CustomEvent("spark:open-onboarding")));
         await expect(guide).toBeVisible({ timeout: 1_000 });
       }).toPass({ timeout: 30_000 });
-      await guide.getByRole("button", { name: /Your tools/ }).click();
+      const more = guide.getByRole("button", { name: "More agents and tools" });
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       const row = (name: string) => guide.getByRole("group", { name, exact: true });
+      await expect(guide.locator(".agent-install")).toHaveCount(4);
+      await more.click();
       await expect(row("Git")).toContainText("Installed · 2.50.1");
       await expect(row("Python 3").getByRole("button", { name: "Python 3 official guide" })).toBeVisible();
-      await expect(guide.getByRole("group", { name: "Oh My Pi", exact: true })).toBeHidden();
+      await guide.getByRole("button", { name: "Fewer" }).click();
 
-      // Returning to the window never starts a login shell; Recheck does.
+      // Returning to the window never starts a login shell; Check again does.
       const checks = () => running.evaluate(() => (globalThis as unknown as { __install: Fake }).__install.checks);
-      await expect(guide.getByRole("button", { name: "Recheck tools" })).toBeEnabled();
+      await expect(guide.getByRole("button", { name: "Check again" })).toBeEnabled();
       const seen = (await checks()).length;
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await expect.poll(async () => (await checks()).length).toBeGreaterThan(seen);
       expect((await checks()).slice(seen)).not.toContain(true);
-      await guide.getByRole("button", { name: "Recheck tools" }).click();
+      await guide.getByRole("button", { name: "Check again" }).click();
       await expect.poll(async () => (await checks()).slice(seen)).toContain(true);
 
       // An agent that is there but does not start offers no install over it.
@@ -147,10 +149,8 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await shot(guide, "5-guide-installed");
       // Only ids cross to main, never a command.
       expect(await app.evaluate(() => (globalThis as unknown as { __install: Fake }).__install.asked)).toEqual(["claude", "claude"]);
-      await row("Claude Code").getByRole("button", { name: "Sign in" }).click();
-      await expect(guide.getByRole("button", { name: "Sign in with Claude" })).toBeVisible();
-      await expect(guide.getByRole("button", { name: "Sign in with Google" })).toHaveCount(0);
-      await guide.getByRole("button", { name: "Finish later" }).click();
+      await expect(row("Claude Code").getByRole("button", { name: "Sign in" })).toBeEnabled();
+      await guide.getByRole("button", { name: "Continue without an agent" }).click();
 
       // New session.
       await page.keyboard.press("Escape");

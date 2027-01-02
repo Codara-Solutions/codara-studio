@@ -1,53 +1,48 @@
 import React, { useEffect, useRef } from "react";
 import "./source-control.css";
 
-// Keep the stored destinations: old Issues, Pull request and Stashes picks
-// still open the same page inside their new parent view.
-export type SourceControlTab = "changes" | "agents" | "issues" | "pull-request" | "stashes";
-type View = "changes" | "agents" | "github";
+export type SourceControlTab = "tree" | "pull-requests" | "issues";
+/** Stashes open from the menu, over the tree. */
+export type SourceControlView = SourceControlTab | "stashes";
 
-const TABS: { id: View; label: string; hint: string }[] = [
-  { id: "changes", label: "Changes", hint: "This checkout, staged files, stashes and history" },
-  { id: "agents", label: "Agents", hint: "Other worktrees, shared files and agent reviews" },
-  { id: "github", label: "GitHub", hint: "This branch's checks, review requests and repository issues" },
+const TABS: { id: SourceControlTab; label: string; hint: string }[] = [
+  { id: "tree", label: "Tree", hint: "What was done, and what each agent is doing now" },
+  { id: "pull-requests", label: "Pull requests", hint: "Work that waits to join the main branch" },
+  { id: "issues", label: "Issues", hint: "Problems and ideas written down on GitHub" },
 ];
 
-function viewFor(tab: SourceControlTab): View {
-  if (tab === "issues" || tab === "pull-request") return "github";
-  return tab === "stashes" ? "changes" : tab;
-}
-
-function sourceControlPanelId(tab: View): string {
+function panelId(tab: SourceControlTab): string {
   return `source-control-tabpanel-${tab}`;
 }
 
 /**
- * The ARIA wiring for a tab's page. Pages stay mounted while hidden, so a
- * page that serves several tabs (Issues and Pull request share GitHub's one
- * read) names whichever of them is showing.
+ * The ARIA wiring for a view's page. Pages stay mounted while hidden. Pull
+ * requests and Issues share one page, because they share GitHub's one read; it
+ * names whichever of them is showing.
  */
-export function tabPanelProps(serves: SourceControlTab[], current: SourceControlTab) {
-  const shown = viewFor(serves[0]);
+export function tabPanelProps(serves: SourceControlView[], current: SourceControlView) {
+  const shown = serves.includes(current);
+  const view = shown ? current : serves[0];
+  const tab = view === "stashes" ? "tree" : view;
   return {
     role: "tabpanel",
-    id: serves.includes(current) ? sourceControlPanelId(shown) : undefined,
-    "aria-labelledby": `source-control-tab-${shown}`,
-    hidden: !serves.includes(current),
+    id: shown ? panelId(tab) : undefined,
+    "aria-labelledby": `source-control-tab-${tab}`,
+    hidden: !shown,
   } as const;
 }
 
 export default function SourceControlTabs({
-  tab: current,
+  view,
   counts,
   onChange,
 }: {
-  tab: SourceControlTab;
-  counts: Partial<Record<View, number>>;
+  view: SourceControlView;
+  counts: Partial<Record<SourceControlTab, number>>;
   onChange: (next: SourceControlTab) => void;
 }): React.ReactElement {
-  const refs = useRef(new Map<View, HTMLButtonElement>());
-  const tab = viewFor(current);
-  const open = (id: View) => onChange(id === "github" ? (current === "issues" ? "issues" : "pull-request") : id);
+  const refs = useRef(new Map<SourceControlTab, HTMLButtonElement>());
+  const tab = view === "stashes" ? "tree" : view;
 
   // A narrow rail can still clip the strip; the selected tab is kept in view.
   // The strip is scrolled by hand: scrollIntoView would also move the rail.
@@ -71,7 +66,7 @@ export default function SourceControlTabs({
     if (next < 0) return;
     event.preventDefault();
     const id = TABS[next].id;
-    open(id);
+    onChange(id);
     refs.current.get(id)?.focus();
   };
 
@@ -93,11 +88,11 @@ export default function SourceControlTabs({
             data-tab={entry.id}
             aria-selected={selected}
             id={`source-control-tab-${entry.id}`}
-            aria-controls={selected ? sourceControlPanelId(entry.id) : undefined}
+            aria-controls={selected ? panelId(entry.id) : undefined}
             tabIndex={selected ? 0 : -1}
-            aria-label={count > 0 ? `${entry.label}, ${count}${entry.id === "github" ? " failed" : ""}` : entry.label}
+            aria-label={count > 0 ? `${entry.label}, ${count}` : entry.label}
             title={entry.hint}
-            onClick={() => open(entry.id)}
+            onClick={() => onChange(entry.id)}
             onKeyDown={onKey}
           >
             {entry.label}

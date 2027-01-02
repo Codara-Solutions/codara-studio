@@ -1,4 +1,3 @@
-import { IS_WINDOWS } from "../../shortcuts/platform";
 import { isRemotePath } from "@shared/remote";
 import { rememberSessionChoice } from "./session-list-shared";
 
@@ -11,7 +10,8 @@ let current: LaunchView | undefined;
 const listeners = new Set<() => void>();
 
 export function launchView(cwd?: string | null): LaunchView {
-  if (IS_WINDOWS || isRemotePath(cwd)) return "terminal";
+  // Chat runs its agents on this computer.
+  if (isRemotePath(cwd)) return "terminal";
   if (!current) {
     try {
       current = window.localStorage.getItem(KEY) === "terminal" ? "terminal" : "chat";

@@ -66,13 +66,3 @@ export function logicalWorkers(run: RunState): LogicalWorker[] {
   }
   return workers;
 }
-
-export function logicalWorkersForStep(run: RunState, stepId: string): LogicalWorker[] {
-  return logicalWorkers(run).filter((worker) => worker.task.stepId === stepId);
-}
-
-export function attemptsForTask(run: RunState, taskId: string): WorkerAttempt[] {
-  return run.workerAttempts
-    .filter((attempt) => attempt.workerTaskId === taskId)
-    .sort(attemptOrder);
-}

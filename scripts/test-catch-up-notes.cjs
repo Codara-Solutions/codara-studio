@@ -88,28 +88,14 @@ test("a shell or editor gets an overview, no stale thread or closed panes", ({ s
   assert.deepEqual([fresh.session, fresh.pane], ["pane-new", null]);
 });
 
-test("rows name their session only in a list of several", ({ rows }) => {
-  const panes = [pane("a", { questions: ["Approve the archive move?"], finished: ["Sorted the seeds."] })];
-  const named = rows.catchUpRowGroups(panes, [], "Garden", 10 * MIN);
-  assert.match(named.needs[0].meta, /^Agent a · /);
-  const own = rows.catchUpRowGroups(panes, [], "Garden", 10 * MIN, false);
-  assert.doesNotMatch(own.needs[0].meta, /Agent a/);
-  assert.match(own.needs[0].where, /^Agent a · Garden/, "the open row still says where it came from");
-  assert.deepEqual(own.needs[0].noteRef, { paneId: "pane-a", key: "q0-a" });
-  assert.deepEqual(own.finished[0].noteRef, { paneId: "pane-a", key: "f0-a@0" });
-});
-
-test("a note's own Got it takes that note off and leaves the rest", ({ mod, rows }) => {
+test("a note's own Got it takes that note off and leaves the rest", ({ mod }) => {
   let entry = mod.applyCatchUpReport(mod.emptyCatchUpPane("pane-1", "ws-1", "tab-1", "Bed planner", 0), mod.parseCatchUpReport(REPORT), MIN);
   assert.equal(entry.questions.length, 2);
   const [first, second] = entry.questions;
   entry = mod.applyCatchUpNoteGotIt(entry, [first.key], 2 * MIN);
   assert.equal(entry.questions.length, 2, "the ask is kept, for the agent's own reading");
   assert.deepEqual(mod.catchUpListedQuestions(entry).map((question) => question.text), [second.text], "only the other ask is listed");
-  assert.equal(mod.catchUpListedPane(entry).questions.length, 1);
   assert.equal(entry.finished.length, 1, "the report stays");
-  assert.equal(mod.unseenQuestionCount([entry]), 1);
-  assert.deepEqual(rows.catchUpAskCount([entry], []), { asks: 1, unseen: 1 }, "the count is the listed asks");
   assert.deepEqual(Object.values(mod.catchUpOpenQuestions([entry])), [second.text], "the Agents tab no longer counts it");
   // The same ask in the next report stays off the panel; a new ask shows.
   entry = mod.applyCatchUpReport(entry, mod.parseCatchUpReport(`${REPORT}\n3. Order more seed trays?`), 3 * MIN);
@@ -210,11 +196,10 @@ async function build(dir, entry, name) {
     const mod = await build(out, path.join(ROOT, "src", "shared", "catch-up.ts"), "shared");
     const store = await build(out, path.join(ROOT, "src", "main", "catch-up.ts"), "store");
     const scope = await build(out, path.join(ROOT, "src", "renderer", "src", "components", "catch-up", "catch-up-scope.ts"), "scope");
-    const rows = await build(out, path.join(ROOT, "src", "renderer", "src", "components", "catch-up", "catch-up-rows.ts"), "rows");
     for (const { name, fn } of TESTS) {
       const temp = fs.mkdtempSync(path.join(out, "case-"));
       try {
-        await fn({ mod, store, scope, rows, temp });
+        await fn({ mod, store, scope, temp });
         console.log(`ok - ${name}`);
       } catch (err) {
         failed += 1;

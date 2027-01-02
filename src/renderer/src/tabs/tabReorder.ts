@@ -8,12 +8,11 @@
 //      REMOVED. That list is what the drop actually splices into, so a
 //      rightward move can't pick up the classic off-by-one from indices
 //      shifting after the removal.
-//   2. Hit-testing uses each surviving tab's own MIDPOINT, never whole-tab
-//      bounds, so variable-width tabs (a short "terminals" pill next to a long
-//      file name) each own exactly half of their box. The caller measures the
-//      slots ONCE at dragstart, in strip content coordinates, so the numbers
-//      stay valid while the strip auto-scrolls under the pointer and never
-//      pick up the live transforms the preview applies.
+//   2. A neighbour gives way when the dragged tab's own leading edge passes the
+//      middle of where that neighbour sits NOW, not where the pointer is. Once
+//      it has moved over, its middle is one gap further away, so an edge
+//      resting on the boundary cannot flip it back and forth. The caller
+//      measures layout boxes, which the preview's transforms never change.
 //
 // Coordinates: every x here is "strip content space" — viewport x minus the
 // scroll container's left edge plus its scrollLeft. Content space is scroll
@@ -41,28 +40,13 @@ export interface TabReorderPlan {
   insertIndex: number;
   /** False when releasing here leaves the order untouched (a "home" drop). */
   changed: boolean;
-  /**
-   * Content-space x of the dragged tab's future centre — the middle of the
-   * ghost slot below. Only meaningful when `changed`: a home drop has no gap
-   * to point at, and showing a placeholder there would promise a move the drop
-   * won't make.
-   */
-  markerX: number;
-  /**
-   * Left edge of the ghost slot: the placeholder that fills the hole the
-   * displaced neighbours open, sitting exactly one strip gap from each of
-   * them. At the ends of the strip the hole is only one gap wide on the outer
-   * side, so this is computed from the neighbour it follows rather than
-   * assumed symmetric around the centre.
-   */
-  ghostStart: number;
-  /** Width of the ghost slot — exactly the dragged tab's own width. */
-  ghostWidth: number;
+  /** Content-space left edge of the place the dragged tab would settle in. */
+  slotStart: number;
   /**
    * translateX px for each slot, in the same order as the input slots. The
-   * dragged slot is always 0 (it stays put and dims; the drag ghost is what
-   * follows the cursor). Non-zero entries slide their tab far enough to open a
-   * hole exactly as wide as the dragged tab plus its gaps.
+   * dragged slot is always 0 (it follows the pointer). Non-zero entries slide
+   * their tab far enough to open a hole exactly as wide as the dragged tab
+   * plus its gaps.
    */
   offsets: number[];
 }
@@ -72,24 +56,16 @@ export interface TabReorderTarget {
   position: "before" | "after";
 }
 
-/** Viewport x → strip content x. */
-export function toStripContentX(
-  clientX: number,
-  stripClientLeft: number,
-  scrollLeft: number,
-): number {
-  return clientX - stripClientLeft + scrollLeft;
-}
-
 /**
- * Resolve a pointer position to a drop plan. Returns null when the dragged id
- * isn't in the strip (a drag from another window, or a tab an agent closed
- * mid-gesture) — the caller then shows no preview and accepts no drop.
+ * Resolve the dragged tab's left edge to a drop plan. `at` is the index the
+ * last plan of this gesture gave. Returns null when the dragged id isn't in
+ * the strip (a tab an agent closed mid-gesture).
  */
 export function planTabReorder(
   slots: readonly TabSlot[],
   draggedId: TabId,
-  pointerX: number,
+  left: number,
+  at?: number,
 ): TabReorderPlan | null {
   const fromIndex = slots.findIndex((slot) => slot.id === draggedId);
   if (fromIndex === -1) return null;
@@ -99,18 +75,19 @@ export function planTabReorder(
   // which is what makes leftward and rightward moves symmetric.
   const others = slots.filter((_, index) => index !== fromIndex);
 
-  // Midpoint scan: the pointer sits after every surviving tab whose centre it
-  // has passed. Counting (rather than breaking on the first miss) keeps the
-  // result well-defined even if two boxes were to overlap by a sub-pixel.
-  let insertIndex = 0;
-  for (const slot of others) {
-    if (pointerX >= (slot.start + slot.end) / 2) insertIndex += 1;
-  }
-
   const gap = stripGap(slots);
-  // How far the strip collapses when the dragged tab leaves the flow — the
+  const width = Math.max(0, dragged.end - dragged.start);
+  // How far the strip collapses when the dragged tab leaves the flow: the
   // exact distance each displaced neighbour has to travel.
-  const advance = Math.max(0, dragged.end - dragged.start) + gap;
+  const advance = width + gap;
+  // Middle of others[k] while it sits left of the hole; right of it, one
+  // advance further.
+  const middle = (k: number): number =>
+    (others[k].start + others[k].end) / 2 - (k >= fromIndex ? advance : 0);
+
+  let insertIndex = Math.max(0, Math.min(others.length, at ?? fromIndex));
+  while (insertIndex < others.length && left + width > middle(insertIndex) + advance) insertIndex += 1;
+  while (insertIndex > 0 && left < middle(insertIndex - 1)) insertIndex -= 1;
 
   const offsets = slots.map(() => 0);
   if (insertIndex > fromIndex) {
@@ -123,17 +100,12 @@ export function planTabReorder(
     for (let i = insertIndex; i < fromIndex; i += 1) offsets[i] = advance;
   }
 
-  const ghostWidth = Math.max(0, dragged.end - dragged.start);
-  const ghostStart = ghostStartFor(slots, others, offsets, fromIndex, insertIndex, gap);
-
   return {
     draggedId,
     fromIndex,
     insertIndex,
     changed: insertIndex !== fromIndex,
-    markerX: ghostStart + ghostWidth / 2,
-    ghostStart,
-    ghostWidth,
+    slotStart: slotStartFor(slots, others, offsets, fromIndex, insertIndex, gap),
     offsets,
   };
 }
@@ -187,7 +159,7 @@ export function moveTabInList<T extends { id: TabId }>(
 
 /** Width of the edge band that auto-scrolls an overflowing strip, in px. */
 export const TAB_STRIP_AUTOSCROLL_ZONE = 44;
-/** Peak auto-scroll speed, px per animation frame. */
+/** Peak auto-scroll speed, px per 60 Hz frame. */
 export const TAB_STRIP_AUTOSCROLL_MAX = 16;
 
 /**
@@ -229,17 +201,13 @@ function stripGap(slots: readonly TabSlot[]): number {
 }
 
 // Left edge of the hole the displaced neighbours open. Computed on the
-// DISPLACED boxes (layout position + the offset this plan applies) so the
-// placeholder lands exactly where the dragged tab will come to rest, not where
-// the tabs were before they slid.
+// DISPLACED boxes (layout position + the offset this plan applies) so it is
+// exactly where the dragged tab will come to rest.
 //
 // Landing first means taking over the flow origin — the strip's content start,
 // which no displacement moves. Every other position follows the tab it lands
-// behind, one strip gap along. Deriving it from a neighbour (rather than
-// centring on the midpoint between two) is what keeps a full-width placeholder
-// from overlapping the first tab at the left end, where the hole is one gap
-// narrower than in the middle of the strip.
-function ghostStartFor(
+// behind, one strip gap along.
+function slotStartFor(
   slots: readonly TabSlot[],
   others: readonly TabSlot[],
   offsets: readonly number[],

@@ -28,7 +28,7 @@ function freePort(): Promise<number> {
   });
 }
 
-for (const theme of ["codara-daylight", "codara-classic"] as const) {
+for (const theme of ["graphite-light", "graphite"] as const) {
   test(`the connect card walks Firefox through adding the extension (${theme})`, async ({}, testInfo) => {
     test.setTimeout(120_000);
     const root = await mkdtemp(join(tmpdir(), "codara-firefox-card-"));
@@ -47,16 +47,17 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
         SPARK_USER_DATA_DIR: home, CODARA_HOME_DIR: home, SPARK_HOME_DIR: home,
         SPARK_SKIP_LEGACY_MIGRATION: "1", SPARK_NO_SHELL_INTEGRATION: "1", SPARK_ALLOW_MULTI: "1",
         HOME: root, USERPROFILE: root, PATH: `${bin}:${process.env.PATH ?? ""}`, CLAUDE_CONFIG_DIR: join(root, "claude"), CODEX_HOME: join(root, "codex"),
-        CODARA_CHROME_LINK: "1", CODARA_CHROME_LINK_PORTS: String(await freePort()),
+        CODARA_CHROME_LINK: "1",
+        // Several, because another process can take a free port before Codara opens it.
+        CODARA_CHROME_LINK_PORTS: (await Promise.all([freePort(), freePort(), freePort()])).join(","),
       },
     });
     try {
       const codara: Page = await app.firstWindow();
       await codara.setViewportSize({ width: 1280, height: 860 });
-      const guide = codara.getByRole("dialog", { name: /Your next idea/ });
+      const guide = codara.getByRole("dialog", { name: "Welcome to Codara Studio" });
       await expect(guide).toBeVisible({ timeout: 30_000 });
-      await codara.getByRole("button", { name: "Let's get started" }).click();
-      await codara.getByRole("button", { name: "Finish later" }).click();
+      await codara.getByRole("button", { name: "Skip for now" }).click();
       await expect(guide).toBeHidden();
       const settings = codara.getByRole("dialog", { name: "Settings" });
       await expect(async () => {

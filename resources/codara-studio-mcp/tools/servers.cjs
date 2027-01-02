@@ -9,13 +9,13 @@
 module.exports = {
   order: 900,
   family: "studio",
-  budget: 910,
+  budget: 790,
   tools: [
     {
       name: "codara_terminal_servers",
       rpc: "terminal.servers",
       description:
-        "Dev servers of this workspace, kept by Codara across agent restarts. list: id, state, health (port check), url. start: a saved id, or command (+cwd, port, env) to save; refuses a second copy or a busy port; waits up to 15 s for ready. stop, restart, logs (since=cursor), save, forget. Env values are never stored.",
+        "Dev servers of this workspace, kept across agent restarts. start: a saved id, or command (+cwd, port, env) to save; waits up to 15 s for ready. logs: since=cursor.",
       inputSchema: {
         type: "object",
         properties: {
@@ -25,7 +25,7 @@ module.exports = {
           cwd: { type: "string" },
           port: { type: "integer" },
           url: { type: "string" },
-          env: { type: "object", description: "NAME: value for this start only" },
+          env: { type: "object", description: "NAME: value, for this start only; never stored" },
           autoStart: { type: "boolean", description: "Start when the workspace opens" },
           since: { type: "integer" },
         },

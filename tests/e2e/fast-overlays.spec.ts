@@ -80,12 +80,6 @@ test("global overlays keep glass on the card and never blur the full workbench",
     await expect(shortcuts.getByText("New Claude agent pane")).toHaveCount(0);
     await page.keyboard.press("Escape");
 
-    await page.keyboard.press(`${MOD}+Shift+i`);
-    const details = page.getByRole("dialog", { name: "Run details" });
-    await expectFastGlass(details);
-    await expect(details.getByText("No active run.")).toBeVisible();
-    await page.keyboard.press("Escape");
-
     await page.keyboard.press(`${MOD}+Shift+f`);
     await expectFastGlass(page.getByRole("dialog", { name: "Search in files" }));
   } finally {

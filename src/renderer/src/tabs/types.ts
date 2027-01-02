@@ -1,17 +1,18 @@
 // Tab discriminated union for the workspace's tabs+stacks layout.
 //
 // Every "kind" maps 1:1 to a Stack component (ChatStack, EditorStack,
-// TerminalStack, PreviewStack, RunsStack). The Stack is responsible for keeping every tab
+// TerminalStack, PreviewStack). The Stack is responsible for keeping every tab
 // of its kind mounted in an absolutely positioned div and toggling
 // `visibility: hidden` + `pointer-events: none` based on whether the tab
 // owns the active id. Mounting is the contract that keeps editor cursors,
 // terminal PTYs, and dev-server iframes alive across tab switches.
 
+import type { ChatEngineRuntime, ChatSettings } from "@shared/chat-engine";
 import type { AgentHibernationRuntime, AgentSleepSummary } from "@shared/agent-hibernation";
 import type { TerminalAgentOwner } from "@shared/agent-terminal-owner";
 import type { EditorViewState } from "./editorView";
 import type { ScopedTabView, ScrollTabView } from "./tabView";
-import type { SentenceDraft } from "../components/automations/flow/sentence-model";
+import type { AgentPermission } from "../workers/launch-commands";
 import type {
   FsEntry,
   RuntimeState,
@@ -85,6 +86,28 @@ export interface TerminalLeafHibernation {
   wakeError?: string | null;
 }
 
+// A session open in Chat through the chat engine (src/main/chat-engine), not
+// through this pane's terminal. See TerminalLeaf.engineChat.
+export interface TerminalLeafEngineChat {
+  runtime: ChatEngineRuntime;
+  // Null until the agent has a conversation to come back to.
+  nativeSessionId: string | null;
+  cwd: string;
+  accountProfileId?: string;
+  settings?: ChatSettings;
+  // What was said with another agent before, until this one has a session.
+  continues?: string;
+  // This agent has not been told about that yet, which only Chat does.
+  untold?: boolean;
+  // The chosen permission mode asks before it acts, so the terminal must not
+  // start with the skip-permissions flag Studio's own launches carry.
+  asksFirst?: boolean;
+  // Runtime-only: the session is on its way out of or into the terminal,
+  // which is what the pane shows meanwhile. A quit in between comes back as
+  // the chat.
+  handoff?: "to-chat" | "to-terminal";
+}
+
 // What a pane asleep at quit keeps on disk so it comes back asleep, with its
 // card, instead of relaunching its agent (see TerminalLeaf.restoreAsleep).
 export interface TerminalLeafRestoreAsleep {
@@ -148,17 +171,14 @@ export type TerminalLeafOrigin = {
 // Every workspace-level surface is here: if a tab can fill the workbench, it
 // can take half of it instead. The two exclusions are structural rather than
 // arbitrary — a terminal tab IS the grid (its panes already move between tabs
-// by drag), and run-owned tabs live in the chat panel's inner strip, so
-// canDockTab() screens those out on top of this list.
+// by drag).
 export type DockableTabKind =
   | "preview"
   | "editor"
   | "chat"
   | "diff"
   | "workspace"
-  | "whiteboard"
-  | "usage"
-  | "automations";
+  | "usage";
 
 // What a grid cell hosts. `undefined` on a leaf means a terminal, which keeps
 // every pre-dock persisted layout structurally valid.
@@ -175,10 +195,12 @@ export type PaneContent =
 export interface TerminalLeaf {
   machineAttachment?: import("@shared/machines").MachineAttachment;
   kind: "leaf";
-  /** Two views of this pane's own live agent. A bare shell always shows the terminal. */
-  agentView?: "terminal" | "chat";
-  /** In-memory draft. Stays out of the command, PTY and persisted layout. */
-  chatDraft?: { runtime: TerminalAgentSession["runtime"]; current: string; identity?: string | null };
+  // Durable. While set (and not in a handoff) the pane shows Chat and has no
+  // pty: agentSession and autorun stay empty, so nothing can start a second
+  // owner of the session. `worker` mirrors the chat's state for tabs and rail.
+  engineChat?: TerminalLeafEngineChat | null;
+  /** What Chat's composer starts with. Stays out of the persisted layout. */
+  chatDraft?: string;
   // Cell identity. For terminal cells this is also the PTY session id; dock
   // cells use a `dock_*` id that is never handed to the PTY layer. Every
   // paneTree operation keys off this alone, which is why splitting, moving,
@@ -228,6 +250,16 @@ export interface TerminalLeaf {
   // opt-in resume-on-launch flow; the preference is checked before any command
   // is started.
   agentSession?: TerminalAgentSession | null;
+  // Durable: the tmux session this pane shows, told by main while a client is
+  // attached. The next launch attaches again instead of resuming an agent.
+  tmux?: import("@shared/tmux").TmuxTarget;
+  // Durable: what this pane's session was allowed in Chat before it moved to
+  // the terminal. Beside the pointer, not in it, because hooks, discovery and
+  // main all replace pointers. Every resume of this pane keeps it.
+  agentPermission?: AgentPermission;
+  // Read only: builds whose Chat was a view over the terminal saved this. Kept
+  // until the pane's session is known, which then opens in Chat (savedChatLeaf).
+  agentView?: "chat";
   // Runtime-only, one-shot cold-restore marker. It is derived from a validated
   // active agentSession during hydration and is never written to localStorage.
   bootResume?: boolean;
@@ -345,7 +377,7 @@ export interface TerminalTab extends BaseTab {
 export interface PreviewTab extends BaseTab {
   kind: "preview";
   url: string;
-  // Retained as provenance and the default automation target. Browser tabs
+  // Retained as provenance and the default browser tool target. Browser tabs
   // belong to the workspace and survive their originating chat/run.
   runId?: string;
   // A logged-out tab's in-memory Electron partition (codara-fresh-...). It is
@@ -361,14 +393,6 @@ export interface PreviewTab extends BaseTab {
 export interface PreviewTabView {
   zoom?: number;
   responsive?: boolean;
-}
-
-// Runs tabs are derived from the selected chat. `runId === null` is kept only
-// for backward-compatible persisted shapes; new visible Runs tabs point at a
-// concrete chat/run.
-export interface RunsTab extends BaseTab {
-  kind: "runs";
-  runId: string | null;
 }
 
 // A working-tree / index diff opened as its own workbench tab (VS Code's
@@ -395,34 +419,12 @@ export interface DiffTab extends BaseTab {
   // row or the tab pill. One shared preview slot across both diff flavors.
   // Mirrors EditorTab.preview.
   preview?: boolean;
-  // The review tab: every change of the workspace in one diff, with notes for
-  // an agent (components/review). One per workspace; path is "" and staged,
-  // commitHash and preview are unused.
-  review?: boolean;
-  // Where the diff was scrolled and, in the review, which files are folded;
-  // scope is the repository it was set for (see tabView.ts).
+  // Where the diff was scrolled; scope is the repository it was set for (see
+  // tabView.ts).
   view?: DiffTabView;
 }
 
-export interface DiffTabView extends ScrollTabView {
-  collapsed?: string[];
-}
-
-// Automations tabs host the workspace's scheduler + overnight-queue panel.
-// Modeled on RunsTab: a single workspace-scoped surface mounted absolutely by
-// AutomationsStack (the panel reads the active workspace's id/name/cwd from
-// props passed down by App).
-export interface AutomationsTab extends BaseTab {
-  kind: "automations";
-  // The search word and a New automation form not created yet; scope is the
-  // workspace (see tabView.ts). For this run only: never in the saved layout.
-  view?: AutomationsTabView;
-}
-
-export interface AutomationsTabView extends ScopedTabView {
-  search?: string;
-  draft?: SentenceDraft;
-}
+export type DiffTabView = ScrollTabView;
 
 // Usage tabs host the token/cost analytics scanned from the provider CLIs'
 // on-disk transcripts, fetched through window.spark.usageAnalytics.
@@ -437,17 +439,16 @@ export interface UsageTab extends BaseTab {
 
 export interface UsageTabView extends ScopedTabView {
   windowDays?: number;
+  /** "today" or a date while a single day is shown. */
+  day?: string;
   metric?: string;
   breakdown?: string;
 }
 
-// An untitled whiteboard draft opened from the "+" picker. The board content
-// itself is runtime-only (a module-level draft map in WhiteboardFilePreview
-// keyed by this tab's id), so these tabs are never restored from a persisted
-// layout — the first save-as replaces the draft tab with a regular editor tab
-// bound to the saved .coraboard file, which IS durable.
-export interface WhiteboardTab extends BaseTab {
-  kind: "whiteboard";
+// The home page as a tab of its own. It holds nothing: whatever is started
+// from it takes its place (newTerminalTab's replaceTab).
+export interface HomeTab extends BaseTab {
+  kind: "home";
 }
 
 export interface WorkspaceTab extends BaseTab {
@@ -456,25 +457,17 @@ export interface WorkspaceTab extends BaseTab {
 }
 
 export type Tab =
+  | HomeTab
   | WorkspaceTab
   | ChatTab
   | EditorTab
   | TerminalTab
   | PreviewTab
-  | RunsTab
-  | AutomationsTab
   | UsageTab
-  | WhiteboardTab
   | DiffTab;
 
-// True when a tab represents content owned by an orchestration run (worker
-// terminal or Runs canvas). These render inside
-// the chat panel's inner tab strip instead of the top tab bar — which also
-// means they have NO pill anywhere once their owning chat tab is closed, so
-// tab-close/reroute logic must never leave one of them as the active tab.
-// Shared by App (strip filtering) and useTabs (close-time active rerouting).
+// A run's worker terminals. The tab is the app's, not the user's: it is not
+// grouped, takes no docked cell, and closing another tab does not land on it.
 export function isRunOwnedTab(tab: Tab): boolean {
-  if (tab.kind === "terminal" && tab.scope?.kind === "workers") return true;
-  if (tab.kind === "runs") return true;
-  return false;
+  return tab.kind === "terminal" && tab.scope?.kind === "workers";
 }

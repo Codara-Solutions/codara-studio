@@ -33,27 +33,9 @@ export default function DevUpdateItem(): React.ReactElement | null {
       data-kind={hint.kind}
       title={hint.detail}
       aria-label={`${hint.text}. ${hint.detail}`}
-      style={{
-        padding: "0 14px",
-        display: "flex",
-        alignItems: "center",
-        minWidth: 0,
-        cursor: "default",
-      }}
+      className="dev-update-item"
     >
-      <span
-        style={{
-          color: "var(--ink-dim)",
-          fontSize: 10,
-          fontWeight: 500,
-          whiteSpace: "nowrap",
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          maxWidth: 360,
-        }}
-      >
-        {hint.text}
-      </span>
+      <span className="studio-status__text">{hint.text}</span>
     </div>
   );
 }

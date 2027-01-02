@@ -11,8 +11,11 @@ import FindBar from "../find/FindBar";
 import { usePdfFind } from "./usePdfFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
 import { usePublishDocumentPager, usePublishDocumentRows } from "../viewer-bar/documentPager";
-import { usePublishViewerControl } from "../viewer-bar/viewerControls";
+import { useViewerMemory } from "../viewerMemory";
 import { joinPages, pdfPageText } from "./documentText";
+import FileNotice from "./FileNotice";
+import PdfSidebar from "./PdfSidebar";
+import { drawPageLinks, loadOutline, pdfAssets, readPageSizes, resolveDest, type OutlineItem, type PageSize, type PdfDest } from "./pdfParts";
 import "./pdf-text-layer.css";
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -28,6 +31,14 @@ interface Props {
 // The scroller's padding, both sides together: the fits leave it free.
 const PAD_X = 48;
 const PAD_Y = 32;
+// CSS px per PDF point.
+const PT = 96 / 72;
+// The largest a page opens: past this a letter page in a wide pane shows a few
+// lines at the size of a poster. Fit width goes on from it.
+const MAX_OPEN_ZOOM = 1.2;
+// A canvas past this many pixels fails to draw (a poster zoomed in): fewer
+// pixels per CSS px instead.
+const MAX_CANVAS_PIXELS = 2 ** 25;
 
 // Scrollable, lazily-rendered pdf.js viewer. Document bytes arrive over IPC
 // (fetch()/XHR cannot read file:// URLs from either the dev http origin or
@@ -40,11 +51,16 @@ export default function PdfPreview({ path, mtimeMs }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [ask, setAsk] = useState<{ wrong: boolean; answer: (password: string) => void } | null>(null);
+  // Kept while the tab shows the file, so a reload does not ask again; never saved.
+  const password = useRef<string>();
+  const loaded = useRef<ReturnType<typeof pdfjs.getDocument> | null>(null);
   // Page 1 at scale 1: its width gives the fit-width base scale, and its size
   // stands in for every page not drawn yet, so a zoom keeps the page under
   // the pointer where it was.
-  const [baseSize, setBaseSize] = useState<{ w: number; h: number } | null>(null);
+  const [baseSize, setBaseSize] = useState<PageSize | null>(null);
+  const [sizes, setSizes] = useState<PageSize[]>([]);
   const baseWidth = baseSize?.w ?? null;
   const [containerWidth, setContainerWidth] = useState(0);
   const [containerHeight, setContainerHeight] = useState(0);
@@ -70,57 +86,85 @@ export default function PdfPreview({ path, mtimeMs }: Props) {
     [doc],
   );
   const find = usePdfFind({ doc, hostRef: findHostRef, scrollerRef: containerRef, getTextContent });
-  // 1 is the page width fitted to the pane; pdf.js repaints every page on a
-  // change, so the wheel moves in steps. Whole page is page 1's height fitted
-  // to the pane too, as a share of the width fit, and never wider than it.
+  // 1 is the paper's own size, as print and Word have it. The file opens
+  // fitted to the pane's width, up to MAX_OPEN_ZOOM; pdf.js repaints every
+  // page on a change, so the wheel moves in steps.
+  const widthZoom =
+    baseSize && containerWidth > 0 ? Math.max(0.05, (containerWidth - PAD_X) / (baseSize.w * PT)) : undefined;
   const pageZoom =
-    baseSize && containerWidth > 0 && containerHeight > 0
-      ? Math.min(1, (containerHeight - PAD_Y) / baseSize.h / Math.max(0.1, (containerWidth - PAD_X) / baseSize.w))
+    baseSize && widthZoom && containerHeight > 0
+      ? Math.max(0.05, Math.min(widthZoom, (containerHeight - PAD_Y) / (baseSize.h * PT)))
       : undefined;
+  const fitZoom = Math.min(MAX_OPEN_ZOOM, widthZoom ?? 1);
   const viewerZoom = useViewerZoom({
     rootRef,
     scrollerRef: containerRef,
-    // A tall page in a wide pane fits below 50%; zooming out stops there.
-    min: Math.min(0.5, pageZoom ?? 0.5),
-    max: 3,
+    // A tall page in a small pane fits below 25%; zooming out stops there.
+    min: Math.min(0.25, fitZoom, pageZoom ?? 1),
+    max: Math.max(4, widthZoom ?? 1),
     wheel: "steps",
+    fitZoom,
+    widthZoom,
     pageZoom,
     enabled: doc !== null && baseWidth !== null,
   });
-  const { zoom, apply, focus, stopScrollRestore } = viewerZoom;
-  usePublishViewerControl(
-    "zoom",
-    useMemo(() => (doc && baseWidth !== null ? { level: zoom, apply, focus } : undefined), [doc, baseWidth, zoom, apply, focus]),
-  );
+  const { zoom, stopScrollRestore } = viewerZoom;
 
   useEffect(() => {
     let cancelled = false;
     let task: ReturnType<typeof pdfjs.getDocument> | null = null;
-    setDoc(null);
-    setError(null);
+    setFailed(false);
+    setAsk(null);
     void (async () => {
       try {
         const bytes = await window.spark.fs.readFileBytes(path);
-        // pdf.js takes ownership of the buffer it is handed — copy so the
+        if (cancelled) return;
+        // pdf.js takes ownership of the buffer it is handed: copy so the
         // IPC-delivered array stays untouched.
-        task = pdfjs.getDocument({ data: new Uint8Array(bytes) });
+        task = pdfjs.getDocument({ data: new Uint8Array(bytes), password: password.current, ...pdfAssets(pdfWorkerUrl) });
+        task.onPassword = (answer: (password: string) => void, reason: number) => {
+          if (cancelled) return;
+          setAsk({
+            wrong: reason === pdfjs.PasswordResponses.INCORRECT_PASSWORD,
+            answer: (typed) => {
+              password.current = typed;
+              answer(typed);
+            },
+          });
+        };
         const pdf = await task.promise;
-        if (cancelled) return; // task.destroy() in cleanup tears the doc down
         const first = await pdf.getPage(1);
         if (cancelled) return;
-        const firstViewport = first.getViewport({ scale: 1 });
-        setBaseSize({ w: firstViewport.width, h: firstViewport.height });
+        const { width: w, height: h } = first.getViewport({ scale: 1 });
+        // The last version stays on screen, where it was scrolled, until the
+        // new one can take its place.
+        void loaded.current?.destroy().catch(() => undefined);
+        loaded.current = task;
+        setAsk(null);
+        setSizes([]);
+        setBaseSize({ w, h });
         setDoc(pdf);
-      } catch (e: unknown) {
-        if (!cancelled) setError((e as Error)?.message ?? String(e));
+        await readPageSizes(pdf, { w, h }, () => cancelled, setSizes);
+      } catch {
+        // A file being written again reads as broken until it is whole; its
+        // next change cancels this wait.
+        if (loaded.current && loaded.current !== task) await new Promise((done) => setTimeout(done, 1500));
+        if (!cancelled && loaded.current !== task) setFailed(true);
       }
     })();
     return () => {
       cancelled = true;
       // Destroying the loading task also destroys the document + worker.
-      if (task) void task.destroy().catch(() => undefined);
+      if (task && loaded.current !== task) void task.destroy().catch(() => undefined);
     };
   }, [path, mtimeMs]);
+  useEffect(
+    () => () => {
+      void loaded.current?.destroy().catch(() => undefined);
+      loaded.current = null;
+    },
+    [],
+  );
 
   // The scroller mounts with the document (a loading message stands in until
   // then), so the observer attaches once there is one.
@@ -135,7 +179,7 @@ export default function PdfPreview({ path, mtimeMs }: Props) {
     ro.observe(el);
     measure();
     return () => ro.disconnect();
-  }, [doc, baseWidth]);
+  }, [doc, baseWidth, failed, ask]);
 
   const pager = usePublishDocumentPager({
     scrollerRef: containerRef,
@@ -156,35 +200,93 @@ export default function PdfPreview({ path, mtimeMs }: Props) {
     }
     return joinPages(pages);
   }, [doc, getTextContent]);
-  usePublishDocumentRows({ ready: doc !== null && pageZoom !== undefined, zoom: viewerZoom, pager, copyText });
+  const memory = useViewerMemory();
+  const [chapters, setChapters] = useState<OutlineItem[]>([]);
+  const [sideShown, setSideShown] = useState(() => memory?.read()?.outline === true);
+  useEffect(() => {
+    let cancelled = false;
+    setChapters([]);
+    if (doc) void loadOutline(doc).then((items) => !cancelled && setChapters(items));
+    return () => {
+      cancelled = true;
+    };
+  }, [doc]);
+  const hasSide = doc !== null && doc.numPages > 1;
+  const side = useMemo(
+    () =>
+      hasSide
+        ? {
+            shown: sideShown,
+            toggle: () => {
+              setSideShown(!sideShown);
+              memory?.save({ outline: !sideShown });
+            },
+          }
+        : undefined,
+    [hasSide, sideShown, memory],
+  );
+  usePublishDocumentRows({
+    enabled: doc !== null && baseWidth !== null,
+    ready: doc !== null && pageZoom !== undefined,
+    zoom: viewerZoom,
+    pager,
+    copyText,
+    side,
+  });
 
-  if (error) {
-    return (
-      <div style={{ margin: "auto", textAlign: "center", color: "var(--muted)", fontSize: 12 }}>
-        <div className="spark-eyebrow" style={{ marginBottom: 6, color: "var(--danger)" }}>
-          PDF error
-        </div>
-        {error}
-      </div>
-    );
+  // A link inside the document, or a chapter: its page, at the height it names.
+  const goTo = async (dest: PdfDest) => {
+    const place = doc && (await resolveDest(doc, dest).catch(() => null));
+    if (!place) return;
+    pager.go(place.page);
+    const page = containerRef.current?.querySelector<HTMLElement>(`[data-pdf-page="${place.page}"]`);
+    if (page && place.top > 0) containerRef.current!.scrollTop += place.top * page.offsetHeight;
+  };
+
+  if (ask) return <PasswordForm {...ask} />;
+  if (failed) {
+    return <FileNotice path={path} title="This PDF can't be shown" detail="The file may be damaged or not a real PDF." />;
   }
-  if (!doc || baseWidth === null) {
+  if (!doc || !baseSize) {
     return <div style={{ margin: "auto", color: "var(--muted)", fontSize: 12 }}>Loading PDF…</div>;
   }
 
-  // Fit the page width into the container (minus padding), scaled by zoom.
-  const fitScale = containerWidth > 0 ? Math.max(0.1, (containerWidth - PAD_X) / baseWidth) : 1;
-  const scale = fitScale * zoom;
+  const scale = zoom * PT;
+  // A wider page among narrower ones is drawn smaller, to fill the pane as
+  // page 1 may: it would otherwise push every page off centre.
+  const widest = Math.max(baseSize.w, (containerWidth - PAD_X) / ((viewerZoom.fitsWidth ? zoom : fitZoom) * PT));
 
   return (
     <div ref={rootRef} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      <div ref={findHostRef} className="codara-find-host" onKeyDown={find.onKeyDown}>
+      <div ref={findHostRef} className="codara-find-host" onKeyDown={find.onKeyDown} style={{ flexDirection: "row" }}>
+        {sideShown && hasSide && (
+          <PdfSidebar
+            doc={doc}
+            first={baseSize}
+            sizes={sizes}
+            current={pager.page}
+            chapters={chapters}
+            onPage={pager.go}
+            onChapter={(dest) => void goTo(dest)}
+          />
+        )}
         <div
           ref={containerRef}
           className="codara-find-scroller"
           // Focusable so a click inside makes Ctrl+F find in this document.
           tabIndex={-1}
-          style={{ flex: 1, minHeight: 0, overflow: "auto", padding: `${PAD_Y / 2}px ${PAD_X / 2}px`, display: "grid", gap: 16 }}
+          style={{
+            flex: 1,
+            minHeight: 0,
+            minWidth: 0,
+            overflow: "auto",
+            // The scrollbar comes with the pages: without its room kept, the
+            // fit changes under the first ones and they are drawn twice.
+            scrollbarGutter: "stable",
+            padding: `${PAD_Y / 2}px ${PAD_X / 2}px`,
+            display: "grid",
+            gap: 16,
+          }}
         >
           {/* Pages wait for the pane's width, so the first pages are not
               drawn once at a guessed size and again right after. */}
@@ -195,10 +297,12 @@ export default function PdfPreview({ path, mtimeMs }: Props) {
                 doc={doc}
                 pageNumber={i + 1}
                 scale={scale}
-                placeholder={{ w: baseSize!.w * scale, h: baseSize!.h * scale }}
+                size={sizes[i] ?? baseSize}
+                widest={widest}
                 scrollerRef={containerRef}
                 getTextContent={getTextContent}
                 onTextLayer={find.onTextLayer}
+                onLink={(dest) => void goTo(dest)}
               />
             ))}
         </div>
@@ -224,40 +328,50 @@ function PdfPage({
   doc,
   pageNumber,
   scale,
-  placeholder,
+  size,
+  widest,
   scrollerRef,
   getTextContent,
   onTextLayer,
+  onLink,
 }: {
   doc: PDFDocumentProxy;
   pageNumber: number;
   scale: number;
-  placeholder: { w: number; h: number };
+  /** At scale 1; page 1's until its own is read. */
+  size: PageSize;
+  /** The width at scale 1 that fills the pane. */
+  widest: number;
   scrollerRef: RefObject<HTMLDivElement | null>;
   getTextContent: (pageNumber: number) => Promise<PdfTextContent>;
   onTextLayer: (pageNumber: number, divs: HTMLElement[] | null) => void;
+  onLink: (dest: PdfDest) => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const layerRef = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(pageNumber <= 2);
-  // The page's own size at scale 1, once known.
-  const [unit, setUnit] = useState<{ w: number; h: number } | null>(null);
-  const [drawScale, setDrawScale] = useState(scale);
+  const linksRef = useRef<HTMLDivElement>(null);
+  const [failed, setFailed] = useState(false);
+  // The page's own size once drawn, which may be before `size` holds it.
+  const [own, setOwn] = useState<{ doc: PDFDocumentProxy; size: PageSize } | null>(null);
+  const unit = own?.doc === doc ? own.size : size;
+  const pageScale = scale * Math.min(1, widest / unit.w);
+  const [drawScale, setDrawScale] = useState(pageScale);
   // What the canvas on screen was drawn from; null when there is none.
   const drawn = useRef<{ doc: PDFDocumentProxy; scale: number } | null>(null);
   const draws = useRef(0);
   // Whether find holds this page's text layer. Kept across redraws, so a
   // redraw replaces the layer find sees instead of dropping it first.
   const reported = useRef(false);
-  const textSource = useRef({ getTextContent, onTextLayer });
-  textSource.current = { getTextContent, onTextLayer };
+  const textSource = useRef({ getTextContent, onTextLayer, onLink });
+  textSource.current = { getTextContent, onTextLayer, onLink };
 
   useEffect(() => {
-    if (scale === drawScale) return;
-    const timer = window.setTimeout(() => setDrawScale(scale), REDRAW_DELAY_MS);
+    if (pageScale === drawScale) return;
+    const timer = window.setTimeout(() => setDrawScale(pageScale), REDRAW_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [scale, drawScale]);
+  }, [pageScale, drawScale]);
 
   useEffect(() => {
     const el = hostRef.current;
@@ -294,6 +408,7 @@ function PdfPage({
       }
       canvasHostRef.current?.replaceChildren();
       layerRef.current?.replaceChildren();
+      linksRef.current?.replaceChildren();
       if (reported.current) textSource.current.onTextLayer(pageNumber, null);
       reported.current = false;
       drawn.current = null;
@@ -308,9 +423,13 @@ function PdfPage({
         const page: PDFPageProxy = await doc.getPage(pageNumber);
         if (cancelled) return;
         const one = page.getViewport({ scale: 1 });
-        setUnit({ w: one.width, h: one.height });
+        setOwn((prev) =>
+          prev?.doc === doc && prev.size.w === one.width && prev.size.h === one.height
+            ? prev
+            : { doc, size: { w: one.width, h: one.height } },
+        );
         const viewport = page.getViewport({ scale: drawScale });
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const dpr = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(MAX_CANVAS_PIXELS / (viewport.width * viewport.height)));
         const canvas = document.createElement("canvas");
         canvas.width = Math.floor(viewport.width * dpr);
         canvas.height = Math.floor(viewport.height * dpr);
@@ -332,12 +451,13 @@ function PdfPage({
           old.width = 0;
           old.height = 0;
         }
-        drawn.current = { doc, scale: drawScale };
+        setFailed(false);
         draws.current += 1;
         // Lets tests check that a zoom redraws only the pages on screen.
         if (hostRef.current) hostRef.current.dataset.pdfDraws = String(draws.current);
         const layer = layerRef.current;
-        if (!layer) return;
+        if (!layer || !linksRef.current) return;
+        void drawPageLinks(page, one, linksRef.current, (dest) => textSource.current.onLink(dest));
         const content = await textSource.current.getTextContent(pageNumber);
         if (cancelled) return;
         if (reported.current) textSource.current.onTextLayer(pageNumber, null);
@@ -346,10 +466,17 @@ function PdfPage({
         textLayer = new pdfjs.TextLayer({ textContentSource: content, container: layer, viewport });
         await textLayer.render();
         if (cancelled) return;
+        // Takes the end of a drag past the last line, which would otherwise
+        // select back to the page's first.
+        const end = document.createElement("div");
+        end.className = "end-of-content";
+        layer.append(end);
+        drawn.current = { doc, scale: drawScale };
         reported.current = true;
         textSource.current.onTextLayer(pageNumber, textLayer.textDivs);
       } catch {
         // A cancelled render throws RenderingCancelled; the next one takes over.
+        if (!cancelled && !canvasHostRef.current?.firstElementChild) setFailed(true);
       }
     })();
     return () => {
@@ -360,7 +487,6 @@ function PdfPage({
     };
   }, [near, doc, pageNumber, drawScale]);
 
-  const box = unit ? { w: unit.w * scale, h: unit.h * scale } : placeholder;
   return (
     <div
       ref={hostRef}
@@ -369,12 +495,12 @@ function PdfPage({
         position: "relative",
         // The text layer sizes its runs from these (see pdf-text-layer.css),
         // so it follows the zoom before the page is redrawn.
-        ["--total-scale-factor" as string]: scale,
+        ["--total-scale-factor" as string]: pageScale,
         ["--scale-round-x" as string]: "1px",
         ["--scale-round-y" as string]: "1px",
         justifySelf: "center",
-        width: box.w,
-        height: box.h,
+        width: unit.w * pageScale,
+        height: unit.h * pageScale,
         background: "#fff",
         borderRadius: 2,
         boxShadow: "0 2px 14px rgba(0,0,0,0.4)",
@@ -382,7 +508,49 @@ function PdfPage({
       }}
     >
       <div ref={canvasHostRef} style={{ position: "absolute", inset: 0 }} />
-      <div ref={layerRef} className="codara-pdf-text-layer" />
+      <div
+        ref={layerRef}
+        className="codara-pdf-text-layer"
+        onPointerDown={(event) => {
+          const layer = event.currentTarget;
+          layer.classList.add("selecting");
+          window.addEventListener("pointerup", () => layer.classList.remove("selecting"), { once: true });
+        }}
+      />
+      <div ref={linksRef} className="codara-pdf-links" />
+      {failed && <div className="codara-pdf-page-note">Page {pageNumber} can't be shown</div>}
     </div>
+  );
+}
+
+function PasswordForm({ wrong, answer }: { wrong: boolean; answer: (password: string) => void }) {
+  const [typed, setTyped] = useState("");
+  return (
+    <form
+      style={{ margin: "auto", width: 260, display: "grid", gap: 10, textAlign: "center", color: "var(--muted)", fontSize: 12 }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (typed) answer(typed);
+      }}
+    >
+      <div style={{ color: "var(--ink)", fontSize: 14, fontWeight: 600 }}>This PDF is locked</div>
+      <input
+        className="spark-input"
+        type="password"
+        aria-label="PDF password"
+        placeholder="Password"
+        autoFocus
+        value={typed}
+        onChange={(event) => setTyped(event.target.value)}
+      />
+      {wrong && (
+        <div role="alert" style={{ color: "var(--danger)" }}>
+          Wrong password. Try again.
+        </div>
+      )}
+      <button className="spark-btn is-primary" type="submit" disabled={!typed}>
+        Open
+      </button>
+    </form>
   );
 }

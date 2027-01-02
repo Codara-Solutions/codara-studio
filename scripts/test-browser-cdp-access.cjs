@@ -21,6 +21,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const esbuild = require("esbuild");
+const { waitUntil } = require("./wait-until.cjs");
 const { startCdpChromium } = require("./fixtures/cdp-chromium.cjs");
 const { bundleBrowser, startPageServer, openPage, ROOT } = require("./fixtures/browser-page-target.cjs");
 
@@ -292,7 +293,7 @@ async function realPage() {
     let updates = 0;
     const stopCounting = page.session.on("DOM.documentUpdated", () => { updates += 1; });
     await page.session.send("Page.reload", {});
-    await sleep(500);
+    await waitUntil(() => updates > 0, "a document update after the reload").catch(() => undefined);
     stopCounting();
     assert.ok(updates > 0, "owner a's DOM hold survived owner b's disable");
     await tools["preview.cdp"].run(asOwner("owner-a", { method: "DOM.disable" }), "preview.cdp", {});
@@ -301,8 +302,11 @@ async function realPage() {
     result = await run(`
       await tab.cdp.send("Debugger.enable");
       await tab.cdp.send("Page.navigate", { url: ${JSON.stringify(server.url("/debugger"))} });
-      await sleep(600);
-      const reached = await tab.evaluate("window.reached");
+      let reached = false;
+      for (let i = 0; i < 200 && !reached; i++) {
+        await sleep(50);
+        reached = await tab.evaluate("window.reached").catch(() => false);
+      }
       await tab.cdp.send("Debugger.disable");
       reached
     `);

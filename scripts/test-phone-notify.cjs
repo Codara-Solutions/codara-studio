@@ -49,12 +49,11 @@ const NOTIFICATION = {
   id: "evt-1",
   computerId: "studio-public-key",
   kind: "blocked",
-  title: "Automation needs your answer",
+  title: "Cora needs your answer",
   body: "Should I delete the production database?",
   workspaceId: "ws1",
   workspaceName: "Secret Client Project",
   runId: "run-1",
-  automationId: "job-1",
   createdAt: "2026-07-29T00:00:00.000Z",
 };
 
@@ -85,7 +84,7 @@ async function main() {
       const registration = { enabled: true, prefs, updatedAt: NOTIFICATION.createdAt };
       await store.set('old-phone', registration);
       await store.set('new-phone', { ...registration, prefs: { ...prefs, github: true } });
-      const git = { ...NOTIFICATION, id: 'git-1', kind: 'github', sourceView: 'queue', runId: undefined, automationId: undefined };
+      const git = { ...NOTIFICATION, id: 'git-1', kind: 'github', sourceView: 'queue', runId: undefined };
       await store.record('old-phone', git);
       await store.record('new-phone', git);
       assert.equal((await store.listHistory('old-phone')).length, 0);
@@ -248,7 +247,6 @@ async function main() {
         message.data.computerId === "studio-public-key" &&
         message.data.workspaceId === "ws1" &&
         message.data.runId === "run-1" &&
-        message.data.automationId === "job-1" &&
         message.data.kind === "blocked",
       message.data,
     );
@@ -358,12 +356,6 @@ async function main() {
     check(
       "production records accepted tickets for receipt follow-up",
       /expoReceipts\.add\(outcome\.ticketId, outcome\.devicePublicKey\)/.test(
-        productionSource,
-      ),
-    );
-    check(
-      "a blocked automation iteration notifies as kind 'blocked' (needsAnswer gate)",
-      /kind: "blocked",\s*\n\s*title: "Automation needs your answer"/.test(
         productionSource,
       ),
     );

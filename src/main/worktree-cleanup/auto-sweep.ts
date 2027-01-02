@@ -40,7 +40,8 @@ export interface AutoSweep {
   sweep(): Promise<WorktreeRailCleanupResult[]>;
 }
 
-async function agentWorktree(workspace: Workspace, managedRoot: string): Promise<boolean> {
+/** An agent made it, in Codara's own folder. */
+export async function agentWorktree(workspace: Workspace, managedRoot: string): Promise<boolean> {
   const copy = workspace.copyBranch;
   if (!copy || workspace.remote || isRemotePath(workspace.cwd) || isRemotePath(copy.repoCwd)) return false;
   if (copy.createdBy?.kind !== "agent" || copy.mode === "checkout" || copy.origin || copy.pullRequestCode) return false;

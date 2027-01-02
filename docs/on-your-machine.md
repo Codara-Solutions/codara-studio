@@ -15,13 +15,14 @@ a `spark-` prefix keep the product's old name for compatibility.
 | Path | Contents |
 |---|---|
 | `spark-state.json`, `spark-settings.json`, `spark-preferences.json` | Workspaces and tabs, settings, and UI preferences. The OpenRouter key in the settings file is encrypted by the operating system (Keychain on macOS, DPAPI on Windows, libsecret or KWallet on Linux). Where no encryption is available, as on Linux without a keyring, it stays in plain text and the file is readable only by you. |
-| `runs/<id>/run.json`, `runs/<id>/events.jsonl` | Every Cora run: transcript, workers, board, whiteboard, and an event journal. |
+| `runs/<id>/run.json`, `runs/<id>/events.jsonl` | Every Cora run: transcript, workers, board, and an event journal. A run that had a whiteboard in an older version keeps it in its `run.json`; Codara no longer shows it and leaves it as it is. |
 | `memory/` | Cora's memory, global and per workspace, as plain markdown you can edit. Lines Cora saves with `codara_remember` (tagged `[cora ...]`) stay until you or Cora remove them; lessons it records on its own (tagged `[auto ...]`) expire after 30 days. |
-| `scheduler.json` | Automations: triggers, loop state, history, the passes a precheck or a missed time skipped (the last 30), and when each schedule was last checked. Triggers fire only while the app is open; a time missed while it was closed follows the automation's missed-run setting. |
+| `scheduler.json` | Left by older versions: the automations you had saved. Codara no longer reads or runs them, and does not delete the file. |
 | `workspace-status.json` | The status and one-line note you set on a workspace yourself, with its five latest checkpoints. A workspace's entry is dropped when you delete the workspace. Agents' own notes are kept in memory only and go with their tab. |
 | `cos/<workspace>/` | Each workspace's task list: `tasks.jsonl`, the log of every change, `TASKS.md`, the list as you and agents read it, and `verify/`, the output of each check the verify gate ran. `cos/workspace-origins.json` holds each workspace's `origin` URL as it was when you added the workspace; the verify gate fetches from nothing else. Credentials typed into a task or inbox item are replaced by `[redacted]` before they are written. |
 | `notifications.json`, `notification-mutes.json` | The notification center's history (at most 200 rows; read rows are dropped after 7 days, any row after 30) and the sources you muted. A history file that cannot be read is kept beside it as `notifications.json.corrupt-<time>`. |
-| `onboarding.json` | Where you are in the first-run guide. |
+| `notes/` | Markdown copies of the notes you kept in the Notebook, which an earlier version had. Studio makes them once, at the first start without the Notebook, and never touches your files or the original notes again. `notes-copied.json` records that it did. |
+| `onboarding.json` | Whether the first-run guide is done. |
 | `gpu-drawing.json` | Only on Linux with native Wayland, while **Draw with the graphics card** is on or after Codara turned it off: the process id of the run using the graphics card (removed when it quits normally), and why and when Codara turned the switch off after a graphics driver crash or an unclean exit. Deleted when you turn the switch on again. See [Draw with the graphics card](./shortcuts-and-settings.md#draw-with-the-graphics-card). |
 | `terminal-scrollback/` | Each local terminal pane's recent output, one file per pane (mode 0600, in a 0700 folder), so a pane reopened after a quit, an update or a crash shows what it printed before. Up to 3,000 lines and a few MB per pane and 64 MB in all, oldest first out. A file is deleted when you close its pane, when it has not been written for 30 days, and all of them when you turn off **Keep terminal output across restarts** (Settings, Sessions). It holds whatever the pane printed, so treat it like your shell history. SSH panes are never saved here; see [Terminal history on an SSH host](#terminal-history-on-an-ssh-host). |
 | `agent-socket.json` | The loopback address and token of the running app (mode 0600), rewritten on every start. |
@@ -36,18 +37,21 @@ a `spark-` prefix keep the product's old name for compatibility.
 | `pi-agent/` | Cora's Pi state: the Cora side of each account (`accounts/<id>/auth.json`), Cora's Pi sessions (which keep what you typed, keys included), `pasted-keys/<run>.json`, the keys you pasted into each run so the run's files keep them replaced after a restart (mode 0600, in a 0700 folder, deleted with the run), the MCP bridge config of each running session and its `.status.json` connection report (no secrets), `skills/` for skills only Cora should load, and a `settings.json` holding Cora's provider retry budget (mode 0600; other keys you add there are kept). Cora never reads your own `~/.pi`. |
 | `claude-cli/` | Claude Code accounts: each account's login (`accounts/<id>/login.json`, mode 0600) and the one slot every Codara terminal on a Codara account runs in (`live/home`, its `CLAUDE_CONFIG_DIR`). |
 | `codex-cli/`, `grok-cli/` | One private home per Codex or Grok account (`accounts/<id>/...`), its `CODEX_HOME` or `GROK_HOME`. |
+| `chat-engine/` | Chat with agents (mode 0700): messages waiting to be sent, with their pictures (`sessions/`), and the folders you said you trust when Chat asked (`trusted-folders.json`; delete it to be asked again), and the chats you asked to continue when a usage limit resets (`continue.json`). The conversations stay with each agent. |
 | `shell/active-cli-env` | Which account home running Studio shells should follow. |
 | `spark-remote-hosts.json`, `spark-known-hosts.json`, `spark-remote-secrets.json` | SSH workspaces: saved hosts, pinned host keys, and passwords or passphrases encrypted by the operating system (if encryption is unavailable, they are not saved). |
+| `computers/` | [Other computers](./other-computers.md): this computer's identity (private key mode 0600), the computers it may connect to, the ones it lets in, and whether it lets any in. |
+| `server/` | Only on a computer that runs the server without a screen: its own `computers/`, its folders and chats (`server.json`), messages that wait (`sessions/`), the socket its commands use, and with the service a copy of the program (`app/`). `codara-studio service install` also writes `~/.config/systemd/user/codara-studio.service`, or on a Mac `~/Library/LaunchAgents/com.codara.studio.server.plist`. |
 | `remote/` | Remote access: the desktop's identity (private key mode 0600), paired devices and the mutation ledger. |
-| `share/` | Share as link (mode 0700): `identity.json`, the key that signs your uploads (mode 0600, created the first time you share), and `pages.json`, the links you shared from this computer with the file name each came from. See [share-links.md](./share-links.md). |
-| `feedback.json` | The random installation ID for feedback sent through the dialog. For automatic reports, local fingerprints for the latest UTC day with successful submissions, without report text. For Codara staff only, also the feedback admin token saved in Settings, About, encrypted by the system keyring (never in plain text). |
+| `feedback.json` | For automatic reports, local fingerprints of the last week of submissions, without report text. For Codara staff and maintainers only, also the feedback admin token or the GitHub-backed reports session from Settings, About, each encrypted by the system keyring (never in plain text). A random installation ID written by earlier versions may remain; nothing sends it. |
 | `logs/main.log` | The main-process log, capped at 1 MB with one rotation. |
 | `logs/worktree-audit.jsonl` | One line for every worktree an agent created, removed or was refused, and every removal from Clean up worktrees or from a row in the rail (mode 0600): ids, paths, branches, commits and the reason, never tokens. Rotated once at 5 MB. |
 | `diagnostics/` | The freeze and crash record shown in Settings, About (files mode 0600). `hangs.jsonl` has one line for each time the main process stopped answering for 5 s or more, and for up to 6 shorter stalls of 1 s or more an hour (marked `"kind":"stall"`): how long, whether it recovered, CPU and memory, the recent events, and the stack of the blocked JavaScript when it could be read; it is rotated once at 512 KB. `hang-pending.json` marks a freeze still under way, so one that ended in a quit or a crash is recorded at the next start. `breadcrumbs.json` and `breadcrumbs.previous.json` keep the last 200 notable log lines of this session and the one before, with tokens, email addresses and your home folder removed. |
 | `crash-dumps/` | Crash reports (minidumps) that Electron's Crashpad writes when the app or one of its processes crashes. They hold process memory and never leave the computer: uploading is off. At most 20 reports and 64 MB are kept; the oldest go first. |
 | `session-index/sessions.sqlite` | The agent session search index (mode 0600, in a 0700 folder, with its `-wal` and `-shm` files): your messages and agent replies in Claude Code, Codex, Grok and Pi, plus Antigravity titles and previews, with each session's title, folder, model and times, and how far each transcript was read. No tool output. It is a cache, except for the kept copies of sessions an agent tool deleted, which it holds only with **Keep sessions the agent removed** on (off by default) and which nothing can build again. **Delete index** (Settings, Sessions) removes it, kept copies included, and turns the search off. See [agent-session-search.md](./agent-session-search.md). |
-| `catch-up.json` | Recent agent reports, open and dismissed questions, up to 20 exchanges and 40 short extracts per session, and one optional pin with its copy text. Closing a pane hides its entries. A session identified by workspace, agent and session ID can restore them for up to 14 days after its last activity. The file holds at most 200 sessions and 3 MB. Older entries can expire sooner to fit. The last visit time for each session is stored in the window's local storage. |
+| `catch-up.json` | Recent agent reports, open and dismissed questions, up to 20 exchanges, 40 short extracts and the agent's last 20 rail notes per session, and one optional pin with its copy text. Closing a pane hides its entries. A session identified by workspace, agent and session ID can restore them for up to 14 days after its last activity. The file holds at most 200 sessions and 3 MB. Older entries can expire sooner to fit. The last visit time for each session is stored in the window's local storage. So are the addresses of the last 200 pull requests Studio saw merged. |
 | `workspace-data/<workspace>/catch-up/<session id>.json` | The **Got it record** of one agent session, written each time you press Got it in the Catch-up panel, so the agent can read what you have seen (only for a session whose id Codara knows, such as a Claude Code session). The format is below. |
+| `limit-history/` | How full your account limits were over time, for the day view of the Usage page: one JSON file per UTC day (mode 0600, in a 0700 folder) with a time, the provider, an account ID, the limit, the percent used and its reset time. A line is added when a limit Studio reads anyway has changed, and every 15 minutes otherwise. No emails and no tokens: Antigravity names its account only by email, so its ID is a one-way hash made with a random `salt` file kept in the folder. Days older than 400 are deleted. The first start copies what an older version left in `usage-history.jsonl`. Delete the folder to start over. |
 | `worktree-sizes.json` | The last measured size on disk of each worktree Clean up worktrees listed (at most 2000), so it opens with sizes. Delete it to measure everything again. |
 
 ### The Got it record
@@ -156,6 +160,11 @@ transcripts in `~/.claude/projects/`, `~/.codex/sessions/`,
 to build its search index, without changing them (see
 [agent-session-search.md](./agent-session-search.md)).
 
+The Usage page and the Activity widget read the same folders for token counts,
+compressed Codex sessions (`.jsonl.zst`) included. Claude Code deletes old
+transcripts, so days with none left come from the daily totals it keeps in
+`~/.claude/stats-cache.json`.
+
 For Codex panes, Codara also reads the session file Codex is writing
 (`~/.codex/sessions/.../rollout-*.jsonl`) from its end, looking only for the
 turn started, turn complete and turn aborted records, so a finished turn is
@@ -204,9 +213,10 @@ CLIs, hooks and the MCP server, and keep the legacy `SPARK_` prefix.
 | Variable | Meaning |
 |---|---|
 | `SPARK_PANE_ID`, `SPARK_AGENT_PANE_ID` | The Codara pane the process runs in. The hook script tags its events with it. |
+| `SPARK_IN_CHAT` | `1` for an agent Studio runs in its Chat, so its tools suggest drawing there and hold back in a terminal. |
 | `SPARK_HOOK_URL`, `SPARK_HOOK_TOKEN` | Where agents in the pane report hook events. |
 | `SPARK_HOME_DIR` | The Codara home, for hooks and MCP children (the same folder as `CODARA_HOME_DIR`). |
-| `SPARK_MCP_MODE`, `SPARK_RUN_ID`, `SPARK_NODE_ID`, `SPARK_AUTOMATION_ID` | In worker panes: which MCP tool set to expose, and which run, node or automation the worker belongs to. |
+| `SPARK_MCP_MODE`, `SPARK_RUN_ID` | In worker panes: which MCP tool set to expose, and which run the worker belongs to. |
 | `SPARK_TERMINAL` | Marks a Studio terminal. |
 | `SPARK_NO_SHELL_INTEGRATION`, `SPARK_USER_ZDOTDIR`, `SPARK_FOLLOW_ACTIVE_ACCOUNT` | Shell integration controls. |
 | `SPARK_AGENT_ARGS_DIR` | Where the pane's `claude` and `codex` functions find the arguments Codara adds (`~/.codarastudio/integrations`). |
@@ -241,6 +251,8 @@ while Codara holds the computer awake. It is listed by `systemd-inhibit
 --list` as Codara Studio and exits with Codara. While it runs, a suspend
 you start yourself is held off too. See
 [shortcuts-and-settings.md](./shortcuts-and-settings.md#keep-the-computer-awake).
+On a Mac laptop the child is `osascript`. It tells the kernel not to sleep on
+a closed lid, and puts that back when Codara lets go or ends.
 
 ## Network
 
@@ -276,16 +288,13 @@ and leaves direct checks running. Manage existing GitHub App installations,
 webhooks and forwarding routes separately. Studio never changes those for you.
 
 Studio also connects to the sign-in providers you use and, if you turn on
-remote access, to the Codara relay. The Codara share service receives only
-the page you chose after you click Share, and the list, expiry and delete
-calls of Settings, Workspace, Shared pages. While
-the Share prompt prepares a page, it downloads the libraries, stylesheets and
-fonts that page itself loads from cdnjs, jsDelivr, unpkg or Google Fonts, to
-embed them; nothing of yours is sent with those requests. **Send feedback**
-(Settings, About, or the command of that name) sends
-`https://studio-feedback.codara.cloud` only what you type, the app version,
-your operating system, the anonymous install id in `feedback.json`, and your
-email if you add one.
+remote access, to the Codara relay. **Send feedback** (Settings, About, or the
+command of that name) sends `https://studio-feedback.codara.cloud` only what
+you type, the app version, your operating system, and your email if you add
+one. A maintainer who signs in under **Settings, About, Reports from users**
+also connects to the same service to read reports, and to GitHub in their own
+browser to sign in; GitHub returns the browser to Studio on `127.0.0.1`, port
+17893, 23719 or 29461, which is open only while signing in.
 
 Agent reports go to the same service with the app version and OS, without
 contact details or an installation ID. Studio always shows you feedback an

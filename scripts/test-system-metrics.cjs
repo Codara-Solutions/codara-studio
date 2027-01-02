@@ -11,6 +11,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { buildSync } = require("esbuild");
+const { waitUntil } = require("./wait-until.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "codara-system-metrics-"));
@@ -112,15 +113,15 @@ assert.deepEqual(
 
 const macPs = metrics.parseMacPs(
   [
-    "    1     0   0.0  12000 /sbin/launchd",
-    "  812     1  12.5 204800 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "    1     0     0   0.0  12000 /sbin/launchd",
+    "  812     1   502  12.5 204800 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   ].join("\n"),
 );
 assert.deepEqual(
-  macPs.map((entry) => [entry.pid, entry.ppid, entry.name, entry.cpuCorePercent, entry.memoryBytes]),
+  macPs.map((entry) => [entry.pid, entry.ppid, entry.uid, entry.name, entry.cpuCorePercent, entry.memoryBytes]),
   [
-    [1, 0, "launchd", 0, 12000 * 1024],
-    [812, 1, "Google Chrome", 12.5, 204800 * 1024],
+    [1, 0, 0, "launchd", 0, 12000 * 1024],
+    [812, 1, 502, "Google Chrome", 12.5, 204800 * 1024],
   ],
 );
 assert.deepEqual(
@@ -667,7 +668,11 @@ fs.chmodSync(fakeNvidiaSmi, 0o755);
     },
   });
 
-  const compact = await monitor.snapshot();
+  // The app gives the loop 600 ms for its first line; the fake is a Node
+  // process, which a busy machine starts slower than that.
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => realSetTimeout(fn, ms === 600 ? 30_000 : ms, ...args);
+  const compact = await monitor.snapshot().finally(() => { globalThis.setTimeout = realSetTimeout; });
   assert.equal(compact.processes, null, "the title-bar poll never lists processes");
   assert.equal(compact.ramTotalBytes, 16 * GiB);
   assert.equal(compact.ramAvailableBytes, 1.5 * GiB);
@@ -701,7 +706,7 @@ fs.chmodSync(fakeNvidiaSmi, 0o755);
   assert.deepEqual([amd.utilizationPercent, amd.memoryUsedBytes, amd.memoryTotalBytes, amd.temperatureC], [42, 2 * GiB, 24 * GiB, 55]);
   assert.deepEqual([compact.gpus[3].asleep, compact.gpus[3].utilizationPercent], [true, 0], "a suspended GPU is not woken");
   assert.equal(compact.gpus[0].utilizationPercent, null, "Intel busy needs two idle readings");
-  assert.equal(compact.gpuPercent, 42, "the title bar shows the busiest GPU");
+  assert.equal(compact.gpuPercent, 42, "the title bar shows the card with the most memory");
 
   clock += 1_000;
   writeMachine(1);
@@ -712,6 +717,12 @@ fs.chmodSync(fakeNvidiaSmi, 0o755);
   assert.equal(detail.cpuPercent, 75);
   assert.deepEqual(detail.cpuCorePercents, [75, 75]);
   assert.equal(detail.gpus[0].utilizationPercent, 50, "700 ms idle over 1.4 s: half busy");
+  assert.equal(detail.gpuPercent, 42, "a busier integrated chip does not stand in for the graphics card");
+  const [intelGpu, , amdGpu, asleepGpu] = detail.gpus;
+  assert.equal(metrics.mainGpuPercent([intelGpu, asleepGpu]), 50, "the integrated chip counts while the card sleeps");
+  assert.equal(metrics.mainGpuPercent([intelGpu, { ...amdGpu, utilizationPercent: null }]), 50, "or while the card gives no figure");
+  assert.equal(metrics.mainGpuPercent([asleepGpu]), 0);
+  assert.equal(metrics.mainGpuPercent([]), null);
   assert.equal(detail.swapInBytesPerSecond, (256 * 4096) / seconds);
   assert.equal(detail.swapOutBytesPerSecond, (512 * 4096) / seconds);
   assert.equal(detail.diskReadBytesPerSecond, (2048 * 512) / seconds, "partitions and loop devices are not counted twice");
@@ -741,10 +752,12 @@ fs.chmodSync(fakeNvidiaSmi, 0o755);
 
   // The loop's first pass lands; the GPU breakdown puts eslint's 512 MB
   // under its pane.
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  clock += 1_000;
-  writeProcesses(240);
-  const onGpu = (await monitor.snapshot({ detail: true, focus: "gpu" }, () => [{ paneId: "pane-a", pid: 200, workspaceId: "ws-1", tabId: "tab-1", serverId: null }])).processes;
+  const onGpu = await waitUntil(async () => {
+    clock += 1_000;
+    writeProcesses(240);
+    const read = (await monitor.snapshot({ detail: true, focus: "gpu" }, () => [{ paneId: "pane-a", pid: 200, workspaceId: "ws-1", tabId: "tab-1", serverId: null }])).processes;
+    return read.groups.some((group) => group.gpuMemoryBytes > 0) && read;
+  }, "the video memory loop's first pass");
   assert.equal(onGpu.gpuMeasured, true);
   const gpuPane = onGpu.groups.find((group) => group.owner === "pane");
   assert.equal(gpuPane.gpuMemoryBytes, 512 * MiB);

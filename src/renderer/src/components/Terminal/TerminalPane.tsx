@@ -1,4 +1,5 @@
 import { TerminalAnswers } from "./InlineAnswer";
+import type { TmuxTarget } from "@shared/tmux";
 import { isRemotePath } from "@shared/remote";
 import type { SearchAddon } from "@xterm/addon-search";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -12,7 +13,9 @@ import {
   useTerminalSession,
   type SparkOpenInput,
 } from "./useTerminalSession";
+import type { ChatSettings } from "@shared/chat-engine";
 import type { TerminalAgentSession, TerminalLeafHibernation } from "../../tabs/types";
+import type { AgentPermission } from "../../workers/launch-commands";
 import { TerminalLinkMenu, type TerminalLinkMenuRequest } from "./TerminalLinkMenu";
 
 // TerminalPane wraps a single xterm pane in a forwardRef component so the
@@ -37,7 +40,6 @@ interface Props {
   workspaceId?: string;
   shell: ShellInfo;
   visible: boolean;
-  chatVisible?: boolean;
   scrollbackLineLimit: number;
   initialCwd?: string;
   initialCommand?: string;
@@ -52,10 +54,9 @@ interface Props {
   // canonical pane's display.
   readOnly?: boolean;
   // Input-only mirror. Forwards no keystrokes (like readOnly) but DOES send
-  // pty.resize calls. Use when this pane owns the PTY's dimensions: the only
-  // view of the PTY (e.g. the chat panel's backend-terminal tab) or the
-  // canonical pane of a watch-only surface (the automation Workers grid). All
-  // other canonical duties (raw-tail replay, runtime-state reports) are kept.
+  // pty.resize calls. Use when this pane owns the PTY's dimensions as the only
+  // view of the PTY (e.g. the chat panel's backend-terminal tab). All other
+  // canonical duties (raw-tail replay, runtime-state reports) are kept.
   inputBlocked?: boolean;
   // Keep input/lifecycle ownership here while another client controls the
   // PTY's cols/rows. Used by phone-origin Studio tabs.
@@ -89,6 +90,7 @@ interface Props {
   // Durable Claude/Codex session pointer for this pane; drives capture (fresh
   // Codex) and restore (reopened panes). See useTerminalSession.
   agentSession?: TerminalAgentSession | null;
+  agentPermission?: AgentPermission;
   nativeCodexProfileId?: string;
   nativeClaudeProfileId?: string;
   nativeGrokProfileId?: string;
@@ -96,6 +98,8 @@ interface Props {
   // boot when its agent was running at quit. Gates the restore in
   // useTerminalSession; consumed via onBootResumeConsumed.
   bootResume?: boolean;
+  /** The tmux session this pane showed, attached again on its first spawn. */
+  tmux?: TmuxTarget;
   onResumeUnavailable?: () => void;
   // Fires when a failed Claude restore self-heals into a fresh forced-id
   // session so the owner can persist the replacement pointer.
@@ -114,6 +118,10 @@ interface Props {
   // Enter or a printable key in the sleeping pane.
   onResumeRequest?: () => void;
   onWakeFailed?: (message: string) => void;
+  // The session moves here from Chat; see useTerminalSession.
+  fromChat?: ChatSettings | null;
+  onFromChatFailed?: (message: string) => void;
+  onSavedInChat?: (session: TerminalAgentSession | null) => boolean;
 }
 
 // Far enough past any display edge that no part of the pane intersects the
@@ -127,7 +135,6 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       workspaceId,
       shell,
       visible,
-      chatVisible,
       scrollbackLineLimit,
       initialCwd,
       initialCommand,
@@ -152,10 +159,12 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       onAgentState,
       onRuntimeState,
       agentSession,
+      agentPermission,
       nativeCodexProfileId,
       nativeClaudeProfileId,
       nativeGrokProfileId,
       bootResume,
+      tmux,
       onResumeUnavailable,
       onResumeFallback,
       onBootResumeConsumed,
@@ -164,6 +173,9 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       onAsleep,
       onResumeRequest,
       onWakeFailed,
+      fromChat,
+      onFromChatFailed,
+      onSavedInChat,
     },
     ref,
   ) {
@@ -173,7 +185,6 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
     const session = useTerminalSession({
       container: containerRef,
       visible,
-      chatVisible,
       sessionId,
       workspaceId,
       shell,
@@ -202,10 +213,12 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       onAgentState,
       onRuntimeState,
       agentSession,
+      agentPermission,
       nativeCodexProfileId,
       nativeClaudeProfileId,
       nativeGrokProfileId,
       bootResume,
+      tmux,
       onResumeUnavailable,
       onResumeFallback,
       onBootResumeConsumed,
@@ -214,6 +227,9 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
       onAsleep,
       onResumeRequest,
       onWakeFailed,
+      fromChat,
+      onFromChatFailed,
+      onSavedInChat,
     });
 
     // A pane that leaves the screen takes its link menu with it.

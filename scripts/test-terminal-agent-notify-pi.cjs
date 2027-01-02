@@ -52,7 +52,8 @@ const harnessPlugin = {
             init +
             "export function descendantsStartedAfter(){ return []; }\n" +
             "export function aliveProcesses(rows){ return rows; }\n" +
-            "export async function descendantProcessesWithCommands(pid){ return globalThis.__TAN.processes.get(pid) ?? null; }\n",
+            "export async function descendantProcessesWithCommands(pid){ return globalThis.__TAN.processes.get(pid) ?? null; }\n" +
+            "export async function processTreesWithCommands(){ return null; }\n",
           loader: "js",
         };
       }

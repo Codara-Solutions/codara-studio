@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // test-runner: heavy
 // The parts of the snappiness benchmark (scripts/bench-snappy/) that run
-// without the app: the chat feed against the renderer's own merge, the isolated
+// without the app: the chat feed against the renderer's own client, the isolated
 // environment, the fixture, the t3code sandbox's host side (with a stand-in for
 // bwrap), the tab-switch check in Chromium, failed streams and the summary. The flows themselves boot the app and are run by
 // hand (scripts/bench-snappy/run.mjs).
@@ -28,51 +28,42 @@ assert.equal(timings.pixelMissed, 1);
 const require = createRequire(import.meta.url);
 const { createChatFeed } = require("./bench-snappy/chat-feed.cjs");
 const { outputFiles } = esbuild.buildSync({
-  entryPoints: [fileURLToPath(new URL("../src/shared/pane-chat.ts", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("../src/renderer/src/components/chat-engine/chatClient.ts", import.meta.url))],
   bundle: true, format: "cjs", platform: "node", write: false,
+  alias: { "@shared": fileURLToPath(new URL("../src/shared", import.meta.url)) },
 });
 const compiled = { exports: {} };
 new Function("module", "exports", outputFiles[0].text)(compiled, compiled.exports);
-const { mergePaneChat } = compiled.exports;
+const { ChatClient } = compiled.exports;
 
-// Polling the feed the way Chat does always ends with the feed's live tail.
+// One chat as Chat holds it, fed by the feed's calls and events.
+async function openFeed() {
+  let listener = () => {};
+  const feed = createChatFeed((envelope) => listener(structuredClone(envelope)));
+  const calls = Object.fromEntries(Object.entries(feed.calls).map(([name, answer]) => [name, async (...args) => structuredClone(answer(...args))]));
+  const client = new ChatClient({ ...calls, onEvent: (next) => { listener = next; return () => {}; } },
+    { key: "bench", onReturned() {}, schedule: (run) => setImmediate(run) });
+  await client.open(null, { runtime: "claude", cwd: "/w", paneId: "p" });
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
+  return { feed, settled, texts: () => client.getView().snapshot.items.map((item) => item.text), state: () => client.getView().snapshot.state };
+}
+
+// Chat always ends up with the feed's own messages.
 {
-  const feed = createChatFeed();
-  const history = Array.from({ length: 60 }, (_, i) => [{ role: "user", text: `q${i}` }, { role: "assistant", text: `a${i}` }]).flat();
+  const { feed, settled, texts, state } = await openFeed();
+  const history = Array.from({ length: 60 }, (_, i) => [{ role: "user", text: `q${i}`, at: i }, { role: "assistant", text: `a${i}`, at: i }]).flat();
   feed.replace(history);
-  let shown = null;
-  const poll = () => {
-    const delta = feed.read({ revision: shown?.revision, incremental: true });
-    shown = mergePaneChat(shown, delta);
-    return delta;
-  };
-  assert.equal(poll().messages.length, 24);
-  assert.deepEqual(shown.messages, history.slice(-24));
-  assert.equal(poll().messages.length, 0, "an unchanged transcript sends nothing");
-  const before = shown;
-  poll();
-  assert.equal(shown, before, "and keeps the same snapshot, so Chat does not render");
-
-  feed.append({ role: "user", text: "stream" });
-  feed.setState("working");
-  for (let i = 0; i < 30; i += 1) {
-    feed.append({ role: "assistant", text: `s${i}` });
-    if (i % 2) assert.equal(poll().messages.length, i === 1 ? 3 : 2, "only new messages cross IPC");
-  }
-  assert.equal(shown.messages[0].text, "stream", "a page starts at the prompt of a long turn");
-  assert.equal(shown.messages.length, 31);
-  assert.equal(shown.state, "working");
-
-  // Earlier pages walk back to the first message without gaps.
-  const seen = [...shown.messages];
-  let before2 = shown.earlier;
-  while (before2) {
-    const page = feed.read({ revision: shown.revision, before: before2 });
-    seen.unshift(...page.messages);
-    before2 = page.earlier;
-  }
-  assert.deepEqual(seen.map((m) => m.text), [...history.map((m) => m.text), "stream", ...Array.from({ length: 30 }, (_, i) => `s${i}`)]);
-  assert.deepEqual(feed.read({ revision: -1, before: 10 }).messages, [], "a cursor from another revision is refused");
+  await settled();
+  assert.deepEqual(texts(), history.map((message) => message.text), "a new history replaces the one on screen");
+  const chunks = Array.from({ length: 40 }, (_, i) => `s${i} `);
+  const streaming = feed.stream("stream", chunks, 200);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(state(), "working");
+  assert.ok(texts().at(-1).length < chunks.join("").length, "the reply grows");
+  await streaming;
+  await settled();
+  assert.deepEqual(texts().slice(-2), ["stream", chunks.join("")]);
+  assert.equal(state(), "idle");
 }
 
 // The app gets nothing from the caller's environment except the display.
@@ -184,15 +175,17 @@ const rowOf = (result, name) => result.rows.find((row) => row.name.startsWith(na
 }
 
 {
-  const feed = createChatFeed();
-  const streaming = feed.stream("q", ["one", "two", "three"], 30);
+  const { feed, settled, texts, state } = await openFeed();
+  const streaming = feed.stream("q", Array.from({ length: 100 }, () => "x"), 100);
   setTimeout(() => feed.stopStream(), 150);
   await streaming;
-  const { messages, state } = feed.read({});
-  assert.deepEqual(messages.map((m) => m.text), ["q", "one"], "a stopped stream adds nothing more");
-  assert.equal(state, "idle");
+  await settled();
+  const [, reply] = texts();
+  assert.ok(reply.length > 0 && reply.length < 50, `a stopped stream adds nothing more: ${reply.length}`);
+  assert.equal(state(), "idle");
   await feed.stream("q2", ["four"], 1000);
-  assert.equal(feed.read({}).messages.at(-1).text, "four");
+  await settled();
+  assert.equal(texts().at(-1), "four");
 }
 
 // A process that starts inside the CPU window counts. The sampler reads /proc,

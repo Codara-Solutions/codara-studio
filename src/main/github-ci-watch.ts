@@ -45,10 +45,15 @@ import {
   type PullRequestWatchPhase,
 } from "@shared/pull-request-watch";
 import { isRemotePath } from "@shared/remote";
+import { studioTypedLine } from "@shared/studio-message";
 import { existsSync, watch, type FSWatcher } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { AppState, Workspace } from "@shared/types";
+import { chatInPane, chatIsFree, sendToChat } from "./chat-engine/studio-panes";
 import type { CiAgentNudger, CiAgentPane, CiFailure } from "./ci-agent-nudge";
+import { writeFileAtomic } from "./fs-atomic";
+import { providePullRequestAgentWatch } from "./preview-tools/pull-request";
+import { createPullRequestAgentWatch, readRemarks, type AgentWatch, type PullRequestAgentWatch } from "./pull-request-agent-watch";
 
 export const CI_WATCH_FIRST_DELAY_MS = 45_000;
 export const CI_WATCH_TICK_MS = 60_000;
@@ -141,6 +146,8 @@ export interface GitHubCiWatchDeps {
   /** A workspace's row changed; null when it has nothing to show. */
   onEntry?(workspaceId: string, entry: PullRequestWatchEntry | null): void;
   nudger?: Pick<CiAgentNudger, "failing" | "settled" | "retain">;
+  /** An agent asked to follow this pull request itself (pull-request-agent-watch.ts), so it is told there. */
+  agentWatches?(repository: string, number: number): boolean;
   /**
    * Watches what moves when the workspace's branch is pushed or fetched (its
    * upstream ref); returns the unwatch. Absent means the minute tick finds it.
@@ -325,7 +332,7 @@ export function createGitHubCiWatch(deps: GitHubCiWatchDeps): GitHubCiWatch {
     if (pr.headOid === track.firstHead && track.firstFailed) return false;
     // Every pass while it fails: the nudger tells an agent once per commit,
     // and one that opens after the failure still hears about it.
-    const nudging = watching() && repositoryOn;
+    const nudging = watching() && repositoryOn && !deps.agentWatches?.(pr.repository, pr.number);
     if (nudging) {
       const failure: CiFailure = { repository: pr.repository, number: pr.number, headOid: pr.headOid, failed: pr.failed, branch };
       deps.nudger?.failing(workspace, failure);
@@ -948,16 +955,18 @@ export async function readBranchPullRequest(
   if (pull.phase === "merged" || pull.phase === "closed") return { ...pull, failed: [], failedAt: 0, pending: 0, passed: 0 };
   // Checks live on the repository the pull request is in.
   const base = `repos/${pull.repository}`;
-  const [runs, status] = await lanes.checks(() =>
-    Promise.all([
-      reader.get(`${base}/commits/${pull.headOid}/check-runs?per_page=100`, { jq: CHECK_RUNS_JQ }),
-      reader.get(`${base}/commits/${pull.headOid}/status?per_page=100`),
-    ]),
-  );
-  return { ...pull, ...summarizeRestChecks(runs.value, status.value) };
+  return { ...pull, ...await lanes.checks(() => readCommitChecks(reader, base, pull.headOid)) };
 }
 
-async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; stop: () => void }> {
+async function readCommitChecks(reader: PullRequestReader, base: string, headOid: string): Promise<ReturnType<typeof summarizeRestChecks>> {
+  const [runs, status] = await Promise.all([
+    reader.get(`${base}/commits/${headOid}/check-runs?per_page=100`, { jq: CHECK_RUNS_JQ }),
+    reader.get(`${base}/commits/${headOid}/status?per_page=100`),
+  ]);
+  return summarizeRestChecks(runs.value, status.value);
+}
+
+async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; agentWatch: PullRequestAgentWatch; stop: () => void }> {
   const [
     { powerMonitor, webContents },
     { access, readFile },
@@ -976,6 +985,7 @@ async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; stop: () => 
     nudge,
     { foregroundProcessGroup },
     { leaveInPaneMailbox },
+    { codaraHome },
   ] = await Promise.all([
     import("electron"),
     import("node:fs/promises"),
@@ -994,6 +1004,7 @@ async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; stop: () => 
     import("./ci-agent-nudge"),
     import("./terminal-foreground"),
     import("./pane-mailbox-live"),
+    import("./codara-home"),
   ]);
   const read = async (cwd: string, args: string[]): Promise<string> => {
     try {
@@ -1044,11 +1055,11 @@ async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; stop: () => 
   });
   const nudger = nudge.createCiAgentNudger({
     panesFor(workspace) {
-      const agentPanes = agents.terminalAgentStateSnapshot().filter((entry) => entry.runtime && pty.hasSession(entry.paneId));
+      const agentPanes = agents.terminalAgentStateSnapshot().filter((entry) => entry.runtime && (pty.hasSession(entry.paneId) || chatInPane(entry.paneId)));
       const creator = workspace.copyBranch?.createdBy?.paneId;
       const nested = roots.filter((root) => root !== workspace.cwd && inside(workspace.cwd, root));
       const inFolder = (paneId: string): boolean => {
-        const cwd = pty.sessionCwd(paneId);
+        const cwd = chatInPane(paneId)?.current.cwd ?? pty.sessionCwd(paneId);
         return inside(workspace.cwd, cwd) && !nested.some((root) => inside(root, cwd));
       };
       const rankOf = (entry: (typeof agentPanes)[number]): number | null => {
@@ -1079,7 +1090,9 @@ async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; stop: () => 
     // A Claude session reads it from its mailbox. Typed, Claude parks a draft
     // older than the quiet window (Ctrl+S) and brings it back after the line
     // is sent, so the two are never submitted together.
-    type: (paneId, line, wanted) => {
+    type: async (paneId, line, wanted) => {
+      const chat = chatInPane(paneId);
+      if (chat) return chatIsFree(chat) && wanted?.() !== false && await sendToChat(chat, studioTypedLine(line), "studio") === null;
       const claude = runtimes.get(paneId) === "claude";
       return deliver(paneId, line, { claude, stashDraft: claude, wanted });
     },
@@ -1091,6 +1104,66 @@ async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; stop: () => 
     },
     clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
     log: (message) => console.warn(`[github-ci-watch] ${message}`),
+  });
+  const agentPane = (paneId: string) => {
+    const entry = agents.terminalAgentStateSnapshot().find((agent) => agent.paneId === paneId && agent.runtime);
+    return entry && pty.hasSession(paneId) ? entry : null;
+  };
+  const watchesFile = join(codaraHome(), "pull-request-watches.json");
+  const agentWatch = createPullRequestAgentWatch({
+    async look({ host, repository, number }) {
+      const executablePath = await resolveBinary("gh");
+      if (!executablePath) throw new Error("GitHub's gh command is not installed.");
+      // The agent names the host: gh must not take a token to one the user never signed in to.
+      if (host !== "github.com" && !(await hosts.signedIn()).has(host)) throw new Error(`gh is not signed in to ${host}.`);
+      const reader = readerFor(executablePath, host);
+      const base = `repos/${repository}`;
+      try {
+        const value = record((await reader.get(`${base}/pulls/${number}`)).value);
+        const pull = parseRestPullRequest([value]);
+        if (!value || !pull) throw new Error("GitHub has no such pull request, or gh is not signed in to see it.");
+        if (pull.phase === "merged" || pull.phase === "closed") {
+          return { phase: pull.phase, headOid: pull.headOid, failed: [], pending: 0, passed: 0, conflict: null, remarks: [] };
+        }
+        const me = text(record((await reader.get("user", { jq: "{login}" })).value)?.login);
+        const [checks, remarks] = await Promise.all([
+          readCommitChecks(reader, base, pull.headOid),
+          readRemarks(reader, base, number, Number(value.comments) || 0, me),
+        ]);
+        return { ...checks, phase: pull.phase, headOid: pull.headOid, conflict: typeof value.mergeable === "boolean" ? !value.mergeable : null, remarks };
+      } catch (cause) {
+        throw new Error(github.sanitizeGitHubFailure(cause, "gh failed"));
+      }
+    },
+    pane(paneId) {
+      const chat = chatInPane(paneId);
+      if (chat) return chatIsFree(chat) ? "free" : "busy";
+      const entry = agentPane(paneId);
+      if (!entry) return "gone";
+      const quiet = Date.now() - (pty.hibernationSessionInfo(paneId)?.lastInputAt ?? 0) >= nudge.CI_NUDGE_QUIET_INPUT_MS;
+      const evidence = entry.runtime === "claude" ? null : agents.terminalAgentHibernationEvidence(paneId);
+      const draft = !!evidence && evidence.lastUserInputAt > evidence.lastSubmitAt;
+      return (entry.state === "idle" || entry.state === "done") && quiet && !draft ? "free" : "busy";
+    },
+    async tell(paneId, line) {
+      const chat = chatInPane(paneId);
+      if (chat) return await sendToChat(chat, studioTypedLine(line), "studio") === null;
+      const claude = agentPane(paneId)?.runtime === "claude";
+      return deliver(paneId, line, { claude, stashDraft: claude, wanted: () => agentPane(paneId) !== null });
+    },
+    async load() {
+      const saved: unknown = JSON.parse(await readFile(watchesFile, "utf8").catch(() => "[]"));
+      return Array.isArray(saved) ? saved as AgentWatch[] : [];
+    },
+    save: (watches) => writeFileAtomic(watchesFile, JSON.stringify(watches)),
+    now: Date.now,
+    setTimeout: (fn, ms) => {
+      const handle = setTimeout(fn, e2eTickMs(E2E_BACKGROUND) ?? ms);
+      handle.unref();
+      return handle;
+    },
+    clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
+    log: (message) => console.warn(`[pull-request-agent-watch] ${message}`),
   });
   const watchEnabled = () => prefs.getPreferenceCached("watchPullRequests") !== false;
   const alertsEnabled = () => prefs.getPreferenceCached("notifyCiFailures") !== false;
@@ -1166,6 +1239,7 @@ async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; stop: () => 
       }
     },
     nudger,
+    agentWatches: agentWatch.covers,
     now: Date.now,
     setTimeout: (fn, ms) => {
       const handle = setTimeout(fn, ms);
@@ -1187,8 +1261,10 @@ async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; stop: () => 
   if (tick) deps.intervals = { first: tick, tick, idleTick: tick, open: tick, settled: tick, error: tick };
   return {
     deps,
+    agentWatch,
     stop: () => {
       unsubscribe();
+      agentWatch.stop();
       nudger.stop();
     },
   };
@@ -1196,10 +1272,12 @@ async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; stop: () => 
 
 export async function startGitHubCiWatch(): Promise<void> {
   if (live) return;
-  const { deps, stop } = await productionDeps();
+  const { deps, agentWatch, stop } = await productionDeps();
   live = createGitHubCiWatch(deps);
   liveStop = stop;
   live.start();
+  providePullRequestAgentWatch(agentWatch);
+  await agentWatch.start();
 }
 
 export function nudgeGitHubCiWatch(): void {
@@ -1211,6 +1289,7 @@ export function stopGitHubCiWatch(): void {
   liveStop?.();
   live = null;
   liveStop = null;
+  providePullRequestAgentWatch(null);
 }
 
 /** What each workspace's row shows, for a renderer that just loaded. */

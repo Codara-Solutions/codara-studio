@@ -22,6 +22,7 @@ const electronStub = {
       contents: [
         "export const app = { getPath: () => '/tmp/userdata', getVersion: () => '0.0.0', isPackaged: false, on: () => {}, whenReady: () => Promise.resolve() };",
         "export const BrowserWindow = { getAllWindows: () => [] };",
+        "export class WebContentsView {}",
         "export const net = { isOnline: () => true };",
         "export class Notification { constructor() {} show() {} on() {} }",
         "export const shell = { openExternal: async () => {} };",
@@ -32,6 +33,7 @@ const electronStub = {
         "export const dialog = {};",
         "export const webContents = { getAllWebContents: () => [] };",
         "export const session = { fromPartition: () => ({}) };",
+        "export const protocol = {};",
         "export const screen = { getDisplayMatching: () => ({ scaleFactor: 1 }) };",
         // agent-socket.ts reaches ipc.ts, which registers keep-awake and
         // diagnostics; their module scope names these.

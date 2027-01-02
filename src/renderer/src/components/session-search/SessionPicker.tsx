@@ -17,6 +17,7 @@ import {
   type SessionSearchHit,
   type SessionSearchScope,
 } from "@shared/session-search";
+import { isRemotePath } from "@shared/remote";
 import { usePreferences } from "../../preferences/usePreferences";
 import { keyBelongsToOtherModal } from "../../shortcuts/modal-keys";
 import AnchoredMenu from "../chat/composer/AnchoredMenu";
@@ -24,10 +25,11 @@ import { BackIcon, CloseIcon, PencilIcon, PinIcon, ReloadIcon } from "../icons";
 import { unwrapIpcError } from "../../lib/ipc-error";
 import SessionAgentMark from "./SessionAgentMark";
 import LaunchViewSwitch from "./LaunchViewSwitch";
+import type { LaunchView } from "./launch-view";
+import { lastSessionView } from "./last-view";
 import { SnippetText, TermsText } from "./SessionHighlight";
 import SessionTranscriptDialog from "./SessionTranscriptDialog";
 import { copySessionId, revealSessionTranscript } from "./session-actions";
-import SessionTransfer from "./SessionTransfer";
 import {
   SESSION_SCOPES,
   SESSION_AGENTS_KEY,
@@ -132,12 +134,15 @@ export default function SessionPicker({
   initialScope,
   offer = null,
   launcher,
+  quick = false,
 }: {
   onClose: () => void;
   initialQuery?: string;
   /** Where this opening looks. Only a click on a scope is remembered for next time. */
   initialScope?: SessionSearchScope;
   offer?: WorkerSessionsOffer | null;
+  /** Home's list: a click opens the session the way it was last shown, and each row offers both ways. */
+  quick?: boolean;
   launcher?: {
     cwd: string;
     expanded: boolean;
@@ -151,15 +156,15 @@ export default function SessionPicker({
   const { preferences, setPreference } = usePreferences();
   const prefs = normalizeSessionSearchPreferences(preferences.sessionSearch);
 
+  const [details, setDetails] = useState(!quick);
   const [query, setQuery] = useState(initialQuery);
-  const [transfer, setTransfer] = useState<{ source: string | null } | null>(null);
   const compact = launcher?.expanded === false;
   const listId = useId();
   const [scope, setScopeState] = useState<SessionSearchScope>(() =>
     launcher ? "workspace" : initialScope ?? readSessionScope(),
   );
   const [agentFilter, setAgentFilterState] = useState<SessionSearchAgent[]>(() =>
-    offer ? [offer.runtime] : launcher ? [] : readSessionAgents(),
+    offer ? [offer.runtime] : launcher || quick ? [] : readSessionAgents(),
   );
   const [hits, setHits] = useState<SessionSearchHit[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -239,12 +244,12 @@ export default function SessionPicker({
   const setScope = (next: SessionSearchScope) => {
     launcher?.expand();
     setScopeState(next);
-    if (!launcher) rememberSessionChoice(SESSION_SCOPE_KEY, next);
+    if (!launcher && !quick) rememberSessionChoice(SESSION_SCOPE_KEY, next);
   };
   const toggleAgent = (item: SessionSearchAgent) => {
     const next = activeAgents.includes(item) ? activeAgents.filter((entry) => entry !== item) : [...activeAgents, item];
     setAgentFilterState(next);
-    if (!launcher) rememberSessionChoice(SESSION_AGENTS_KEY, JSON.stringify(next));
+    if (!launcher && !quick) rememberSessionChoice(SESSION_AGENTS_KEY, JSON.stringify(next));
   };
   const collapse = () => {
     setQuery("");
@@ -451,13 +456,15 @@ export default function SessionPicker({
     if (offer) finish(offer.startNew);
   };
 
-  const primary = (hit: SessionSearchHit) => {
+  const primary = (hit: SessionSearchHit, view?: LaunchView) => {
     if (busy) return;
     if (hit.kept) {
       showTranscript(hit, keptNotice(hit));
       return;
     }
     if (liveElsewhere(hit)) {
+      setDetails(true);
+      setSelectedKey(hit.key);
       setLiveNoticeKey(hit.key);
       return;
     }
@@ -470,7 +477,8 @@ export default function SessionPicker({
       );
       return;
     }
-    finish(() => (resumesInPane(hit) ? host.splitSession?.(hit) : host.openSession?.(hit)));
+    const shown = quick ? view ?? lastSessionView(hit.agent, hit.sessionId, hit.cwd) : undefined;
+    finish(() => (resumesInPane(hit) ? host.splitSession?.(hit) : host.openSession?.(hit, shown)));
   };
   primaryRef.current = primary;
 
@@ -496,6 +504,12 @@ export default function SessionPicker({
     } else if (event.key === "PageDown" || event.key === "PageUp") {
       event.preventDefault();
       moveSelection(event.key === "PageDown" ? PAGE_KEY_ROWS : -PAGE_KEY_ROWS);
+    } else if (quick && event.key === "ArrowRight" && event.currentTarget.selectionStart === query.length) {
+      const first = listRef.current?.querySelector<HTMLElement>(".sp-row.is-selected + .sp-views button");
+      if (first) {
+        event.preventDefault();
+        first.focus();
+      }
     } else if (event.key === "Enter") {
       event.preventDefault();
       const current = hitsAnswerRef.current === answerKey;
@@ -511,6 +525,18 @@ export default function SessionPicker({
         primary(selected);
       }
     }
+  };
+
+  const onViewKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const buttons = [...event.currentTarget.querySelectorAll("button")];
+    const at = buttons.findIndex((button) => button === event.target);
+    if (event.key === "ArrowRight") buttons[at + 1]?.focus();
+    else if (event.key === "ArrowLeft") (buttons[at - 1] ?? inputRef.current)?.focus();
+    else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      moveSelection(event.key === "ArrowDown" ? 1 : -1);
+      inputRef.current?.focus();
+    } else return;
+    event.preventDefault();
   };
 
   const renamingRef = useRef(renaming);
@@ -548,16 +574,12 @@ export default function SessionPicker({
       if (renamingRef.current || menuOpenRef.current) return;
       event.preventDefault();
       event.stopPropagation();
-      if (transfer) {
-        if (event.key === "Escape") { setTransfer(null); focusSearch(); }
-        return;
-      }
       if (event.key === "Escape") escapeRef.current();
       else if (hasSelectionRef.current) setRenaming(true);
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [compact, inline, transfer]);
+  }, [compact, inline]);
 
   const refreshIndex = () => {
     void window.spark.sessionSearch.refresh(true).then(publishSessionSearchStatus, () => undefined);
@@ -654,9 +676,9 @@ export default function SessionPicker({
           ref={dialogRef}
           role="dialog"
           aria-modal="true"
-          aria-label={offer ? `${SESSION_SEARCH_AGENT_LABEL[offer.runtime]} sessions` : "Resume a session"}
+          aria-label={offer ? `${SESSION_SEARCH_AGENT_LABEL[offer.runtime]} sessions` : quick ? "Past sessions" : "Resume a session"}
           data-testid="session-picker"
-          className="ss-dialog sp-dialog spark-glass--strong spark-overlay-surface"
+          className={`ss-dialog sp-dialog${details ? "" : " is-list"} spark-glass--strong spark-overlay-surface`}
           onMouseDown={(event) => event.stopPropagation()}
         >
           {body}
@@ -665,13 +687,6 @@ export default function SessionPicker({
       document.body,
     );
   };
-
-  if (transfer && enabled) {
-    const cwd = host.startTransfer ? host.workspaceCwd : null;
-    return layer(<SessionTransfer key={cwd} source={transfer.source} cwd={cwd}
-      back={() => { setTransfer(null); focusSearch(); }}
-      start={(agent, text) => finish(() => host.startTransfer?.(agent, text))} />);
-  }
 
   if (!enabled) {
     if (launcher) return (
@@ -784,7 +799,7 @@ export default function SessionPicker({
                     );
                   })}
                 </div>
-                {!launcher && <LaunchViewSwitch />}
+                {!launcher && !quick && <LaunchViewSwitch />}
               </div>
               {!compact && <div className="sp-agents" role="group" aria-label="Agent">
                 {launcher && <span className="sp-filter-label">Filter by agent</span>}
@@ -914,7 +929,7 @@ export default function SessionPicker({
                 lastHeading = heading;
                 const said = hit.matches.find((match) => match.kind !== "name") ?? hit.matches[0] ?? null;
                 return (
-                  <div key={hit.key} role="presentation">
+                  <div key={hit.key} role="presentation" className={quick ? "sp-quick" : undefined}>
                     {showHeading ? (
                       <div className="sp-heading" role="presentation">
                         {heading}
@@ -931,10 +946,11 @@ export default function SessionPicker({
                       data-match-kinds={hit.matches.map((match) => match.kind).join(" ")}
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => {
+                        if (quick) return primary(hit);
                         setSelectedKey(hit.key);
                         inputRef.current?.focus();
                       }}
-                      onDoubleClick={() => primary(hit)}
+                      onDoubleClick={quick ? undefined : () => primary(hit)}
                     >
                       <span className="sp-row__head">
                         <SessionAgentMark agent={hit.agent} />
@@ -960,12 +976,25 @@ export default function SessionPicker({
                         </span>
                       ) : (
                         <span className="sp-row__line sp-row__line--meta">
-                          {[isGone(hit) ? "folder gone" : "", folderName(hit.cwd), hit.branch ?? ""]
+                          {[isGone(hit) ? "folder gone" : "", hit.cwd && host.workspaceName?.(hit.cwd) || folderName(hit.cwd), hit.branch ?? ""]
                             .filter(Boolean)
                             .join(" · ")}
                         </span>
                       )}
                     </div>
+                    {quick && !hit.kept && !isGone(hit) && (
+                      <div className="sp-views" role="group" aria-label={`Open ${hit.title} in`} onKeyDown={onViewKey}>
+                        {(isRemotePath(hit.cwd) ? ["terminal"] as const : ["chat", "terminal"] as const).map((view) => (
+                          <button key={view} type="button" className="spark-btn" tabIndex={hit.key === selectedKey ? 0 : -1}
+                            title={view === "chat" ? "Open in Chat" : isRemotePath(hit.cwd)
+                              ? "Open in Terminal. Chat runs agents on this computer, so it cannot open a session of an SSH host." : "Open in Terminal"}
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => primary(hit, view)}>
+                            {view === "chat" ? "Chat" : "Terminal"}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -974,12 +1003,14 @@ export default function SessionPicker({
 
             <div className="sp-status" data-session-search-phase={status.phase}>
               <span role="status" aria-live="polite" className={note ? "sp-status__note" : undefined}>{note ?? sessionStatusLine(status)}</span>
-              {!offer && <button type="button" className="ss-link" onClick={() => setTransfer({ source: null })}>Open handoff</button>}
+              {quick && <span className="sp-keys">↵ open · → Chat or Terminal</span>}
+              {quick && <button type="button" className="ss-link" aria-pressed={details} onClick={() => { setDetails(!details); focusSearch(); }}>
+                {details ? "Hide details" : "Details"}</button>}
             </div>
             </>}
           </div>
 
-          {compact ? null : selected ? (
+          {compact || !details ? null : selected ? (
             <div className="sp-detail" data-testid="session-picker-detail">
               <header className="sp-detail__head">
                 <div className="sp-detail__title">
@@ -1271,7 +1302,6 @@ export default function SessionPicker({
                 run: () => void togglePin(selected),
               },
               { label: "Rename", run: () => setRenaming(true) },
-              ...(!selected.kept ? [{ label: "Continue on another machine…", run: () => setTransfer({ source: selected.key }) }] : []),
               { label: "Copy session id", run: () => void copySessionId(selected.sessionId).then(setNote) },
               ...(summaryOnly(selected.agent) || selected.kept
                 ? []

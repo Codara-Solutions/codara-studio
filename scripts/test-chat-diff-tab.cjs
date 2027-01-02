@@ -101,16 +101,6 @@ async function main() {
   assert.equal(pinned.tabs.find((t) => t.id === "user-pinned").path, "src/x.ts");
   assert.notEqual(pinned.id, "user-pinned");
 
-  // The review tab is never the shared slot.
-  const review = planDiffTabOpen(
-    [{ id: "review", kind: "diff", title: "Review", path: "", staged: false, review: true, preview: true }],
-    "src/a.ts",
-    false,
-    { fromChat: true, chat: { id: "review", path: "" } },
-    newId,
-  );
-  assert.notEqual(review.id, "review");
-
   console.log("PASS chat diff tab");
 }
 

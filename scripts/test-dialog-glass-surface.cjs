@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // test-runner: heavy (launches Chromium through Playwright)
+// test-runner: once (React and CSS in headless Chromium, nothing of the system)
 "use strict";
 
 // Modal dialogs read over a busy terminal. For glass dialogs this checks only
@@ -346,6 +347,8 @@ async function main() {
               measure: async () => ({ pending: 0 }),
               onSize: () => () => undefined,
               stopMeasuring: async () => undefined,
+              onSpace: () => () => undefined,
+              spaceStop: async () => undefined,
             },
             clipboard: { writeText: async () => undefined },
           };
@@ -397,8 +400,8 @@ async function main() {
     if (shots) fs.mkdirSync(shots, { recursive: true });
 
     for (const theme of [
-      { id: "codara-classic", mode: "dark" },
-      { id: "codara-daylight", mode: "light" },
+      { id: "graphite", mode: "dark" },
+      { id: "graphite-light", mode: "light" },
     ]) {
       // Glass off is checked once per theme: the clean-up dialogs must be
       // solid whichever way the setting is.

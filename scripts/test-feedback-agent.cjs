@@ -144,6 +144,29 @@ async function problemReportsAsk({ reportStudioIssue, FeedbackAsks }) {
   assert.equal((await w.report({ ...REPORT, area: "usage" })).reason, "ask_limit");
   assert.equal(w.shown.length, 3);
 
+  // The same report does not go again the next day, and goes again after a week.
+  w = setup();
+  w.mode = "auto";
+  const daysAgo = (days) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+  assert.equal((await w.report()).sent, true);
+  const [[key]] = Object.entries(w.saved.issueReports.recent);
+  w.saved.issueReports = { ...w.saved.issueReports, day: daysAgo(1), recent: { [key]: daysAgo(1) } };
+  assert.equal((await w.report()).reason, "duplicate");
+  w.saved.issueReports = { ...w.saved.issueReports, day: daysAgo(7), recent: { [key]: daysAgo(7) } };
+  assert.equal((await w.report()).sent, true);
+
+  // Unasked: a problem reworded again and again goes twice, and five reports
+  // go in a day, also when two arrive together.
+  w = setup();
+  w.mode = "auto";
+  assert.equal((await w.report()).sent, true);
+  assert.equal((await w.report({ ...REPORT, summary: "Session closes after switching tabs" })).sent, true);
+  assert.equal((await w.report({ ...REPORT, summary: "Session stuck after resume" })).reason, "duplicate");
+  for (const area of ["chat", "git"]) assert.equal((await w.report({ ...REPORT, area })).sent, true);
+  const last = await Promise.all(["usage", "files"].map((area) => w.report({ ...REPORT, area })));
+  assert.deepEqual(last.map((reply) => reply.reason ?? "sent").sort(), ["day_limit", "sent"]);
+  assert.deepEqual([w.shown.length, w.sent.length], [0, 5]);
+
   // Never: no question and nothing sent.
   w = setup();
   w.mode = "never";
@@ -234,6 +257,7 @@ async function main() {
   for (const area of ["models", "worktrees", "docs"]) await reportStudioIssue({ ...sample, area }, automatic);
   assert.equal((await reportStudioIssue({ ...sample, area: "git" }, automatic)).sent, true);
   assert.equal(sent.length, 5);
+  saved = {};
   const slow = { ...sample, summary: "Pressing Enter in Pi Chat does nothing." };
   assert.equal((await reportStudioIssue(slow, automatic)).summaryIncluded, true);
   assert.equal(sent.at(-1), "[Studio issue] sessions · flaky · affects both\npressing enter in pi chat does nothing");
@@ -253,8 +277,6 @@ async function main() {
   const separate = ["usage", "chat"].map(area => ({ ...sample, area }));
   await Promise.all(separate.map(issue => reportStudioIssue(issue, automatic)));
   for (const issue of separate) assert.equal((await reportStudioIssue(issue, automatic)).reason, "duplicate");
-  saved.issueReports.day = "2001-01-01";
-  assert.equal((await reportStudioIssue(sample, automatic)).sent, true);
 
   await problemReportsAsk({ reportStudioIssue, FeedbackAsks });
   await modesReachTheTool();

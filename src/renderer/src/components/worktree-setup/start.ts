@@ -48,31 +48,30 @@ export async function startNewWorktreeSetup(input: {
   const started = reply;
   // Terminals are commands too: turning setup commands off leaves them out.
   if (!input.runCommands || started.terminals.length === 0) return started;
-  let opened = false;
-  const open = (terminals: WorktreeSetupTerminal[]): void => {
-    if (opened) return;
-    opened = true;
-    for (const terminal of terminals) input.openTerminal(terminal);
-  };
   // Commands waiting for the user's approval hold the terminals: they come
   // from the same file, and open as plain shells once the user ran setup.
   const unapproved = Boolean(started.approval);
   if (!started.waitForSetup && !unapproved) {
-    open(started.terminals);
+    for (const terminal of started.terminals) input.openTerminal(terminal);
     return started;
   }
-  const settle = (status: WorktreeSetupStatus): boolean => {
-    if (!isWorktreeSetupFinished(status.state)) return false;
-    if (status.state === "succeeded") {
-      open(unapproved ? status.terminals.map((terminal) => ({ name: terminal.name })) : status.terminals);
-    }
-    return true;
-  };
-  const off = window.spark.worktreeSetup.onChanged((status) => {
-    if (status.id === started.id && settle(status)) off();
+  void whenSetup(started.id, ({ state }) => isWorktreeSetupFinished(state)).then((status) => {
+    if (status.state !== "succeeded") return;
+    for (const terminal of status.terminals) input.openTerminal(unapproved ? { name: terminal.name } : terminal);
   });
-  // It may have finished before the listener was in place.
-  const now = await window.spark.worktreeSetup.get(started.id).catch(() => null);
-  if (now && settle(now)) off();
   return started;
+}
+
+/** A setup's first status that `reached` accepts. */
+export function whenSetup(id: string, reached: (status: WorktreeSetupStatus) => boolean): Promise<WorktreeSetupStatus> {
+  return new Promise((resolve) => {
+    const settle = (status: WorktreeSetupStatus | null): void => {
+      if (status?.id !== id || !reached(status)) return;
+      off();
+      resolve(status);
+    };
+    const off = window.spark.worktreeSetup.onChanged(settle);
+    // It may have got there before the listener was in place.
+    void window.spark.worktreeSetup.get(id).then(settle, () => undefined);
+  });
 }

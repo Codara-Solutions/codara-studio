@@ -86,7 +86,10 @@ export interface WorktreeArchived {
 }
 
 export interface WorktreeSize {
+  /** What removing the folder frees: what it shares with others is not in it. */
   bytes: number;
+  /** What it shares with other worktrees, where the disk can tell. */
+  sharedBytes?: number;
   /** False when the budget ran out or some folders could not be read: at least `bytes`. */
   complete: boolean;
   measuredAt: number;
@@ -153,6 +156,23 @@ export interface WorktreeCleanupScan {
   rows: WorktreeCleanupRow[];
   /** Null when this platform offers no process scan. */
   processScan: boolean;
+  /** "Free up space" works on this system. */
+  canShare?: boolean;
+}
+
+/** A worktree "Free up space" looked at. */
+export interface WorktreeSpaceItem {
+  id: string;
+  /** About what it can free, or once done what it freed. */
+  bytes: number;
+  /** Why it was left alone. */
+  skipped?: string;
+}
+
+export interface WorktreeSpaceEvent {
+  /** Worktrees done so far, and what they freed. */
+  done: number;
+  freedBytes: number;
 }
 
 /** Sizes measured in the background, sent to the screen as they land. */
@@ -436,6 +456,11 @@ export interface WorktreeRailState {
    */
   stale?: boolean;
   /**
+   * Its commits are in the base, but its folder has changes nobody committed:
+   * the rail does not call it merged, since that work is nowhere else.
+   */
+  uncommitted?: boolean;
+  /**
    * This Codara runs from inside it (its working directory or app folder), so
    * no Clean up can take it while it runs: the rail keeps it out of the
    * merged group, whose count is what its Clean up acts on.
@@ -444,12 +469,12 @@ export interface WorktreeRailState {
 }
 
 /**
- * Whether a rail row reads as merged: in its project's "N merged · Clean up"
- * group, with Clean up on the row. `missing` is the folder's state as the
+ * Whether a rail row reads as merged: in its project's "N already in main"
+ * group, with Remove on the row. `missing` is the folder's state as the
  * rail last saw it.
  */
 export function railRowMerged(state: WorktreeRailState | null | undefined, missing = state?.missing === true): boolean {
-  if (!state || state.appRunsHere) return false;
+  if (!state || state.appRunsHere || (state.uncommitted && !missing)) return false;
   return state.merge === "merged" || (missing && state.merge === "gone");
 }
 

@@ -100,24 +100,6 @@ assert.equal(routes.coraRouteLabel("anthropic/claude-opus-5"), "OpenRouter key")
 assert.equal(routes.coraRouteLabel("subcloud/claude-opus-5"), "Subcloud");
 assert.equal(routes.coraRouteLabel(undefined), "Unknown");
 
-// One table per run: who, model, route, account, tokens.
-const rows = routes.coraRouteRows(
-  [
-    { model: "claude-opus-5", accountProfileId: "acct-1234567890", inputTokens: 100, outputTokens: 10 },
-    { model: "claude-opus-5", accountProfileId: "acct-1234567890", inputTokens: 50, outputTokens: 5 },
-    { model: "openai/gpt-5.6-sol" },
-  ],
-  [{ model: "anthropic/claude-opus-5", inputTokens: 7, outputTokens: 3 }, { inputTokens: 1 }],
-);
-assert.deepEqual(
-  rows.map(({ who, model, route, account, inputTokens, outputTokens, count }) => [who, model, route, account, inputTokens, outputTokens, count]),
-  [
-    ["Cora", "claude-opus-5", "Claude sign-in", "acct-123", 150, 15, 2],
-    ["Cora", "openai/gpt-5.6-sol", "OpenRouter key", "", 0, 0, 1],
-    ["Worker", "anthropic/claude-opus-5", "OpenRouter key", "", 7, 3, 1],
-  ],
-);
-
 // Applied where the manager and the workers launch, and shown where users look.
 // The manager routes before its account is pinned and frozen, so a GPT pick
 // with no ChatGPT sign-in reaches OpenRouter and records no sign-in account.
@@ -139,10 +121,8 @@ assert.match(runStore, /const kinds = connected\.map\(\(id\) => workerFamilyOfMo
 assert.match(runStore, /piThinkingLevel\(effortOfModelId\(plannedPiWorkerModel\)\)/);
 assert.match(runStore, /const thinking = thinkingOverride \?\? piThinkingForWorker\(task\);/);
 assert.match(read("src/main/orchestration/pi-backend.ts"), /provider === "anthropic" \? `\. \$\{CLAUDE_PI_LOGIN_BILLING_NOTE\}`/);
-assert.match(runStore, /routeCoraModel\(plannedPiWorkerModel, routeSettings\)/);
-assert.match(runStore, /const workerSettings = isAutomationRun \? null : routeSettings;/, "automation workers are routed too");
+assert.match(runStore, /routeCoraModel\(plannedPiWorkerModel, workerSettings\)/);
 assert.match(runStore, /coraWorkerModelAvailability\(workerSettings\)/, "worker eligibility counts every route");
-assert.match(read("src/renderer/src/components/SessionInspector.tsx"), /<RoutesTable rows=\{routes\} \/>/);
 assert.match(read("src/main/storage.ts"), /coraRouteOrder: settings\.coraRouteOrder === undefined \? undefined : normalizeCoraRouteOrder/, "unset stays unset after an upgrade");
 assert.doesNotMatch(read("src/main/storage.ts"), /coraRouteOrder: \[\.\.\.DEFAULT_CORA_ROUTE_ORDER\]/);
 // A chat on a pinned account is never routed off it.

@@ -80,7 +80,7 @@ async function prepare() {
       ],
     }),
   );
-  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "dracula" }));
+  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "graphite" }));
   return { root, charts, env, git };
 }
 
@@ -94,25 +94,25 @@ test("two lanes that would clash both say so, and the warning clears with the cl
     app = await electron.launch({ args: ["."], env: fixture.env });
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
-    await page.locator("#source-control-tab-agents").click({ timeout: 45_000 });
-    await expect(page.getByTestId("source-lanes")).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByTestId("source-tree")).toBeVisible({ timeout: 45_000 });
 
-    const warning = (branch: string) => lane(page, branch).getByTestId("source-lane-collision");
-    await expect(warning("feat/login")).toHaveText("session.ts clashes with feat/charts if both merge.", { timeout: 30_000 });
-    await expect(warning("feat/charts")).toHaveText("session.ts clashes with feat/login if both merge.");
-    await expect(lane(page, "feat/docs")).toContainText("+1", { timeout: 15_000 });
-    await expect(warning("feat/docs")).toHaveCount(0);
-    await expect(warning("main")).toHaveCount(0);
+    await expect(lane(page, "feat/login")).toContainText("session.ts clashes with feat/charts", { timeout: 30_000 });
+    await expect(lane(page, "feat/charts")).toContainText("session.ts clashes with feat/login");
+    await expect(lane(page, "feat/docs")).toContainText("1 file changed", { timeout: 15_000 });
+    // Unfolded, the row says when it would happen.
+    await lane(page, "feat/login").getByTestId("source-lane-row").click();
+    const warning = page.getByTestId("source-lane-collision");
+    await expect(warning).toHaveText("session.ts clashes with feat/charts if both merge.");
 
     const dir = process.env.SOURCE_LANES_SHOTS;
     if (dir) {
-      for (const theme of ["dracula", "codara-daylight"] as const) {
+      for (const theme of ["graphite", "graphite-light"] as const) {
         await page.evaluate((value) => window.spark.preferences.set("theme", value), theme);
         await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
         await page.waitForTimeout(400);
-        await page.getByTestId("source-lanes").screenshot({ path: join(dir, `collision-${theme}.png`) });
+        await page.getByTestId("source-tree").screenshot({ path: join(dir, `collision-${theme}.png`) });
       }
-      await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
+      await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
     }
 
     await writeFile(join(fixture.charts, "session.ts"), "one\ntwo\nthree\n");
@@ -120,8 +120,8 @@ test("two lanes that would clash both say so, and the warning clears with the cl
     fixture.git(fixture.charts, "commit", "-q", "-m", "back out");
     await writeFile(join(fixture.charts, "extra.ts"), "more\n");
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(warning("feat/login")).toHaveCount(0, { timeout: 45_000 });
-    await expect(warning("feat/charts")).toHaveCount(0);
+    await expect(page.getByTestId("source-tree")).not.toContainText("clashes", { timeout: 45_000 });
+    await expect(warning).toHaveCount(0);
   } finally {
     await app?.close().catch(() => undefined);
     await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);

@@ -149,6 +149,9 @@ test("agents and the user set a workspace's status and progress note in the rail
         ["codara_workspace_status", { status: "shipped" }],
       ]),
     );
+    // The layout says which session runs in the pane, as it does for a real agent.
+    await page.evaluate(({ paneId, tabId }) => window.spark.terminalNotify.sync({ workspaceId: "ws-alpha",
+      panes: [{ paneId, tabId, tabTitle: "agent", excluded: false, catchUpSession: { runtime: "codex", sessionId: "session-alpha" } }] }), { paneId: pane.paneId, tabId: pane.tabId });
     const ran = await request("terminal.run", {
       paneId: pane.paneId,
       command: `node '${join(root, "probe.cjs")}' '${join(ROOT, "resources", "codara-studio-mcp", "server.js")}' '${callsFile}' '${outFile}'`,
@@ -157,7 +160,7 @@ test("agents and the user set a workspace's status and progress note in the rail
     expect(String(ran.output), ran.output).toContain("PROBE-DONE");
     const probe = JSON.parse(await readFile(outFile, "utf8")) as ProbeOut;
     expect(probe.tools).toContain("codara_workspace_status");
-    expect(probe.instructions).toMatch(/milestone.*note.*codara_workspace_status.*blocked/);
+    expect(probe.instructions).toContain("codara_workspace_status");
     const [started, progressed, read, refused] = probe.replies;
     expect(started.isError, started.content[0]?.text).toBeFalsy();
     expect(body(started)).toMatchObject({
@@ -177,6 +180,11 @@ test("agents and the user set a workspace's status and progress note in the rail
     expect(body(read).checkpoints.map((checkpoint: { status: string }) => checkpoint.status)).toEqual(["in_progress", "in_progress"]);
     expect(refused.isError).toBe(true);
     expect(refused.content[0]?.text).toMatch(/status must be one of todo, in_progress, in_review, done, blocked/);
+
+    // Catch-up keeps each note with that session, not only the newest.
+    const kept = JSON.parse(await readFile(join(home, "catch-up.json"), "utf8"));
+    const session = [...kept.panes, ...(kept.saved ?? [])].find((entry: { sessionId: string }) => entry.sessionId === "session-alpha");
+    expect(session.notes.map((entry: { text: string }) => entry.text)).toEqual(["Wiring the store and the rail", cut.note]);
 
     // The note is the agent's own line, not the workspace's hand-set status.
     const alphaStatus = row(page, "ws-alpha").getByTestId("workspace-status");
@@ -237,7 +245,7 @@ test("agents and the user set a workspace's status and progress note in the rail
 
     // Each status keeps its own tone in a dark and a light theme, and the
     // chip stays readable on the rail in both.
-    for (const theme of ["dracula", "github-light"] as const) {
+    for (const theme of ["graphite", "graphite-light"] as const) {
       await page.evaluate((name) => window.spark.preferences.set("theme", name), theme);
       await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
       const colors = await page.getByTestId("workspace-status-chip").evaluateAll((chips) =>

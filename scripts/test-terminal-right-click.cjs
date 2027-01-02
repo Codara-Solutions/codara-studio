@@ -29,7 +29,7 @@
 //   4. Shift+right-click pastes once.
 //   5. Selections behave as before: copied without reporting; under
 //      reporting xterm drops its selection on the press, as it always did.
-//   6. The quick command menu opens exactly as before (default and "menu"
+//   6. The menu opens exactly as before (default and "menu"
 //      preference), and nothing pastes behind it.
 //   7. Only right-button reports are recognized.
 //   8. The pane wires the filter into its only input forwarder.
@@ -50,8 +50,8 @@ const CLIP = "clipboard-text-7f3a";
 const HARNESS = `
 import { Terminal } from "@xterm/xterm";
 import { createTerminalRightClickHandler, isRightButtonReport } from "./src/renderer/src/components/Terminal/terminalRightClick";
-import { setTerminalContextMenuHandler } from "./src/renderer/src/quick-commands/terminal-context-menu";
-import { terminalRightClickAction } from "./src/shared/quick-commands";
+import { setTerminalContextMenuHandler } from "./src/renderer/src/components/Terminal/terminal-context-menu";
+import { terminalRightClickAction } from "./src/shared/terminal-right-click";
 
 const CLIP = ${JSON.stringify(CLIP)};
 const bracketed = (text) => "\\x1b[200~" + text + "\\x1b[201~";
@@ -95,7 +95,7 @@ window.harness = {
   },
   blur: () => document.getElementById("outside").focus(),
   selectAll: () => term.selectAll(),
-  // What App's QuickCommandsHost installs.
+  // What TerminalContextMenuHost installs.
   menu(pref) {
     unsetMenu?.();
     unsetMenu = pref
@@ -275,7 +275,7 @@ async function main() {
     assert.equal(shot.stream, PASTE, "so the click pastes, once");
     console.log("ok 5 selections behave as before");
 
-    // 6. The quick command menu, as App installs it.
+    // 6. The terminal menu, as App installs it.
     await h("write", MOUSE_OFF + "\x1b[?1049l");
     await h("menu", "paste");
     await h("reset");
@@ -295,7 +295,7 @@ async function main() {
     assert.doesNotMatch(shot.stream, RIGHT_REPORT);
     assert.equal(count(shot.stream, CLIP), 0, "neither Codara nor the program pastes behind the menu");
     await h("menu", null);
-    console.log("ok 6 the quick command menu opens as before");
+    console.log("ok 6 the terminal menu opens in place of the quick edit");
 
     // 7. Recognition.
     const is = (data) => h("isRightButtonReport", data);

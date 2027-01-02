@@ -5,6 +5,10 @@ import type { ShellInfo } from "@shared/types";
 const MAX_STARTUP_COMMAND_LENGTH = 8_192;
 const MAX_STARTUP_ARG_COUNT = 48;
 const SAFE_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,255}$/;
+const SAFE_CLAUDE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,255}(?:\[1m\])?$/;
+const CLAUDE_PERMISSION_MODE = /^(?:default|acceptEdits|plan|auto|dontAsk|bypassPermissions)$/;
+const GROK_PERMISSION_MODE = /^(?:default|plan)$/;
+const CODEX_ASK_FIRST = { "--ask-for-approval": /^on-request$/, "--sandbox": /^(?:read-only|workspace-write)$/ };
 const SAFE_EFFORT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 // Initial prompts are one line of text, quoted again for the pane's shell.
 const MAX_PROMPT_LENGTH = 1_024;
@@ -108,10 +112,21 @@ export function parsePiStartup(command?: string): string[] | null {
   if (tokens.length === 1) return [];
   if (delegatedStartup(tokens)?.runtime === "pi") return tokens.slice(1);
   const [, flag, value] = tokens;
-  if (tokens.length !== 3) return null;
-  if (flag === "--" && validPrompt(value)) return tokens.slice(1);
-  if ((flag === "--session" || flag === "--fork") && /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(value)) return tokens.slice(1);
-  return null;
+  if (tokens.length === 3 && flag === "--" && validPrompt(value)) return tokens.slice(1);
+  let i = 1;
+  if (flag === "--session" || flag === "--fork") {
+    if (!/^[a-z0-9][a-z0-9_-]{0,127}$/i.test(value ?? "")) return null;
+    i = 3;
+  }
+  if (tokens[i] === "--model") {
+    if (!validSessionModel("pi", tokens[i + 1] ?? "")) return null;
+    i += 2;
+  }
+  if (tokens[i] === "--thinking") {
+    if (!SAFE_EFFORT.test(tokens[i + 1] ?? "")) return null;
+    i += 2;
+  }
+  return i === tokens.length ? tokens.slice(1) : null;
 }
 
 /** Only Studio's generated Oh My Pi commands are re-quoted for the pane shell. */
@@ -159,6 +174,12 @@ function delegatedStartup(tokens: string[]) {
   if (binary === "grok") {
     if (tokens[i++] !== "--session-id" || tokens[i++] !== marker[1]) return null;
   }
+  // What a chat that asks first starts carries its limit.
+  const limit = binary === "grok" ? "--permission-mode" : binary === "agy" ? "--mode" : null;
+  if (limit && tokens[i] === limit) {
+    if (!(binary === "grok" ? GROK_PERMISSION_MODE : /^plan$/).test(tokens[i + 1] ?? "")) return null;
+    i += 2;
+  }
   if (tokens[i] === "--model") {
     const model = tokens[i + 1] ?? "";
     if (binary === "pi" || binary === "omp" ? !validSessionModel(binary, model) : !SAFE_VALUE.test(model)) return null;
@@ -176,14 +197,21 @@ function validPrompt(value: string | undefined): boolean {
 }
 
 function validClaudeArgs(args: string[]): boolean {
-  let sawUnsafePermissions = false;
+  // A terminal opened from Chat keeps the mode the chat had instead of
+  // skipping permissions: either flag names one, never both.
+  let sawPermissions = false;
   let sawSessionMode = false;
   const seen = new Set<string>();
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index];
     if (flag === "--dangerously-skip-permissions") {
-      if (sawUnsafePermissions) return false;
-      sawUnsafePermissions = true;
+      if (sawPermissions) return false;
+      sawPermissions = true;
+      continue;
+    }
+    if (flag === "--permission-mode") {
+      if (sawPermissions || !CLAUDE_PERMISSION_MODE.test(args[++index] ?? "")) return false;
+      sawPermissions = true;
       continue;
     }
     if (
@@ -200,7 +228,7 @@ function validClaudeArgs(args: string[]): boolean {
     if (flag === "--model") {
       if (seen.has(flag)) return false;
       const value = args[++index];
-      if (!value || !SAFE_VALUE.test(value)) return false;
+      if (!value || !SAFE_CLAUDE_MODEL.test(value)) return false;
       seen.add(flag);
       continue;
     }
@@ -213,7 +241,7 @@ function validClaudeArgs(args: string[]): boolean {
     }
     return false;
   }
-  return sawUnsafePermissions;
+  return sawPermissions;
 }
 
 function validCodexArgs(args: string[]): boolean {
@@ -230,6 +258,12 @@ function validCodexArgs(args: string[]): boolean {
     if (flag === "--yolo") {
       if (sawYolo) return false;
       sawYolo = true;
+      continue;
+    }
+    // The other permission form Studio writes, for a chat that asked first.
+    if (flag === "--ask-for-approval" || flag === "--sandbox") {
+      if (seen.has(flag) || !CODEX_ASK_FIRST[flag].test(args[++index] ?? "")) return false;
+      seen.add(flag);
       continue;
     }
     if (flag === "-m" || flag === "--model") {
@@ -253,17 +287,25 @@ function validCodexArgs(args: string[]): boolean {
     }
     return false;
   }
-  return sawYolo;
+  // Neither form: a chat that followed the user's own Codex settings, which
+  // must not start with more than those allow.
+  return seen.has("--ask-for-approval") === seen.has("--sandbox") && !(sawYolo && seen.has("--sandbox"));
 }
 
 function validGrokArgs(args: string[]): boolean {
-  let sawYolo = false;
+  let sawPermissions = false;
   const seen = new Set<string>();
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index];
     if (flag === "--yolo" || flag === "--always-approve") {
-      if (sawYolo) return false;
-      sawYolo = true;
+      if (sawPermissions) return false;
+      sawPermissions = true;
+      continue;
+    }
+    // A terminal opened from Chat keeps the mode the chat had instead.
+    if (flag === "--permission-mode") {
+      if (sawPermissions || !GROK_PERMISSION_MODE.test(args[++index] ?? "")) return false;
+      sawPermissions = true;
       continue;
     }
     if (flag === "-m" || flag === "--model") {
@@ -289,7 +331,7 @@ function validGrokArgs(args: string[]): boolean {
     }
     return false;
   }
-  return sawYolo;
+  return sawPermissions || seen.has("session");
 }
 
 function tokenizeKnownStartup(source: string): string[] | null {
@@ -362,10 +404,18 @@ function tokenizeKnownStartup(source: string): string[] | null {
  * read; the rest of the line is the shell's.
  */
 export function startupCommandRunsClaude(command: string | null | undefined): boolean {
+  return startupProgram(command) === "claude";
+}
+
+/** The agent a pane's startup command runs, by its program word alone. */
+export function startupRuntime(command: string | null | undefined) {
+  const name = startupProgram(command);
+  return name === "claude" || name === "codex" || name === "grok" ? name : startupUserAgent(command);
+}
+
+function startupProgram(command: string | null | undefined): string | undefined {
   const first = command?.trim().split(/\s+/, 1)[0]?.replace(/^["']|["']$/g, "");
-  if (!first) return false;
-  const name = posix.basename(first.replaceAll("\\", "/")).toLowerCase();
-  return name === "claude" || name === "claude.exe" || name === "claude.cmd";
+  return first && posix.basename(first.replaceAll("\\", "/")).toLowerCase().replace(/\.(?:exe|cmd)$/, "");
 }
 
 /**
@@ -379,8 +429,6 @@ export function startupCommandRunsUserAgent(command: string | null | undefined):
 }
 
 export function startupUserAgent(command: string | null | undefined) {
-  const first = command?.trim().split(/\s+/, 1)[0]?.replace(/^["']|["']$/g, "");
-  if (!first) return undefined;
-  const name = posix.basename(first.replaceAll("\\", "/")).toLowerCase().replace(/\.(?:exe|cmd)$/, "");
+  const name = startupProgram(command);
   return name === "agy" ? "antigravity" : name === "pi" || name === "omp" ? name : undefined;
 }

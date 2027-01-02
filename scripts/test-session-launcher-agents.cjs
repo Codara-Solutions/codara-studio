@@ -2,7 +2,7 @@
 // test-runner: heavy (launches headless Chromium)
 "use strict";
 
-// Start a session shows the agents of the workspace's own machine. In an SSH
+// Home and New session show the agents of the workspace's own machine. In an SSH
 // workspace that is the host's list and never this computer's: while it is
 // read, when it is empty or cannot be read, when the host drops, and when an
 // answer for the previous workspace arrives late. Open shell works throughout.
@@ -14,7 +14,17 @@ const path = require("node:path");
 const esbuild = require("esbuild");
 const { chromium, expect } = require("@playwright/test");
 
-async function main() {
+// What Home shows besides its agents: read from other places, tested elsewhere.
+const beside = {
+  name: "beside",
+  setup(build) {
+    build.onResolve({ filter: /\/(HomeWidgets|HomeComposer|GuestSessionHistory)$/ }, ({ path: at }) => ({ path: at, namespace: "beside" }));
+    build.onLoad({ filter: /.*/, namespace: "beside" }, () => ({ contents: "export default () => null; export const PlacePicker = () => null;", loader: "js" }));
+  },
+};
+
+async function check(surface) {
+  const home = surface === "Home";
   const root = path.resolve(__dirname, "..");
   const { outputFiles } = await esbuild.build({
     stdin: {
@@ -23,6 +33,7 @@ async function main() {
       contents: `
         import { createRoot } from "react-dom/client";
         import SessionLauncher from "./src/renderer/src/components/session-search/SessionLauncher";
+        import HomePage from "./src/renderer/src/components/home/HomePage";
         window.calls = [];
         window.connects = [];
         window.started = [];
@@ -42,11 +53,14 @@ async function main() {
         };
         const root = createRoot(document.querySelector("main"));
         // No key: the hook itself must drop the previous host's answer.
-        window.show = (hostId) => root.render(<SessionLauncher cwd={null} guest={{ hostId, workspaceId: "test" }} hints={{}}
-          onStart={(command) => window.started.push(command)} onShell={() => window.shells++} />);
+        const workspace = (hostId) => ({ id: "test", name: "test", cwd: "/test", color: "#888", workers: [], ...(hostId ? { remote: { hostId } } : {}) });
+        window.show = (hostId) => root.render(${home} ? <HomePage workspace={workspace(hostId)} hints={{}}
+          onStart={({ command, view }) => window.started.push(command, view)} onShell={() => window.shells++} onGuestResume={() => {}} />
+          : <SessionLauncher cwd={null} guest={{ hostId, workspaceId: "test" }} hints={{}}
+          onStart={(command) => window.started.push(command)} onShell={() => window.shells++} onClose={() => {}} />);
       `,
     },
-    bundle: true, write: false, jsx: "automatic", loader: { ".css": "empty" },
+    bundle: true, write: false, jsx: "automatic", loader: { ".css": "empty" }, plugins: [beside],
     alias: { "@shared": path.join(root, "src/shared") },
     define: { "process.env.NODE_ENV": '"production"', "import.meta.env": "{}" },
   });
@@ -79,7 +93,7 @@ async function main() {
     await expect(agents).toHaveText(["Pi", "Oh My Pi"]);
     await expect(status).toHaveCount(0);
     await agents.nth(1).click();
-    assert.deepEqual(await page.evaluate(() => window.started), ["omp"]);
+    assert.deepEqual(await page.evaluate(() => window.started), home ? ["omp", "terminal"] : ["omp"], "an agent on a host opens in Terminal");
     for (let i = 0; i < 3; i++) await show("box");
     assert.deepEqual(await calls(), [["box", false]], "rendering again reads nothing");
 
@@ -97,7 +111,7 @@ async function main() {
     await button("Refresh").click();
     await expect(status).toHaveText("Checking agents on other…");
     assert.deepEqual((await calls()).at(-1), ["other", true]);
-    assert.equal(await page.evaluate(() => document.activeElement?.className), "session-agents", "keys still reach the launcher");
+    assert.equal(await page.evaluate(() => document.activeElement?.className), home ? "home-agents" : "session-agents", "keys still reach the launcher");
     await answer(3, null);
     await expect(status).toContainText("Couldn’t check agents on other.");
     await expect(agents).toHaveCount(0);
@@ -132,10 +146,14 @@ async function main() {
     await expect(agents).toHaveCount(0);
     assert.equal((await calls()).length, before + 1);
     assert.deepEqual(errors, []);
-    console.log("Start a session lists only the workspace machine's agents and keeps the shell within reach");
+    console.log(`${surface} lists only the workspace machine's agents and keeps the shell within reach`);
   } finally {
     await browser.close();
   }
+}
+
+async function main() {
+  for (const surface of ["New session", "Home"]) await check(surface);
 }
 
 main().catch((err) => { console.error(err); process.exitCode = 1; });

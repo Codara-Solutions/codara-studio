@@ -71,10 +71,9 @@ test("an agent's worktree shows up in the rail and leaves it once merged", async
     expect(existsSync(join(first.path, "README.md"))).toBe(true);
     const firstRow = page.locator(`[data-workspace-id="${first.workspaceId}"]`);
     await expect(firstRow).toBeVisible({ timeout: 15_000 });
-    await expect(firstRow.getByTestId("workspace-agent-worktree")).toBeVisible({ timeout: 15_000 });
-    await expect(firstRow.getByTestId("workspace-agent-worktree")).toHaveAttribute(
+    await expect(firstRow.getByTestId("workspace-branch")).toHaveAttribute(
       "title",
-      /^Created by Claude Code · Try the new parser · from main · /,
+      /\nCreated by Claude Code · Try the new parser · from main · /,
     );
     await expect(page.locator('[data-workspace-id="ws-repo"]')).toHaveAttribute("data-active", "true");
 
@@ -123,8 +122,14 @@ test("an agent's worktree shows up in the rail and leaves it once merged", async
     await editorTab.getByRole("button", { name: "Close tab" }).click();
     await expect(page.getByRole("tab", { name: /README\.md/ })).toHaveCount(0);
 
-    const removed = await request("worktree.remove", { ...caller, workspaceId: second.workspaceId });
-    expect(removed.ok, JSON.stringify(removed)).toBe(true);
+    // The window reports a closed tab a moment after its label is gone.
+    let removed = await request("worktree.remove", { ...caller, workspaceId: second.workspaceId });
+    await expect(async () => {
+      if (removed.code === "WORKTREE_OPEN_TABS") {
+        removed = await request("worktree.remove", { ...caller, workspaceId: second.workspaceId });
+      }
+      expect(removed.ok, JSON.stringify(removed)).toBe(true);
+    }).toPass({ timeout: 10_000 });
     expect(removed.removed).toBe(true);
     expect(removed.proof).toBe("ancestor");
     expect(removed.branchDeleted).toBe(true);

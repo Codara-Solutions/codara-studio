@@ -106,7 +106,7 @@ assert.match(
 const ptyManager = read("src/main/pty-manager.ts");
 assert.match(
   ptyManager,
-  /opts\?: \{ submit\?: boolean; stashDraft\?: boolean \}[\s\S]*?if \(opts\?\.stashDraft\) write\(id, "\\x13"\);[\s\S]*?write\(id, bracketedPaste\(text\)\)/,
+  /opts\?: \{ submit\?: boolean; stashDraft\?: boolean \}[\s\S]*?if \(opts\?\.stashDraft\) write\(id, "\\x13"\);[\s\S]*?write\(id, typed \? pasteBody\(text\) : bracketedPaste\(text\)\)/,
 );
 assert.match(read("src/main/ipc.ts"), /stashDraft: args\.stashDraft === true/);
 assert.match(read("src/preload/index.ts"), /stashDraft: opts\?\.stashDraft/);
@@ -130,7 +130,7 @@ assert.match(toast, /window\.addEventListener\("spark:local-toast", handler\)/);
 // user is looking at would produce no visible feedback at all.
 assert.match(
   toast,
-  /!isLocalToast\(toast\) && isNotificationTargetViewed\(toast\.target, (?:view|activeView), toast\.kind\)/,
+  /!isLocalToast\(toast\) && isNotificationTargetViewed\(toast\.target, (?:view|activeView)\)/,
 );
 // A local toast is clickable only when it was emitted with a target, or a
 // folder to open.
@@ -186,7 +186,7 @@ async function main() {
   const stale = terminalTab("t3", leaf("pane-b", { runtime: "claude", active: false }), "pane-b");
   assert.deepEqual(resolve([stale], "t3"), { kind: "none" });
 
-  const asleep = { ...live.root, agentView: "chat", hibernation: { runtime: "claude", sleptAt: 1 } };
+  const asleep = { ...live.root, hibernation: { runtime: "claude", sleptAt: 1 } };
   assert.deepEqual(resolve([{ ...live, root: asleep }], "t2"), { kind: "none" });
 
   // Never launched an agent at all.

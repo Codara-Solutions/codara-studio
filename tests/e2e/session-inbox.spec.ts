@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { _electron as electron } from "playwright";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -83,10 +83,10 @@ createInterface({ input: link }).on("line", (line) => {
 });
 `;
 
-test("the five agent CLIs exchange quiet notes and wake idle peers by tab link", async () => {
-  test.skip(process.platform !== "linux", "the verified caller check reads the Linux socket owner");
+test("the five agent CLIs wake each other with a note, by address and by tab link", async () => {
+  test.skip(process.platform === "win32", "the stand-in agents are POSIX scripts");
   test.setTimeout(120_000);
-  const root = await mkdtemp(join(tmpdir(), "inbox-"));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "inbox-")));
   const home = join(root, "home");
   const cwd = join(root, "workspace");
   const user = join(root, "user");
@@ -155,12 +155,19 @@ test("the five agent CLIs exchange quiet notes and wake idle peers by tab link",
       const panes = await window.spark.agentBoard.activity();
       return panes.some(pane => pane.runtime === "claude" && !!pane.conversationId) && panes.some(pane => pane.runtime === "grok");
     }), { timeout: 20_000 }).toBe(true);
-    const inbox = (target: string) => tools.get("claude")!("session_inbox", { target, text: "Direct by tab", wake: false });
+    const inbox = (target: string) => tools.get("claude")!("session_inbox", { target, text: "Direct by tab" });
     const link = tabLink("notes", tabIds.get("grok")!);
-    expect(await inbox(link)).toMatchObject({ queued: true, wakeSent: false });
+    // Right after a start the send says "waiting" and Studio tries again by
+    // itself. One woken before is still at work on that: "busy".
+    const woken = async (recipient: string, sent: any) => {
+      expect(sent, JSON.stringify(sent)).toMatchObject({ queued: true, delivery: expect.stringMatching(/^(woken|waiting|busy)$/) });
+      await expect.poll(() => readFile(paste, "utf8").catch(() => ""), { timeout: 20_000, message: recipient + ": " + sent.note })
+        .toContain(recipient + " \x1b[200~Studio inbox:");
+    };
+    await woken("grok", await inbox(link));
     expect((await tools.get("grok")!("session_inbox")).messages).toEqual([expect.objectContaining({ text: "Direct by tab" })]);
-    await expect(inbox(tabLink("wrong-workspace", tabIds.get("grok")!))).rejects.toThrow(/one live agent in your workspace/);
-    await expect(inbox(tabLink("notes", "closed-tab"))).rejects.toThrow(/one live agent in your workspace/);
+    await expect(inbox(tabLink("wrong-workspace", tabIds.get("grok")!))).rejects.toThrow(/another workspace/);
+    await expect(inbox(tabLink("notes", "closed-tab"))).rejects.toThrow(/names no single agent: its tab is closed/);
     await expect(inbox(tabLink("notes", tabIds.get("claude")!))).rejects.toThrow(/choose another agent/);
 
     const list = () => tools.get("claude")!("session_list_all");
@@ -189,11 +196,14 @@ test("the five agent CLIs exchange quiet notes and wake idle peers by tab link",
       const sent = await tools.get(runtime)!("session_inbox", { target, text, wake: false, callerPaneId: "forged", callerPid: 1, workspaceId: "elsewhere" });
       expect(sent).toMatchObject({ queued: true, from });
       const receive = tools.get(recipient)!;
+      await woken(recipient, sent);
       if (recipient === "pi" || recipient === "codex") await bind.get(recipient)!();
       expect((await receive("workspace_status")).sessionInbox.unread).toBe(1);
       expect((await receive("session_inbox")).messages).toEqual([expect.objectContaining({ text, from, runtime })]);
       expect((await receive("session_inbox")).messages).toEqual([]);
     }
+    // What wakes an agent names the sender and never carries its words.
+    expect(await readFile(paste, "utf8")).not.toMatch(/Reply from|Direct by tab/);
     // Even a raw call naming a real, still-running MCP server cannot collect
     // notes on its behalf. The connecting process must own the client socket.
     expect(serverPid).toBeGreaterThan(1);
@@ -224,17 +234,6 @@ test("the five agent CLIs exchange quiet notes and wake idle peers by tab link",
     expect(cleaned.results[0]).toMatchObject({ removed: true, branchDeleted: false });
     await expect(stat(made.path)).rejects.toMatchObject({ code: "ENOENT" });
     git(cwd, "show-ref", "--verify", "refs/heads/" + made.branch);
-    await expect(stat(paste)).rejects.toMatchObject({ code: "ENOENT" });
-    for (const [index, runtime] of runtimes.entries()) {
-      const peer = runtimes[(index + 1) % runtimes.length]!;
-      const target = tabLink("notes", tabIds.get(peer)!);
-      const text = "Private peer message from " + runtime;
-      const sent = await tools.get(runtime)!("session_inbox", { target, text });
-      expect(sent, runtime + " to " + peer + " " + sent.note).toMatchObject({ queued: true, wakeSent: true });
-      await expect.poll(() => readFile(paste, "utf8").catch(() => "")).toContain(peer + " \x1b[200~Studio inbox:");
-      expect((await tools.get(peer)!("session_inbox")).messages).toEqual([expect.objectContaining({ text, runtime })]);
-    }
-    expect(await readFile(paste, "utf8")).not.toContain("Private peer message");
     for (const runtime of runtimes) {
       const target = sessions.find((session: any) => session.runtime === runtime).inbox;
       const sender = tools.get(runtime === "claude" ? "codex" : "claude")!;
@@ -242,7 +241,7 @@ test("the five agent CLIs exchange quiet notes and wake idle peers by tab link",
       const owned = runtime === "antigravity" || runtime === "grok"
         ? await receive("worktree_create", { branch: "feature/" + runtime, base: "main", fetch: false }) : null;
       if (owned) expect(owned.next).toContain('action:"mine"');
-      await sender("session_inbox", { target, text: "for the old conversation", wake: false });
+      await sender("session_inbox", { target, text: "for the old conversation" });
       if (owned) {
         await bind.get(runtime)!("multiple");
         const ambiguous = (await list()).sessions.find((session: any) => session.runtime === runtime);

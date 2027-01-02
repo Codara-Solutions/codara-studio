@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useSyncExternalStore, type ReactNode } from "react";
 import type { ZoomAction } from "../zoom/zoom-math";
 import type { CsvViewHandle } from "./dataMenus";
 import type { DocumentViewHandle } from "./documentMenus";
@@ -10,8 +10,20 @@ import type { SlidesViewHandle } from "./slidesMenus";
 // only the bar reads it, so a zoom step re-renders the bar and not the whole
 // editor pane.
 
+/** A fit the zoom list offers above its levels. */
+export interface ZoomFit {
+  id: "width" | "page";
+  label: string;
+  on: boolean;
+  run: () => void;
+}
+
 export interface ViewerZoomHandle {
+  /** 1 is the file's own size: a page's paper size, an image's pixels, text as set in Studio. */
   level: number;
+  fits?: ZoomFit[];
+  /** The levels the list offers, where the viewer has only a few (a CSV table's text sizes). */
+  levels?: number[];
   apply: (action: ZoomAction) => void;
   /** Gives the viewer focus back, so the zoom keys reach it after a click on the bar. */
   focus: () => void;
@@ -36,6 +48,10 @@ export interface ViewerControls {
   /** The code editor's text size, while the editor is on screen. */
   editorZoom?: ViewerZoomHandle;
   pager?: ViewerPagerHandle;
+  /** The type's own editing controls on the bar (EditTools.tsx). */
+  control?: ReactNode;
+  /** What the file holds, at the bar's left: a table's size and the sum of its selection. */
+  facts?: ReactNode;
   reload?: () => void;
   devTools?: () => void;
   csv?: CsvViewHandle;

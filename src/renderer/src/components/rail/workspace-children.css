@@ -1,53 +1,142 @@
-/* The tree under a project in the workspace rail (WorkspaceChildren.tsx). */
+/* What hangs under a project in the workspace rail (WorkspaceChildren.tsx):
+   one line straight down from the project's icon, a dot on it for each row.
+   Every row draws its own piece of the line and leaves a gap around its dot,
+   so the line needs no background colour to hide behind on glass, folder
+   tints and themes, slides with a dragged family and ends at the last dot. */
+.rail-children,
+.spark-rail-row[data-line-down] {
+  --rail-line: color-mix(in srgb, var(--ink) 28%, transparent);
+}
+
+/* 31px is the middle of the project's icon tile, from the row's left edge. */
 .rail-children {
   position: relative;
-  margin: -2px 0 6px 18px;
-  padding-left: 12px;
+  container: rail-worktrees / inline-size;
+  margin: -4px 0 6px 31px;
+  padding-left: 13px;
   transition: transform var(--ws-reorder-motion, 0s) var(--ease-out-fast);
 }
 
-/* The tree line stops at the last child's tick, not at the block's bottom. */
-.rail-children::before {
+.spark-rail-row[data-line-down]::after {
   content: "";
   position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 14px;
-  width: 1px;
-  background: var(--rule);
+  left: 30px;
+  top: calc(50% + 14px);
+  bottom: -1px;
+  width: 1.5px;
+  background: var(--rail-line);
+  pointer-events: none;
+}
+
+/* --dot-y: the middle of the first line. --dot-gap: how far the line stays
+   from it. --line-top and --line-end reach over the row's border and margin,
+   so two rows' pieces meet without overlapping. */
+.rail-child {
+  --dot-y: 13px;
+  --dot-gap: 3.5px;
+  --line-top: -1px;
+  --line-end: -2px;
+  position: relative;
+}
+
+.rail-child[data-with-agent] {
+  --dot-gap: 7px;
+}
+
+.rail-children-agents > li {
+  --dot-y: 10px;
+  --dot-gap: 5px;
+  --line-top: 0px;
+  --line-end: 0px;
+  position: relative;
+}
+
+.rail-children > .rail-child::before,
+.rail-children > .rail-child:has(~ .rail-child)::after,
+.rail-children-agents > li::before,
+.rail-children-agents > li::after,
+.rail-children > .rail-clean-up-notices:has(~ .rail-child)::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  width: 1.5px;
+  background: var(--rail-line);
+  pointer-events: none;
 }
 
 .rail-children > .rail-child::before,
 .rail-children-agents > li::before {
-  content: "";
+  top: var(--line-top);
+  height: calc(var(--dot-y) - var(--dot-gap) - var(--line-top));
+}
+
+.rail-children > .rail-child:has(~ .rail-child)::after,
+.rail-children-agents > li::after {
+  top: calc(var(--dot-y) + var(--dot-gap));
+  bottom: var(--line-end);
+}
+
+.rail-children > .rail-clean-up-notices {
+  position: relative;
+}
+
+.rail-children > .rail-clean-up-notices:has(~ .rail-child)::before {
+  left: -13px;
+  top: 0;
+  bottom: -2px;
+}
+
+/* No border box around these, so they sit one pixel further in. */
+.rail-children-agents > li::before,
+.rail-children-agents > li::after {
+  left: -13px;
+}
+
+.rail-children-agents .rail-dot {
+  left: -12.25px;
+}
+
+/* The project's own agents, with no worktree after them. */
+.rail-children-agents:last-child > li:last-child::after {
+  display: none;
+}
+
+.rail-dot {
   position: absolute;
-  left: -12px;
-  top: 50%;
+  left: -13.25px;
+  top: var(--dot-y);
   width: 9px;
-  height: 1px;
-  background: var(--rule);
+  height: 9px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+}
+
+.rail-dot[data-small] {
+  width: 6px;
+  height: 6px;
+}
+
+.rail-dot[data-mark="none"] {
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--muted-2);
 }
 
 .rail-children-agents {
-  margin: 0 0 1px;
+  margin: 0;
   padding: 0;
 }
 
-.rail-children-agents > li {
-  position: relative;
-}
-
-.rail-child {
-  position: relative;
-}
-
 .rail-child-line1 {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: 10.5px;
-  line-height: 14px;
+  font-size: 11px;
+  line-height: 16px;
 }
 
 .rail-child-line2 {
@@ -55,9 +144,118 @@
   align-items: center;
   gap: 5px;
   min-width: 0;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Under the "…", which stands on the first line only. */
+.rail-children .rail-child:not(.rail-child-external) .rail-child-line2 {
+  margin-right: -26px;
+}
+
+.lane-line-2 .rail-child-line2 {
   font-size: 10.5px;
   line-height: 13px;
+}
+
+.rail-child-name {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  white-space: pre;
+}
+
+.rail-child-name-head {
+  flex: 0 1000 auto;
+  min-width: min(18px, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Too narrow even for the tail: it loses its start, never the name's end. */
+.rail-child-name-tail {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+  overflow: hidden;
+}
+
+.rail-child[data-with-agent] .rail-child-name {
+  font-weight: 600;
+  color: var(--ink-dim);
+}
+
+.rail-child[data-active] .rail-child-name {
+  color: var(--ink);
+}
+
+.rail-child[data-active] :is(.rail-child-line2, .rail-child-meta) {
+  color: var(--ink-dim);
+}
+
+.rail-child-name[data-gone] {
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+/* Time, pull request and tab count, at the right of the first line. */
+.rail-child-meta {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 2px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.rail-child-meta > * {
+  margin: 0 !important;
+}
+
+/* A narrow rail keeps the name readable first. The time is in the row's
+   tooltip, and so are the other agents; the tab count gives way only to a
+   pull request. */
+@container rail-worktrees (max-width: 170px) {
+  .rail-child-meta [data-testid="worktree-agent-age"],
+  .rail-child-others,
+  .rail-child-meta [data-testid="workspace-pull-request"] ~ [data-testid="workspace-tab-count"] {
+    display: none;
+  }
+}
+
+/* Remove takes the place of what stands there, so nothing on the row moves. */
+.rail-child-meta[data-covered] {
+  opacity: 0;
+}
+
+.rail-child-quick {
+  position: absolute;
+  right: -2px;
+  top: -2px;
+  display: flex;
+  border-radius: var(--radius-control, 7px);
+  background: var(--panel-3);
+}
+
+.rail-child-state[data-mark="needs-you"] {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.rail-child-others {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .rail-child-dot {
@@ -94,8 +292,7 @@
 .rail-child-external {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding: 4px 6px 4px 7px;
+  padding: 5px 32px 5px 8px;
   margin-bottom: 1px;
   border: 1px solid transparent;
   border-radius: 8px;
@@ -108,30 +305,64 @@
   outline-offset: -2px;
 }
 
-.rail-child-branch {
-  flex: 1;
-  min-width: 0;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--ink-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .rail-merged-fold {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 22px;
-  padding: 0 6px 0 2px;
-  font-size: 10.5px;
-  color: var(--muted-2);
+  --dot-y: 12px;
+  --dot-gap: 6px;
+  --line-end: -1px;
+  min-height: 26px;
+  padding: 0 6px 0 8px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.rail-merged-toggle {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rail-merged-toggle:hover {
+  color: var(--ink-dim);
+}
+
+.rail-merged-label {
+  min-width: 0;
+  line-height: 15px;
+  overflow-wrap: anywhere;
+}
+
+.rail-merged-chevron {
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+/* In the rail the chevron is the group's dot on the line. */
+.rail-children .rail-merged-chevron {
+  position: absolute;
+  left: -13.25px;
+  top: var(--dot-y);
+  transform: translate(-50%, -50%);
 }
 
 .rail-merged-clean-up {
   font: inherit;
-  font-size: 10.5px;
+  font-size: 11px;
   padding: 1px 7px;
   border: 0;
   border-radius: var(--radius-control, 7px);
@@ -232,6 +463,7 @@
 }
 
 .rail-chevron:focus-visible,
+.rail-merged-toggle:focus-visible,
 .rail-merged-clean-up:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 1px;
@@ -242,8 +474,9 @@
   width: 14px;
 }
 
-.rail-child-faded {
-  opacity: 0.52;
+/* The row's own content fades, not its piece of the line. */
+.rail-child-faded > * {
+  opacity: 0.6;
 }
 
 /* The explorer's move confirm layout (FileTree.tsx). The card itself is the

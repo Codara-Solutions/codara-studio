@@ -2,10 +2,8 @@ import * as nodePty from "node-pty";
 import { spawn as spawnChild } from "node:child_process";
 import { promises as fsp, chmodSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { delimiter, dirname, join, resolve } from "node:path";
-import { homedir } from "node:os";
-import { app, type WebContents } from "electron";
-import { unpackedPath } from "./session-loss-relaunch";
+import { delimiter, dirname, join } from "node:path";
+import type { WebContents } from "electron";
 import type {
   PtyExitInfo,
   PtyResourceSnapshot,
@@ -15,20 +13,11 @@ import type {
   Workspace,
 } from "@shared/types";
 import { isRemotePath, parseRemotePath } from "@shared/remote";
-import { bracketedPaste, isDeviceReply } from "../shared/terminal-text";
-import {
-  restoreUserZdotdir,
-  sanitizeAppImageChildEnv,
-  sanitizeElectronViteDevEnv,
-  sanitizeHostTerminalEnv,
-  sanitizeNestedAgentEnv,
-  sanitizeNpmRunScriptEnv,
-} from "./env-sanitize";
+import { bracketedPaste, isDeviceReply, pasteBody } from "../shared/terminal-text";
+import { applyPaneIdentity, applyPaneSocketAccess, inheritedPaneEnvironment } from "./pane-environment";
 import { injectEnrichedPath } from "./path-reconstruction";
 import { resolveBinary } from "./binary-resolver";
-import { LAUNCH_SETTLE_MS, beginToolLaunch, toolForLaunch, vendorUpdaterEnv } from "./agent-cli-updates/launch-guard";
-import { getHookRpcEnvSafe } from "./hook-rpc";
-import { codaraHome } from "./codara-home";
+import { LAUNCH_SETTLE_MS, beginToolLaunch, toolForLaunch } from "./agent-cli-updates/launch-guard";
 import { logMain } from "./file-log";
 import { ChunkFifo } from "./chunk-fifo";
 import { getConnection, shQuote } from "./remote/connections";
@@ -54,7 +43,6 @@ import {
 import { assertManualAgentLaunchAllowed } from "./orchestration/project-policy";
 import { buildCodexCliSharedEnvironment } from "./orchestration/codex-cli-profile-execution";
 import { inspectNativeCliProcesses, nativeCliPtyRoots } from "./orchestration/native-cli-process-shutdown";
-import { isCodaraManagedCliPath } from "./orchestration/codara-managed-cli-roots";
 import { buildGrokCliProfileEnvironment } from "./orchestration/grok-cli-profile-execution";
 import {
   buildClaudeCliProfileEnvironment,
@@ -81,7 +69,6 @@ import {
 } from "./orchestration/native-claude-profile-runtime";
 import { personalCliShellHomeEnvironment, resolvePlainShellAccountSelectors } from "./orchestration/native-cli-shell-defaults";
 import {
-  agentArgsDir,
   claudeLaunchArgs,
   codexLaunchArgs,
   integrationFilesReady,
@@ -89,9 +76,7 @@ import {
   writePiIntegration,
   writeOmpIntegration,
 } from "./agent-launch-integration";
-import { mintPaneSocketCapability } from "./agent-socket-capabilities";
 import { pretrustClaudeFolder } from "./claude-pretrust";
-import { paneHelperBinDir, withPaneHelperOnPath } from "./pane-helper";
 import { continueForegroundJob } from "./terminal-foreground";
 import { scanShellChunk } from "./shell-activity";
 import {
@@ -115,12 +100,12 @@ type PtyHandle = Pick<nodePty.IPty, "pid" | "write" | "resize" | "kill" | "onDat
   // child producing at full speed. See pauseFlow below.
   Partial<Pick<nodePty.IPty, "pause" | "resume">> &
   // Remote agent panes only (remote/remote-pty.ts).
-  Partial<Pick<RemotePtyHandle, "waitingForKey" | "reconnectByUser" | "chat">>;
+  Partial<Pick<RemotePtyHandle, "waitingForKey" | "reconnectByUser" | "agent">>;
 
-export function remoteChatSource(id: string) {
+export function remoteAgentSource(id: string) {
   const session = sessions.get(id);
   if (!session || session.disposed || session.exitEmitted || pendingKills.has(id)) return;
-  return session.pty.chat;
+  return session.pty.agent;
 }
 
 interface Session {
@@ -128,7 +113,6 @@ interface Session {
   guestWorkspaceId?: string;
   guestSessionCreatedAt?: number;
   releasePiSession?: () => Promise<void>;
-  resourceHomes?: { home: string; claude?: string; codex?: string; grok?: string; pi?: string };
   id: string;
   // Process-generation fence. A same-id respawn receives a new value so a
   // diagnostic sweep can never act on a replacement process using stale data.
@@ -158,6 +142,7 @@ interface Session {
   pendingChunks: Buffer[];
   pendingBytes: number;
   flushTimer: NodeJS.Timeout | null;
+  lastFlushAt?: number;
   // OS-level read flow control is shared by two independent consumers: the
   // remote-access socket (reason "remote") and the local renderer's xterm
   // (reason "render"). The pty is paused while ANY hold is present and
@@ -240,6 +225,14 @@ interface Session {
   // The shell last reported a running command (OSC 133/633 C, not yet D).
   // The rail counts the pane's tab as running while it is set.
   shellBusy?: boolean;
+  // macOS's own bash is 3.2. Its prompt knows no bracketed paste and keeps the
+  // markers as text ("00~git: command not found"), and it has no PS0, so
+  // bashrc.bash cannot report a command's start.
+  oldBash?: boolean;
+  /** That bash runs our prompt hook, so a D will follow each command. */
+  oldBashReports?: boolean;
+  // In such a pane: the program running now asked for bracketed paste (?2004h).
+  takesPaste?: boolean;
   // The previous chunk's last bytes, so a marker split across two chunks
   // is still seen.
   shellCarry?: Buffer;
@@ -381,6 +374,11 @@ function consumeStrandedBinding(id: string): StrandedBinding | null {
 }
 
 const FLUSH_MS = 16;
+// Output that answers a keystroke goes out after 2 ms instead: long enough to
+// keep one redraw's reads together, too short to feel. At most once per
+// FLUSH_MS, so typing into a busy pane sends no more messages than before.
+const ECHO_FLUSH_MS = 2;
+const ECHO_WINDOW_MS = 100;
 const MAX_BUFFER_BYTES = 96_000;
 // Renderer backpressure watermarks. xterm.js parses 5 to 35 MB/s while an
 // agent TUI can emit far more, so once the renderer is a quarter megabyte
@@ -456,14 +454,6 @@ const DETACHED_BACKLOG_BYTES = 16 * 1024 * 1024;
 
 // Agent-socket credentials a pane must never inherit. Scoped capabilities
 // carry them for Cora's Pi processes, which are not PTYs.
-const AGENT_SOCKET_ENV_KEYS = [
-  "SPARK_AGENT_SOCKET",
-  "SPARK_AGENT_TOKEN",
-  "SPARK_AGENT_CAPABILITY",
-] as const;
-
-const PANE_SOCKET_ENV_KEYS = ["SPARK_PANE_SOCKET", "SPARK_PANE_TOKEN"] as const;
-
 // Some shells run user-profile work that writes shared on-disk caches at
 // startup (Terminal-Icons calls Export-Clixml on its theme files every time
 // `Import-Module Terminal-Icons` runs, in $PROFILE). Spawning two pwsh
@@ -491,7 +481,6 @@ export interface SpawnOptions {
   /** Takes the past session chosen for this new SSH pane (remote/guest-sessions.ts). Throws when it cannot. */
   claimGuestSession?: (hostKey: string | undefined) => { command: string; hostKey: string };
   releasePiSession?: () => Promise<void>;
-  piAgentDir?: string;
   id: string;
   shell: ShellInfo;
   cwd: string;
@@ -519,8 +508,7 @@ export interface SpawnOptions {
    */
   projectPolicyMode?: ProjectPolicyMode;
   // Mirror attach: a SECONDARY renderer xterm observing an EXISTING session
-  // whose canonical pane lives elsewhere (TerminalPane's readOnly mode — the
-  // Automations live-board dock). A mirror attach must be a pure no-op on
+  // whose canonical pane lives elsewhere (TerminalPane's readOnly mode). A mirror attach must be a pure no-op on
   // session state: no webContents reassignment, no tail replay (the replay is
   // broadcast on the shared data channel and would double-paint the canonical
   // xterm), and crucially NO resize — the existing-session branch below
@@ -914,7 +902,7 @@ async function spawnWithSessionLock(
       if (extra.includes("--extension")) await writePiIntegration();
       const launch = await piSessionLaunch(id, opts.cwd, opts.shell.family, piArgs, extra, binary);
       resolvedStartup = launch.command;
-      preparedOpts = { ...preparedOpts, releasePiSession: launch.release, piAgentDir: launch.agentDir };
+      preparedOpts = { ...preparedOpts, releasePiSession: launch.release };
     }
   }
   if (parsedStartup) {
@@ -1371,7 +1359,7 @@ async function doSpawnRemote(
   const clear = replay ? "printf '\\033[H\\033[2J'" : "clear";
   const setup =
     `cd ${shQuote(parts.path)} || exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && ${clear}` +
-    (first ? ` && ${handle.chat ? "env SPARK_CHAT_CHANNEL=" + handle.chat.channelId() + " " : ""}${first}` : "") +
+    (first ? ` && ${handle.agent ? "env SPARK_CHAT_CHANNEL=" + handle.agent.channelId() + " " : ""}${first}` : "") +
     "\n";
   channel.write(setup);
 
@@ -1521,26 +1509,7 @@ function doSpawn(
   const cols = Math.max(1, opts.cols | 0);
   const rows = Math.max(1, opts.rows | 0);
 
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (typeof v === "string") env[k] = v;
-  }
-  // Strip inherited Claude Code nesting markers (CLAUDECODE, CLAUDE_CODE_*…)
-  // BEFORE the per-shell / per-spawn override layers below, so callers that
-  // deliberately set a CLAUDE_CODE_* var still win. When Codara is launched
-  // from inside a CC session (how the dev instance starts), these leak into
-  // every pty and make any spawned `claude` CLI believe it's a nested child —
-  // CC 2.1.201 then writes NO session JSONL, killing the chat backends'
-  // transcript tailing and timing out every turn. See env-sanitize.ts.
-  sanitizeNestedAgentEnv(env);
-  // A dev app (`npm run dev`), a Studio started from another Studio's pane and
-  // any Studio started from a terminal carry their launcher's wiring and pane
-  // address; the shell must look like a fresh terminal of Codara's own. See
-  // env-sanitize.ts.
-  sanitizeElectronViteDevEnv(env);
-  sanitizeNpmRunScriptEnv(env);
-  restoreUserZdotdir(env);
-  sanitizeHostTerminalEnv(env);
+  const env = inheritedPaneEnvironment();
   // Ink/React-CLI (Claude Code, Codex) inspects these to pick interactive/colour
   // mode. Inheriting CI=true or NO_COLOR from a parent shell silently disables
   // ANSI cursor sequences and produces visually corrupt redraws.
@@ -1553,18 +1522,6 @@ function doSpawn(
   delete env.NO_COLOR;
   delete env.NODE_DISABLE_COLORS;
   delete env.NODE_NO_READLINE;
-
-  // Replace the inherited (potentially sparse — Electron-from-Finder/Dock
-  // strips a lot of user PATH entries) PATH with the enriched value built
-  // at app startup from the user's login shell / Windows registry. The
-  // cache is warmed in src/main/index.ts; on a cold call we just see the
-  // process.env PATH fallback, which is no worse than today.
-  injectEnrichedPath(env);
-  // After a roll back, the tool's own updater stays off until a newer version is out.
-  Object.assign(env, vendorUpdaterEnv());
-  // After the PATH above: the enriched PATH keeps the process's own entries,
-  // AppRun's mount among them. See env-sanitize.ts.
-  sanitizeAppImageChildEnv(env);
 
   // Per-shell env overrides (e.g. integrated strip shells set ZDOTDIR /
   // SPARK_USER_ZDOTDIR so the bundled zshrc loads the user's existing
@@ -1583,68 +1540,7 @@ function doSpawn(
       if (typeof v === "string") env[k] = v;
     }
   }
-  // Older Codara builds selected accounts by exporting CODEX_HOME. OpenAI
-  // treats that variable as the root for every Codex setting and session, so
-  // carrying our retired selector into a new shell both split state and made
-  // user-level keys appear project-local. Remove only Codara's known values;
-  // an unrelated custom CODEX_HOME remains the user's choice.
-  const inheritedCodexHome = env.CODEX_HOME?.trim();
-  if (
-    inheritedCodexHome &&
-    (isCodaraManagedCliPath(inheritedCodexHome) ||
-      resolve(inheritedCodexHome) === resolve(join(homedir(), ".codex")))
-  ) {
-    delete env.CODEX_HOME;
-  }
-  // Hook RPC env (big-bet "Hook contract for sub-agents to self-report").
-  // Layered LAST so the values main process owns (URL, token) can't be
-  // accidentally overridden by a caller — every worker pty sees the same
-  // URL + token, and a per-pane SPARK_PANE_ID equal to the pty's session id.
-  // getHookRpcEnvSafe returns null in headless eval mode or before
-  // startHookRpc has run, in which case workers spawn without the env block
-  // and the regex-tail fallback (big bet A) takes over.
-  const hookEnv = getHookRpcEnvSafe(opts.id);
-  if (hookEnv) {
-    env.SPARK_HOOK_URL = hookEnv.SPARK_HOOK_URL;
-    env.SPARK_HOOK_TOKEN = hookEnv.SPARK_HOOK_TOKEN;
-    env.SPARK_PANE_ID = hookEnv.SPARK_PANE_ID;
-  }
-  // Keep hook scripts and MCP children agreeing with THIS app about where
-  // the home dir lives (hooks fall back to ~/.codarastudio when unset). An
-  // inherited value is replaced, not kept: Studio launched from a Codara pane
-  // of another instance would otherwise hand its panes the outer app's
-  // pointer and roots. The follow flag is per pane and only a plain user
-  // shell gets it (below); an inherited one must not reach a frozen native
-  // pane, whose prompt hook would otherwise move CLAUDE_CONFIG_DIR away
-  // from the profile its lease names once the TUI exits.
-  if (!Object.prototype.hasOwnProperty.call(opts.env ?? {}, "SPARK_HOME_DIR")) {
-    env.SPARK_HOME_DIR = codaraHome();
-  }
-  if (!Object.prototype.hasOwnProperty.call(opts.env ?? {}, "SPARK_FOLLOW_ACTIVE_ACCOUNT")) {
-    delete env.SPARK_FOLLOW_ACTIVE_ACCOUNT;
-  }
-
-  // Agent-socket handshake. A pane gets its own id but not the socket's root
-  // token: every process in the pane (and everything those start) inherits
-  // the environment, and the root token reaches every agent-socket method.
-  // Tools that call back into Codara (the codara-studio MCP server, the cora
-  // CLI) read the URL and token from the mode-600 agent-socket.json in the
-  // Codara home instead. Inherited values go too, so a Studio started from
-  // another Studio's pane cannot hand its panes the outer app's credentials.
-  for (const key of AGENT_SOCKET_ENV_KEYS) {
-    if (!Object.prototype.hasOwnProperty.call(opts.env ?? {}, key)) delete env[key];
-  }
-  // Lets the MCP server place the terminals an agent opens beside its own
-  // pane (terminal.create callerPaneId).
-  env.SPARK_AGENT_PANE_ID = opts.id;
-  // The pane's `claude` and `codex` shell functions read Codara's per-launch
-  // flags from this folder, replacing one inherited from another Studio's
-  // pane. Exported even while the boot pass is still writing the files: the
-  // shell defines its functions only when the variable is set at its start.
-  env.SPARK_AGENT_ARGS_DIR = agentArgsDir();
-  if (process.platform !== "win32") {
-    env.SPARK_PI_LAUNCHER = unpackedPath(join(app.getAppPath(), "out", "shell-integration", "pi-launch.cjs"));
-  }
+  applyPaneIdentity(env, opts.id, opts.env);
   if (opts.nativeCodexHome) {
     const selectedEnv = buildCodexCliSharedEnvironment(env, opts.nativeCodexHome);
     for (const key of Object.keys(env)) delete env[key];
@@ -1695,16 +1591,7 @@ function doSpawn(
     Object.assign(env, personalCliShellHomeEnvironment());
   }
 
-  // The pane's own socket credential, scoped to opening terminals over this
-  // pane or in a new tab beside it (`codara-pane`). Set after the account
-  // selections above, which rebuild the environment. An inherited pair names
-  // another Studio's pane and never survives.
-  for (const key of PANE_SOCKET_ENV_KEYS) delete env[key];
-  const paneAccess = mintPaneSocketCapability(opts.id);
-  if (paneAccess) {
-    Object.assign(env, paneAccess.environment);
-    withPaneHelperOnPath(env, paneHelperBinDir());
-  }
+  const revokeAccess = applyPaneSocketAccess(env, opts.id);
 
   const cwd =
     opts.cwd && opts.cwd.trim().length > 0
@@ -1747,7 +1634,7 @@ function doSpawn(
       useConptyDll: process.platform === "win32" ? true : undefined,
     } as nodePty.IPtyForkOptions);
   } catch (err) {
-    paneAccess?.revoke();
+    revokeAccess?.();
     throw err;
   }
   awaitingExit.add(pty);
@@ -1769,6 +1656,7 @@ function doSpawn(
     lastAttachAt: createdAt,
     agentFlagsReachCli: AGENT_WRAPPING_FAMILIES.has(opts.shell.family) || Boolean(opts.startupCommand),
     startupCommand: opts.startupCommand?.trim() || undefined,
+    oldBash: process.platform === "darwin" && opts.shell.exe === "/bin/bash",
     cwd,
     pty,
     webContents: opts.webContents ?? stranded?.webContents ?? null,
@@ -1802,13 +1690,7 @@ function doSpawn(
     nativeGrokProfileId: opts.nativeGrokProfileId,
     releaseNativeGrokProfileLease: opts.releaseNativeGrokProfileLease,
     releasePiSession: opts.releasePiSession,
-    // Keep only the resource paths, never the child environment. A pinned
-    // Pi session may have a private agent directory with no personal skills.
-    resourceHomes: {
-      home: env.HOME || homedir(), claude: env.CLAUDE_CONFIG_DIR, codex: env.CODEX_HOME,
-      grok: env.GROK_HOME, pi: opts.piAgentDir ?? env.PI_CODING_AGENT_DIR,
-    },
-    revokePaneAccess: paneAccess?.revoke,
+    revokePaneAccess: revokeAccess,
   };
 
   // Capture the local session reference so we can identity-gate this closure.
@@ -2051,9 +1933,24 @@ function enqueueData(id: string, data: string | Buffer): void {
   // advances tailHead (nulling the slot so the Buffer is released) instead of
   // shift()ing, which would re-index every one of the ~95k live entries; the
   // consumed prefix is compacted away in one slice once it grows large.
+  const seen = s.oldBash ? Buffer.concat([s.shellCarry ?? Buffer.alloc(0), chunk]) : null;
   const scan = scanShellChunk(chunk, s.shellCarry ?? null);
   s.shellCarry = scan.carry;
-  if (scan.activity !== null) setShellBusy(s, scan.activity === "running");
+  if (seen) {
+    // It never reports a start, so write() marks one and only D ends it: the
+    // prompt's own markers can still arrive after a command was sent.
+    const carried = seen.length - chunk.length;
+    if (seen.lastIndexOf("\x1b]133;D") + 8 > Math.max(carried, 7)) {
+      s.oldBashReports = true;
+      setShellBusy(s, false);
+    }
+  } else if (scan.activity !== null) setShellBusy(s, scan.activity === "running");
+  if (seen) {
+    const on = seen.lastIndexOf("\x1b[?2004h");
+    // Back at the prompt (D), whatever a killed program left on is over.
+    const off = Math.max(seen.lastIndexOf("\x1b[?2004l"), seen.lastIndexOf("\x1b]133;D"));
+    if (on !== off) s.takesPaste = on > off;
+  }
   s.tail.push(chunk);
   s.tailBytes += chunk.length;
   while (tailLiveCount(s) > 1) {
@@ -2086,10 +1983,12 @@ function enqueueData(id: string, data: string | Buffer): void {
   }
 
   if (s.flushTimer) return;
+  const echo =
+    s.lastOutputAt - s.lastInputAt < ECHO_WINDOW_MS && s.lastOutputAt - (s.lastFlushAt ?? 0) >= FLUSH_MS;
   s.flushTimer = setTimeout(() => {
     s.flushTimer = null;
     flushDataNow(s);
-  }, FLUSH_MS);
+  }, echo ? ECHO_FLUSH_MS : FLUSH_MS);
 }
 
 // Called by the renderer when a TerminalPane unmounts (workspace switch). Any
@@ -2328,6 +2227,7 @@ function flushDataNow(s: Session): void {
     resetRenderFlow(s);
     return;
   }
+  s.lastFlushAt = Date.now();
   const merged = s.pendingChunks.length === 1 ? s.pendingChunks[0] : Buffer.concat(s.pendingChunks, s.pendingBytes);
   s.pendingChunks = [];
   s.pendingBytes = 0;
@@ -2468,6 +2368,7 @@ export function write(id: string, data: string, opts?: { typed?: boolean }): voi
   // Moving focus away or answering a query must not look like the user
   // taking over a picker that Chat is driving.
   if (!isDeviceReply(data)) s.inputRevision = (s.inputRevision ?? 0) + 1;
+  if (s.oldBashReports && data.includes("\r")) setShellBusy(s, true);
   s.pty.write(data);
 }
 
@@ -2499,7 +2400,8 @@ export function publishOutput(id: string, data: string | Buffer): void {
 // and TUIs like claude/codex treat the escape pair as a no-op if they ignore
 // it. If a future caller targets a non-interactive shell that doesn't honor
 // bracketed paste, the escapes will be echoed verbatim and that's the bug to
-// fix at the call site, not here.
+// fix at the call site, not here. The exception is macOS's bash 3.2 (oldBash),
+// which gets the text typed unless a program in the pane asked for paste.
 //
 // stashDraft: Claude Code binds Ctrl+S (0x13) to `chat:stash`, which parks a
 // non-empty prompt aside and clears the input; once the next slash command has
@@ -2521,9 +2423,14 @@ export function inject(
   // submit:false and letting injected content force-submit. bracketedPaste
   // removes every marker (and NULs, which ConPTY corrupts), so the single
   // trailing CR below is the only way to submit.
-  write(id, bracketedPaste(text));
+  const typed = sessions.get(id)?.oldBash && !sessions.get(id)?.takesPaste;
+  write(id, typed ? pasteBody(text) : bracketedPaste(text));
   const submit = opts?.submit ?? true;
   if (submit) write(id, "\r");
+}
+
+export function isOldBash(id: string): boolean {
+  return sessions.get(id)?.oldBash === true;
 }
 
 const terminalRedraws = new WeakSet<Session>();
@@ -2833,10 +2740,6 @@ export function sessionsUnderCwd(dir: string): string[] {
 // The directory a session was spawned in. The shell may have moved since.
 export function sessionCwd(id: string): string | null {
   return sessions.get(id)?.cwd ?? null;
-}
-
-export function sessionResourceHomes(id: string) {
-  return sessions.get(id)?.resourceHomes;
 }
 
 // Every live session and the directory it was spawned in (the Machines page).

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
 import { APP_THEME_IDS } from "../../src/shared/types";
-import { dispatchDrag, settle, waitForStableLayout } from "./drag";
+import { dragTab, settle, waitForStableLayout } from "./drag";
 import { mcpToolInPane, runInPane } from "./in-pane-mcp";
 import { takeScreenshot } from "./screenshot";
 
@@ -297,7 +297,7 @@ test("tab search reaches an offscreen local page and stays inside a narrow windo
   try {
     let page: Page;
     ({ app, page } = await fixture.launch());
-    await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
+    await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
     await page.locator('button[aria-label="Toggle workspaces"]').click();
     await page.locator('button[aria-label="Toggle right sidebar"]').click();
     const names = ["Overview", "Typography", "Colors", "Release notes", "Shortcuts", "Account", "Settings",
@@ -315,10 +315,14 @@ test("tab search reaches an offscreen local page and stays inside a narrow windo
     const tabs = page.locator(".spark-tabbar-scroll .spark-tab");
     await expect(tabs).toHaveCount(names.length + 1);
     await tabs.filter({ hasText: "Release notes.html" }).click();
-    await page.mouse.move(10, 200);
-    if (process.env.CODARA_PROOF_DIR) await takeScreenshot(page.locator(".spark-tabbar"), {
-      path: join(process.env.CODARA_PROOF_DIR, "busy.png"), animations: "disabled",
-    });
+    // Only the picture needs the pointer off the tabs: over a browser page that
+    // is still attaching, the move may never be answered and hangs the test.
+    if (process.env.CODARA_PROOF_DIR) {
+      await page.mouse.move(10, 200);
+      await takeScreenshot(page.locator(".spark-tabbar"), {
+        path: join(process.env.CODARA_PROOF_DIR, "busy.png"), animations: "disabled",
+      });
+    }
     await page.setViewportSize({ width: 510, height: 380 });
     const target = tabs.filter({ hasText: "Dashboard.html" });
     await expect(target).not.toBeInViewport();
@@ -357,7 +361,7 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
     ).toBe(true);
 
     await expect(page.locator('.spark-tabbar-scroll .spark-tab[aria-selected="true"]'))
-      .toHaveCSS("background-color", "rgb(57, 57, 57)");
+      .toHaveCSS("background-color", "rgb(28, 29, 32)");
     await expect(page.locator('.spark-tabbar-scroll .spark-tab[aria-selected="false"]').first())
       .toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     // A new group from the tab menu opens its editor, focused on the name.
@@ -397,7 +401,7 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
         const style = getComputedStyle(el);
         return (el as HTMLElement).offsetLeft === chip.offsetLeft - 4 &&
           (el as HTMLElement).offsetLeft + box.width === last.offsetLeft + last.offsetWidth + 4 &&
-          box.height === 2 && box.bottom === strip.getBoundingClientRect().bottom &&
+          box.height === 2 && box.bottom === strip.closest(".spark-tabbar")!.getBoundingClientRect().bottom &&
           style.pointerEvents === "none" && style.opacity === "1" &&
           Number(style.zIndex) > Number(getComputedStyle(strip.querySelector(".spark-tab--active")!).zIndex);
       })).toBe(true);
@@ -423,7 +427,7 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
         path: join(process.env.CODARA_PROOF_DIR, "tabs-" + theme + ".png"), animations: "disabled",
       });
     }
-    await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
+    await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
     const original = await page.locator(".spark-tab--active").getAttribute("data-tab-id");
     for (const [position, id] of Object.entries({ first: p1, middle: p2, last: term })) {
       await page.locator(tab(id)).click();
@@ -490,16 +494,22 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
 
     // Dragged past the end of the strip, a member leaves the group.
     const lastTab = (await stripIds(page)).at(-1)!;
-    await dispatchDrag(page, tab(p2), { selector: tab(lastTab), fx: 1, dx: 40, within: ".spark-tabbar-scroll", inset: 6 });
+    await dragTab(page, tab(p2), { selector: tab(lastTab), fx: 1, dx: 40 });
     await expect(page.locator(tab(p2))).not.toHaveAttribute("data-tab-group", /.+/);
     await expect.poll(async () => (await stripIds(page)).at(-1)).toBe(p2);
-    // Dropped between two members, a tab joins it. The aim is past the first
-    // member's midpoint, which stays put while the tabs after it slide.
-    await dispatchDrag(page, tab(p3), { selector: tab(p1), fx: 0.75 });
+    // Dropped between two members, a tab joins it. Its left edge ends
+    // up past the second member's middle and short of the first's.
+    await dragTab(page, tab(p3), { selector: tab(term) });
     await expect(page.locator(tab(p3))).toHaveAttribute("data-tab-group", review.id);
     [review] = await stripGroups(page);
     expect(review.members).toEqual([p1, p3, term]);
     await expectGroupsAdjacent(page);
+    // Dragged by its chip, the whole group moves and stays open.
+    await waitForStableLayout(page, ".spark-tabbar-scroll [data-tab-id]");
+    await dragTab(page, `[data-tab-group-chip="${review.id}"]`, { selector: tab(p2), fx: 1, dx: 40 });
+    await expect.poll(async () => (await stripIds(page)).slice(-3)).toEqual([p1, p3, term]);
+    expect((await stripGroups(page))[0].members).toEqual([p1, p3, term]);
+    await expect(chip).toHaveAttribute("aria-expanded", "true");
 
     await checkLine();
     // Ungroup keeps every tab where it was.
@@ -587,32 +597,31 @@ test("a group's only tab keeps its group when dropped in the group, and leaves i
     };
 
     // Held over the left half of its own chip: the strip promises no change.
-    const release = await dispatchDrag(page, tab(p2), await pointOn(chip, 0.2), { hold: true });
-    await expect(page.locator(".spark-tab-reorder-ghost--visible")).toHaveCount(0);
+    const release = await dragTab(page, tab(p2), await pointOn(chip, 0.2), { hold: true });
     expect(await page.$eval(chip, (node) => (node as HTMLElement).style.transform)).toBe("");
     await testInfo.attach("solo-tab-held-over-its-chip", { body: await takeScreenshot(page), contentType: "image/png" });
     await release();
     await expectStillGrouped("dropped on the left half of its own chip");
     await testInfo.attach("solo-group-after-drop-on-chip", { body: await takeScreenshot(page), contentType: "image/png" });
 
-    await dispatchDrag(page, tab(p2), await pointOn(chip, 0, -6));
+    await dragTab(page, tab(p2), await pointOn(chip, 0, -2));
     await expectStillGrouped("dropped in the gap before its chip");
-    await dispatchDrag(page, tab(p2), await pointOn(chip, 0.8));
+    await dragTab(page, tab(p2), await pointOn(chip, 0.8));
     await expectStillGrouped("dropped on the right half of its own chip");
-    await dispatchDrag(page, tab(p2), await pointOn(tab(p2), 0.3));
+    await dragTab(page, tab(p2), await pointOn(tab(p2), 0.3));
     await expectStillGrouped("dropped on itself");
-    await dispatchDrag(page, tab(p2), await pointOn(tab(p2), 1, 6));
+    await dragTab(page, tab(p2), await pointOn(tab(p2), 1, 6));
     await expectStillGrouped("pulled just past its own edge");
 
     // Dragged clearly past the tab after it, it leaves and the group goes.
-    await dispatchDrag(page, tab(p2), await pointOn(tab(p3), 0.75));
+    await dragTab(page, tab(p2), await pointOn(tab(p3), 0.75));
     await expect(page.locator(chip)).toHaveCount(0);
     await expect(page.locator(tab(p2))).not.toHaveAttribute("data-tab-group", /.+/);
     expect((await stripIds(page)).slice(-2)).toEqual([p3, p2]);
 
     // Dragged clearly past the tab before it, the same.
     const again = await groupAlone(p2, "Again");
-    await dispatchDrag(page, tab(p2), await pointOn(tab(p1), 0.25));
+    await dragTab(page, tab(p2), await pointOn(tab(p1), 0.25));
     await expect(page.locator(`[data-tab-group-chip="${again}"]`)).toHaveCount(0);
     await expect(page.locator(tab(p2))).not.toHaveAttribute("data-tab-group", /.+/);
     const afterLeft = await stripIds(page);

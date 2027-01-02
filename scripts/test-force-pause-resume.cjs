@@ -925,34 +925,6 @@ async function main() {
     JSON.stringify(readRun(undoId).autopilot),
   );
 
-  // ── 3e. automation runs keep the signal path (nudgeBoardManager's rule) ────
-  const automationId = writeRun(
-    forcePausedRun("run-automation-paused", {
-      automationId: "automation-1",
-      autopilot: {
-        status: "paused",
-        lastAction: "paused_by_user",
-        stopReason: "Paused by user",
-        pausedAt: PAUSED_AT,
-        updatedAt: PAUSED_AT,
-      },
-    }),
-  );
-  await runStore.resumeRun({ runId: automationId });
-  await sleep(200);
-  // The automation loop owns an automation's drive, and it has no
-  // conversational manager to hand a synthetic note to — so no chat turn and no
-  // note, exactly like nudgeBoardManager refuses to nudge one.
-  check(
-    "an automation run never takes the chat route",
-    callsFor(automationId).length === 0,
-    `calls=${callsFor(automationId).length}`,
-  );
-  check(
-    "an automation run gets no synthetic resume note",
-    resumeNotes(readRun(automationId)).length === 0,
-  );
-
   // ── 3f. a resume note stranded by a second Stop is superseded, not stacked ──
   // forcePauseRun re-homes input a live call OWNED; a note that was queued and
   // never claimed keeps its old epoch, where queuedManagerInputMessages can
@@ -1457,7 +1429,7 @@ async function main() {
     String(cancelledLaunch.piPrompts),
   );
 
-  // ── 4b2. the Runs inspector's per-worker Stop, Retry, and log ───────────
+  // ── 4b2. stopping one worker ───────────────────────────────────────────
   {
     const fixture = launchingRun("run-stop-one-worker");
     const stoppedLaunch = await stopWhileLaunching(fixture, (id) =>
@@ -1482,108 +1454,6 @@ async function main() {
       "the stopped worker's step is not failed",
       stoppedLaunch.run.steps[0]?.status !== "failed",
       stoppedLaunch.run.steps[0]?.status,
-    );
-
-    // Retry runs the task again as a NEW attempt; the stopped one stays put.
-    globalThis.__coraWorkerPlanHook = () => new Promise(() => {});
-    const retried = await runStore.retryWorkerTask(fixture.id, fixture.taskId).catch((error) => error);
-    check("Retry worker accepts a stopped worker", !(retried instanceof Error), retried?.message);
-    const afterRetry = readRun(fixture.id);
-    const retryAttempts = afterRetry.workerAttempts.filter((item) => item.workerTaskId === fixture.taskId);
-    check(
-      "Retry worker adds a second attempt and keeps the first",
-      retryAttempts.length === 2 &&
-        retryAttempts.some((item) => item.id === fixture.attemptId && item.status === "cancelled"),
-      JSON.stringify(retryAttempts.map((item) => `${item.id}:${item.status}`)),
-    );
-    const newAttempt = retryAttempts.find((item) => item.id !== fixture.attemptId);
-    if (newAttempt) await runStore.stopWorkerAttempt(fixture.id, newAttempt.id).catch(() => undefined);
-    globalThis.__coraWorkerPlanHook = undefined;
-    await sleep(50);
-
-    const pausedFixture = launchingRun("run-retry-paused");
-    const pausedRun = readRun(pausedFixture.id);
-    pausedRun.status = "paused";
-    pausedRun.workerTasks[0].status = "failed";
-    pausedRun.workerAttempts[0].status = "failed";
-    writeRun(pausedRun);
-    await runStore.getRun(pausedFixture.id);
-    const refused = await runStore
-      .retryWorkerTask(pausedFixture.id, pausedFixture.taskId)
-      .catch((error) => error);
-    check(
-      "Retry worker refuses a paused run and says why",
-      refused instanceof Error && /Resume the run/.test(refused.message),
-      refused?.message,
-    );
-
-    // A partial worker parks its step at completed_unverified; retrying that
-    // blocked worker is the decision the step waits on, so it reopens.
-    const blockedFixture = launchingRun("run-retry-blocked");
-    const blockedRun = readRun(blockedFixture.id);
-    blockedRun.status = "reviewing";
-    blockedRun.steps[0].status = "completed_unverified";
-    blockedRun.workerTasks[0].status = "blocked";
-    blockedRun.workerAttempts[0].status = "succeeded";
-    writeRun(blockedRun);
-    await runStore.getRun(blockedFixture.id);
-    globalThis.__coraWorkerPlanHook = () => new Promise(() => {});
-    const blockedRetry = await runStore
-      .retryWorkerTask(blockedFixture.id, blockedFixture.taskId)
-      .catch((error) => error);
-    const afterBlockedRetry = readRun(blockedFixture.id);
-    check(
-      "Retry worker reopens the unverified step of a partially finished worker",
-      !(blockedRetry instanceof Error) &&
-        afterBlockedRetry.steps[0].status === "running" &&
-        afterBlockedRetry.workerAttempts.length === 2,
-      blockedRetry instanceof Error
-        ? blockedRetry.message
-        : JSON.stringify({ step: afterBlockedRetry.steps[0].status, attempts: afterBlockedRetry.workerAttempts.length }),
-    );
-    const blockedNew = afterBlockedRetry.workerAttempts.find((item) => item.id !== blockedFixture.attemptId);
-    if (blockedNew) await runStore.stopWorkerAttempt(blockedFixture.id, blockedNew.id).catch(() => undefined);
-    globalThis.__coraWorkerPlanHook = undefined;
-    await sleep(50);
-
-    // The log is read from the attempt's own record, confined to its run.
-    const logFixture = launchingRun("run-worker-log");
-    const logRun = readRun(logFixture.id);
-    const logDir = path.join(HOME, "runs", logFixture.id, "logs");
-    fs.mkdirSync(logDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(logDir, "stdout.log"),
-      "\x1b[2J\x1b[H  CORA PI WORKER\r\nread the parser\nran npm test\n",
-    );
-    const outside = path.join(HOME, "outside.log");
-    fs.writeFileSync(outside, "secret");
-    logRun.workerAttempts[0].status = "failed";
-    logRun.workerAttempts[0].stdoutLogPath = path.join(logDir, "stdout.log");
-    logRun.workerAttempts.push({
-      ...logRun.workerAttempts[0],
-      id: "attempt-outside-log",
-      attemptNumber: 2,
-      stdoutLogPath: outside,
-    });
-    writeRun(logRun);
-    const log = await runStore.readWorkerAttemptLog(logFixture.id, logFixture.attemptId).catch((error) => error);
-    check(
-      "a worker's log is readable after its terminal is gone",
-      !(log instanceof Error) && log?.text.includes("ran npm test") && log.truncated === false,
-      log instanceof Error ? log.message : JSON.stringify(log),
-    );
-    check(
-      "the log reads as plain text, without the pane's terminal escapes",
-      !(log instanceof Error) && !log?.text.includes("\x1b") && log?.text.includes("CORA PI WORKER"),
-      log instanceof Error ? log.message : JSON.stringify(log?.text),
-    );
-    const escaped = await runStore
-      .readWorkerAttemptLog(logFixture.id, "attempt-outside-log")
-      .catch((error) => error);
-    check(
-      "a log path outside the run is refused",
-      escaped instanceof Error && /outside its run artifacts/.test(escaped.message),
-      escaped instanceof Error ? escaped.message : JSON.stringify(escaped),
     );
   }
 
@@ -1647,7 +1517,7 @@ async function main() {
       });
     for (const run of [
       withCall("run-quit-live-chat", "running", "managed"),
-      withCall("run-quit-live-loom", "running", "direct"),
+      withCall("run-quit-live-direct", "running", "direct"),
       withCall("run-quit-paused", "paused", "managed"),
       { ...withCall("run-quit-idle", "running", "managed"), sparkCalls: [] },
     ]) {
@@ -1656,13 +1526,8 @@ async function main() {
     }
     const after = runStore.liveWorkForQuit();
     check(
-      "a chat with a manager turn in flight counts as live work",
-      after.chats === before.chats + 1,
-      JSON.stringify({ before, after }),
-    );
-    check(
-      "an automation run with a turn in flight is counted as an automation",
-      after.automations === before.automations + 1,
+      "managed and direct chats with a turn in flight count as live work",
+      after.chats === before.chats + 2,
       JSON.stringify({ before, after }),
     );
     const indexSource = fs.readFileSync(path.join(ROOT, "src", "main", "index.ts"), "utf8");
@@ -1680,7 +1545,7 @@ async function main() {
     );
     check(
       "the e2e suite and OS shutdown never see the quit prompt",
-      /if \(quitWithLiveWorkConfirmed \|\| E2E_BACKGROUND\) return true;/.test(indexSource) &&
+      /const asks = !E2E_BACKGROUND \|\| process\.env\.CODARA_E2E_QUIT_PROMPT === "1";\s*if \(quitWithLiveWorkConfirmed \|\| !asks\) return true;/.test(indexSource) &&
         /powerMonitor\.on\("shutdown", \(\) => \{\s*quitWithLiveWorkConfirmed = true;/.test(indexSource),
     );
   }

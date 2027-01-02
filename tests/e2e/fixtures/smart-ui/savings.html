@@ -1,0 +1,15 @@
+<div v-scope="{ get path() { let sum = start, put = start, x = [], Saved = [], Interest = []; for (let y = 0; y <= years; y++) { x.push(y ? 'Year ' + y : 'Now'); Saved.push(Math.round(put)); Interest.push(Math.round(sum - put)); for (let m = 0; m < 12; m++) { sum = sum * (1 + rate / 1200) + monthly; put += monthly } } return { x, Saved, Interest } } }">
+<div class="controls">
+<label>Start with <input type="range" name="start" value="2000" max="20000" step="500" unit="$"></label>
+<label>Each month <input type="range" name="monthly" value="300" max="2000" step="50" unit="$"></label>
+<label>Yearly return <input type="range" name="rate" value="5" max="10" step="0.5" unit="%"></label>
+<label>For <input type="range" name="years" value="20" min="1" max="40" unit="years"></label>
+</div>
+<dl class="stats">
+<div><dt>After {{ years }} years<dd>{{ money(path.Saved.at(-1) + path.Interest.at(-1)) }}</div>
+<div><dt>You put in<dd>{{ money(path.Saved.at(-1)) }}</div>
+<div><dt>Interest<dd class="ok">{{ money(path.Interest.at(-1)) }}</div>
+</dl>
+<div chart="stack" unit="$" :data="path"></div>
+<small>A steady return, before tax and inflation. Real years go up and down.</small>
+</div>

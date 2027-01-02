@@ -3,6 +3,7 @@ import { _electron as electron } from "playwright";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { barTool, pickZoom } from "./viewer-bar-kit";
 
 // The code editor's new rows in the View menu: its text size (zoom row,
 // chip, Ctrl+= and Ctrl+- with focus in it), Full screen on F11, Copy source
@@ -95,6 +96,8 @@ function bar(page: Page) {
     view,
     menu,
     chip: page.getByTestId("viewer-zoom-level").filter({ visible: true }),
+    /** A tool on the bar itself: a zoom step, Find or Full screen. */
+    tool: (name: string) => barTool(page, name),
     row: (name: string | RegExp) => menu.getByRole("menuitem", { name }),
     async open() {
       await view.click();
@@ -115,11 +118,11 @@ const windowFullScreen = (app: ElectronApplication) =>
 const editorFullScreen = async (page: Page) => ((await page.locator(".viewer-bar__view:visible").boundingBox())?.x ?? 0) > 1300;
 
 async function setTheme(page: Page, mode: "dark" | "light") {
-  const id = mode === "light" ? "codara-daylight" : "codara-classic";
+  const id = mode === "light" ? "graphite-light" : "graphite";
   await page.evaluate(
     ([themeMode, themeId]) => {
       const root = document.documentElement;
-      root.classList.remove("light", "dark", "theme-codara-daylight", "theme-codara-classic");
+      root.classList.remove("light", "dark", "theme-graphite-light", "theme-graphite");
       root.classList.add(themeMode, `theme-${themeId}`);
       root.dataset.theme = themeId;
       root.dataset.themeMode = themeMode;
@@ -168,20 +171,16 @@ test("code text size: menu, chip and keys in the editor, kept per tab through ta
     await expect(b.chip).toHaveText("100%");
     expect(await fontSize(page)).toBe("13px");
 
-    // From the menu: the row keeps the menu open while the level steps.
-    await b.open();
-    await b.row("Zoom in").click();
-    await b.row("Zoom in").click();
-    await expect(b.menu.getByRole("menuitem", { name: "Zoom 125%, reset" })).toBeVisible();
-    await page.keyboard.press("Escape");
+    await b.tool("Zoom in").click();
+    await b.tool("Zoom in").click();
     await expect(b.chip).toHaveText("125%");
     await expect.poll(() => fontSize(page)).toBe("16.25px");
 
     // With focus in the editor the zoom keys size its text, not the window.
     await editor(page).click();
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect(b.chip).toHaveText("150%");
-    await page.keyboard.press("Control+-");
+    await page.keyboard.press("ControlOrMeta+-");
     await expect(b.chip).toHaveText("125%");
     expect(await windowZoom(app)).toBe(0);
     if (SHOTS) {
@@ -191,9 +190,9 @@ test("code text size: menu, chip and keys in the editor, kept per tab through ta
 
     // With focus outside every viewer they zoom the window, as before.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect.poll(() => windowZoom(app)).toBeGreaterThan(0);
-    await page.keyboard.press("Control+0");
+    await page.keyboard.press("ControlOrMeta+0");
     await expect.poll(() => windowZoom(app)).toBe(0);
     await expect(b.chip).toHaveText("125%");
 
@@ -214,7 +213,7 @@ test("code text size: menu, chip and keys in the editor, kept per tab through ta
 
     // The chip goes back to how the file opened.
     await page.getByRole("tab", { name: "lines.ts" }).click();
-    await b.chip.click();
+    await pickZoom(page, "100%");
     await expect(b.chip).toHaveText("100%");
     await expect.poll(() => fontSize(page)).toBe("13px");
   } finally {
@@ -236,13 +235,13 @@ test("code: Copy source, Go to line on Ctrl G and from the menu, full screen on 
     await expect(b.view).toContainText("Copied");
     // What the editor holds, typed text included, before any save.
     await editor(page).click();
-    await page.keyboard.press("Control+End");
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
     await page.keyboard.type("// typed");
     await b.open();
     await b.row("Copy source").click();
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(`${CODE}// typed`);
     await editor(page).click();
-    await page.keyboard.press("Control+z");
+    await page.keyboard.press("ControlOrMeta+z");
     await expect(editor(page)).not.toContainText("// typed");
     if (SHOTS) {
       await shot(page, "code-copy-source", async () => {
@@ -294,25 +293,22 @@ test("code: Copy source, Go to line on Ctrl G and from the menu, full screen on 
     expect(await editorFullScreen(page)).toBe(true);
     // Escape in the editor's find bar closes the bar and keeps full screen.
     const findBar = page.locator(".codara-find:visible");
-    await page.keyboard.press("Control+f");
+    await page.keyboard.press("ControlOrMeta+f");
     await expect(findBar.getByRole("textbox", { name: "Find" })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(findBar).toHaveCount(0);
     expect(await editorFullScreen(page)).toBe(true);
-    await b.open();
-    await expect(b.row("Leave full screen")).toHaveAttribute("aria-keyshortcuts", "F11");
+    await expect(b.tool("Leave full screen")).toHaveAttribute("aria-keyshortcuts", "F11");
     await page.keyboard.press("Escape");
     if (SHOTS) await shot(page, "code-full-screen");
     await editor(page).click();
     await page.keyboard.press("F11");
     await expect.poll(() => editorFullScreen(page)).toBe(false);
     // From the menu.
-    await b.open();
-    await expect(b.row("Full screen")).toHaveAttribute("aria-keyshortcuts", "F11");
-    await b.row("Full screen").click();
+    await expect(b.tool("Full screen")).toHaveAttribute("aria-keyshortcuts", "F11");
+    await b.tool("Full screen").click();
     await expect.poll(() => editorFullScreen(page)).toBe(true);
-    await b.open();
-    await b.row("Leave full screen").click();
+    await b.tool("Leave full screen").click();
     await expect.poll(() => editorFullScreen(page)).toBe(false);
     expect(await windowFullScreen(app)).toBe(false);
   } finally {

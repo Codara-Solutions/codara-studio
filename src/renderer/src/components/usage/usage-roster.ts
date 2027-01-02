@@ -14,6 +14,7 @@ import type {
   PiUsageProfile,
   PiUsageWindow,
 } from "@shared/types";
+import { accountBlocked } from "@shared/account-choice";
 import { familyForSubscription, runtimeForSubscription } from "@shared/agent-families";
 import {
   ACCOUNT_PROVIDER_DESCRIPTORS,
@@ -254,18 +255,6 @@ function readingNote(
   };
 }
 
-function coraUsable(profile: PiSubscriptionProfileConnection): boolean {
-  return (
-    profile.coraHalf !== "none" &&
-    profile.connected &&
-    !(profile.expired && !profile.canRefresh)
-  );
-}
-
-function terminalUsable(profile: PiSubscriptionProfileConnection): boolean {
-  return Boolean(profile.terminal?.connected) && !(profile.terminal?.expired && !profile.terminal.canRefresh);
-}
-
 function emailLine(email: string | undefined | null, label: string): string | null {
   const trimmed = email?.trim();
   return trimmed && trimmed !== label ? trimmed : null;
@@ -292,16 +281,8 @@ function rowAccount(
   let action: RosterAccount["action"] = null;
   let blocked: string | null = null;
   if (!profile.isDefault) {
-    if (system) {
-      if (terminalUsable(profile)) action = "use";
-      else blocked = `Your ${descriptor.cliLabel} login is signed out`;
-    } else if (!coraUsable(profile) || profile.error) {
-      blocked = "Needs a new sign-in. Reconnect it in Accounts.";
-    } else if (!profile.cliProfileId) {
-      blocked = `Share it with ${descriptor.cliLabel} in Accounts first`;
-    } else {
-      action = "use";
-    }
+    blocked = accountBlocked(profile, descriptor.cliLabel);
+    if (!blocked) action = "use";
   }
   return {
     key: profile.id,

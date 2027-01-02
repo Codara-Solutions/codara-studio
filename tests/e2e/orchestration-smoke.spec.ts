@@ -258,7 +258,7 @@ test("a native chat opens in its own tab beside a shell on compact screens", asy
     const codex = launcher.getByRole("button", { name: "Codex", exact: true });
     await expect(codex).toBeVisible();
     await codex.click();
-    await expect(page.getByRole("textbox", { name: "Message Codex" })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Message Codex" })).toBeVisible();
     await expect(page.locator('[role="tab"][data-tab-id]')).toHaveCount(2);
     // The rail header button's accessible name is "Explorer <workspace name>";
     // a bare /Explorer/ regex also matches the Refresh/Reveal icon buttons.
@@ -313,12 +313,6 @@ esac
     }),
     { encoding: "utf8", mode: 0o600 },
   );
-  await writeFile(
-    join(userDataDir, "spark-preferences.json"),
-    JSON.stringify({ inlineAutocompleteModelId: "google/gemini-3.1-flash-lite" }, null, 2),
-    "utf8",
-  );
-
   let app: ElectronApplication | null = null;
   try {
     const { ELECTRON_RENDERER_URL: _electronRendererUrl, ...electronEnv } = process.env;
@@ -413,22 +407,8 @@ esac
     expect(serializedSubscriptionStatus).not.toContain("synthetic-openai-access");
     expect(serializedSubscriptionStatus).not.toContain("synthetic-openai-refresh");
 
-    await clickAttached(settingsNav(page).getByRole("button", { name: "Sessions", exact: true }));
-    const restoreSessions = page.getByRole("switch", {
-      name: "Resume running agent sessions when Codara reopens",
-    });
-    await expect(restoreSessions).toHaveAttribute("aria-checked", "false");
-    await clickAttached(restoreSessions);
-    await expect(restoreSessions).toHaveAttribute("aria-checked", "true");
-
     await clickAttached(page.getByRole("button", { name: "Editor" }));
-    await expect(page.getByRole("textbox", { name: "Inline AI model" })).toHaveCount(0);
-    // The custom wait slider sits in the section's Advanced fold.
-    await clickAttached(page.locator('[data-setting-anchor="Inline AI advanced"]'));
-    const inlineWaitInput = page.getByLabel("Inline AI wait time");
-    await expect(inlineWaitInput).toHaveValue("0");
-    await clickAttached(page.getByRole("button", { name: /After pause/ }));
-    await expect(inlineWaitInput).toHaveValue("1500");
+    await expect(page.getByText("Inline AI", { exact: true })).toHaveCount(0);
 
     await clickAttached(settingsNav(page).getByRole("button", { name: "Terminal", exact: true }));
     await clickAttached(page.getByRole("button", { name: "Default shell", exact: true }));
@@ -460,19 +440,6 @@ esac
     expect(settings.openRouterApiKey).toBe("test-openrouter-key");
     expect(settings.openRouterModel).toBe("test/settings-model");
     expect(settings.commitMessageModel).toBe("antigravity:gemini-next");
-
-    await expect
-      .poll(async () => {
-        const preferences = JSON.parse(
-          await readFile(join(userDataDir, "spark-preferences.json"), "utf8"),
-        ) as {
-          inlineAutocompleteDelayMs?: number;
-          inlineAutocompleteModelId?: string;
-          restoreAgentSessions?: boolean;
-        };
-        return `${preferences.inlineAutocompleteModelId}:${preferences.inlineAutocompleteDelayMs}:${preferences.restoreAgentSessions}`;
-      })
-      .toBe("google/gemini-3.5-flash:1500:true");
 
     // The Capability Center opens at Settings' exact size; its MCP table
     // adapts to the pane instead. Its shell must also paint without the SVG

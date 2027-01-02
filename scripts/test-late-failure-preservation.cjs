@@ -509,12 +509,6 @@ async function main() {
     /const fallbackTask: WorkerTask = \{[\s\S]{0,3500}loomNodeId: task\.loomNodeId/.test(runStoreSrc),
   );
   check(
-    "runtime fallback literal carries the node-derived fence hints",
-    /loomNodeId: task\.loomNodeId,\s*\n\s*accessHint: task\.accessHint,\s*\n\s*blockedToolsHint: task\.blockedToolsHint,\s*\n\s*collabMailDirHint: task\.collabMailDirHint,/.test(
-      runStoreSrc,
-    ),
-  );
-  check(
     "the Pi session catch settles as succeeded when the report was preserved",
     runStoreSrc.includes("failureWrite?.preservedExisting") &&
       /preservedExisting[\s\S]{0,1200}return \{ exitCode: 0[,\s}]/.test(runStoreSrc),

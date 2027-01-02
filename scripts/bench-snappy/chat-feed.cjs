@@ -1,72 +1,85 @@
 "use strict";
 
-// The transcript Studio's Chat reads during the benchmark. Studio's real
-// reader (src/main/pane-chat.ts) verifies a live, signed-in CLI, which the
-// benchmark must not run, so this answers "paneChat:read" with the same paging
-// and reuse rules. The transcript reader's own cost is therefore not measured.
+// The chat engine as the renderer sees it, for the benchmark. The real one
+// (src/main/chat-engine/) starts a signed-in agent, which the benchmark must
+// not run, so this answers the same calls and sends the same events. The
+// agent's and the engine's own cost are therefore not measured.
 
-const PAGE_MESSAGES = 24;
+// The engine joins the deltas of one item for this long too.
+const DELTA_MS = 50;
 
-function createChatFeed() {
-  let messages = [];
-  let revision = 1;
+const CAPABILITIES = {
+  images: false, files: false, steer: false, fork: false, rewind: false, compact: false,
+  fastMode: false, modelChange: false, effortChange: false, permissionModes: [], mcpApps: false,
+};
+
+function createChatFeed(emit) {
+  let chat = null;
+  let items = [];
   let state = "idle";
-  let turnStartedAt;
+  let seq = 0;
+  let nextId = 0;
   let stopped = false;
-  const sent = new Map();
 
-  function read(target) {
-    const status = { identity: "bench", refusal: null, activity: null, state, turnStartedAt, revision, messages: [] };
-    const paging = target.before !== undefined;
-    if (paging ? target.revision !== revision : target.revision === revision) return status;
-    const end = paging ? target.before : messages.length;
-    let start = Math.max(0, end - PAGE_MESSAGES);
-    while (start && messages[start].role !== "user") start -= 1;
-    const page = messages.slice(start, end);
-    const turns = page.flatMap((message, index) => (message.role === "user" ? [{ index, steps: [] }] : []));
-    const reply = { ...status, messages: page, turns, earlier: start || undefined };
-    if (paging) return reply;
-    const prior = target.incremental ? sent.get(target.revision) : undefined;
-    sent.set(revision, { start, end });
-    if (!prior || start < prior.start || start >= prior.end) return reply;
-    const count = prior.end - start;
-    return { ...reply, reuse: { start: start - prior.start, count }, messages: page.slice(count) };
+  const item = ({ role, text, at }) => role === "user"
+    ? { id: `item-${++nextId}`, turnId: null, at, type: "user", text, delivery: "accepted" }
+    : { id: `item-${++nextId}`, turnId: null, at, type: "assistant", text, streaming: false };
+  const snapshot = () => chat && {
+    ...chat, state, seq, items, title: null, turnId: null, capabilities: CAPABILITIES, settings: {}, models: [], usage: {},
+    requests: [], queue: [], earlier: false,
+  };
+  function send(event) {
+    seq += 1;
+    if (chat) emit({ id: chat.id, seq, event });
   }
-
-  function append(message) {
-    messages = [...messages, message];
-    revision += 1;
+  function add(message) {
+    const added = item(message);
+    items = [...items, added];
+    send({ type: "item", item: added });
+    return added;
   }
-
   function setState(next) {
     state = next;
-    turnStartedAt = next === "working" ? Date.now() : undefined;
+    send({ type: "patch", patch: { state } });
   }
 
   return {
-    read,
-    append,
-    setState,
-    replace(next) {
-      messages = next;
-      revision += 1;
-      sent.clear();
+    calls: {
+      open({ runtime, cwd, paneId, nativeSessionId }) {
+        chat = { id: "bench-chat", runtime, cwd, paneId, nativeSessionId: nativeSessionId ?? "bench-session" };
+        return { ok: true, value: snapshot() };
+      },
+      snapshot: () => snapshot(),
+      forPane: (paneId) => (chat?.paneId === paneId ? snapshot() : null),
     },
-    // One turn: each reply lands once its last character has been generated.
-    // Resolves to when the last one was added.
-    async stream(question, replies, charsPerSecond) {
+    replace(messages) {
+      items = messages.map(item);
+      // A missing number makes the view read the whole chat again.
+      seq += 1;
+      send({ type: "patch", patch: {} });
+    },
+    // One turn, delta by delta. Resolves to when the last one was sent.
+    async stream(question, chunks, perSecond) {
       stopped = false;
       const startedAt = Date.now();
-      append({ role: "user", text: question, at: startedAt });
+      add({ role: "user", text: question, at: startedAt });
       setState("working");
-      let chars = 0;
-      for (const text of replies) {
-        chars += text.length;
-        await new Promise((resolve) => setTimeout(resolve, startedAt + (chars / charsPerSecond) * 1000 - Date.now()));
-        if (stopped) break;
-        append({ role: "assistant", text, at: Date.now() });
+      const reply = { ...item({ role: "assistant", text: "", at: startedAt }), streaming: true };
+      items = [...items, reply];
+      send({ type: "item", item: reply });
+      let sent = 0;
+      while (sent < chunks.length && !stopped) {
+        await new Promise((resolve) => setTimeout(resolve, DELTA_MS));
+        const due = Math.min(chunks.length, Math.floor(((Date.now() - startedAt) / 1000) * perSecond));
+        if (stopped || due === sent) continue;
+        const text = chunks.slice(sent, due).join("");
+        sent = due;
+        reply.text += text;
+        send({ type: "delta", itemId: reply.id, text });
       }
       const sentAt = Date.now();
+      items = items.map((entry) => (entry === reply ? { ...reply, streaming: false } : entry));
+      send({ type: "item", item: items.at(-1) });
       setState("idle");
       return sentAt;
     },

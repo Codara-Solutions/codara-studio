@@ -37,7 +37,7 @@ import { listMemoryItems, markMemoryItemsUsed, renderLearnedMemory, selectLearne
 // Writers: manager and direct Cora chats (via codara_remember), plus the
 // run-completion auto-emitters (workspace-lessons.ts -> appendAutoMemories).
 // Delegated workers receive read-only injection and report new lessons for
-// Cora to curate; automation workers receive no memory injection.
+// Cora to curate.
 //
 // run-memory.ts is untouched and never merged into this module: that file is
 // the episodic outcome ledger (distilled fingerprints of finished runs), this

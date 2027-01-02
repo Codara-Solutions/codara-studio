@@ -319,6 +319,10 @@ process.on("exit", (code) => {
 const clock = installFakeClock({ start: Date.parse("2026-11-20T10:00:00.000Z") });
 const realTick = () => new Promise((resolve) => clock.real.setTimeout(resolve, 1));
 
+// These wait on real disk work. In larger steps the clock is past the limit
+// before a busy machine has read its files.
+const STARTING = 10;
+
 /**
  * Advance the fake clock in `stepMs` steps until `condition` holds or
  * `withinMs` of fake time has passed. Real file I/O gets a real tick between
@@ -456,7 +460,7 @@ async function main() {
       humanMessages: [{ id: "msg-s1", runId: "run-s1", author: "user", kind: "note", message: FIRST, attachments: [], createdAt: new Date(clock.now()).toISOString(), deliveryState: "queued", intent: "turn", conversationEpoch: 1 }],
     }));
     await store.resumeRun({ runId });
-    check("1: the first turn reached Pi", await until(() => prompted(FIRST).length === 1 && held, 10_000));
+    check("1: the first turn reached Pi", await until(() => prompted(FIRST).length === 1 && held, 10_000, STARTING));
     await store.addRunMessage({ runId, author: "user", kind: "note", message: QUEUED });
     const queued = readRun(runId).humanMessages.find((entry) => entry.message === QUEUED);
     check("1: the message sent mid-turn waits as queued", queued?.deliveryState === "queued", queued?.deliveryState);
@@ -465,7 +469,7 @@ async function main() {
     const answered = await until(() => /Two breaking changes/.test(visibleText(runId)), 60_000);
     check("1: the next turn carried the queued message and Cora answered it", answered, visibleText(runId).slice(-300));
     const acknowledged = () => readRun(runId).humanMessages.find((entry) => entry.message === QUEUED)?.deliveryState;
-    check("1: the queued message is acknowledged", await until(() => acknowledged() === "acknowledged", 5_000), acknowledged());
+    check("1: the queued message is acknowledged", await until(() => acknowledged() === "acknowledged", 5_000, STARTING), acknowledged());
     check("1: it reached Pi exactly once", managers().reduce((n, pi) => n + pi.prompts.filter((p) => p.message.includes(QUEUED)).length, 0) === 1);
     check("1: no turn failed", !readRun(runId).sparkCalls.some((call) => call.status === "failed"),
       JSON.stringify(readRun(runId).sparkCalls.map((call) => [call.status, call.error])));
@@ -504,7 +508,7 @@ async function main() {
     const runId = run.id;
     check("2: the chat runs on the direct lane", run.executionMode === "direct", run.executionMode);
     const workers = () => pis.filter((pi) => pi.role === "worker" && pi.plan.sessionId.startsWith(runId));
-    check("2: its first pass reached Pi", await until(() => workers()[0]?.run?.release, 10_000),
+    check("2: its first pass reached Pi", await until(() => workers()[0]?.run?.release, 10_000, STARTING),
       JSON.stringify(readRun(runId).workerAttempts.map((attempt) => [attempt.status, attempt.error])));
     await store.addRunMessage({ runId, author: "user", kind: "note", message: QUEUED });
     const queued = readRun(runId).humanMessages.find((entry) => entry.message === QUEUED);
@@ -610,7 +614,7 @@ async function main() {
       humanMessages: [{ id: "msg-s3b", runId: "run-s3b", author: "user", kind: "note", message: FIRST, attachments: [], createdAt: new Date(clock.now()).toISOString(), deliveryState: "queued", intent: "turn", conversationEpoch: 1 }],
     }));
     await store.resumeRun({ runId });
-    check("3b: the turn is waiting on its worker", await until(() => prompted(FIRST)[0]?.run, 10_000));
+    check("3b: the turn is waiting on its worker", await until(() => prompted(FIRST)[0]?.run, 10_000, STARTING));
     const waiting = prompted(FIRST)[0];
     await store.addRunMessage({ runId, author: "user", kind: "note", message: NEXT });
     const sentAt = clock.now();
@@ -661,7 +665,7 @@ async function main() {
       humanMessages: [{ id: "msg-s4", runId: "run-s4", author: "user", kind: "note", message: FIRST, attachments: [], createdAt: at, deliveryState: "queued", intent: "turn", conversationEpoch: 1 }],
     }));
     await store.resumeRun({ runId });
-    check("4: the manager is waiting on the finished worker", await until(() => prompted(FIRST)[0]?.run, 10_000));
+    check("4: the manager is waiting on the finished worker", await until(() => prompted(FIRST)[0]?.run, 10_000, STARTING));
     const waitingSince = clock.now();
     const told = await until(() => /changelog entry is in/.test(visibleText(runId)), 60_000);
     check("4: within a minute Cora answers with the worker's result", told,
@@ -712,7 +716,7 @@ async function main() {
       humanMessages: [{ id: "msg-s4b", runId: "run-s4b", author: "user", kind: "note", message: FIRST, attachments: [], createdAt: at, deliveryState: "queued", intent: "turn", conversationEpoch: 1 }],
     }));
     await store.resumeRun({ runId });
-    check("4b: the manager is waiting on the running worker", await until(() => prompted(FIRST)[0]?.run, 10_000));
+    check("4b: the manager is waiting on the running worker", await until(() => prompted(FIRST)[0]?.run, 10_000, STARTING));
     const waiting = prompted(FIRST)[0];
     await until(() => false, 120_000, 1_000);
     check("4b: two minutes on, the wait was not cut", waiting.aborts === 0 && waiting.prompts.length === 1 && waiting.run,

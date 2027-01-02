@@ -18,6 +18,17 @@ const os = require("node:os");
 const path = require("node:path");
 const { planDevHome } = require("./dev-home.cjs");
 const { createLineFilter } = require("./dev-log-filter.cjs");
+const { runSwitch, switchRequest } = require("./dev-switch.cjs");
+
+const version = switchRequest(process.argv.slice(2), process.env);
+if (version !== null) {
+  const replace = process.argv.includes("--replace") || process.env.npm_config_replace === "true";
+  runSwitch(path.resolve(__dirname, ".."), version, replace).catch((error) => {
+    console.error(`[switch] ${(error.stderr || error.message).trim()}`);
+    process.exitCode = 1;
+  });
+  return;
+}
 
 // The package's exports map hides bin/, so find it through package.json.
 const pkgPath = require.resolve("electron-vite/package.json");

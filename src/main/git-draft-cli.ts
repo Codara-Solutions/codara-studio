@@ -1,10 +1,9 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { resolveBinary } from "./binary-resolver";
-import { killPrecheckTree } from "./orchestration/automation-precheck";
 import { acquireNativeClaudeProfileLease, notifyNativeClaudeProfileLeaseReleased, resolveNewNativeClaudeProfile } from "./orchestration/native-claude-profile-runtime";
 import { readCodexCliAccountIdentity } from "./orchestration/native-cli-account-identity";
 import { acquireNativeCodexProfileLease, notifyNativeCodexProfileLeaseReleased, resolveNewNativeCodexProfile } from "./orchestration/native-codex-profile-runtime";
@@ -46,6 +45,30 @@ function draftEnvironment(): NodeJS.ProcessEnv {
   return env;
 }
 
+/** Stop the CLI and everything it started: its process group, or on Windows
+ *  the process tree, which cmd.exe does not forward a kill to. */
+function killCliTree(child: Pick<ChildProcess, "pid" | "kill">): void {
+  const killShell = (): void => {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      /* already gone */
+    }
+  };
+  if (!child.pid) return killShell();
+  if (process.platform === "win32") {
+    execFile("taskkill", ["/T", "/F", "/PID", String(child.pid)], { timeout: 10_000, windowsHide: true }, (err) => {
+      if (err) killShell();
+    });
+    return;
+  }
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    killShell();
+  }
+}
+
 function invoke(
   binary: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, request?: string,
 ): Promise<string> {
@@ -70,7 +93,7 @@ function invoke(
     function stop(reason: string): void {
       if (failure) return;
       failure = reason;
-      killPrecheckTree(child, process.platform, undefined, true);
+      killCliTree(child);
       child.stdout.destroy();
       child.stderr.destroy();
     }

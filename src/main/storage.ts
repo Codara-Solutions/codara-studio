@@ -27,7 +27,7 @@ import { DEFAULT_CORA_WORKER_MODELS } from "@shared/worker-model-roster";
 
 const STATE_FILE = "spark-state.json";
 const SETTINGS_FILE = "spark-settings.json";
-// Shared inexpensive utility model for editor inline AI and optional commit drafts.
+// Read only to keep the value older versions saved.
 const DEFAULT_OPENROUTER_MODEL = "google/gemini-flash-latest";
 
 const EMPTY: AppState = {

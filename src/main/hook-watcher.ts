@@ -30,10 +30,13 @@ import { watch as fsWatch } from "node:fs";
 import { join } from "node:path";
 
 import { latestSessionStart, recordSessionStart } from "./agent-session-registry";
+import { chatInPane } from "./chat-engine/studio-panes";
 import { claudeHookSessionCwd } from "./orchestration/claude-paths";
-import { nativeClaudeProfileId, sessionCwd } from "./pty-manager";
+import { processChain } from "./owned-process-tree";
+import { nativeClaudeProfileId, sessionCwd, sessionForProcessChain } from "./pty-manager";
 import { noteTerminalHookEvent } from "./terminal-agent-notify";
 import { codaraHome } from "./codara-home";
+import { tmuxPaneClients } from "./tmux";
 
 type RunStoreModule = typeof import("./orchestration/run-store");
 
@@ -205,6 +208,8 @@ interface HookFileEnvelope {
   timestamp: string;
   paneId: string;
   payload: unknown;
+  /** The hook's TMUX and TMUX_PANE, when the agent runs inside tmux. */
+  tmux?: string[];
   parseError?: string;
 }
 
@@ -662,6 +667,7 @@ async function handleFile(state: WatcherState, filename: string): Promise<void> 
             typeof obj.timestamp === "string" ? obj.timestamp : new Date().toISOString(),
           paneId: typeof obj.paneId === "string" ? obj.paneId : "",
           payload: obj.payload === undefined ? null : obj.payload,
+          tmux: Array.isArray(obj.tmux) ? obj.tmux.map(String) : undefined,
           parseError: typeof obj.parseError === "string" ? obj.parseError : undefined,
         };
       }
@@ -677,6 +683,7 @@ async function handleFile(state: WatcherState, filename: string): Promise<void> 
 
     if (envelope) {
       try {
+        if (envelope.tmux) envelope.paneId = await paneShowingTmux(envelope.tmux, envelope.paneId);
         await dispatchEnvelope(state, envelope);
       } catch (err) {
         console.warn("[hook-watcher] dispatch failed for", filename, err);
@@ -688,6 +695,33 @@ async function handleFile(state: WatcherState, filename: string): Promise<void> 
     releaseHandleSlot();
     state.inFlight.delete(filename);
   }
+}
+
+// SPARK_PANE_ID inside tmux is the pane that started the tmux server, so every
+// agent there would report as that pane. The one that shows the agent now is
+// asked instead: "" while nobody in Studio looks at its session, the
+// environment's pane only when tmux cannot answer. Asked one at a time, which
+// keeps the events in order, and an answer serves the burst it came with.
+const TMUX_PANE_TTL_MS = 2_000;
+let tmuxPane: { key: string; at: number; paneId: string } | null = null;
+let tmuxPaneTurn: Promise<unknown> = Promise.resolve();
+
+function paneShowingTmux([server = "", pane = ""]: string[], fallback: string): Promise<string> {
+  const key = `${server} ${pane}`;
+  const turn = tmuxPaneTurn.then(async () => {
+    if (tmuxPane?.key === key && Date.now() - tmuxPane.at < TMUX_PANE_TTL_MS) return tmuxPane.paneId;
+    const clients = await tmuxPaneClients(server, pane);
+    if (!clients) return fallback;
+    let paneId = "";
+    for (const pid of clients) {
+      paneId = sessionForProcessChain((await processChain(pid, TMUX_PANE_TTL_MS)) ?? []) ?? "";
+      if (paneId) break;
+    }
+    tmuxPane = { key, at: Date.now(), paneId };
+    return paneId;
+  });
+  tmuxPaneTurn = turn.catch(() => undefined);
+  return turn.catch(() => fallback);
 }
 
 function schedulePrune(state: WatcherState, delayMs: number): void {
@@ -844,7 +878,7 @@ async function dispatchEnvelope(state: WatcherState, envelope: HookFileEnvelope)
       recordSessionStart({
         paneId: envelope.paneId,
         runtime: "claude",
-        nativeClaudeProfileId: nativeClaudeProfileId(envelope.paneId),
+        nativeClaudeProfileId: chatInPane(envelope.paneId)?.account ?? nativeClaudeProfileId(envelope.paneId),
         sessionId: boundSessionId,
         transcriptPath,
         // The payload's cwd is where the agent is NOW (its Bash tool may have
@@ -855,7 +889,7 @@ async function dispatchEnvelope(state: WatcherState, envelope: HookFileEnvelope)
           liveCwd: stringField(payloadObj, ["cwd"]),
           transcriptPath,
           previous: latestSessionStart(envelope.paneId),
-          spawnCwd: sessionCwd(envelope.paneId),
+          spawnCwd: chatInPane(envelope.paneId)?.current.cwd ?? sessionCwd(envelope.paneId),
         }),
         source:
           envelope.hookName === "SessionStart"

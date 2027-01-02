@@ -84,16 +84,10 @@ const pane = (page: Page, paneId = PANE_ID) => page.locator(`[data-terminal-pane
 const sleepingChip = (page: Page) => pane(page).locator('[data-testid="pane-sleeping-chip"]');
 const sleepingCard = (page: Page) => pane(page).getByTestId("pane-sleeping-card");
 
-async function expectAsleep(page: Page, logs: string[], first: Launch, view: "terminal" | "chat" = "terminal"): Promise<void> {
-  if (view === "chat") {
-    await expect(pane(page).locator(".pane-chat").getByTestId("pane-sleeping-card"), logs.join("\n"))
-      .toBeAttached({ timeout: SLEEP_TIMEOUT });
-    await expect(sleepingChip(page)).toHaveCount(0);
-  } else {
-    await expect(sleepingChip(page), logs.join("\n")).toHaveAttribute("aria-label", "CLAUDE sleeping", {
-      timeout: SLEEP_TIMEOUT,
-    });
-  }
+async function expectAsleep(page: Page, logs: string[], first: Launch): Promise<void> {
+  await expect(sleepingChip(page), logs.join("\n")).toHaveAttribute("aria-label", "CLAUDE sleeping", {
+    timeout: SLEEP_TIMEOUT,
+  });
   // Stopped for real.
   await expect.poll(() => isAlive(first.pid), { timeout: 15_000 }).toBe(false);
 }
@@ -129,8 +123,8 @@ const OPEN_QUESTION = "Keep the old importer or remove it?";
 // pull request's proof. Run headless like the rest.
 const SHOTS = process.env.AGENT_RAIL_SHOTS;
 const SHOT_THEMES = [
-  ["dark", "codara-classic"],
-  ["light", "codara-daylight"],
+  ["dark", "graphite"],
+  ["light", "graphite-light"],
 ] as const;
 
 async function railShots(page: Page, name: string): Promise<void> {
@@ -229,135 +223,10 @@ test("an idle Claude pane in a background workspace sleeps, shows its card, and 
   }
 });
 
-test("Chat keeps the transcript and draft while the agent sleeps and resumes in place", { tag: "@ci" }, async () => {
-  test.setTimeout(TEST_TIMEOUT);
-  const fixture = await prepareFixture("plain", { hooks: true, aiTitle: "Fix the zebra parser" });
-  const { app, page, logs } = await launch(fixture);
-  try {
-    const [first] = await waitForLaunches(fixture, 1);
-    const agent = pane(page);
-    await agent.getByRole("button", { name: WINDOWS ? "Transcript" : "Chat", exact: true }).click();
-    const chat = agent.locator(".pane-chat");
-    const prompt = chat.locator(".pane-chat-prompt");
-    await expect(prompt).toContainText("hello", { timeout: 15_000 });
-    const composer = chat.locator("[data-pane-chat-composer]");
-    if (!WINDOWS) await composer.fill("Continue with the tests");
-
-    await page.locator('[data-workspace-id="ws-b"]').evaluate(row => (row as HTMLElement).click());
-    await expectAsleep(page, logs, first, "chat");
-    await page.locator('[data-workspace-id="ws-a"]').evaluate(row => (row as HTMLElement).click());
-    await expect(sleepingCard(page)).toBeVisible();
-    await expect(sleepingChip(page)).toHaveCount(0);
-    await expect(chat.locator("footer")).not.toContainText("Fix the zebra parser");
-    const sleepingComposer = chat.locator(".pane-chat-editor.pane-chat-sleep");
-    await expect(sleepingComposer.getByRole("status", { name: "Claude Code is asleep" })).toBeVisible();
-    await expect(prompt).toBeVisible();
-    const resume = chat.getByTestId("pane-resume");
-    await expect(resume).toBeVisible();
-    await expect(agent.locator(".codara-terminal-session")).toBeHidden();
-    await expect(agent.getByTestId("pane-sleeping-scrim")).toHaveCount(0);
-    await expect(composer).toHaveCount(0);
-    await expectNoLaunchFor(fixture, 1, TICK_MS);
-    const shots = process.env.CODARA_E2E_SLEEP_NOW_SHOTS;
-    if (shots) {
-      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1540, 800));
-      for (const theme of ["codara-daylight", "dracula"] as const) {
-        await page.evaluate(id => window.spark.preferences.set("theme", id), theme);
-        await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
-        await takeScreenshot(chat.locator("footer"), { path: join(shots, `chat-sleep-${theme}.png`) });
-      }
-      await takeScreenshot(agent, { path: join(shots, "chat-sleep.png") });
-    }
-
-    await agent.evaluate(node => { (node as HTMLElement).style.maxWidth = "330px"; });
-    await expect(agent).toHaveCSS("width", "330px");
-    await expect(prompt).toBeInViewport({ ratio: 1 });
-    for (const name of ["Terminal", "More pane actions"]) {
-      const control = chat.getByRole("button", { name, exact: true });
-      await expect(control).toBeInViewport({ ratio: 1 });
-      await control.click({ trial: true });
-    }
-    await expect(resume).toBeInViewport({ ratio: 1 });
-    const moreBox = await sleepingComposer.getByRole("button", { name: "More pane actions" }).boundingBox();
-    const resumeBox = await resume.boundingBox();
-    expect(resumeBox!.x).toBeGreaterThanOrEqual(moreBox!.x + moreBox!.width);
-    expect(Math.abs((resumeBox!.y + resumeBox!.height / 2) - (moreBox!.y + moreBox!.height / 2))).toBeLessThan(2);
-    if (shots) await agent.screenshot({ path: join(shots, "chat-sleep-narrow.png") });
-    await resume.click();
-    await agent.evaluate(node => { (node as HTMLElement).style.removeProperty("max-width"); });
-    const launches = await waitForLaunches(fixture, 2);
-    expect(launches[1].args).toEqual(expect.arrayContaining(["--resume", SESSION_ID]));
-    await expect(sleepingCard(page)).toHaveCount(0);
-    await expect(prompt).toBeVisible();
-    await expect(agent.locator(".codara-terminal-session")).toBeHidden();
-    if (!WINDOWS) {
-      await expect(composer).toHaveValue("Continue with the tests");
-      await expect(composer).toBeFocused();
-      // A command that continues in Terminal takes the keyboard with it.
-      await composer.fill("/usage ");
-      if (await chat.getByRole("button", { name: "Choose command" }).isVisible()) await composer.press("Escape");
-      await expect(chat.getByRole("button", { name: "Run in Terminal" })).toBeEnabled({ timeout: 20_000 });
-      await composer.press("Enter");
-      await expect(agent.locator(".codara-terminal-session")).toBeVisible({ timeout: 15_000 });
-      await expect(agent.locator(".xterm-helper-textarea")).toBeFocused();
-    }
-  } finally {
-    await app.close();
-    await cleanup(fixture);
-  }
-});
-
-test("Sleep now in Chat stays in Chat across a relaunch without a live worker", async () => {
-  test.setTimeout(RELAUNCH_TEST_TIMEOUT);
-  const fixture = await prepareFixture("plain", { hooks: true });
-  let { app, page, logs } = await launch(fixture);
-  try {
-    const [first] = await waitForLaunches(fixture, 1);
-    await pane(page).getByRole("button", { name: WINDOWS ? "Transcript" : "Chat", exact: true }).click();
-    await expect(pane(page).locator(".pane-chat-prompt")).toContainText("hello", { timeout: 15_000 });
-    await pane(page).getByRole("button", { name: "More pane actions" }).click();
-    await pane(page).getByRole("button", { name: "Sleep now" }).click();
-    await expectAsleep(page, logs, first, "chat");
-    await expect(pane(page).locator(".pane-chat").getByTestId("pane-resume")).toBeFocused();
-    await app.close();
-    ({ app, page, logs } = await launch(fixture, { seed: false }));
-    const chat = pane(page).locator(".pane-chat");
-    const resume = chat.getByTestId("pane-resume");
-    await expect(resume, logs.join("\n")).toBeVisible({ timeout: 30_000 });
-    await expect(chat.locator(".pane-chat-prompt")).toContainText("hello");
-    await expectNoLaunchFor(fixture, 1, TICK_MS);
-    await resume.click();
-    // The user moves on to another field while the agent is still waking.
-    await page.evaluate(() => {
-      const field = document.createElement("input");
-      field.dataset.testid = "other-field";
-      field.style.cssText = "position: fixed; top: 0; left: 0; z-index: 9999";
-      document.body.append(field);
-      field.focus();
-    });
-    const launches = await waitForLaunches(fixture, 2);
-    expect(launches[1].args).toEqual(expect.arrayContaining(["--resume", SESSION_ID]));
-    await expect(chat.locator(".pane-chat-prompt")).toBeVisible();
-    await expect(resume).toHaveCount(0);
-    if (!WINDOWS) await expect(chat.locator("[data-pane-chat-composer]")).toBeVisible();
-    await page.keyboard.type("commit message");
-    await expect(page.getByTestId("other-field")).toHaveValue("commit message");
-  } finally {
-    await app.close();
-    await cleanup(fixture);
-  }
-});
-
-test("agents restored asleep in Chat show their history, or say where it is", async () => {
+test("agents left asleep in the Chat that read the terminal come back in Chat", { tag: "@ci" }, async () => {
   test.setTimeout(TEST_TIMEOUT);
   const fixture = await prepareFixture("plain");
   const sessionId = "22222222-3333-4444-8555-666666666666";
-  const history = join(fixture.userDataDir, "grok-home", "sessions", encodeURIComponent(fixture.workspaceA), sessionId);
-  await mkdir(history, { recursive: true });
-  await writeFile(
-    join(history, "chat_history.jsonl"),
-    `${JSON.stringify({ type: "user", content: [{ type: "text", text: "Check the importer" }] })}\n`,
-  );
   const tabs = ["grok", "antigravity"].map((runtime) => ({
     id: `${runtime}-tab`,
     kind: "terminal",
@@ -374,13 +243,17 @@ test("agents restored asleep in Chat show their history, or say where it is", as
   }));
   const { app, page, logs } = await launch(fixture, { layout: { tabs, activeId: "grok-tab" } });
   try {
-    const grok = pane(page, "grok-pane").locator(".pane-chat");
-    await expect(grok.getByTestId("pane-resume"), logs.join("\n")).toBeVisible({ timeout: 30_000 });
-    await expect(grok.locator(".pane-chat-prompt")).toContainText("Check the importer");
-    await stripTab(page, "antigravity-tab").click();
-    const antigravity = pane(page, "antigravity-pane").locator(".pane-chat");
-    await expect(antigravity.getByTestId("pane-resume")).toBeVisible();
-    await expect(antigravity.locator(".pane-chat-empty")).toContainText("Open Terminal to see this session’s output.");
+    for (const runtime of ["grok", "antigravity"]) {
+      await stripTab(page, `${runtime}-tab`).click();
+      const agent = pane(page, `${runtime}-pane`);
+      await expect(agent.locator(".engine-chat-pane"), logs.join("\n")).toBeVisible({ timeout: 30_000 });
+      await expect(agent.getByTestId("pane-resume")).toHaveCount(0);
+      const asleep = await page.evaluate(
+        (paneId) => window.spark.agentHibernation.sleepingPane(paneId, { freshView: true }),
+        `${runtime}-pane`,
+      );
+      expect(asleep, "main does not keep a chat's pane as sleeping").toBeNull();
+    }
   } finally {
     await app.close();
     await cleanup(fixture);
@@ -614,6 +487,8 @@ test("a Codex restored asleep shows Codex asleep on its tab and in the jump pale
   try {
     await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 30_000 });
     await tabStripShots(app, page);
+    // The pane can say ready before the login shell has started the CLI.
+    await waitForLaunches(fixture, 1);
     await expectAwakeAgentTab(stripTab(page), "claude");
     await expectAsleepAgentTab(stripTab(page, "codex-asleep"), "codex");
     await expectPlainTerminalTab(stripTab(page, "plain-terminal"));
@@ -691,16 +566,18 @@ test("a pane asleep when the window reloads stays asleep and resumes on Resume",
     await page.locator('[data-workspace-id="ws-b"]').evaluate((row) => (row as HTMLElement).click());
     await expectAsleep(page, logs, first);
 
-    // With session restore off, nothing but main's sleeping record can bring
-    // the agent back after the reload; the pane's own mark and its xterm are
-    // gone with it, so main also hands the fresh view the pane's output.
-    await page.evaluate(() =>
-      (window as unknown as {
-        spark: { preferences: { set: (key: string, value: boolean) => Promise<unknown> } };
-      }).spark.preferences.set("restoreAgentSessions", false),
-    );
-    // The layout Codara itself saved, with no session pointer in it now:
-    // the reload must not get the seeded one back.
+    // The reload finds a layout that lost the pane's session and its sleep, so
+    // nothing but main's sleeping record can bring the agent back; the pane's
+    // xterm is gone too, so main also hands the fresh view its output.
+    await page.addInitScript(() => {
+      const raw = localStorage.getItem("spark.tabs:ws-a");
+      if (raw) {
+        localStorage.setItem(
+          "spark.tabs:ws-a",
+          JSON.stringify(JSON.parse(raw, (key, value) => (key === "agentSession" || key === "restoreAsleep" ? undefined : value))),
+        );
+      }
+    });
     await page.evaluate(() => sessionStorage.setItem("codara-e2e-keep-layout", "1"));
     await page.reload();
     await page.waitForLoadState("domcontentloaded");
@@ -1066,6 +943,112 @@ test("Sleep now says why it leaves an agent running, then puts it to sleep at on
   }
 });
 
+// The status bar's RAM list, with the pane's row given a made-up size.
+async function openMemoryList(app: ElectronApplication, page: Page, level: "ok" | "low"): Promise<Locator> {
+  await expect(async () => {
+    await app.evaluate(({ BrowserWindow, ipcMain }, forced) => {
+      BrowserWindow.getAllWindows()[0]?.setSize(1600, 1000);
+      const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...args: unknown[]) => unknown> })._invokeHandlers;
+      const holder = globalThis as unknown as { __saOriginal?: (...args: unknown[]) => unknown };
+      holder.__saOriginal ??= handlers.get("system:resourceSnapshot");
+      const original = holder.__saOriginal!;
+      handlers.set("system:resourceSnapshot", async (...args: unknown[]) => {
+        const snapshot = (await original(...args)) as { processes: { groups: { owner: string; memoryBytes: number; apps: unknown[] }[] } | null };
+        for (const entry of snapshot.processes?.groups ?? []) {
+          if (entry.owner === "pane") entry.memoryBytes = 640 * 1024 ** 2;
+          if (entry.owner === "outside") entry.apps = [];
+        }
+        return { ...snapshot, memoryLevel: forced };
+      });
+    }, level);
+  }).toPass({ timeout: 10_000 });
+  await page.locator('.system-meter-mini[data-metric="ram"]').click();
+  const popover = page.getByRole("dialog", { name: "System activity" });
+  await expect(popover).toBeVisible();
+  return popover;
+}
+
+test("System activity says why it leaves an agent running, then puts it to sleep from its row", async () => {
+  test.setTimeout(TEST_TIMEOUT);
+  const fixture = await prepareFixture("repaint", { hooks: true });
+  const { app, page, logs } = await launch(fixture, { env: { CODARA_E2E_HIBERNATION_IDLE_MS: String(60 * 60_000) } });
+  try {
+    const [first] = await waitForLaunches(fixture, 1);
+    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 30_000 });
+    const typeIntoAgent = async (keys: () => Promise<void>) => {
+      await pane(page).locator(".xterm-host").dispatchEvent("mousedown", { button: 0 });
+      await expect(pane(page).locator(".xterm-helper-textarea")).toBeFocused();
+      await keys();
+      await page.waitForTimeout(300);
+    };
+    await typeIntoAgent(() => page.keyboard.type("half a thought"));
+    const popover = await openMemoryList(app, page, "ok");
+    const row = popover.locator('.sa-row[data-owner="pane"]');
+    const sleep = row.getByRole("button", { name: "Put Claude Code · workspace-a to sleep" });
+    await row.hover();
+    await sleep.click();
+    await expect(row.locator(".sa-row__answer"), logs.join("\n")).toHaveText(
+      "Its box may hold text you did not send. Send it, or clear it with Ctrl+C, then try again.",
+      { timeout: 15_000 },
+    );
+    expect(isAlive(first.pid)).toBe(true);
+    await expect(popover.locator(".sa-warning__help"), "no pressure, no suggestion").toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    await typeIntoAgent(() => page.keyboard.press("Control+C"));
+    await openMemoryList(app, page, "ok");
+    await sleep.focus();
+    await page.keyboard.press("Enter");
+    await expectAsleep(page, logs, first);
+    await expect(sleepingCard(page)).toBeVisible();
+    await expect(sleep).toHaveCount(0);
+    await expect(popover).toBeVisible();
+  } finally {
+    await app.close();
+    await cleanup(fixture);
+  }
+});
+
+test("under memory pressure System activity offers to put a finished agent to sleep", async () => {
+  test.setTimeout(TEST_TIMEOUT);
+  const fixture = await prepareFixture("repaint", { hooks: true });
+  const { app, page, logs } = await launch(fixture, { env: { CODARA_E2E_HIBERNATION_IDLE_MS: String(60 * 60_000) } });
+  try {
+    const [first] = await waitForLaunches(fixture, 1);
+    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 30_000 });
+    // One turn, finished: what main needs to call the agent done.
+    await pane(page).locator(".xterm-host").dispatchEvent("mousedown", { button: 0 });
+    await page.keyboard.type("go");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => page.evaluate(() => window.spark.agentBoard.finishedPanes()), { timeout: 20_000 }).toEqual([PANE_ID]);
+    // Not while it has the keyboard.
+    const popover = await openMemoryList(app, page, "low");
+    await expect(popover.locator(".sa-warning__text")).toContainText("Memory running low");
+    await page.waitForTimeout(1_500);
+    await expect(popover.locator(".sa-warning__help")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    await page.locator('[data-workspace-id="ws-b"]').evaluate((row) => (row as HTMLElement).click());
+    await openMemoryList(app, page, "low");
+    const help = popover.locator(".sa-warning__help");
+    await expect(help, logs.join("\n")).toContainText("Put 1 idle agent to sleep: frees about 640 MB", { timeout: 15_000 });
+    const shots = process.env.CODARA_SHOTS_DIR;
+    for (const [mode, theme] of shots ? SHOT_THEMES : []) {
+      await page.evaluate((id) => window.spark.preferences.set("theme", id), theme);
+      await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
+      await page.waitForTimeout(300);
+      await takeScreenshot(popover, { path: join(shots!, `pressure-${mode}.png`) });
+    }
+    await help.getByRole("button", { name: "Put to sleep" }).click();
+    await expect.poll(() => isAlive(first.pid), { timeout: 20_000 }).toBe(false);
+    await expect(help).toContainText("Done.");
+    await expect(page.locator('[data-workspace-id="ws-a"]')).toHaveAttribute("data-agent-sleeping", "1");
+  } finally {
+    await app.close();
+    await cleanup(fixture);
+  }
+});
+
 test("a sleeping pane shows the moon and one pill centred at any size, and Shift+click resumes and keeps it running", { tag: "@ci" }, async () => {
   test.setTimeout(TEST_TIMEOUT);
   const fixture = await prepareFixture("repaint", { hooks: true, withShellPane: true });
@@ -1189,13 +1172,13 @@ test("a sleeping agent's whole process tree is gone and the memory it held is re
 // in the dark and the light theme.
 async function shootBothThemes(page: Page, folder: string, name: string): Promise<void> {
   for (const [mode, themeId] of [
-    ["dark", "codara-classic"],
-    ["light", "codara-daylight"],
+    ["dark", "graphite"],
+    ["light", "graphite-light"],
   ] as const) {
     await page.evaluate(
       ([mode, themeId]) => {
         const root = document.documentElement;
-        root.classList.remove("light", "dark", "theme-codara-daylight", "theme-codara-classic");
+        root.classList.remove("light", "dark", "theme-graphite-light", "theme-graphite");
         root.classList.add(mode, `theme-${themeId}`);
         root.dataset.theme = themeId;
         root.dataset.themeMode = mode;
@@ -1286,7 +1269,7 @@ async function launch(
   await page.waitForLoadState("domcontentloaded");
   // A relaunch keeps whatever the previous run persisted at quit.
   if (!seed) return { app, page, logs };
-  // A restored Claude pane, the shape a relaunch with session restore on
+  // A restored Claude pane, the shape a relaunch
   // gives: bootResume runs `claude --resume <id>` in it. Installed on the new
   // document before Codara hydrates (see terminal-hidden-workspace-state).
   const restored = {
@@ -1536,7 +1519,7 @@ setInterval(() => {}, 1 << 30);
   await writeFile(join(claudeProjectDir, `${SESSION_ID}.jsonl`), `${transcript}\n`, "utf8");
   await writeFile(
     join(userDataDir, "spark-preferences.json"),
-    JSON.stringify({ restoreAgentSessions: true, agentHibernationMinutes: 15, ...(options.prefs ?? {}) }),
+    JSON.stringify({ agentHibernationMinutes: 15, ...(options.prefs ?? {}) }),
     "utf8",
   );
   await writeFile(

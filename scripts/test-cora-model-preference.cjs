@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
-// Focused contracts for Cora's remembered manager model.
+// The order of Cora's models and the fallback for a saved model that is gone.
 //
 //   node scripts/test-cora-model-preference.cjs
 
@@ -40,55 +40,20 @@ async function bundle(entry) {
 }
 
 async function main() {
-  let resolveLoad;
-  const writes = [];
-  global.window = {
-    spark: {
-      preferences: {
-        load: () => new Promise((resolve) => { resolveLoad = resolve; }),
-        set: async (key, value) => {
-          writes.push([key, value]);
-          return { coraChatModel: value };
-        },
-      },
-    },
-  };
-
-  const preference = await bundle(path.join(
+  const chatModels = await bundle(path.join(
     ROOT,
-    "src/renderer/src/components/chat/composer/chat-model-preference.ts",
+    "src/shared/chat-models.ts",
   ));
-  const pending = preference.loadPreferredChatModel();
-  assert.equal(preference.peekPreferredChatModel(), undefined);
-  const saved = preference.persistPreferredChatModel("gpt-6-astra");
-  assert.equal(
-    preference.peekPreferredChatModel(),
-    "gpt-6-astra",
-    "a deliberate pick must seed the next draft synchronously",
-  );
-  resolveLoad({ coraChatModel: "gpt-5.6-terra" });
-  assert.equal(
-    await pending,
-    "gpt-6-astra",
-    "a late preference read must not replace a more recent pick",
-  );
-  await saved;
-  assert.deepEqual(writes, [["coraChatModel", "gpt-6-astra"]]);
-
-  const composerTypes = await bundle(path.join(
-    ROOT,
-    "src/renderer/src/components/chat/composer/types.ts",
-  ));
-  const groups = composerTypes.buildVisibleGroups({ piCatalog: [
+  const groups = chatModels.buildVisibleGroups({ piCatalog: [
     { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", provider: "openai-codex" },
   ] });
   assert.equal(groups[0].models[0].id, "gpt-6.2-sol", "GPT-6.2 Sol must lead OpenAI");
   assert.equal(
-    composerTypes.resolvePreferredChatModel(groups, "gpt-6.2-astra")?.id,
+    chatModels.resolvePreferredChatModel(groups, "gpt-6.2-astra")?.id,
     "gpt-6.2-astra",
   );
   assert.equal(
-    composerTypes.resolvePreferredChatModel(composerTypes.buildVisibleGroups({}), "gpt-6-astra")?.id,
+    chatModels.resolvePreferredChatModel(chatModels.buildVisibleGroups({}), "gpt-6-astra")?.id,
     "gpt-5.6-sol",
     "an unavailable saved model must use the normal fallback",
   );
@@ -103,7 +68,7 @@ async function main() {
     "the preference store must preserve valid dynamic model ids",
   );
 
-  console.log("PASS Cora model ordering, preference persistence, and fallback");
+  console.log("PASS Cora model ordering and fallback");
 }
 
 main().catch((error) => {

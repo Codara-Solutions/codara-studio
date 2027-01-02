@@ -14,6 +14,8 @@ export const SCHEDULED_WAKE_MARGIN_MS = 2 * 60_000;
 // The runtime clamps a ScheduleWakeup delay to this range.
 export const WAKE_MIN_MS = 60_000;
 export const WAKE_MAX_MS = 3_600_000;
+/** A wake-up due within this long keeps the computer awake for it (keep-awake/). */
+export const WAKE_SOON_MS = WAKE_MAX_MS;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 // A one-shot cron whose fire time cannot be computed.
@@ -191,6 +193,15 @@ export interface SavedCronHold {
   recurring: boolean;
   /** A one-shot's fire time; null when it could not be computed, and for a recurring job. */
   fireAt: number | null;
+  /** A recurring job's schedule, for its next time. */
+  expression?: string;
+}
+
+/** Whether a cron's next time is close. One just due may still be starting. */
+export function cronFiresSoon(cron: { recurring: boolean; fireAt: number | null; expression?: string }, now: number): boolean {
+  const from = now - SCHEDULED_WAKE_MARGIN_MS;
+  const at = cron.recurring ? (cron.expression ? nextCronFire(cron.expression, from) : null) : cron.fireAt;
+  return at !== null && at > from && at <= now + WAKE_SOON_MS;
 }
 
 /** Until when a cron keeps the pane awake. */
@@ -327,7 +338,8 @@ export class ScheduledWork {
       let id = cronId(response, asFields(response)?.content, asFields(response)?.data);
       // A restored hold may already use a stand-in key.
       while (id === null || (id.startsWith("unnamed-") && this.crons.has(id))) id = `unnamed-${++this.standIns}`;
-      this.hold(id, { createdAt: now, recurring, fireAt });
+      const expression = recurring ? cronExpression(input) : null;
+      this.hold(id, { createdAt: now, recurring, fireAt, ...(expression ? { expression } : {}) });
       return note;
     }
     if (tool === "CronDelete" && !failed) this.deleted(cronId(input));
@@ -348,7 +360,7 @@ export class ScheduledWork {
   savedCrons(now: number): SavedCronHold[] {
     const out: SavedCronHold[] = [];
     for (const [id, cron] of this.crons) {
-      if (cron.until > now) out.push({ id, createdAt: cron.createdAt, recurring: cron.recurring, fireAt: cron.fireAt });
+      if (cron.until > now) out.push({ id, createdAt: cron.createdAt, recurring: cron.recurring, fireAt: cron.fireAt, ...(cron.expression ? { expression: cron.expression } : {}) });
     }
     return out;
   }
@@ -422,6 +434,13 @@ export class ScheduledWork {
     const crons = this.crons.size + this.pendingCreates.length;
     if (crons > 0) parts.push(crons === 1 ? "a cron job" : `${crons} cron jobs`);
     return parts.length > 0 ? parts.join(" and ") : null;
+  }
+
+  /** Something is due to wake the session within WAKE_SOON_MS. */
+  wakesSoon(now: number): boolean {
+    if (this.wakeUntil > now) return true;
+    for (const cron of this.crons.values()) if (cron.until > now && cronFiresSoon(cron, now)) return true;
+    return false;
   }
 
   /** Lines describe() found worth logging (a hold that hit its cap), once each. */

@@ -5,7 +5,7 @@
 // in the rail") has the look this serves.
 
 import type { AgentLine, AgentLineState } from "./agent-status";
-import { agentRailState, compareAgentLines, compareAgentLinesByOwnState, paneNoteKey } from "./agent-status";
+import { agentRailState, compareAgentLines, compareAgentLinesByOwnState, paneNoteKey, workspaceAgentsMark } from "./agent-status";
 
 export interface RailTreeWorkspace {
   id: string;
@@ -284,7 +284,9 @@ export function buildRailFamily(input: RailFamilyInput): RailFamily {
       claimed.add(creator.key);
     }
     agents.sort(byUrgency);
-    return { index, merged: child.merged === true, row: { workspaceId: child.workspaceId, agents } };
+    // One that needs the user is not folded away with the finished ones.
+    const merged = child.merged === true && workspaceAgentsMark(child.lines) !== "needs-you";
+    return { index, merged, row: { workspaceId: child.workspaceId, agents } };
   });
   const own = input.projectLines.filter((line) => !claimed.has(line.key)).sort(byUrgency);
   const ordered = (list: typeof rows) =>

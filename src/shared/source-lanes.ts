@@ -35,7 +35,7 @@ export interface LaneChanges {
   error?: string;
 }
 
-/** Files one lane sends to the panel. A lane is a summary; the Review tab shows the rest. */
+/** Files one lane sends to the panel. A lane is a summary, not the whole diff. */
 export const MAX_LANE_FILES = 200;
 /** Checkouts read in one call. */
 export const MAX_LANE_READS = 40;
@@ -59,6 +59,8 @@ export interface LaneInput {
   creator?: string | null;
   pullRequest: PullRequestWatchState | null;
   merged: boolean;
+  /** The base git proved its work is in, such as "origin/main". */
+  mergedInto?: string;
   /** The folder is not on disk. */
   missing: boolean;
   changes: LaneChanges | null;

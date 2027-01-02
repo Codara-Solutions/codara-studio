@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { gitChangeCount, type GitStashEntry, type GitStashList } from "@shared/types";
+import type { GitStashEntry, GitStashList } from "@shared/types";
+import { useGitRefresh } from "../../git/gitRefreshClock";
 import { ChevronIcon } from "../icons";
 import { InlineInput } from "../file-icons/InlineInput";
 import { IconButton, Spinner } from "./git-ui";
@@ -11,6 +12,8 @@ interface Props {
   /** Bumped by the panel after any git mutation — re-read on change. */
   refreshKey?: number;
   disabled: boolean;
+  /** There are changes to stash. */
+  hasChanges: boolean;
   /** On its own tab the section always shows, with a line when there is nothing. */
   alwaysShow?: boolean;
   /** The number of stashes, for the Stashes tab label. */
@@ -19,8 +22,8 @@ interface Props {
 
 // Stash list + "Stash changes" entry point for the Source Control panel.
 //
-// The section is self-contained: it reads both the stash list and the working
-// status (so it can offer "Stash changes" whenever there are uncommitted
+// The section reads its own stash list; the panel says if there are uncommitted
+// changes (so it can offer "Stash changes" whenever there are uncommitted
 // changes, even with no stashes yet) and renders nothing only when the repo is
 // clean and stash-free. Per-row apply / pop / drop run over
 // window.spark.git.stash*; drop uses the in-app two-step confirm (never
@@ -31,11 +34,11 @@ export default function StashSection({
   onChanged,
   refreshKey,
   disabled,
+  hasChanges,
   alwaysShow = false,
   onCount,
 }: Props): React.ReactElement | null {
   const [list, setList] = useState<GitStashList | null>(null);
-  const [hasChanges, setHasChanges] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,16 +48,8 @@ export default function StashSection({
 
   const refresh = useCallback(async (): Promise<void> => {
     const target = cwdRef.current;
-    const [stashes, status] = await Promise.all([
-      window.spark.git.stashes(target),
-      window.spark.git.status(target),
-    ]);
-    if (cwdRef.current !== target) return;
-    setList(stashes);
-    setHasChanges(
-      Boolean(status?.isRepo) &&
-        gitChangeCount(status) > 0,
-    );
+    const stashes = await window.spark.git.stashes(target);
+    if (cwdRef.current === target) setList(stashes);
   }, []);
 
   useEffect(() => {
@@ -62,6 +57,11 @@ export default function StashSection({
     setError(null);
     void refresh();
   }, [cwd, refreshKey, refresh]);
+
+  // A stash made or dropped in a terminal, by the user or an agent.
+  useGitRefresh([cwd], true, (changed) => {
+    if (changed.length > 0) void refresh();
+  });
 
   // Run one stash mutation: block while busy, surface failures inline, and tell
   // the panel to refresh on success.

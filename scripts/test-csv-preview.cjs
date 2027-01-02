@@ -10,7 +10,7 @@ const result = esbuild.buildSync({
 });
 const shim = { exports: {} };
 new Function("module", "exports", result.outputFiles[0].text)(shim, shim.exports);
-const { parseCsv, replaceCsvCell, resolveCsv, compareCsvCells, csvColumnLabel, isCsvPath, CSV_ROW_LIMIT } = shim.exports;
+const { parseCsv, replaceCsvCell, writeCsvCells, insertCsvRows, deleteCsvRows, changeCsvColumns, resolveCsv, compareCsvCells, csvColumnLabel, isCsvPath, CSV_ROW_LIMIT } = shim.exports;
 
 for (const name of ["file.csv", "file.CSV", "file.tsv", "file.psv", "ssh://host/path/data.csv"]) assert.ok(isCsvPath(name));
 for (const name of ["file.csv.txt", "file.xlsx", "filecsv"]) assert.ok(!isCsvPath(name));
@@ -62,7 +62,7 @@ const parsedOriginal = resolveCsv(original, 'file.csv', 'auto');
 const edited = replaceCsvCell(original, parsedOriginal, 1, 1, 'new; note\nwith "quotes"');
 assert.equal(edited, original.replace('"old; note"', '"new; note\nwith ""quotes"""'));
 assert.equal(replaceCsvCell(original, parsedOriginal, 1, 0, 'Ada'), original);
-assert.equal(replaceCsvCell(original, parsedOriginal, 2, 0, ''), original.replace('Ben;plain', '"";plain'));
+assert.equal(replaceCsvCell(original, parsedOriginal, 2, 0, ''), original.replace('Ben;plain', ';plain'));
 const ragged = 'a,b,c\n1\n2,3,4';
 assert.equal(replaceCsvCell(ragged, resolveCsv(ragged, 'file.csv', ','), 1, 2, 'last'), 'a,b,c\n1,,last\n2,3,4');
 const single = 'header\nvalue';
@@ -77,3 +77,20 @@ console.log('PASS cell edits preserve all untouched source bytes, encode special
 
 const singleWithSeparator = replaceCsvCell(single, resolveCsv(single, 'file.csv', 'auto'), 1, 0, 'still;one|cell');
 assert.deepEqual(resolveCsv(singleWithSeparator, 'file.csv', 'auto').rows, [['header'], ['still;one|cell']]);
+
+const read = (text, separator = ',') => resolveCsv(text, 'file.csv', separator);
+const table = 'a,b\r\n\r\n1,"x, y"\r\n2\r\n"3",z';
+assert.equal(writeCsvCells(table, read(table), [{ row: 1, column: 0, value: '9' }, { row: 2, column: 1, value: 'q' }, { row: 4, column: 0, value: 'new' }]),
+  'a,b\r\n\r\n9,"x, y"\r\n2,q\r\n"3",z\r\nnew,\r\n');
+assert.equal(writeCsvCells('', read(''), [{ row: 0, column: 1, value: 'x' }]), ',x\n');
+assert.equal(insertCsvRows(table, read(table), 1, 2), 'a,b\r\n\r\n,\r\n,\r\n1,"x, y"\r\n2\r\n"3",z');
+assert.equal(insertCsvRows(table, read(table), 4, 1), table + '\r\n,\r\n');
+assert.equal(deleteCsvRows(table, read(table), [1, 3]), 'a,b\r\n\r\n2\r\n');
+assert.equal(changeCsvColumns(table, read(table), { column: 1, insert: 1 }), 'a,,b\r\n\r\n1,,"x, y"\r\n2,\r\n"3",,z');
+assert.equal(changeCsvColumns(table, read(table), { remove: [0] }), 'b\r\n\r\n"x, y"\r\n""\r\nz');
+const cut = 'id\n' + 'x\n'.repeat(CSV_ROW_LIMIT + 5);
+assert.throws(() => changeCsvColumns(cut, read(cut), { column: 0, insert: 1 }), /partly loaded/);
+assert.throws(() => writeCsvCells(cut, read(cut), [{ row: CSV_ROW_LIMIT + 1, column: 0, value: 'y' }]), /partly loaded/);
+// The last loaded row goes alone, not with the rows after it that did not load.
+assert.equal(deleteCsvRows(cut, read(cut), [CSV_ROW_LIMIT]).length, cut.length - 2);
+console.log('PASS blocks, rows and columns change without touching the rest of the text');

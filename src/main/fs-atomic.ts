@@ -22,8 +22,13 @@ export async function syncDirectory(path: string): Promise<void> {
 // names). Mirrors the Tauri reference impl (terax-scout's fs/file.rs).
 export async function writeFileAtomic(
   path: string,
-  content: string,
-  options?: { mode?: number; outsideWrite?: OutsideWriteCapability },
+  content: string | Uint8Array,
+  options?: {
+    mode?: number;
+    outsideWrite?: OutsideWriteCapability;
+    /** Where the temporary file goes instead of beside the target. Must be on the same volume. */
+    tempDir?: string;
+  },
 ): Promise<void> {
   assertCodaraOwnedWrite(path, options?.outsideWrite);
   const dir = dirname(path);
@@ -32,7 +37,7 @@ export async function writeFileAtomic(
   // millisecond would share a temp file and rename torn content over the
   // target, so a random suffix disambiguates them.
   const tmp = join(
-    dir,
+    options?.tempDir ?? dir,
     `.${baseName(path)}.${process.pid}.${Date.now()}.${randomBytes(6).toString("hex")}.tmp`,
   );
   let handle: import("node:fs").promises.FileHandle | null = null;

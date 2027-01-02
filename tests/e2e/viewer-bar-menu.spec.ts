@@ -1,8 +1,9 @@
 import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { barTool, pickZoom } from "./viewer-bar-kit";
 
 // The viewer bar and its View menu on Markdown, HTML and code files: every
 // action these tabs had before is still on screen and still works. The mode
@@ -10,9 +11,9 @@ import { join } from "node:path";
 // wrap, full screen, copy source and path, find, and on an HTML page reload,
 // developer tools and open in browser. Where focus lands after Escape, a click
 // outside and a zoom step; the menu leaving with its hidden tab; two panes,
-// each with its View; Share as link above full screen. With VIEWER_BAR_SHOTS
-// set to a folder, it also saves the bar and the open menu in dark and light,
-// at the default width and with a 480 px pane.
+// each with its View. With VIEWER_BAR_SHOTS set to a folder, it also saves the
+// bar and the open menu in dark and light, at the default width and with a
+// 480 px pane.
 
 const SHOTS = process.env.VIEWER_BAR_SHOTS;
 
@@ -32,7 +33,6 @@ const CODE = Array.from(
 
 async function studio(
   extra: Record<string, string> = {},
-  env: Record<string, string> = {},
 ): Promise<{ app: ElectronApplication; page: Page; cwd: string; open: (name: string) => Promise<void> }> {
   const root = await mkdtemp(join(tmpdir(), "codara-viewer-bar-"));
   const home = join(root, "home");
@@ -62,7 +62,6 @@ async function studio(
       SPARK_NO_SHELL_INTEGRATION: "1",
       SPARK_ALLOW_MULTI: "1",
       CODARA_E2E_SEED_TERMINAL: "0",
-      ...env,
     },
   });
   const page = await app.firstWindow();
@@ -88,6 +87,8 @@ function bar(page: Page) {
     menu,
     chip: page.getByTestId("viewer-zoom-level").filter({ visible: true }),
     row: (name: string | RegExp) => menu.getByRole("menuitem", { name }),
+    /** A tool on the bar itself: a zoom step, Find or Full screen. */
+    tool: (name: string) => barTool(page, name),
     toggle: (name: string) => menu.getByRole("menuitemcheckbox", { name }),
     async open() {
       await view.click();
@@ -106,11 +107,11 @@ function bar(page: Page) {
 
 // As preview-zoom.spec.ts sets it: the theme classes on the root.
 async function setTheme(page: Page, mode: "dark" | "light") {
-  const id = mode === "light" ? "codara-daylight" : "codara-classic";
+  const id = mode === "light" ? "graphite-light" : "graphite";
   await page.evaluate(
     ([themeMode, themeId]) => {
       const root = document.documentElement;
-      root.classList.remove("light", "dark", "theme-codara-daylight", "theme-codara-classic");
+      root.classList.remove("light", "dark", "theme-graphite-light", "theme-graphite");
       root.classList.add(themeMode, `theme-${themeId}`);
       root.dataset.theme = themeId;
       root.dataset.themeMode = themeMode;
@@ -171,17 +172,12 @@ test("Markdown: mode switch, chip, menu zoom, wrap, full screen, copy and find",
     await expect(b.chip).toHaveText("100%");
     await b.open();
     expect(await b.rows()).toEqual([
-      "Zoom out",
-      "Zoom 100%, reset",
-      "Zoom in",
       "Word wrap",
-      "Full screen",
       "Copy source",
       "Copy as rich text",
       "Copy path",
       "Open in default app",
       expect.stringMatching(/^Reveal in /),
-      "Find",
       "Go to line",
     ]);
     const wrap = b.toggle("Word wrap");
@@ -201,63 +197,54 @@ test("Markdown: mode switch, chip, menu zoom, wrap, full screen, copy and find",
     await expect(b.chip).toHaveText("100%");
     await b.open();
     expect(await b.rows()).toEqual([
-      "Zoom out",
-      "Zoom 100%, reset",
-      "Zoom in",
       "Reading style, Handbook",
       "Background, Paper",
       "Outline",
-      "Full screen",
       "Copy source",
       "Copy as rich text",
       "Copy path",
       "Open in default app",
       expect.stringMatching(/^Reveal in /),
-      "Find",
     ]);
-    await b.row("Zoom in").click();
+    await b.tool("Zoom in").click();
     await expect(b.chip).toHaveText("110%");
-    // A zoom step keeps the menu open.
-    await b.row("Zoom in").click();
+    await b.tool("Zoom in").click();
     await expect(b.chip).toHaveText("125%");
-    await b.row("Zoom out").click();
+    await b.tool("Zoom out").click();
     await expect(b.chip).toHaveText("110%");
-    await b.row(/^Zoom 110%/).click();
+    await pickZoom(page, "100%");
     await expect(b.chip).toHaveText("100%");
     await page.keyboard.press("Escape");
     await expect(b.menu).toHaveCount(0);
     // After a zoom step, Escape gives focus to the preview, not View: the
     // next Ctrl+= zooms the document, not the whole window.
     await expect(b.view).not.toBeFocused();
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect(b.chip).toHaveText("110%");
-    await b.chip.click();
+    await pickZoom(page, "100%");
     await expect(b.chip).toHaveText("100%");
     if (SHOTS) {
-      await page.keyboard.press("Control+=");
-      await page.keyboard.press("Control+=");
+      await page.keyboard.press("ControlOrMeta+=");
+      await page.keyboard.press("ControlOrMeta+=");
       await shots(page, "markdown-preview");
-      await b.chip.click();
+      await pickZoom(page, "100%");
     }
 
     // Full screen, and back from the menu and with Escape. Full screen, the
     // bar spans the window: View sits at its right edge.
     const fullscreenOn = async () => (await b.view.boundingBox())!.x > 1300;
     expect(await fullscreenOn()).toBe(false);
-    await b.open();
-    await b.row("Full screen").click();
+    await b.tool("Full screen").click();
     await expect.poll(fullscreenOn).toBe(true);
-    await b.open();
-    await expect(b.row("Leave full screen")).toHaveAttribute("aria-keyshortcuts", "Escape");
+    await expect(b.tool("Leave full screen")).toHaveAttribute("aria-keyshortcuts", "Escape");
     // Escape with the menu open closes the menu, not full screen.
+    await b.open();
     await page.keyboard.press("Escape");
     await expect(b.menu).toHaveCount(0);
     await expect.poll(fullscreenOn).toBe(true);
-    await b.open();
-    await b.row("Leave full screen").click();
+    await b.tool("Leave full screen").click();
     await expect.poll(fullscreenOn).toBe(false);
-    await b.open();
-    await b.row("Full screen").click();
+    await b.tool("Full screen").click();
     await expect.poll(fullscreenOn).toBe(true);
     await page.keyboard.press("Escape");
     await expect.poll(fullscreenOn).toBe(false);
@@ -272,8 +259,7 @@ test("Markdown: mode switch, chip, menu zoom, wrap, full screen, copy and find",
     await expect.poll(() => clipboardText(app)).toBe(join(cwd, "guide.md"));
 
     // Find opens the preview's find bar.
-    await b.open();
-    await b.row("Find").click();
+    await b.tool("Find").click();
     const find = page.locator(".codara-find:visible");
     await expect(find).toHaveAttribute("aria-label", "Find in Markdown preview");
     await find.getByRole("textbox", { name: "Find", exact: true }).fill("needle");
@@ -302,16 +288,11 @@ test("HTML file: chip and menu zoom, reload, developer tools, open in browser, c
     await b.open();
     await expect(b.row("Reload")).toBeVisible({ timeout: 15_000 });
     expect(await b.rows()).toEqual([
-      "Zoom out",
-      "Zoom 100%, reset",
-      "Zoom in",
       "Phone, tablet and desktop",
-      "Full screen",
       "Copy source",
       "Copy path",
       "Open in browser",
       expect.stringMatching(/^Reveal in /),
-      "Find",
       "Reload",
       "Developer tools",
     ]);
@@ -319,11 +300,11 @@ test("HTML file: chip and menu zoom, reload, developer tools, open in browser, c
       app.evaluate(({ webContents }) =>
         webContents.getAllWebContents().find((w) => w.getType() === "webview" && w.getURL().includes("/page.html"))?.getZoomFactor(),
       );
-    await b.row("Zoom in").click();
+    await b.tool("Zoom in").click();
     await expect(b.chip).toHaveText("110%");
     await expect.poll(zoomFactor).toBeCloseTo(1.1, 2);
-    await b.row("Zoom out").click();
-    await b.row("Zoom out").click();
+    await b.tool("Zoom out").click();
+    await b.tool("Zoom out").click();
     await expect(b.chip).toHaveText("90%");
     await page.keyboard.press("Escape");
     // Focus went back to the page, so Ctrl+= typed there zooms it, not the window.
@@ -339,7 +320,7 @@ test("HTML file: chip and menu zoom, reload, developer tools, open in browser, c
     });
     await expect(b.chip).toHaveText("100%");
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor())).toBe(1);
-    await b.chip.click();
+    await pickZoom(page, "100%");
     await expect(b.chip).toHaveText("100%");
     await expect.poll(zoomFactor).toBeCloseTo(1, 2);
     if (SHOTS) await shots(page, "html-preview");
@@ -371,8 +352,7 @@ test("HTML file: chip and menu zoom, reload, developer tools, open in browser, c
     await b.open();
     await b.row("Copy source").click();
     await expect.poll(() => clipboardText(app)).toBe(HTML);
-    await b.open();
-    await b.row("Find").click();
+    await b.tool("Find").click();
     await expect(page.locator(".codara-find:visible")).toHaveAttribute("aria-label", "Find in page");
     await page.keyboard.press("Escape");
 
@@ -415,7 +395,7 @@ test("HTML file over the editor's text limit keeps zoom, Reload and Developer to
     await expect(b.row("Reload")).toBeVisible({ timeout: 15_000 });
     await expect(b.row("Developer tools")).toBeVisible();
     await expect(b.row("Copy source")).toHaveCount(0);
-    await b.row("Zoom in").click();
+    await b.tool("Zoom in").click();
     await expect(b.chip).toHaveText("110%");
   } finally {
     await app.close();
@@ -441,20 +421,13 @@ test("code file: word wrap, copy path, find, and the menu by keyboard", async ()
     await page.keyboard.press("Enter");
     await expect(b.menu).toBeVisible();
     expect(await b.rows()).toEqual([
-      "Zoom out",
-      "Zoom 100%, reset",
-      "Zoom in",
       "Word wrap",
-      "Full screen",
       "Copy source",
       "Copy path",
       "Open in default app",
       expect.stringMatching(/^Reveal in /),
-      "Find",
       "Go to line",
     ]);
-    await expect(b.row("Zoom out")).toBeFocused();
-    for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowDown");
     const wrap = b.toggle("Word wrap");
     await expect(wrap).toBeFocused();
     const wrapped = await wrap.getAttribute("aria-checked");
@@ -468,9 +441,8 @@ test("code file: word wrap, copy path, find, and the menu by keyboard", async ()
     await expect(b.row("Copy path")).toBeFocused();
     await page.keyboard.press("Enter");
     await expect.poll(() => clipboardText(app)).toBe(join(cwd, "lines.ts"));
-    await b.open();
-    await expect(b.row("Find")).toHaveAttribute("aria-keyshortcuts", /F$/);
-    await b.row("Find").click();
+    await expect(b.tool("Find")).toHaveAttribute("aria-keyshortcuts", /F$/);
+    await b.tool("Find").click();
     await expect(page.locator(".codara-find:visible")).toHaveAttribute("aria-label", "Find in file");
   } finally {
     await app.close();
@@ -549,86 +521,112 @@ test("two panes, each with its View: one menu at a time, and a row gives focus b
     // Focus is back in pane B, never on pane A's View.
     await expect(viewOf("lines.ts")).toBeFocused();
 
-    // A narrow docked pane: View drops its word there too.
-    const word = viewOf("lines.ts").locator(".bp-tool__label");
+    // A narrow docked pane: the zoom keeps its level and drops its steps there too.
+    const step = band("lines.ts").getByRole("button", { name: "Zoom in" });
     await page.setViewportSize({ width: 900, height: 900 });
-    await expect(word).toBeHidden();
+    await expect(step).toBeHidden();
+    // Every control stays inside its band, the "..." of the pane with a mode switch too.
+    for (const name of ["lines.ts", "guide.md"]) {
+      const slot = band(name).locator("[data-dock-toolbar-slot]");
+      await expect
+        .poll(async () => {
+          const [box, last] = [(await slot.boundingBox())!, (await viewOf(name).boundingBox())!];
+          return last.x + last.width <= box.x + box.width + 1;
+        })
+        .toBe(true);
+    }
+    await expect(band("lines.ts").getByTestId("viewer-zoom-level")).toBeVisible();
     await still(page, "docked-narrow");
     await page.setViewportSize({ width: 2400, height: 900 });
-    await expect(word).toBeVisible();
+    await expect(step).toBeVisible();
     await still(page, "docked-wide");
   } finally {
     await app.close();
   }
 });
 
-test("Share as link: shown on Markdown and HTML, and its prompt sits above full screen, where Escape closes it first", async () => {
-  test.setTimeout(120_000);
-  // A loopback address is enough for the row and the prompt; nothing is uploaded.
-  const { app, page, open } = await studio({}, { CODARA_SHARE_URL: "http://127.0.0.1:9" });
+test("the save key saves from every preview, asks when the file changed on disk, and leaves another pane alone", async () => {
+  test.setTimeout(180_000);
+  const svg = (text: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><text x="20" y="90">${text}</text></svg>`;
+  const { app, page, cwd, open } = await studio({ "shape.svg": svg("before"), "rows.csv": "Item,Qty\nBeans,1\n" });
   try {
-    const b = bar(page);
+    const save = page.locator(".viewer-tools__save:visible");
+    const disk = (name: string) => readFile(join(cwd, name), "utf8");
+    const mode = (name: string) => page.locator(".viewer-bar:visible, .spark-dock-chrome:visible").getByRole("button", { name, exact: true }).first().click();
+    const edit = async (from: string, text: string) => {
+      await mode(from);
+      await page.locator(".cm-content:visible").click();
+      await page.keyboard.press("ControlOrMeta+a");
+      await page.keyboard.insertText(text);
+      await expect(save).toBeVisible();
+    };
+    for (const [name, source, preview, text] of [
+      ["shape.svg", "Edit", "Preview", svg("after")],
+      ["page.html", "Edit", "Preview", HTML.replace("Find the needle", "Lost the needle")],
+      ["guide.md", "Source", "Preview", "# After\n"],
+      ["rows.csv", "Source", "Table", "Item,Qty\nPeas,2\n"],
+    ] as const) {
+      await open(name);
+      const before = await disk(name);
+      await edit(source, text);
+      await mode(preview);
+      await expect(save).toBeVisible();
+      expect(await disk(name)).toBe(before);
+      await page.keyboard.press("ControlOrMeta+s");
+      await expect(save).toHaveCount(0);
+      expect(await disk(name)).toBe(text);
+      // Nothing to save: the file is not written again.
+      const { mtimeMs } = await stat(join(cwd, name));
+      await page.keyboard.press("ControlOrMeta+s");
+      await page.waitForTimeout(200);
+      expect((await stat(join(cwd, name))).mtimeMs).toBe(mtimeMs);
+    }
+
+    // With the keys in the HTML page itself, its own process.
     await open("page.html");
-    await expect(b.chip).toHaveText("100%", { timeout: 20_000 });
-    await b.open();
-    await expect(b.row("Share as link")).toBeVisible();
-    await page.keyboard.press("Escape");
+    await edit("Edit", HTML.replace("Find the needle", "Keep the needle"));
+    await mode("Preview");
+    const guest = () => app.evaluate(({ webContents }) => webContents.getAllWebContents().some((w) => w.getType() === "webview" && w.getURL().includes("page.html") && !w.isLoading()));
+    await expect.poll(guest).toBe(true);
+    await app.evaluate(({ webContents }, mac) => {
+      const page = webContents.getAllWebContents().find((w) => w.getType() === "webview" && w.getURL().includes("page.html"))!;
+      page.focus();
+      page.sendInputEvent({ type: "keyDown", keyCode: "S", modifiers: [mac ? "meta" : "control"] });
+    }, process.platform === "darwin");
+    await expect(save).toHaveCount(0);
+    expect(await disk("page.html")).toContain("Keep the needle");
 
-    await open("guide.md");
-    await expect(page.locator(".cm-content:visible")).toBeVisible({ timeout: 15_000 });
-    await b.open();
-    await expect(b.row("Share as link")).toBeVisible();
-    await page.keyboard.press("Escape");
+    // Another version on disk: the key asks and writes nothing.
+    await open("shape.svg");
+    await edit("Edit", svg("mine"));
+    await mode("Preview");
+    await writeFile(join(cwd, "shape.svg"), svg("theirs, longer"));
+    await page.keyboard.press("ControlOrMeta+s");
+    const strip = page.getByRole("alert").filter({ hasText: "File changed on disk" });
+    await expect(strip).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+s");
+    await page.waitForTimeout(200);
+    expect(await disk("shape.svg")).toBe(svg("theirs, longer"));
+    await strip.getByRole("button", { name: "Keep my edits" }).click();
+    await expect.poll(() => disk("shape.svg")).toBe(svg("mine"));
 
-    // A prompt open in a tab that leaves the front waits for that tab: it
-    // is not drawn over the tab in front, where it would take its Escape.
-    const prompt = page.getByRole("dialog", { name: "Share as link" });
-    const guideTab = page.getByRole("tab", { name: "guide.md" });
-    await page.getByRole("tab", { name: "page.html" }).click();
-    await b.open();
-    await b.row("Share as link").click();
-    await expect(prompt).toBeVisible();
-    // A choice made in the prompt is still there when its tab comes back: the
-    // prompt keeps its progress (a link already made) while hidden.
-    const week = prompt.getByRole("radio", { name: "7 days" });
-    await week.click({ timeout: 15_000 });
-    await expect(week).toHaveAttribute("aria-checked", "true");
-    await page.keyboard.press("Control+PageDown");
-    await expect(guideTab).toHaveAttribute("aria-selected", "true");
-    await expect(prompt).toHaveCount(0);
-    await page.keyboard.press("Control+PageUp");
-    await expect(guideTab).toHaveAttribute("aria-selected", "false");
-    await expect(prompt).toBeVisible();
-    await expect(week).toHaveAttribute("aria-checked", "true");
-    await page.keyboard.press("Escape");
-    await expect(prompt).toHaveCount(0);
-    await guideTab.click();
-    await expect(page.locator(".cm-content:visible")).toBeVisible({ timeout: 15_000 });
-
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
-    await expect(page.locator(".spark-markdown:visible")).toBeVisible({ timeout: 15_000 });
-
-    const fullscreenOn = async () => (await b.view.boundingBox())!.x > 1300;
-    await b.open();
-    await b.row("Full screen").click();
-    await expect.poll(fullscreenOn).toBe(true);
-    await b.open();
-    await b.row("Share as link").click();
-    await expect(prompt).toBeVisible();
-    // On top of the full-screen layer: what is drawn at its centre is the prompt.
-    const onTop = () =>
-      prompt.evaluate((el) => {
-        const r = el.getBoundingClientRect();
-        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-        return !!hit && el.contains(hit);
-      });
-    await expect.poll(onTop).toBe(true);
-    await still(page, "fullscreen-share");
-    await page.keyboard.press("Escape");
-    await expect(prompt).toHaveCount(0);
-    await expect.poll(fullscreenOn).toBe(true);
-    await page.keyboard.press("Escape");
-    await expect.poll(fullscreenOn).toBe(false);
+    // Unsaved in one pane, the focus in the other.
+    await edit("Edit", svg("unsaved"));
+    await mode("Preview");
+    await open("lines.ts");
+    const pill = page.getByRole("tab", { name: "shape.svg" });
+    const box = (await pill.boundingBox())!;
+    await pill.dispatchEvent("contextmenu", { clientX: Math.round(box.x + box.width / 2), clientY: Math.round(box.y + box.height / 2) });
+    await page.getByText("Split right", { exact: true }).dispatchEvent("click");
+    await expect(page.locator("[data-dock-cell-id]")).toHaveCount(2, { timeout: 15_000 });
+    await page.locator(".cm-content:visible").filter({ hasText: "line0" }).click();
+    await page.keyboard.press("ControlOrMeta+s");
+    await page.waitForTimeout(300);
+    expect(await disk("shape.svg")).toBe(svg("mine"));
+    await expect(save).toHaveCount(1);
+    await page.locator("[data-image-viewport]:visible").click();
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => disk("shape.svg")).toBe(svg("unsaved"));
   } finally {
     await app.close();
   }
@@ -684,10 +682,10 @@ test("Notebook runs trusted cells in sequence and saves their outputs", async ()
     const notebook = page.locator(".jp-host");
     await expect(notebook.getByRole("heading")).toHaveText("Monthly hosting costs");
     await expect(notebook.locator(".jp-outputs")).toHaveCount(0);
-    await notebook.getByRole("button", { name: "Run All" }).click();
+    await page.getByRole("button", { name: "Run All" }).click();
     await expect(notebook.getByRole("alert")).toContainText("cancelled");
     await expect(notebook.locator(".jp-outputs")).toHaveCount(0);
-    await notebook.getByRole("button", { name: "Run All" }).click();
+    await page.getByRole("button", { name: "Run All" }).click();
     await expect(notebook.locator(".jp-outputs pre")).toHaveText(["32", "34"]);
     await expect(notebook.locator(".jp-timing")).toHaveCount(2);
     await notebook.locator('[data-cell="1"]').focus();
@@ -702,8 +700,8 @@ test("Notebook runs trusted cells in sequence and saves their outputs", async ()
     await expect(notebook.locator(".jp-outputs pre")).toHaveText(["32", "34"]);
     await expect(notebook.locator(".jp-timing")).toHaveCount(0);
     await notebook.getByRole("button", { name: "Run cell 2" }).click();
-    await expect(notebook.getByRole("button", { name: "Reset Python" })).toBeVisible();
-    await notebook.getByRole("button", { name: "Reset Python" }).click();
+    await expect(page.getByRole("button", { name: "Reset Python" })).toBeVisible();
+    await page.getByRole("button", { name: "Reset Python" }).click();
     await notebook.getByRole("button", { name: "Run cell 3" }).click();
     await expect(notebook.getByTitle("Execution failed")).toBeVisible();
     await expect(notebook.locator(".jp-outputs .jp-error")).toContainText("NameError");

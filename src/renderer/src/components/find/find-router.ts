@@ -77,6 +77,9 @@ export function pickFindTarget(active: Element | null): FindTarget | null {
     }
   }
   if (document.querySelector("[aria-modal='true']")) return null;
+  // Another computer's chat covers the tabs, which are still laid out below it.
+  const cover = document.querySelector(".computer-chat");
+  if (cover) return live.find((entry) => cover.contains(entry.target.root()))?.target ?? null;
   if (body) {
     const recent = live.reduce<Entry | null>((best, entry) => (entry.touched > (best?.touched ?? 0) ? entry : best), null);
     if (recent) return recent.target;

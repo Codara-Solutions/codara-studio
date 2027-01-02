@@ -9,7 +9,7 @@ import { join } from "node:path";
 // same rows through mutes and closed panes; pinned rows keep their workspace
 // when grouped by workspace; Escape peels the mute menu, then the panel, and
 // returns focus to the bell; Delete is undoable; closing a pane drops its
-// question from the badge. A blocked automation answered in place keeps its
+// question from the badge. A blocked Cora run answered in place keeps its
 // card, its confirmation and the focus until the panel closes. Nothing here
 // reads or writes the real ~/.codarastudio.
 
@@ -367,7 +367,7 @@ test("search reaches history, scopes bulk actions and works with the Failed tab"
     await expect(row(page, "older").locator(".nc-body mark")).toHaveText("session");
     await expect(row(page, "done-1")).toBeVisible();
     await expect(row(page, "failed")).toHaveCount(0);
-    await page.evaluate(() => window.spark.preferences.set("theme", "codara-daylight"));
+    await page.evaluate(() => window.spark.preferences.set("theme", "graphite-light"));
     await expect(page.locator("html")).toHaveAttribute("data-theme-mode", "light");
     await panel(page).screenshot({ path: join(shots, "6-search.png"), animations: "disabled" });
     await search.press("ArrowDown");
@@ -392,33 +392,9 @@ test("search reaches history, scopes bulk actions and works with the Failed tab"
   }
 });
 
-test("a question from a workspace plan opens Runs without an inline reply", async () => {
-  const { app, page, root } = await launch({ disk: [RUN_QUESTION], live: [], blockedRun: true });
-  try {
-    await openPanel(page);
-    const card = row(page, "q-run");
-    await expect(card.getByRole("button", { name: "Open run" })).toBeVisible();
-    await expect(card.getByRole("textbox")).toHaveCount(0);
-    await expect(card.getByRole("button", { name: "Drop it now" })).toHaveCount(0);
-    await card.getByRole("button", { name: "Open run" }).click();
-    await expect(panel(page)).toBeHidden();
-    await expect(page.getByRole("tab", { name: /Runs/ })).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByText("Session store migration", { exact: true }).first()).toBeVisible();
-  } finally {
-    await app.close();
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("answering a pinned automation question in place keeps the card and the focus", async () => {
+test("answering a pinned Cora question in place keeps the card and the focus", async () => {
   test.setTimeout(120_000);
-  const automation: Entry = {
-    ...RUN_QUESTION,
-    kind: "automation.blocked",
-    sourceKey: "automation:test",
-    target: { type: "automation", jobId: "test", runId: BLOCKED_RUN, workspaceId: "ws-api" },
-  };
-  const { app, page, root } = await launch({ disk: [automation], live: [], blockedRun: true });
+  const { app, page, root } = await launch({ disk: [RUN_QUESTION], live: [], blockedRun: true });
   try {
     // The real answer path resumes the run on a backend this throwaway home
     // does not have. The stub records the call and answers after a beat, so
@@ -439,11 +415,11 @@ test("answering a pinned automation question in place keeps the card and the foc
     await test.step("the question offers its answers in place", async () => {
       await expectCounts(page, 1);
       await expect(card.getByRole("button", { name: "Drop it now" })).toBeVisible({ timeout: 10_000 });
-      await expect(card.getByRole("textbox", { name: "Reply to automation" })).toBeVisible();
+      await expect(card.getByRole("textbox", { name: "Reply to run" })).toBeVisible();
     });
 
     await test.step("filtering away a question keeps its unsent reply", async () => {
-      const reply = card.getByRole("textbox", { name: "Reply to automation" });
+      const reply = card.getByRole("textbox", { name: "Reply to run" });
       await reply.fill("Keep /legacy for now");
       const search = panel(page).getByRole("searchbox");
       await search.fill("no matches");
@@ -454,7 +430,7 @@ test("answering a pinned automation question in place keeps the card and the foc
 
     await test.step("the answer is confirmed on the same card, which keeps focus", async () => {
       await card.getByRole("button", { name: "Drop it now" }).click();
-      await expect(card).toContainText("Answer sent to the automation.");
+      await expect(card).toContainText("Answer sent.");
       await expect(card).toBeFocused();
       await expect(pinned.locator('[data-entry-id="q-run"]')).toHaveCount(1);
       await expect(card).toHaveAttribute("data-answer", "sent");

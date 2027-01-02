@@ -73,10 +73,10 @@ test("a question: a question mark that ends a sentence, outside code and address
   assert.equal(asked.catchUpIsQuestion(`${MARKER}Explain more, simply, your ask from 12:05: "Keep the edging?"`), false);
 });
 
-test("a long message with several questions is one row, headed by its first question", ({ asked }) => {
+test("a long message with several questions is one row, headed by its start", ({ asked }) => {
   const prompt = "I moved the seed trays to the shelf by the door. Did that change the light? Also, should the tomatoes go out next week? And what about the basil?";
   assert.equal(asked.catchUpIsQuestion(prompt), true);
-  assert.equal(asked.catchUpAskedHeadline(prompt), "Did that change the light?");
+  assert.equal(asked.catchUpAskedHeadline(prompt), "I moved the seed trays to the shelf by the door.");
   const long = `Could you look at ${"the long border along the north fence ".repeat(8)}today?`;
   const headline = asked.catchUpAskedHeadline(long);
   assert.ok(headline.length <= 140 && headline.endsWith("…"), headline);
@@ -226,7 +226,6 @@ test("no message, an ended session, a nested session", ({ store: mod, temp, aske
   // A Stop with no words.
   fx.emit({ kind: "report", message: null });
   assert.equal(fx.pane().asked[0].state, "silent");
-  assert.equal(asked.catchUpAskedLine(fx.pane().asked[0]), "The turn ended with no written answer");
   fx.ask("Is the cold frame shut?");
   // A `claude -p` run inside the pane answers nothing.
   fx.emit({ kind: "report", message: "one-shot output", sessionId: "s-nested" });
@@ -236,7 +235,6 @@ test("no message, an ended session, a nested session", ({ store: mod, temp, aske
   assert.equal(fx.pane(), undefined, "a shell shows no old session");
   fx.store.sync("ws-1", [{ paneId: "pane-1", tabId: "tab-1", tabTitle: "Garden", catchUpSession: { runtime: "claude", sessionId: "s-1" } }]);
   assert.equal(fx.pane().asked[1].state, "ended");
-  assert.equal(asked.catchUpAskedLine(fx.pane().asked[1]), "The session ended before it answered");
 });
 
 test("Got it: the note's own takes it; the foot's takes answered ones, never a waiting one", ({ store: mod, temp }) => {
@@ -274,8 +272,8 @@ test("the headline keeps paths, versions, code and addresses as words", ({ asked
   assert.equal(asked.catchUpAskedHeadline("Can you check e.g. the vents?"), "Can you check e.g. the vents?");
   assert.equal(asked.catchUpAskedHeadline("Why does `npm test` fail?"), "Why does npm test fail?");
   assert.equal(asked.catchUpAskedHeadline("Why does https://beds.test/a fail?"), "Why does https://beds.test/a fail?");
-  assert.equal(asked.catchUpAskedHeadline("Open https://beds.test/plan?week=3. Is week 3 right?"), "Is week 3 right?");
-  assert.equal(asked.catchUpAskedHeadline("Check `what?` here. Why is it slow?"), "Why is it slow?");
+  assert.equal(asked.catchUpAskedHeadline("Open https://beds.test/plan?week=3. Is week 3 right?"), "Open https://beds.test/plan?week=3. Is week 3 right?");
+  assert.equal(asked.catchUpAskedHeadline("Check `what?` here. Why is it slow?"), "Check what? here. Why is it slow?");
   assert.equal(asked.catchUpAskedHeadline("Is `a ? b : c. d` the rule here?"), "Is a ? b : c. d the rule here?");
 });
 

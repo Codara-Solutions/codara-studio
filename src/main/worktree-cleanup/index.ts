@@ -4,6 +4,7 @@
 // only place the app is wired in. The renderer side is
 // window.spark.worktreeCleanup (src/preload/areas/worktree-cleanup.ts).
 
+import { rememberMerged } from "./merged";
 import { app, BrowserWindow, net } from "electron";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
@@ -14,6 +15,8 @@ import type {
   WorktreeRailCleanupRequest,
   WorktreeRailCleanupResult,
   WorktreeSizeEvent,
+  WorktreeSpaceEvent,
+  WorktreeSpaceItem,
 } from "@shared/worktree-cleanup";
 import type {
   WorktreeCleanupAgentResult,
@@ -24,6 +27,7 @@ import { createWorktreeAuditLog, scanProcessesUnderCwds, type RendererTerminal, 
 import { paneIdleMs } from "../agent-hibernation";
 import { terminalAgentLastTurnAt } from "../terminal-agent-notify";
 import { agentTurnIn } from "./agent-turns";
+import { chatInPane, chatPanesUnder } from "../chat-engine/studio-panes";
 import { codaraHome } from "../codara-home";
 import { E2E_BACKGROUND } from "../e2e-background";
 import { logMain } from "../file-log";
@@ -37,6 +41,8 @@ import { loadState, updateState } from "../storage";
 import { requestTerminalOp } from "../terminal-bridge";
 import { windowHoldsFolder } from "../window-held";
 import { worktreeSetupService } from "../worktree-setup";
+import { startWorktreeSharing, worktreeShare } from "../worktree-share";
+import { runShareJob } from "../worktree-share/worker-client";
 import { publishState } from "../workspace-state-publish";
 import type { AgentCleanupDeps, ApprovalAsker } from "./agent-tool";
 import { pruneWorktreeArchive, worktreeArchiveRoot } from "./archive";
@@ -89,9 +95,9 @@ function deps(invalidateGitCache: (cwd: string) => void): WorktreeCleanupDeps {
     publishState,
     invalidateGitCache,
     listRuns: async () => (await import("../orchestration/run-store")).listRuns(),
-    sessionCwd: (paneId) => pty.sessionCwd(paneId),
-    sessionsUnderCwd: (dir) => pty.sessionsUnderCwd(dir),
-    sessionPid: (paneId) => pty.sessionPid(paneId),
+    sessionCwd: (paneId) => chatInPane(paneId)?.current.cwd ?? pty.sessionCwd(paneId),
+    sessionsUnderCwd: (dir) => [...pty.sessionsUnderCwd(dir), ...chatPanesUnder(dir)],
+    sessionPid: (paneId) => chatInPane(paneId)?.pid ?? pty.sessionPid(paneId),
     listRendererTerminals: async () => {
       try {
         const listed = await requestTerminalOp<RendererTerminal[]>("list", {}, { timeoutMs: 5_000 });
@@ -149,7 +155,8 @@ async function sizes(): Promise<{ store: SizeStore; measurer: SizeMeasurer }> {
   await store.load();
   measurer ??= createSizeMeasurer({
     store,
-    measure: (path, signal) => measureDirectory(path, { signal }),
+    measure: (path, signal) =>
+      measureDirectory(path, { signal, spaceUse: (root, aborted) => runShareJob({ mode: "measure", root }, aborted) }),
     onEvent: (event: WorktreeSizeEvent) => broadcast("worktreeCleanup:size", event),
   });
   return { store, measurer };
@@ -221,6 +228,81 @@ function startMergedWorktreeSweep(): void {
   );
 }
 
+// ── Packages of old worktrees ──────────────────────────────────────────────
+
+const FIRST_PACKAGES_PASS_MS = 10 * 60_000;
+const PACKAGES_PASS_EVERY_MS = 6 * 60 * 60_000;
+
+function startFreeingOldPackages(): void {
+  // Test launches never touch a worktree they did not ask about.
+  if (E2E_BACKGROUND || process.env.SPARK_E2E_BACKGROUND !== undefined) return;
+  const pass = async (): Promise<void> => {
+    const { freeOldPackages } = await import("./old-packages");
+    const { store: cache } = await sizes();
+    const freed = await freeOldPackages(
+      { ...deps(await gitCacheInvalidator()), codaraHome, forgetSize: (id) => cache.delete(id) },
+      async () => (await loadPreferences()).worktreeFreeOldPackages !== false,
+    );
+    if (freed.length) broadcast("worktreeCleanup:packagesRemoved", freed);
+  };
+  const plan = (ms: number): void => {
+    setTimeout(() => {
+      void pass()
+        .catch((err: unknown) => logMain("worktree-cleanup", `removing old packages failed: ${String(err)}`))
+        .finally(() => plan(PACKAGES_PASS_EVERY_MS));
+    }, ms).unref();
+  };
+  plan(FIRST_PACKAGES_PASS_MS);
+}
+
+// ── Free up space ──────────────────────────────────────────────────────────
+
+let spaceJob: AbortController | null = null;
+
+/** The worktrees of the last scan among `ids`, each with why it must be left alone now, if it must. */
+async function spaceTargets(ids: readonly string[]): Promise<Array<{ id: string; path: string; skipped?: string }>> {
+  const { scanWorktreeCleanup } = await import("./scan");
+  const { pathKey } = await import("./inspect");
+  const asked = ids.map((id) => known.get(id)).filter((entry): entry is ScannedWorktree => Boolean(entry && !entry.isMain && !entry.missing));
+  if (!asked.length) return [];
+  const { scan } = await scanWorktreeCleanup(deps(await gitCacheInvalidator()), {
+    onlyPaths: new Set(asked.map((entry) => pathKey(entry.path))),
+  });
+  return asked.map((entry) => {
+    const row = scan.rows.find((candidate) => candidate.id === entry.id);
+    const uses = row?.inUse.map((use) => use.label).join(", ");
+    const skipped = uses ? `In use: ${uses}` : row && scan.processScan ? undefined : "Could not be checked";
+    return { id: entry.id, path: entry.path, ...(skipped ? { skipped } : {}) };
+  });
+}
+
+/** Looks at (`run` false) or shares the given worktrees, one after the other. */
+async function freeUpSpace(ids: readonly string[], run: boolean): Promise<WorktreeSpaceItem[]> {
+  spaceJob?.abort();
+  const job = (spaceJob = new AbortController());
+  const items: WorktreeSpaceItem[] = [];
+  let freedBytes = 0;
+  for (const target of await spaceTargets(ids)) {
+    if (job.signal.aborted) break;
+    if (target.skipped) {
+      items.push({ id: target.id, bytes: 0, skipped: target.skipped });
+      continue;
+    }
+    if (!run) {
+      items.push({ id: target.id, bytes: await worktreeShare().estimate(target.path, job.signal) });
+      continue;
+    }
+    // Minutes may have passed since the first look.
+    const [now] = items.some((item) => !item.skipped) ? await spaceTargets([target.id]) : [target];
+    const result = now && !now.skipped ? await worktreeShare().share(target.path, job.signal) : null;
+    freedBytes += result?.freedBytes ?? 0;
+    items.push({ id: target.id, bytes: result?.freedBytes ?? 0, ...(now?.skipped ? { skipped: now.skipped } : {}) });
+    broadcast("worktreeCleanup:space", { done: items.filter((item) => !item.skipped).length, freedBytes } satisfies WorktreeSpaceEvent);
+  }
+  if (spaceJob === job) spaceJob = null;
+  return items;
+}
+
 function stringList(value: unknown): string[] | null {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : null;
 }
@@ -233,13 +315,21 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
     void pruneWorktreeArchive(worktreeArchiveRoot(codaraHome()), new Date()).catch(() => undefined);
   }, 60_000).unref();
   startMergedWorktreeSweep();
+  startFreeingOldPackages();
+  startWorktreeSharing((path) => {
+    void sizes().then(({ store: cache }) => cache.delete(path));
+  });
   handle("worktreeCleanup:scan", async (): Promise<WorktreeCleanupScan> => {
     const { store: cache } = await sizes();
     const { scanWorktreeCleanup } = await import("./scan");
     const result = await scanWorktreeCleanup(deps(await gitCacheInvalidator()), { sizeOf: (id) => cache.get(id) });
     known = new Map(result.worktrees.map((worktree) => [worktree.id, worktree]));
-    return result.scan;
+    return { ...result.scan, canShare: worktreeShare().supported };
   });
+
+  handle("worktreeCleanup:spaceEstimate", (_event, ids: unknown) => freeUpSpace(stringList(ids) ?? [], false));
+  handle("worktreeCleanup:spaceFree", (_event, ids: unknown) => freeUpSpace(stringList(ids) ?? [], true));
+  handle("worktreeCleanup:spaceStop", () => spaceJob?.abort());
 
   // Only worktrees the last scan found are measured, never a path the
   // renderer names.
@@ -290,15 +380,26 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
   // folder, the worktrees made outside Codara, and the one-click cleanup of a
   // row (rail.ts).
   handle("worktreeCleanup:railStates", async (_event, projects?: unknown) => {
-    const { railWorktreeOverview } = await import("./rail");
+    const { railProjectOf, railWorktreeOverview } = await import("./rail");
     const only = Array.isArray(projects) ? projects.filter((cwd): cwd is string => typeof cwd === "string").slice(0, 1_000) : undefined;
-    return railWorktreeOverview(deps(await gitCacheInvalidator()), {
+    const overview = await railWorktreeOverview(deps(await gitCacheInvalidator()), {
       autoRemoveMerged: await autoRemoveMergedOptions(),
       ...(only ? { projects: only } : {}),
     });
+    const worktrees = (await loadState()).workspaces.filter((workspace) => workspace.copyBranch);
+    rememberMerged(
+      overview.states,
+      new Set(worktrees.map(({ id }) => id)),
+      new Set(worktrees.filter((workspace) => !only || only.includes(railProjectOf(workspace))).map(({ id }) => id)),
+    );
+    return overview;
   });
 
   handle("worktreeCleanup:railCleanUp", (_event, request: WorktreeRailCleanupRequest) => railCleanUp(request));
+
+  handle("worktreeCleanup:packagesMissing", async (_event, workspaceId: unknown) =>
+    (await import("./old-packages")).packagesMissing(await loadState(), String(workspaceId)),
+  );
 
   // The approval dialog's answer. Resolves with what the removal did, so the
   // dialog can show it; null when the request is no longer waited for.

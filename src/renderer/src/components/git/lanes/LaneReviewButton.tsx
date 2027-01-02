@@ -3,14 +3,14 @@ import { isRemotePath } from "@shared/remote";
 import type { SourceLane } from "@shared/source-lanes";
 import { emitLocalToast } from "../../../notifications/local-toast";
 import { useOptionalSelectionRouting } from "../../../routing/SelectionRoutingContext";
-import { dismissAgentReview, useAgentReviewOf } from "../../review/agentReviewStore";
-import ReviewMenu from "../../review/ReviewMenus";
-import { requestReviewAgainstBase } from "../../review/review-view-prefs";
+import PickMenu from "../../PickMenu";
+import { dismissAgentReview, setFindingsUnfolded, useAgentReviewOf, useFindingsUnfolded } from "./agentReviewStore";
+import LaneFindings from "./LaneFindings";
 import { defaultReviewer, REVIEWER_STORAGE_KEY, reviewerTargets, type ReviewerTarget } from "./reviewer-targets";
 
 // "Review with agent" on a lane: the user picks who reviews, the other model
 // family from the writer preselected. The review's findings come back on their
-// own and land on the diff as notes.
+// own and list under the lane.
 
 function remembered(): string | null {
   try {
@@ -40,10 +40,11 @@ async function startReview(lane: SourceLane, target: ReviewerTarget, route: Retu
     await window.spark.review.startAgentReview({ ...request, runtime: target.runtime });
     return;
   }
-  const { state, brief } = await window.spark.review.prepareAgentReview(request);
+  const paneId = target.id.slice("pane:".length);
+  const { state, brief } = await window.spark.review.prepareAgentReview({ ...request, reviewerPaneId: paneId });
   try {
     const workspaceId = route?.workspaceId ?? lane.workspaceId!;
-    const delivery = { kind: "pane", paneId: target.id.slice("pane:".length) } as const;
+    const delivery = { kind: "pane", paneId } as const;
     await window.spark.agentDelivery.deliver({ workspaceId, target: delivery, text: brief, submit: true, source: "review" });
   } catch (cause) {
     dismissAgentReview(state);
@@ -54,7 +55,9 @@ async function startReview(lane: SourceLane, target: ReviewerTarget, route: Retu
 export default function LaneReviewButton({ lane }: { lane: SourceLane }): React.ReactElement | null {
   const routing = useOptionalSelectionRouting();
   const review = useAgentReviewOf(lane.workspaceId);
+  const answered = useAgentReviewOf(lane.workspaceId, "done");
   const [open, setOpen] = useState(false);
+  const listed = useFindingsUnfolded(answered?.id ?? null);
   const [starting, setStarting] = useState(false);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const targets = useMemo(
@@ -62,48 +65,50 @@ export default function LaneReviewButton({ lane }: { lane: SourceLane }): React.
     [open, routing],
   );
   if (!lane.workspaceId || isRemotePath(lane.path)) return null;
-  if (review?.status === "running") {
-    return (
-      <button
-        type="button"
-        className="lane-action"
-        data-testid="source-lane-review-running"
-        title={`${review.reviewer} is reviewing this. Click to stop waiting for it; the agent keeps its tab.`}
-        onClick={() => dismissAgentReview(review)}
-      >
-        Reviewing · {review.reviewer}
-      </button>
-    );
-  }
   const reviewerLine = review?.reviewerPaneId ? `pane:${review.reviewerPaneId}` : null;
   const writer = lane.agents.find((line) => line.key !== reviewerLine)?.name ?? lane.creator ?? null;
+  const count = answered?.findings?.length ?? 0;
   return (
     <>
-      {review?.status === "done" && (review.count ?? 0) > 0 ? (
+      {answered && count > 0 ? (
         <button
           type="button"
-          className="lane-action"
+          className="tree-do"
           data-testid="source-lane-findings"
-          onClick={() => requestReviewAgainstBase(lane.workspaceId!)}
+          aria-expanded={listed}
+          onClick={() => setFindingsUnfolded(answered.id, !listed)}
         >
-          {review.count === 1 ? "1 finding" : `${review.count} findings`}
+          {count === 1 ? "1 finding" : `${count} findings`}
         </button>
       ) : null}
-      <button
-        type="button"
-        ref={buttonRef}
-        className="lane-action"
-        data-testid="source-lane-review-agent"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        title="An agent reads this change and leaves its findings on the diff. Spends that agent's usage."
-        disabled={starting}
-        onClick={() => setOpen((value) => !value)}
-      >
-        {starting ? "Starting…" : "Review with agent"}
-      </button>
+      {review?.status === "running" ? (
+        <button
+          type="button"
+          className="tree-do"
+          data-testid="source-lane-review-running"
+          title={`${review.reviewer} is reviewing this. Click to stop waiting for it; the agent keeps its tab.`}
+          onClick={() => dismissAgentReview(review)}
+        >
+          Reviewing · {review.reviewer}
+        </button>
+      ) : (
+        <button
+          type="button"
+          ref={buttonRef}
+          className="tree-do"
+          data-testid="source-lane-review-agent"
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          title="An agent reads this change and lists its findings here. Spends that agent's usage."
+          disabled={starting}
+          onClick={() => setOpen((value) => !value)}
+        >
+          {starting ? "Starting…" : "Review with agent"}
+        </button>
+      )}
+      {listed && answered && count > 0 ? <LaneFindings lane={lane} review={answered} /> : null}
       {open ? (
-        <ReviewMenu
+        <PickMenu
           anchor={buttonRef.current}
           label="Who reviews this"
           testId="source-lane-reviewer-menu"

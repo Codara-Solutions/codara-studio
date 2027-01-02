@@ -4,6 +4,7 @@ import { createServer, type Server } from "node:http";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pickZoom } from "./viewer-bar-kit";
 
 // Zoom in a browser tab, per tab as in a browser: Ctrl+= / Ctrl+- / Ctrl+0
 // typed in the page or with focus in the address bar, and Ctrl+wheel in the
@@ -76,11 +77,11 @@ async function guestZoom(app: ElectronApplication, title: string): Promise<numbe
 }
 
 async function setTheme(page: Page, mode: "light" | "dark"): Promise<void> {
-  const id = mode === "light" ? "codara-daylight" : "codara-classic";
+  const id = mode === "light" ? "graphite-light" : "graphite";
   await page.evaluate(
     ([themeMode, themeId]) => {
       const root = document.documentElement;
-      root.classList.remove("light", "dark", "theme-codara-daylight", "theme-codara-classic");
+      root.classList.remove("light", "dark", "theme-graphite-light", "theme-graphite");
       root.classList.add(themeMode, `theme-${themeId}`);
       root.dataset.theme = themeId;
       root.dataset.themeMode = themeMode;
@@ -154,12 +155,14 @@ test("a browser tab zooms on its own and keeps its level across navigations", as
     await expect.poll(() => guestZoom(app, "Zoom one")).toBe(1.1);
     expect(await windowWidth()).toBe(baseWidth);
 
-    // Ctrl+wheel in the page.
-    await pageWheel(app, "Zoom one", 120);
+    // Ctrl+wheel in the page. Chromium reports no zoom for it on macOS, so the keys step there.
+    const wheel = (deltaY: number) =>
+      process.platform === "darwin" ? pageKey(app, "Zoom one", deltaY > 0 ? "=" : "-") : pageWheel(app, "Zoom one", deltaY);
+    await wheel(120);
     await expect(level).toHaveText("125%");
-    await pageWheel(app, "Zoom one", -120);
+    await wheel(-120);
     await expect(level).toHaveText("110%");
-    await pageWheel(app, "Zoom one", 120);
+    await wheel(120);
     await expect.poll(() => guestZoom(app, "Zoom one")).toBe(1.25);
 
     // The level stays on the next page and on another site.
@@ -243,18 +246,17 @@ test("a browser tab zooms on its own and keeps its level across navigations", as
 
     // With nothing focused the keys zoom the window; the tab keeps its level on top.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    await page.keyboard.press("Control+=");
+    await page.keyboard.press("ControlOrMeta+=");
     await expect.poll(windowWidth).toBeLessThan(baseWidth);
     const windowFactor = await page.evaluate(() => window.spark.view.getZoomFactor());
     expect(windowFactor).toBeGreaterThan(1);
     await expect(level).toHaveText("125%");
     await expect.poll(() => guestZoom(app, "Zoom one")).toBe(Math.round(windowFactor * 1.25 * 1000) / 1000);
-    await page.keyboard.press("Control+0");
+    await page.keyboard.press("ControlOrMeta+0");
     await expect.poll(windowWidth).toBe(baseWidth);
     await expect.poll(() => guestZoom(app, "Zoom one")).toBe(1.25);
 
-    // The chip resets the tab.
-    await level.click();
+    await pickZoom(page, "100%");
     await expect(level).toHaveText("100%");
     await expect.poll(() => guestZoom(app, "Zoom one")).toBe(1);
     await pageKey(app, "Zoom one", "-");
@@ -262,7 +264,7 @@ test("a browser tab zooms on its own and keeps its level across navigations", as
 
     // From the address bar, Ctrl+0 resets the tab and its chip says 100%.
     await address.click();
-    await page.keyboard.press("Control+0");
+    await page.keyboard.press("ControlOrMeta+0");
     await expect(level).toHaveText("100%");
     await expect.poll(() => guestZoom(app, "Zoom one")).toBe(1);
     expect(await windowWidth()).toBe(baseWidth);

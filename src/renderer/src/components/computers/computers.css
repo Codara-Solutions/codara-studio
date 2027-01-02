@@ -1,0 +1,62 @@
+/* Other computers: in the rail, in Settings and as a chat (components/computers). */
+
+.computers-rail { display: grid; gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--rule-soft); font-size: 12px; }
+.computers-rail section { display: grid; gap: 1px; min-width: 0; }
+.computers-rail header, .computers-workspace { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.computers-rail :is(strong, span[title]) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: isolate; }
+.computers-rail small { flex: none; margin-left: auto; font-size: 11px; color: var(--muted); }
+.computers-rail p { margin: 2px 8px 2px 24px; color: var(--muted); line-height: 1.4; }
+
+.computers-name, .computers-chat, .computers-icon { border: 0; background: transparent; color: var(--ink); font: inherit; cursor: default; }
+.computers-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px; border-radius: var(--radius-control, 7px); text-align: left; }
+.computers-name strong { font-weight: 600; }
+.computers-name svg { flex: none; color: var(--muted); transition: transform var(--motion-fast) var(--ease-out); }
+.computers-name svg.is-open { transform: rotate(90deg); }
+.computers-icon { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border-radius: 6px; color: var(--muted); }
+:is(.computers-name, .computers-chat, .computers-icon):hover:enabled { background: var(--hover); }
+.computers-icon:hover { color: var(--ink); }
+
+.computers-chat .ce-mark, .computer-chat > header .ce-mark { flex: none; display: grid; place-items: center; line-height: 0; }
+
+.computers-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: 0.6; }
+[data-state="online"] > header .computers-dot { background: var(--ok); opacity: 1; }
+[data-state="connecting"] > header .computers-dot { background: var(--accent-text); opacity: 1; }
+[data-state="removed"] > header .computers-dot { background: var(--danger); opacity: 1; }
+
+.computers-workspace { height: 24px; padding-left: 24px; color: var(--ink-dim); }
+.computers-workspace > span { flex: 1; min-width: 0; }
+.computers-chat { display: flex; align-items: center; gap: 7px; min-width: 0; height: 27px; margin-left: 18px; padding: 0 8px; border-radius: var(--radius-control, 7px); text-align: left; }
+.computers-chat[aria-current] { background: var(--hover-strong); }
+.computers-chat:disabled { color: var(--muted); }
+.computers-chat small[data-tone="work"] { color: var(--accent-text); }
+.computers-chat small[data-tone="ask"] { color: var(--warn); }
+
+.computer-chat { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 400 13px/1.4 var(--font-sans); }
+.computer-chat > header { flex: none; display: flex; align-items: center; gap: 9px; height: var(--tabbar-h); padding: 0 8px 0 14px; border-bottom: 1px solid var(--rule-soft); -webkit-app-region: drag; }
+.studio-shell:not([data-docked-left]) .computer-chat > header { padding-left: calc(var(--left-tools) + 8px); }
+.studio-shell:not([data-docked-right]) .computer-chat > header { padding-right: calc(var(--right-tools) + 8px); }
+.computer-chat > header > div { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.computer-chat > header :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: isolate; }
+.computer-chat > header strong { font-weight: 550; }
+.computer-chat > header small { flex: 1 0 auto; max-width: 60%; color: var(--ink-dim); font-size: 12px; }
+.computer-chat > header button { -webkit-app-region: no-drag; }
+.computer-chat-close { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--ink-dim); }
+.computer-chat-close:hover { background: var(--hover); color: var(--ink); }
+.computer-chat-lost { flex: none; display: flex; align-items: center; gap: 9px; padding: 8px 14px; border-bottom: 1px solid var(--rule-soft); background: var(--panel); color: var(--ink-dim); }
+.computer-chat-lost > svg { flex: none; }
+.computer-chat-lost p { flex: 1; margin: 0; }
+/* Reopening needs the connection, and the line above already says what is wrong. */
+.computer-chat:not([data-state="online"]) .ce-banner { display: none; }
+.computer-chat-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+.computers-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.computers-add, .computers-card { display: grid; gap: 10px; margin-bottom: 10px; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 10px; background: var(--panel); font-size: 12px; }
+.computers-add ol { display: grid; gap: 6px; margin: 0; padding-left: 18px; color: var(--ink-dim); line-height: 1.5; }
+:is(.computers-add, .computers-invite) > div, .computers-card form { display: flex; gap: 8px; }
+.computers-card header { display: flex; align-items: center; gap: 10px; }
+.computers-card header > div { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.computers-card strong { font-size: 13px; font-weight: 650; unicode-bidi: isolate; }
+.computers-card :is(small, p) { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+.computers-invite { display: grid; gap: 8px; }
+.computers-invite input { font-family: var(--font-mono); }
+.computers-guest { display: flex; align-items: center; gap: 8px; }

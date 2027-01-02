@@ -1,10 +1,10 @@
 import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { dispatchDrag, settle } from "./drag";
+import { dragTab, settle } from "./drag";
 import { takeScreenshot } from "./screenshot";
 
 // Docking a non-terminal tab into a terminal tab's split grid. The invariant
@@ -107,7 +107,7 @@ async function dockBrowserPane(page: Page, url: string): Promise<void> {
   await address.press("Enter");
   await expect(page.locator("webview")).toHaveCount(1, { timeout: 20_000 });
   await terminalTabPill(page).dispatchEvent("click");
-  await dispatchDrag(page, `[data-tab-id="${browserId}"]`, {
+  await dragTab(page, `[data-tab-id="${browserId}"]`, {
     selector: '.spark-terminal-tab[aria-hidden="false"]', fx: 0.9,
   });
   await expect(page.locator("[data-dock-cell-id]")).toHaveCount(1, { timeout: 20_000 });
@@ -423,50 +423,6 @@ test("Split right pairs the two surfaces on screen, with no shell between them",
   }
 });
 
-test("a whiteboard splits like every other workspace surface", async () => {
-  test.setTimeout(120_000);
-  const { app, page } = await launch();
-  try {
-    await openTerminalTab(page);
-
-    // Whiteboards, diffs, usage and automations were not dockable at all: the
-    // pill's context menu simply had nothing on it. Any surface that can fill
-    // the workbench can now take half of it instead.
-    await expect(page.getByRole("button", { name: "New tab", exact: true })).toBeAttached();
-    const mod = process.platform === "darwin" ? "Meta" : "Control";
-    await page.keyboard.press(`${mod}+Shift+W`);
-    const boardPill = page.getByRole("tab", { name: /Untitled whiteboard/i }).first();
-    await expect(boardPill).toBeVisible({ timeout: 20_000 });
-
-    const pillBox = (await boardPill.boundingBox())!;
-    await boardPill.dispatchEvent("contextmenu", {
-      clientX: Math.round(pillBox.x + pillBox.width / 2),
-      clientY: Math.round(pillBox.y + pillBox.height / 2),
-    });
-    await page.getByText("Open in split", { exact: true }).dispatchEvent("click");
-
-    // Docked beside the shell it was split against, labelled for what it is.
-    const cell = page.locator("[data-dock-cell-id]");
-    await expect(cell).toHaveCount(1, { timeout: 15_000 });
-    await expect(page.locator(".spark-terminal-pane:visible")).toHaveCount(1);
-    // Scoped to the cell's chrome: terminal panes share the label class now
-    // (that is the point — one visual language for every cell in the grid).
-    await expect(page.locator(".spark-dock-chrome .spark-dock-chrome__label")).toHaveText(
-      "Whiteboard",
-    );
-
-    // The canvas is live inside the cell, not an empty husk.
-    const board = page.getByTestId("cora-whiteboard-file-editor");
-    await expect(board).toBeVisible({ timeout: 15_000 });
-    const cellBox = (await cell.boundingBox())!;
-    const boardBox = (await board.boundingBox())!;
-    expect(boardBox.x).toBeGreaterThanOrEqual(cellBox.x - 2);
-    expect(boardBox.x + boardBox.width).toBeLessThanOrEqual(cellBox.x + cellBox.width + 2);
-  } finally {
-    await app.close();
-  }
-});
-
 test("a terminal tab splits an active browser at every edge without restarting either surface", async () => {
   test.setTimeout(120_000);
   const { app, page, pageUrl } = await launch();
@@ -490,12 +446,9 @@ test("a terminal tab splits an active browser at every edge without restarting e
     ]) {
       await page.getByTitle("Undock to tab", { exact: true }).dispatchEvent("click");
       await expect(page.locator("[data-dock-cell-id]")).toHaveCount(0);
-      const release = await dispatchDrag(page, `[data-tab-id="${terminalId}"]`, {
-        selector: "[data-split-drop-overlay]", fx: edge.fx, fy: edge.fy,
+      const release = await dragTab(page, `[data-tab-id="${terminalId}"]`, {
+        selector: ".spark-terminal-tab", fx: edge.fx, fy: edge.fy,
       }, { hold: true });
-      // Starting Chromium's native drag loop cancels the pointer stream.
-      // The HTML5 tab drag must remain live until drop or dragend.
-      await page.locator(`[data-tab-id="${terminalId}"]`).dispatchEvent("pointercancel", { pointerId: 1 });
       await expect(page.locator(`[data-split-drop-preview="${edge.preview}"]`)).toBeVisible();
       await release();
       await expect(page.locator("[data-dock-cell-id]")).toHaveCount(1);
@@ -548,89 +501,6 @@ test("a pane can hover into a browser tab and cancel or complete a split", async
     await page.mouse.move(point.clientX, point.clientY, { steps: 5 });
     await page.mouse.up();
     await expect(page.locator("[data-dock-cell-id]")).toHaveCount(1);
-    await expect(page.locator(".spark-terminal-pane:visible")).toHaveCount(1);
-  } finally {
-    await app.close();
-  }
-});
-
-test("a split browser copies a picked element and a comment on the page for terminals", async () => {
-  test.setTimeout(120_000);
-  const { app, page, pageUrl } = await launch();
-  try {
-    await openTerminalTab(page);
-    await dockBrowserPane(page, pageUrl);
-    const guestId = await page.evaluate(() =>
-      (document.querySelector("webview") as HTMLElement & { getWebContentsId(): number }).getWebContentsId());
-    const headingAt = async (layer: string) => {
-      const rect = await app.evaluate(async ({ webContents }, id) =>
-        webContents.fromId(id)!.executeJavaScript(
-          "(() => { const r = document.querySelector('h1').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()"),
-      guestId) as { x: number; y: number; width: number; height: number };
-      const host = (await page.locator(layer).boundingBox())!;
-      return { x: host.x + rect.x + Math.min(rect.width / 2, 40), y: host.y + rect.y + rect.height / 2, rect, host };
-    };
-
-    await page.getByRole("button", { name: /Point at an element/ }).click();
-    await expect(page.getByTestId("point-picker")).toBeVisible();
-    const heading = await headingAt('[data-testid="point-picker"]');
-    await page.mouse.move(heading.x, heading.y, { steps: 3 });
-    await expect(page.locator(".cp-tag")).toContainText("h1");
-    // In a narrow split the hint covers the heading, so it moves out of the way.
-    await expect(page.locator(".cp-hint")).toHaveAttribute("data-edge", "bottom");
-    await page.mouse.click(heading.x, heading.y);
-    const composer = page.getByTestId("point-composer");
-    await expect(composer.getByTestId("point-element")).toHaveCount(1, { timeout: 20_000 });
-    await composer.getByLabel("Note for the agent").fill("Make the heading smaller");
-    await composer.getByRole("button", { name: "Copy", exact: true }).click();
-    await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText()), { timeout: 15_000 })
-      .toContain("[Codara] Picked element on");
-    const description = await app.evaluate(({ clipboard }) => clipboard.readText());
-    expect(description).toContain(pageUrl);
-    expect(description).toContain("dock-probe");
-    expect(description).toContain("Make the heading smaller");
-    const selector = description.match(/selector: (.+)/)![1].trim();
-    expect(await app.evaluate(async ({ webContents }, { id, selector }) =>
-      webContents.fromId(id)!.executeJavaScript(`document.querySelector(${JSON.stringify(selector)})?.tagName`),
-    { id: guestId, selector })).toBe("H1");
-    const crop = description.match(/image: (.+\.jpg)/)?.[1];
-    expect(crop).toBeTruthy();
-    expect((await readFile(crop!)).subarray(0, 2).toString("hex")).toBe("ffd8");
-    await composer.getByRole("button", { name: "Close", exact: true }).click();
-    await expect(composer).toHaveCount(0);
-
-    await page.getByRole("button", { name: /Comment on the page/ }).click();
-    const overlay = page.getByTestId("comment-overlay");
-    await expect(overlay).toBeVisible();
-    const target = await headingAt('[data-testid="comment-overlay"]');
-    const left = target.host.x + target.rect.x - 8;
-    const top = target.host.y + target.rect.y - 8;
-    await page.mouse.move(left, top);
-    await page.mouse.down();
-    await page.mouse.move(left + 140, top + target.rect.height + 16, { steps: 10 });
-    await page.mouse.up();
-    await page.getByLabel("Note for mark 1").fill("Adjust the highlighted spacing");
-    await page.getByLabel("Note for mark 1").press("Enter");
-    await app.evaluate(({ clipboard }) => clipboard.writeText(""));
-    await overlay.getByRole("button", { name: "Copy", exact: true }).click();
-    await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText()), { timeout: 15_000 })
-      .toContain("Attached: ");
-    const reference = await app.evaluate(({ clipboard }) => clipboard.readText());
-    expect(reference).toContain("1 comment");
-    expect(reference).toContain("Adjust the highlighted spacing");
-    const imagePath = reference.match(/Attached: (.+\.jpg)/)?.[1];
-    expect(imagePath).toBeTruthy();
-    const redPixels = await app.evaluate(({ nativeImage }, savedPath) => {
-      const bitmap = nativeImage.createFromPath(savedPath).toBitmap();
-      let count = 0;
-      for (let i = 0; i < bitmap.length; i += 4) {
-        if (bitmap[i + 2] > 200 && bitmap[i + 1] < 110 && bitmap[i] < 110) count++;
-      }
-      return count;
-    }, imagePath!);
-    expect(redPixels).toBeGreaterThan(100);
-    await page.keyboard.press("Escape");
-    await settle(page);
     await expect(page.locator(".spark-terminal-pane:visible")).toHaveCount(1);
   } finally {
     await app.close();

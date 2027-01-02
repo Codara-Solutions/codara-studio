@@ -2,7 +2,8 @@ import { Vim } from "@replit/codemirror-vim";
 import { type EditorView, ViewPlugin } from "@codemirror/view";
 import type { Extension } from "@codemirror/state";
 
-export type VimHandlers = { save: () => void; close: () => void };
+/** `save` answers whether the text is on disk, so `:wq` never closes over a failed one. */
+export type VimHandlers = { save: () => Promise<boolean>; close: () => void };
 
 // Per-view handler table. The `:w` / `:q` / `:wq` / `:x` ex-commands look up
 // the active EditorView and route to the matching save/close callback so
@@ -38,7 +39,7 @@ export function initVimGlobals(): void {
 
   Vim.defineEx("write", "w", (cm: CmAdapter) => {
     const view = getView(cm);
-    if (view) handlers.get(view)?.save();
+    if (view) void handlers.get(view)?.save();
   });
 
   Vim.defineEx("quit", "q", (cm: CmAdapter) => {
@@ -50,16 +51,14 @@ export function initVimGlobals(): void {
     const view = getView(cm);
     if (!view) return;
     const h = handlers.get(view);
-    h?.save();
-    h?.close();
+    void h?.save().then((saved) => saved && h.close());
   });
 
   Vim.defineEx("xit", "x", (cm: CmAdapter) => {
     const view = getView(cm);
     if (!view) return;
     const h = handlers.get(view);
-    h?.save();
-    h?.close();
+    void h?.save().then((saved) => saved && h.close());
   });
 
   // Arrow keys are forwarded by the plugin to the editor scope handlers,

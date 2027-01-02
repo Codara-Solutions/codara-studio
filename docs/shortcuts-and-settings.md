@@ -33,7 +33,6 @@ never trigger Codara's shortcuts.
 | Open settings | Mod+, | `settings.open` |
 | Open Capability Center (tools, skills, memory) | (unbound) | `capabilities.open` |
 | Clean up worktrees | (unbound) | `worktrees.cleanup` |
-| Show run details | Mod+Shift+I | `session.openInspector` |
 
 ### Navigation
 
@@ -46,11 +45,27 @@ never trigger Codara's shortcuts.
 | Switch to workspace 1 to 9 (by position in the rail) | Ctrl+Shift+1 ... Ctrl+Shift+9 on macOS, Alt+Shift+1 ... Alt+Shift+9 on Windows and Linux | `workspace.selectByIndex` |
 | Back to the previous workspace | Cmd+Option+Left on macOS, Alt+[ on Windows and Linux | `workspace.back` |
 | Forward to the next workspace | Cmd+Option+Right on macOS, Alt+] on Windows and Linux | `workspace.forward` |
-| Open Automations | Mod+Shift+A | `automations.open` |
 | Open Usage | Mod+Shift+U | `usage.open` |
-| Review changes | (unbound) | `review.open` |
+| Open Home | Mod+Shift+O | `home.open` |
 | Focus chat composer | Mod+L | `composer.focus` |
 | Search in files | Mod+Shift+F | `search.open` |
+
+#### The Usage page
+
+`usage.open`, **Usage** in the tab strip's **+** menu and the usage meters all
+open the same tab, which covers every project. **Today** shows the day by the
+hour. To see another day, click its bar in the daily chart, or use the arrows
+and the date field; **Back to 30 days** (or the range you came from) returns.
+In a chart, the arrow keys move from bar to bar and Enter opens a day.
+
+Under the tokens, each plan's limits are drawn on the same hours. Limits count
+every device on your account, while tokens are counted on this computer only,
+so a limit that rose while no agent here used that plan is marked **used
+elsewhere**: another computer, or the website or phone app. **How this is
+worked out**, at the bottom of the page, lists what this cannot tell. Limit
+history starts when a version with this page first ran; for earlier days Codex's
+own session logs fill in some of it. See
+[on-your-machine.md](./on-your-machine.md) for what is stored.
 
 #### The jump palette
 
@@ -148,8 +163,6 @@ On a layout without [ and ] keys, rebind back and forward in Keybindings.
 | Reset zoom | Mod+0 | `view.zoomReset` |
 | Toggle markdown preview | Mod+Shift+V | `markdown.togglePreview` |
 | Toggle word wrap in the editor | Alt+Z (Cmd+Option+Z on macOS) | `editor.toggleWordWrap` |
-| Point at an element to send to an agent (browser tab) | Mod+Shift+E | `browser.pickElement` |
-| Comment on the browser page | Mod+Shift+X | `browser.comment` |
 
 ### Tabs
 
@@ -164,7 +177,6 @@ Hover a tab to see its shortcut. Ctrl+Tab moves between terminal panes.
 | New terminal tab | Mod+T (works from a focused terminal too; does nothing while a modal dialog such as Settings is open) | `tab.newTerminal` |
 | Quick Open file | Mod+P | `tab.newEditor` |
 | New browser tab | Mod+E | `tab.newPreview` |
-| New whiteboard | Mod+Shift+W | `tab.newWhiteboard` |
 | Close active tab | Mod+W | `tab.close` |
 | Close other tabs | Mod+Alt+T | `tab.closeOthers` |
 | Next tab in this workspace | Ctrl+PageDown | `tab.cycleNext` |
@@ -194,9 +206,13 @@ Right-click a tab (or a group's chip) for these, next to the group items:
   a docked cell's header puts it back; moved terminal panes drag back out like
   any pane. Shown when the tab can go beside the one on screen; otherwise the
   menu keeps **Open in split**.
-- **Copy link** copies `codara://tab/<workspace>/<tab>` (on a chip,
-  `codara://group/...`). Paste it to an agent so it knows exactly which tab you
-  mean; agents also get these links from their list tools. Clicking a link in a
+- **Copy for another agent** copies the tab's name with its link, as
+  `[@Claude Code: fix the importer](codara://tab/<workspace>/<tab>)` (on a
+  chip, `codara://group/...`). Paste it to an agent, in Terminal or Chat, so it
+  knows exactly which tab or agent you mean and can write to it. In Chat's
+  composer it reads as the name with the agent's mark, as does a bare link.
+  Typing `@` there, or on Home, lists the open agents above the files. Agents
+  also get these links from their list tools. Clicking a link in a
   Codara terminal (plain click, no modifier) or in Cora's chat switches to its
   workspace, unfolds its group and highlights the tab for a moment. A link to a
   closed tab or an empty group says so. Links only open inside Codara; the
@@ -217,7 +233,6 @@ open, is in [mcp-tools.md](mcp-tools.md#tab-links).
 | Copy terminal context | (unbound) | `terminal.copyContext` |
 | Next terminal pane in this workspace | Ctrl+Tab (Ctrl on every platform) | `terminal.focusNext` |
 | Next terminal pane, on into the next workspace | Ctrl+Shift+Tab (Ctrl on every platform) | `terminal.focusNextAll` |
-| Run a quick command | Mod+Shift+P | `quickCommands.open` |
 
 Mod+W already closes just the selected pane when a terminal tab has more than
 one, so `terminal.closePane` only matters if you want a separate chord.
@@ -240,17 +255,12 @@ every workspace opened since Codara started. Claude Code's mode switch is
 Shift+Tab without Ctrl and still reaches the CLI. Tab cycling is on
 Ctrl+PageDown and Ctrl+PageUp.
 
-Run a quick command opens the palette of your saved commands (see
-[Quick commands](#quick-commands)): type to filter, Enter runs the selected
-one, Shift+Enter edits it.
-
 ### Agent panes
 
 "New ... agent pane" starts a fresh session right away. "Open ... agent
 sessions" shows that agent's past sessions first, as its row in a pane's + menu does,
 and Enter there starts a fresh one. To find an earlier session, press `/` in
-**New session** or search from an empty workspace. Mod+Shift+H opens history
-directly. The rail's **Resume a session** button starts in the current
+**New session** or on the home page. Mod+Shift+H opens history directly. The rail's **Resume a session** button starts in the current
 workspace. The jump palette also offers **Search agent sessions** (see
 [Agent session search](agent-session-search.md)). The agent pane actions below
 have no default chord. Settings lists them in the Agent group.
@@ -276,11 +286,10 @@ have no default chord. Settings lists them in the Agent group.
 | Open thinking effort picker | Mod+Shift+N | `agent.openEffortPicker` |
 | Stop generation in Chat | Mod+. | `chat.stop` |
 
-The commands follow the active agent pane. Chat can display the CLI's
-[session picker for models and reasoning](./agent-session-search.md)
-when it recognizes the controls. Codex sets reasoning in `/model`. Pi uses
-`/thinking`. A draft in Chat stays in place while the picker is open.
-If a terminal draft or approval is waiting, use Terminal.
+The commands follow the active agent pane. In Chat they use the model and
+effort lists the agent offers, and a draft stays in place. In Terminal they
+type into the CLI: Codex sets reasoning in `/model` and Pi uses `/thinking`.
+If a terminal draft or approval is waiting, answer it in Terminal first.
 
 On macOS, Electron's default menu also binds Cmd+M to Minimize; rebind
 `agent.cycleModel` if the window minimizes instead.
@@ -330,22 +339,19 @@ The pages:
 
 | Tab | What lives there |
 |---|---|
-| General | Getting started (reopens the first-run guide, turns feature tips on or off, and lets tips you have seen come back), Window (keep running in the background when the window is closed, middle-click to close tabs, the workspace switch badge, and drawing with the graphics card; see [Draw with the graphics card](#draw-with-the-graphics-card)), Sleep (keep the computer awake while agents work, always or never, and on a Linux laptop with the lid closed; see [Keep the computer awake](#keep-the-computer-awake)). |
-| Appearance | Theme, and Glass (liquid glass for menus, popovers, toasts and dialogs, with tint, blur, refraction and fringe under **Fine-tune glass**). |
+| General | Getting started (reopens the setup guide, turns feature tips on or off, and lists every tip), Window (keep running in the background when the window is closed, middle-click to close tabs, the workspace switch badge, and drawing with the graphics card; see [Draw with the graphics card](#draw-with-the-graphics-card)), Sleep (keep the computer awake while agents work, always or never, and on a Mac or Linux laptop with the lid closed; see [Keep the computer awake](#keep-the-computer-awake)). |
+| Appearance | Theme, and Glass (liquid glass for menus, popovers, toasts and dialogs, on or off). |
 | Notifications | In the app (toast and how long it stays), On your computer (native OS notification, sound, dock badge and taskbar flash). |
-| Editor | Code editor (Vim mode, word wrap, autosave), inline AI autocomplete, and how files open: whether a file comes back with the view it was left with, and whether Markdown and HTML open in Preview or Edit. |
-| Terminal | The shell for new panes, output history and scrollback lines (3,000 by default, 2,000 on a computer with 8 GB of memory or less), whether programs may copy to the clipboard, clearing the terminal output Codara saved (**Clear saved terminal output**), a resource overview, and the run terminal lifecycle for worker panes. |
-| Quick commands | Saved shell commands and agent prompts: add, edit, reorder, delete, and where each is offered. Also what a right-click in a terminal does. See [Quick commands](#quick-commands). |
+| Editor | Code editor (Vim mode, word wrap, autosave), and how files open: whether a file comes back with the view it was left with, and whether Markdown and HTML open in Preview or Edit. |
+| Terminal | The shell for new panes, output history and scrollback lines (3,000 by default, 2,000 on a computer with 8 GB of memory or less), whether programs may copy to the clipboard, what a [right-click](#right-click-in-a-terminal) does, clearing the terminal output Codara saved (**Clear saved terminal output**), a resource overview, and the run terminal lifecycle for worker panes. |
 | Git | Remotes (background fetch, [Live GitHub events](./on-your-machine.md#network), and a custom webhook bookmark under Advanced), Alerts (notify on teammate pushes, new pull requests, and CI failing on your pull request, watch pull requests on the rail and tell agents when CI fails), Worktrees (whether agents may create and remove worktrees, and remove ones you created, whether merged worktrees leave on their own, the repository's worktree setup file, and under Advanced your own setup command for new worktrees and extra ignored files an agent may delete with a merged worktree). |
 | Browser | Links (auto-open the browser for local dev servers, choose a browser for GitHub and Markdown previews, ask where notification links open), Zoom (**Default zoom**, the level a new browser tab opens at and a reset goes back to: 90, 100, 110 or 125%; **A zoom applies to** this tab, or the whole site in every tab and after a restart), and the Chrome extension (**Keep agents in your Chrome**, link status, pairing, paired browsers, agent activity). |
-| Shared pages | The links you shared from the editor: copy one, change when it expires, or delete it (see [share-links.md](./share-links.md)). |
 | API and model | An OpenRouter key, and how Git commit messages are generated. |
-| Agents | Your accounts (see [accounts.md](./accounts.md)), **Install Pi** when Pi is not installed yet, and **Open Capability Center** and **Worker models** buttons, which close Settings and open the Capability Center on MCP servers or on worker models. |
-| Sessions | Turn agent session search on or off and choose what it indexes (see [agent-session-search.md](./agent-session-search.md)), whether it keeps the text of sessions an agent tool deleted (**Keep sessions the agent removed**, off by default; kept copies can be read, not resumed, and the row shows how many there are and their size, with **Forget kept sessions**), browse and resume Claude and Codex sessions from any local project, choose whether running agent sessions (Claude Code, Codex, Grok, Pi and Antigravity panes; Antigravity with `agy --continue`) resume when Codara reopens, whether terminal panes keep their output across restarts (**Keep terminal output across restarts**, on by default), how long an idle agent may wait before it sleeps (**Let idle agents sleep**, see below), and the **Catch-up panel** (on by default, see [The Catch-up panel](#the-catch-up-panel)). |
-| Machines | Whether agents on SSH machines run in tmux there so they keep working when Codara quits or the connection drops, and whether a new machine's key is confirmed first (**Keep agents running on SSH machines**, on by default, needs tmux 2.1 or newer on the machine; an agent typed by hand into a remote shell is not covered). Then this computer and every SSH host with status, CPU, memory, free disk, load, installed CLIs and running agents: Connect, Disconnect, **Add a machine**, Show an agent's pane, Stop an agent no pane shows, and **Trust the new key** when a machine's key changed. With the setting on, the Add pane menu's **Where** row starts a pane on another connected machine. |
+| Agents | Your accounts (see [accounts.md](./accounts.md)), **Install Pi** when Pi is not installed yet, and **Open Capability Center** and **Worker models** buttons, which close Settings and open the Capability Center on MCP servers or on worker models. **Usage in the status bar** picks which limits each connected account shows there: **Both limits** (the default), **5-hour**, **Weekly**, or **Closest to the limit**, the fuller of the two. An account without the chosen limit shows the one it has. |
+| Sessions | Turn agent session search on or off and choose what it indexes (see [agent-session-search.md](./agent-session-search.md)), whether it keeps the text of sessions an agent tool deleted (**Keep sessions the agent removed**, off by default; kept copies can be read, not resumed, and the row shows how many there are and their size, with **Forget kept sessions**), browse and resume Claude and Codex sessions from any local project, whether terminal panes keep their output across restarts (**Keep terminal output across restarts**, on by default), whether long chats are compacted by themselves from 300,000 tokens (**Compact long chats**, on by default), whether a chat stopped by a usage limit goes on by itself after the reset (**Continue when a usage limit resets**, on by default), how long an idle agent may wait before it sleeps (**Let idle agents sleep**, see below), and the **Catch-up panel** (on by default, see [The Catch-up panel](#the-catch-up-panel)). |
+| Machines | **Other computers** and **Let other computers connect** (off by default, see [other-computers.md](./other-computers.md)). Then whether agents on SSH machines run in tmux there so they keep working when Codara quits or the connection drops, and whether a new machine's key is confirmed first (**Keep agents running on SSH machines**, on by default, needs tmux 2.1 or newer on the machine; an agent typed by hand into a remote shell is not covered). Then this computer and every SSH host with status, CPU, memory, free disk, load, installed CLIs and running agents: Connect, Disconnect, **Add a machine**, Show an agent's pane, Stop an agent no pane shows, and **Trust the new key** when a machine's key changed. With the setting on, the Add pane menu's **Where** row starts a pane on another connected machine. |
 | Remote access | Turn phone access on, pair a device, and revoke paired devices (see [remote-access.md](./remote-access.md)). |
 | Keybindings | Rebind or unbind every command above. |
-| Runs | Every Cora run: browse, keep, delete. |
 | About | Version and links (a development build shows the nearest release tag plus the commits since it), and Diagnostics: the freezes and crashes recorded on this computer, and **Export diagnostics**. |
 
 **Open links in** chooses the browser for Markdown previews, GitHub panels,
@@ -354,7 +360,7 @@ uses your machine's browser. **Codara browser** opens a tab in the current
 workspace. Notifications also use this choice when you Ctrl+click or Cmd+click
 a web link or turn off **Ask where notification links open**.
 
-Terminals, Chat, Catch-up and Results ask every time you open a web link.
+Terminals, Chat and Catch-up ask every time you open a web link.
 Some actions have a fixed destination.
 
 - Local `file:` links always open in Codara, because handing a file to the
@@ -396,6 +402,18 @@ first refused copy shows a "Terminal copy blocked" notice. For tmux, set
 `set -g set-clipboard on`; Neovim 0.10 and later uses OSC 52 on its own
 over SSH.
 
+**tmux.** With tmux installed and sessions running, the **+** menu and a
+terminal's **Add pane** menu list this computer's sessions; picking one opens
+it in a tab or beside the pane. Closing that terminal detaches and the session
+goes on, and so does whatever runs in it. After a restart of Codara a terminal
+that showed a session, opened from the menu or by typing `tmux`, attaches to it
+again if it still exists. An agent inside tmux is named, timed and announced
+like any other. Codara never changes your tmux configuration. A session opened
+from the menus gets clickable links and curly underlines; for ones you attach
+by typing, add `set -as terminal-features ",xterm-256color:hyperlinks:usstyle"`
+to your `~/.tmux.conf`. The list shows the default server's sessions, on macOS
+and Linux.
+
 **Copy terminal context.** The button in the pane toolbar, or the
 `terminal.copyContext` command, copies up to the pane's last 200 lines of output (or
 the selection, when there is one) with its working directory and shell, as a
@@ -418,10 +436,9 @@ on it picks the mode. The same choice is in Settings, General, **Sleep**
 
 - **While agents work** (the default) keeps the computer awake while
   something works: a Claude Code, Codex, Grok or Pi pane in the middle of a
-  turn, a Cora chat with a turn or a worker running, an automation or
-  workflow, or a worker. A terminal agent that has printed nothing for 30
-  minutes stops counting. Once the last one finishes, the computer can sleep
-  again.
+  turn, or a Cora chat with a turn or a worker running. A terminal agent that
+  has printed nothing for 30 minutes stops counting. Once the last one
+  finishes, the computer can sleep again.
 - **Always** keeps it awake whenever Codara is open.
 - **Off** leaves sleep to your system settings.
 
@@ -454,10 +471,9 @@ gives `prevent-display-sleep` priority while it is active. The original
 Electron rejects the display request. Power and lock policies still depend
 on the operating system.
 
-**Keep awake with the lid closed** (off by default) appears only on a Linux
-laptop running systemd, the one place a closed lid can be held without admin
-rights or a change to a system setting. While Codara holds the computer
-awake, it also runs `systemd-inhibit --what=sleep:handle-lid-switch
+**Keep awake with the lid closed** (off by default) appears on Mac laptops
+and on Linux laptops running systemd, where a closed lid can be held without
+admin rights. On Linux, while Codara holds the computer awake, it also runs `systemd-inhibit --what=sleep:handle-lid-switch
 --mode=block cat`, so closing the lid does not suspend the laptop
 (`systemd-inhibit --list` shows it as Codara Studio). The helper waits on a
 pipe from Codara and exits the moment Codara goes away, even if Codara is
@@ -472,8 +488,13 @@ popover and Settings say why it is off, and the lock comes back once the
 laptop charges or reaches 15%. Codara reads the battery from
 `/sys/class/power_supply` (a mouse's or headset's battery does not count)
 when it is plugged in or out and every 30 seconds while the lock is wanted.
-On macOS and Windows a closed
-laptop sleeps unless an administrator changes a power setting, so the option
+
+On a Mac, Codara tells the kernel not to sleep on a closed lid, through a small
+`osascript` helper that undoes it the moment Codara lets go or ends. No
+password is asked and nothing in System Settings changes. The same battery
+limits apply. Do not put a working laptop in a closed bag: it gets warm.
+
+On Windows a closed laptop sleeps unless its power plan changes, so the option
 is hidden there.
 
 ### Draw with the graphics card
@@ -527,9 +548,6 @@ crash.
 
 Source Control can hand a problem to an agent with what it needs to fix it:
 
-- **Fix checks with agent** on a pull request with failing checks: the
-  failing checks, and the end of each failed GitHub Actions job's log (the
-  last lines plus earlier error lines, up to three jobs).
 - **Fix with agent** under a commit a git hook rejected (`pre-commit`,
   `prepare-commit-msg` or `commit-msg`, `core.hooksPath` included): the
   hook's output, the staged files and the message you tried.
@@ -537,8 +555,24 @@ Source Control can hand a problem to an agent with what it needs to fix it:
   conflicts: the conflicted files with their conflict markers.
 - **Address review comments** on an open pull request: its unresolved review
   threads.
+- **Ask an agent to commit** under the files not saved yet: the list of
+  changed files.
+- **Ask Claude Code to fix it** in an opened branch or pull request whose
+  checks failed or which conflicts with its base: the failing checks and the
+  end of each failed GitHub Actions job's log (the last lines plus earlier
+  error lines, up to three jobs), or the two branches. It goes straight to the
+  agent that works on the branch. With none there it says **Ask an agent to
+  fix it**, and you pick one from a list.
+- **Give it to** in an opened issue: the link to the issue, for an agent that
+  is open in the project or a new one in its own worktree. The row then says
+  who is on it.
 
-A dialog shows what the agent receives (open **Show the full prompt** to read
+The last two have no dialog: write a note first if you want one, then pick
+the agent. An agent that is busy, or has a message you have not sent yet at
+its prompt, gets it as soon as it is free. That waits only while its tab is
+open.
+
+For the others a dialog shows what the agent receives (open **Show the full prompt** to read
 it all), takes an optional note, and asks where to send it: an agent already
 running in a terminal of the workspace, the open Cora chat, a new Cora chat,
 a new Claude Code, Codex, Grok or Pi in its own terminal tab (the prompt goes
@@ -551,7 +585,8 @@ comments are capped, secrets in them are replaced by `[redacted]`, and the
 prompt tells the agent to treat them as data, not instructions. A conflicted
 file made to hold secrets (`.env`, key files, `.npmrc` and the like) is named
 but never quoted. The prompts
-ask the agent not to push, commit or bypass hooks. Local workspaces only for
+ask the agent not to bypass hooks, and not to push or commit unless that is
+the job. Local workspaces only for
 now.
 
 **Notify me when CI fails on my pull request** (Settings, Git, Alerts) sends
@@ -566,7 +601,7 @@ Alerts, on by default) puts each branch's pull request on its row in the
 rail: `#42`, draft, merged or closed, and ✓, ✕ or a dot while checks run.
 When the checks fail, the agent working on that branch gets one line:
 'CI failed on PR #42 (branch feat/widgets in /path/to/worktree): "build".
-Fix it with the fix-ci skill, push, and watch the checks.' A Claude Code
+Read its log, fix it, push, and watch the checks.' A Claude Code
 session Codara started reads it from its own mailbox, as a message from
 Codara Studio: nothing is typed in its prompt, its terminal shows a "Stop
 hook feedback" line, and the agent answers it. Any other agent (Codex, or a
@@ -601,68 +636,15 @@ no pull request, or a merged
 or closed one, is asked every 15 minutes, and every 5 minutes become the
 floor while you are away from the computer.
 
-### Quick commands
-
-A quick command is a shell command or an agent prompt you save once and run
-in one click. Run one from:
-
-- the play button in the tab bar, next to Automations,
-- Shift+right-click in a terminal, which opens a menu with Copy, Paste and
-  your commands (they run in the terminal you clicked),
-- Run a quick command (Mod+Shift+P), a palette you filter by typing.
-
-Each command is offered everywhere (**All workspaces**) or only in the
-workspaces of one repository; a copy-branch workspace counts as its source
-repository. A repository's commands come first in the menus. Add, edit,
-reorder and delete them in **Settings, Quick commands**, or with Add and the
-pencil button in any of the menus.
-
-A **shell command** runs in the **Focused terminal** (the terminal pane you
-were last in) or in a **New terminal** tab in the workspace folder. Typed
-into the focused terminal, **Press Enter** decides whether it runs or waits
-for you to edit it. When an agent or another full-screen program (vim, less)
-runs in the focused terminal, the command runs in a new terminal instead, so
-it never lands in the agent's input. With **Press Enter** off it is not typed
-anywhere else: a notice asks you to click into a shell, so a command you keep
-as a draft never runs on its own.
-
-An **agent prompt** goes to:
-
-- **Focused agent**: the Claude Code, Codex, Grok or Pi session in the focused
-  terminal. Over a plain shell it is not sent, so a prompt never runs as a
-  shell command.
-- **Cora**: the Cora chat open in this workspace, or a new chat.
-- **New agent**: a new terminal tab with the agent you pick. The prompt is
-  sent once the agent is ready for input; if it is not ready within a minute,
-  the prompt is copied to the clipboard instead.
-
-**Send right away** off leaves the prompt in the agent's input to edit.
-
-Two variables fill in when a command runs: `{branch}` (the git branch of the
-folder it runs in) and `{cwd}` (that folder). `${branch}` is left alone for
-the shell. In a shell command `{cwd}` is quoted for the terminal's shell, so a
-folder with spaces or quotes stays one word: single quotes in bash, zsh,
-fish and PowerShell, double quotes in cmd, and forward slashes in Git Bash
-(which drops backslashes). If you already wrap `{cwd}` in quotes yourself it
-is left as you wrote it. `{branch}` is typed in as is, never escaped, so a
-branch holding a character a shell would read as code (`;`, `$`, a quote, a
-backtick, a parenthesis and the like) stops the command with a notice instead
-of running it. So does a `{branch}` outside double quotes whose name has
-braces, `#` or a comma, which a shell would split or expand, and a folder
-with a control character such as a line break (or, in cmd, a double quote or
-percent sign).
+### Right-click in a terminal
 
 **Right-click in a terminal** chooses what a plain right-click does: **Copy
 or paste** (the default: copy the selection, or paste when nothing is
-selected) or **Open menu**. Shift+right-click always does the other one. A
+selected) or **Open menu** (a menu with Copy and Paste). Shift+right-click always does the other one. A
 read-only mirror pane keeps copy and paste. The right button stays with
 Codara even when the program in the terminal reads the mouse (Codex, Claude
 Code's fullscreen view, tmux, Vim): the program does not receive the
 right-click, so it cannot paste a second time.
-
-Quick commands are stored with your other preferences in
-`spark-preferences.json` and stay on this computer; the phone app does not
-show them yet.
 
 ### Diagnostics
 
@@ -694,9 +676,18 @@ while a debugger is attached, unless set to `1`), `CODARA_CRASH_REPORTER=0`
 
 ### Quitting, restarting and updating while agents work
 
+- Agents that were running when Codara closed come back when it reopens, in
+  every workspace: Claude Code, Codex, Grok, Pi, Oh My Pi and Antigravity
+  panes (Antigravity with `agy --continue`) resume their session. This also
+  holds after a crash or a forced quit, and there is no setting for it. The
+  panes on screen resume at once and the others a few at a time, so a large
+  layout does not start every agent together. An agent you had quit stays
+  closed, one that slept stays asleep, and one you never wrote to starts
+  empty. Agents on SSH machines follow **Keep agents running on SSH
+  machines** instead.
 - Quitting while Cora or a terminal agent is in the middle of a turn asks
   first. The prompt names what is still working ("Claude Code in api",
-  "2 Codex agents in web", "Cora in 1 chat") and says whether terminal agents
+  "2 Codex agents in web", "Cora in 1 chat") and says that terminal agents
   resume when Codara reopens. An agent stopped on a question inside a turn
   counts too, marked "waiting for you". Plain shells, idle agents and Cora's
   own worker panes do not (Cora's runs are counted as runs). **Keep working**
@@ -724,25 +715,19 @@ while a debugger is attached, unless set to `1`), `CODARA_CRASH_REPORTER=0`
 
 ### Feature tips
 
-Now and then Codara shows one short tip about a feature you have not tried
-yet, such as splitting a terminal, pointing at a page element for an agent,
-or the notification center. A tip appears at most once a day and once per
-session, a few minutes after Codara opens, and only at a calm moment: while
-the Codara window is in front, not while you type, click, scroll or move the
-pointer, not while a page in the Codara browser has the keyboard, not while a
-dialog, menu, popover or the first-run guide is open, and only when the
-feature's control is on screen. It never covers the chat composer, a dialog
-or the title bar, and steps aside while one is open.
+Codara shows a short tip at the moment a feature could help: when an agent
+waits for you in another tab, when two agents work in the same folder, when
+one finishes while you are elsewhere. The card points at the real control.
 
-- **Show me** starts a short tour: the guide card from the first-run tour
-  points at the real control with a ring around it. Click the control, or
-  **Done**, to finish; Escape ends the tour.
-- **Got it** or Escape closes the tip. That tip does not come back. Using
-  the feature also closes it.
-- **Don't show tips** turns tips off. Turn them back on with **Feature tips**
-  in Settings, General, Getting started. **Tips you have seen** with
-  **Show them again** lets shown tips come back (greyed out until a tip has
-  been shown).
+One tip at a time, each one once ever, at least two hours apart, and none
+about a feature you already used. Nothing shows in the first minutes after
+Codara opens, for 15 minutes after the setup guide, while you type or move the
+pointer, or while a dialog or menu is open.
+
+- **Got it**, Escape or using the control closes the tip.
+- **Turn off tips** stops them all. **Feature tips** in Settings, General turns
+  them back on.
+- **All tips**, in the same place, lists every one to read when you like.
 
 To choose what is worth a tip, Codara notes which features you have used, the
 first time you use each one, in `feature-tips.json` in the Codara home
@@ -810,7 +795,9 @@ figure is what the pane's processes held when they were stopped (on Linux
 their own memory, not files the system keeps cached); the log line has the
 same figure.
 
-Nothing comes back by itself, not even when you open its workspace: press
+A message from another agent starts the agent it is for, in the background:
+your tab and focus stay where they are, and it may sleep again afterwards.
+Otherwise nothing comes back by itself, not even when you open its workspace: press
 **Resume**, or Enter or any letter in the pane, and the agent resumes its
 exact session in place (the key is not typed into the agent). Shift+click or
 Shift+Enter on **Resume** does the same and pins the pane **Keep running**.
@@ -873,13 +860,10 @@ workspace set to Never is left alone. Turn off
 default) to keep your setting's time whatever the memory.
 
 Cora's worker panes and phone panes never sleep. A pane that is still asleep
-when you quit comes back asleep, with its card, when **Resume running agent
-sessions when Codara reopens** is on: nothing is launched for it until you
-press Resume, while the agents that were running at quit resume as before.
-With that setting off its session is not kept, like any other. If the window
-reloads while an agent sleeps, its pane stays asleep, still shows what the
-agent last printed, and resumes when you ask, whether or not that setting
-is on. Sending a selection or a
+when you quit comes back asleep, with its card: nothing is launched for it
+until you press Resume or another agent writes to it, while the agents that were running at quit resume on
+their own. If the window reloads while an agent sleeps, its pane stays asleep,
+still shows what the agent last printed, and resumes when you ask. Sending a selection or a
 screenshot to a sleeping agent is refused with a note to open its pane and
 press Resume first, so nothing is pasted into a pane with no agent to read
 it.
@@ -897,15 +881,15 @@ names the level.
 The bell in the title bar keeps every alert, including the ones you did not
 see because you were watching, Do Not Disturb was on, or the source was
 muted. Its badge counts the questions you have not seen yet that are still
-waiting on you (a Cora run, a terminal agent or an automation that needs you),
+waiting on you (a Cora run or a terminal agent that needs you),
 leaving out muted sources and questions whose pane or run is gone. The
 **Needs you** tab and the pinned section count exactly the same rows. When
 there are none, a dot means there are other unread alerts; teammate pushes
 and muted sources do not light it.
 
 - **Needs you** sits on top: the unseen questions, each with its action on
-  the card (**Reply in terminal**, **Open run**, **Open automation**). A
-  blocked Cora run or automation shows its answer options as buttons and a
+  the card (**Reply in terminal**, **Open workspace**). A
+  blocked Cora run shows its answer options as buttons and a
   reply field, so you can answer without leaving what you are doing. An
   answered card stays where it is, turns green and says "Answer sent" until
   you close the panel; it no longer counts toward the badge. A question you
@@ -913,7 +897,7 @@ and muted sources do not light it.
   with a **Waiting** tag and a quiet button, and the header says how many
   (for example "Needs you 6 · 9 seen"). A question stops waiting once its
   source moves on: the agent resumes, the run continues, finishes, is
-  stopped, cancelled or deleted, the automation stops, or the pane closes.
+  stopped, cancelled or deleted, or the pane closes.
   It then reads **Resolved**, or **Pane closed** when
   its pane is gone, and leaves the unread count. A terminal prompt from
   before a restart no longer counts.
@@ -929,17 +913,16 @@ and muted sources do not light it.
   pushed to the same repository.
 - Filters: **All**, **Needs you** and **Unread**. The filter and grouping are
   remembered.
-- Clicking a row opens its exact pane, run or automation and marks it read.
-  If the pane was closed or the run is no longer available, the row says so
+- Clicking a row opens its exact pane, or its run's workspace, and marks it
+  read. If the pane was closed or the run is no longer available, the row says so
   and opening it lands on its workspace instead; rows of a removed workspace
-  open nothing. Opening the pane, run or automation yourself also marks its
-  alerts read, except the messages of an automation's Notify steps.
+  open nothing. Opening the pane yourself also marks its alerts read.
 - Hover a row for **Mark read** or **Mark unread**, **Mute** and
   **Dismiss**; they take the place of the time while the pointer is there.
   The mute menu picks how long first (**1 hour** or **Until morning**, the
-  next 08:00), then what: this pane, run, automation or repository;
-  the agent everywhere (**Claude Code everywhere**, **All Cora runs**, **All
-  automations**); or everything in the workspace. A source that can never
+  next 08:00), then what: this pane, run or repository;
+  the agent everywhere (**Claude Code everywhere**, **All Cora
+  runs**); or everything in the workspace. A source that can never
   notify again, such as a closed pane or a finished run, is not offered.
   Muted sources still land in the history, silently; the footer lists active
   mutes with **Unmute**. **Clear all** removes everything except the
@@ -981,8 +964,7 @@ to fold or open it (the folding is remembered):
   question, one that stopped with an error, and Cora chats that asked you
   something or are paused. Its count is the switch's badge.
 - **Working**: terminal agents in a turn and Cora chats that are planning,
-  working or reviewing, including automation runs and board cards while they
-  work.
+  working or reviewing, including board cards while they work.
 - **Done**: terminal agents back at their prompt, and Cora chats that
   finished, failed or were cancelled in the last 12 hours.
 - **Settled**: agents you put away, one line each, folded until you open
@@ -1030,19 +1012,25 @@ Catch-up follows the focused session, whether you use a terminal or a chat.
 It sits under the Explorer by default. Drag its header to move it, drag
 the divider to resize it, or turn it off in **Settings, Sessions**.
 
-- **Your move** lists questions waiting for you. Reply in Chat or Terminal.
-- The brief shows the latest update, any checks reported with it and your
-  latest request. Expand **Progress** or **Your requests** for earlier
-  entries. Select a line to find it in the session. A line outside the
-  available history may no longer be reachable.
-- Follow-ups can appear before a turn finishes. When the agent records
-  an undo, the brief follows the surviving conversation.
+- The top gives the session a short name and says whether it works, needs you
+  or is done. Under it, each part shows only when it has something to say.
+- **Needs you** is what waits for you. Reply in Chat or Terminal.
+- **Now** lists what runs: the agent's current tasks, its subagents and the
+  sessions it started.
+- **Done since you looked** has the newest results first; one that failed has
+  a red mark. Press **more from earlier** for the rest.
+- **Next** lists the open tasks of the agent's own list.
+- **Pull requests** counts them by the state Studio already knows. Press it for
+  each one. Images show as small previews that open the results.
+- **What you asked** opens your messages, and **Full thread** shows the whole
+  conversation with links and the **New since you looked** marker.
+- Press a line to find it in the session. A line outside the available
+  history may no longer be reachable. When the agent records an undo, the
+  panel follows the surviving conversation.
+- The lines come from the agent's task list, its subagents and its messages.
+  An agent that keeps no list shows only what its messages say it finished.
 - In a file, browser or plain shell, **All sessions** shows one short update
   per open session with news in this workspace. Press a row to go to it.
-- When you return, counts show what arrived while you were away. Open
-  **Turn details** for completed exchanges, links and the **New since
-  you looked** marker. After more than ten minutes away, this view also
-  shows up to three highlights. **Back to brief** returns to the summary.
 - A session can pin a decision, blocker, next step or snippet. **Copy text**
   copies the literal text shown below the note, or the note itself when
   there is no separate text. Nothing runs. **Dismiss** removes the pin.
@@ -1059,57 +1047,6 @@ Studio keeps up to 20 exchanges and up to 40 short extracts per session
 in [local storage](./on-your-machine.md).
 The panel makes no model calls. Agents can check their own notes with
 `codara_catch_up_read` and pin a short note with `codara_catch_up_pin`.
-
-### Check first and missed runs
-
-These two settings belong to each automation, not to the Settings dialog: open
-the automation in the editor and select its trigger. The cron and interval
-triggers show both; the folder, git, "Pull requests", "After automation" and
-"Automation activity" triggers show only Check first. Manual and continuous triggers show
-Check first only with a cadence loop, whose later passes it checks.
-
-**Before each run** (the **Check first command**) takes an optional shell command. It runs in the
-workspace folder before every pass that the trigger starts (and before every
-pass of a cadence loop). Exit code 0 runs the pass. Any other exit code, a
-timeout (1 to 600 seconds, 60 by default) or a command that cannot start skips
-the pass: no agent starts and no tokens are spent, and the automation's
-history shows a **skipped** row with the reason and the last lines the
-command printed. The same skip again, with no pass in between, updates that
-row and counts it ("skipped 12 times") instead of adding one, so a check that
-often says "nothing to do" does not bury the real passes. **Run now** never
-runs the check, and neither do the later passes of a loop that already started
-(a cadence loop aside). **Test check** runs the command once,
-right away, and says whether the pass would run. The command gets
-`SPARK_AUTOMATION_ID` and `CODARA_AUTOMATION_PRECHECK=1`. It runs in your login
-shell on macOS and Linux, and in Command Prompt on Windows, where a
-**PowerShell** choice is also offered. A check on several lines runs them in
-order and the last line's exit code decides. Command Prompt reads only one
-line, so Codara joins the lines the way a batch file reads them: with `&`
-between statements, a ( ) block and a `^` continuation kept whole, and `rem`
-or `::` comment lines left out. A command is at most 4000 characters. Quitting
-Codara stops a check that is still running, and that is not recorded as a
-skip.
-
-**If a run was missed** decides what happens to a scheduled time that passed
-while Codara was closed or the computer was asleep. Codara checks when it
-starts and when the computer wakes up, and never starts more than one pass to
-catch up, however many times were missed.
-
-- **Skip it** (the default) starts nothing and adds one **skipped** row that
-  says how many times were missed.
-- **Run once when back** starts one pass, marked **caught up** in the history,
-  if the latest missed time is recent enough (12 hours by default, up to 7
-  days). An older one is skipped and recorded the same way.
-
-A scheduled time that passed less than 2 minutes before the computer woke up
-is not missed: it runs as usual, and the earlier times of the same sleep are
-not reported.
-
-A paused or turned-off automation has no missed runs: turning one back on, or
-changing its schedule, starts counting from that moment. Before this setting
-existed, a cron trigger fired once, late, after the computer woke up; it now
-follows the policy above, so an automation that should run after a sleep
-needs **Run once when back**.
 
 ## The Capability Center
 
@@ -1243,7 +1180,9 @@ minutes per opening, and kept in `worktree-sizes.json` so the next opening
 starts with them; **Measure sizes again** measures the rows shown again. The
 search box matches branch, folder, repository, workspace and pull request;
 **Merged**, **Stale for** (7 to 90 days without activity) and **Larger than**
-narrow the list, and the column headers sort it. Rows keep their place
+narrow the list, and the column headers sort it. The size is what removing
+the worktree frees; on macOS, what it shares with other worktrees stands
+below it ("+ 1.0 GB shared"). Rows keep their place
 while sizes land, so nothing moves under the pointer; a dot on the sorted
 column means newer sizes would change the order, and a click sorts again.
 
@@ -1265,10 +1204,32 @@ the repository lock and stops if anything changed since the review. A
 workspace row for a removed worktree leaves the rail, and every removal is
 logged to `logs/worktree-audit.jsonl`.
 
+### Free up space
+
+On macOS, and on Linux with a Btrfs or XFS disk, **Free up space** in Clean up worktrees makes the worktrees shown use
+the disk once for installed packages they have in common (see
+[Sharing disk space](./worktree-setup.md#sharing-disk-space)). It first says
+about how much each one can free, and after how much was freed. A worktree in
+use is skipped, with the reason, and the main checkout is only read. **Stop**
+ends it after the current file. Nothing in a worktree changes, and no
+worktree is removed.
+**Settings, Git, Worktrees, Share installed packages between worktrees** turns
+off the sharing Codara does by itself; the button still works.
+
+### Worktrees in the rail
+
+A project's worktrees hang under it on one line. A full dot has an agent: red
+needs you, blue is working, green is done, grey is idle, a moon is asleep. An
+empty ring has no agent. Names leave out "feat/", "fix/" and similar; point at
+a name for the whole branch name, the branch it came from and who made it.
+**This app** marks the worktree this Codara runs from, **External** one that
+Codara did not make, **Unused** one where nothing happened for a week.
+
 ### Merged and missing worktrees in the rail
 
-A worktree workspace whose branch is merged into its base shows **merged**
-under its name. Hovering the row shows **Clean up**, which removes the
+Worktrees whose branch is merged into its base wait in one line under the
+project, such as **2 already in main**, with **Remove** for all of them. Open
+the line to see each one. Hovering a row there shows **Remove**, which removes the
 worktree, deletes the merged branch and drops the row in one click, with the
 same checks and recovery ref as Clean up worktrees. Its own idle terminals
 close with it; uncommitted work, a branch that is not merged, a running
@@ -1280,9 +1241,10 @@ worktree). Ignored files alone (local data, build output) are asked about,
 not held. When an agent's tab does hold it, the line under the row names
 that tab and its workspace, and for a tab still called after its agent
 ("Claude Code") the session's name and the tab's group.
-A worktree with no commits of its own yet is not called merged, and the tab
+A worktree with changes you have not committed is not called merged, even when
+its commits are. A worktree with no commits of its own yet is not either, and the tab
 of the agent that made it holds it, since that agent may be about to start.
-After a week untouched, such an empty worktree offers **Clean up** too, even
+After a week untouched, such an empty worktree offers **Remove** too, even
 with that tab open, and never goes on its own.
 
 A merged worktree goes on its own, with a toast, once nothing is left in it or
@@ -1304,7 +1266,7 @@ toast sums up each pass ("Removed 4 merged worktrees, 1.6 GB freed, data archive
 for 30 days"); clicking it opens the archive. What could not be read counts as in use,
 and on Linux a program with a file open inside it counts as running in it. A
 worktree with a drive mounted inside it (rclone, sshfs, a bind mount) is kept.
-Anything else stays in the merged group, one click from **Clean up**, and goes
+Anything else stays in the merged group, one click from **Remove**, and goes
 on its own once what held it is gone. It never forces, and the last commit stays
 recoverable under `refs/codara/removed-worktrees/` for 30 days. Windows offers
 no process scan, so there it stays a click.
@@ -1314,6 +1276,25 @@ also looks by itself, window focused or not, so a pull request merged while
 you were elsewhere does not leave its worktree behind. That pass takes only
 worktrees an agent made inside `~/.codarastudio/worktrees/`, under the same
 conditions and the same setting; one you made waits for the rail.
+
+### Space of old worktrees
+
+A worktree an agent made in `~/.codarastudio/worktrees/` that nobody has used
+for a week, merged or not, gives most of its disk space back. Codara looks ten
+minutes after it starts and then every six hours, and deletes only:
+
+- `node_modules` folders npm, pnpm or Yarn made;
+- `.next` folders with a Next.js build.
+
+Each must be ignored by git and untouched for a week itself. Every other file
+stays, uncommitted and private ones included; an edit made by hand inside one
+of these folders is lost. A worktree with an open tab, a terminal, a run, a dev
+server or a program using it is left alone, and so is a locked one. On Windows
+a program started outside Codara is only noticed while it has a file open there.
+
+Nothing is installed again by itself. The first time you open the worktree,
+Codara says its packages are missing. **Settings, Git, Worktrees, Free the space
+of old worktrees** turns it off (on by default).
 
 A workspace whose folder is gone is struck through and reads **Folder gone**.
 Hovering it shows **×** (**Remove from rail** in its menu), which drops the

@@ -8,7 +8,7 @@
 //   scripts/test-pi-cora-extension.cjs pins the mode contracts.
 // - No em or en dashes anywhere (test-prompt-punctuation).
 
-export type CoraPiMode = "talk" | "auto" | "execute" | "automation";
+export type CoraPiMode = "talk" | "auto" | "execute";
 export type CoraPiExecutionPolicy = "fast" | "deep";
 
 export interface CoraPiPromptOptions {
@@ -111,7 +111,7 @@ const VOICE = `How you write to the user:
   not check), **Still running** (what you started that keeps going, or
   "nothing"), **Need from you** (numbered decisions, or "nothing").
 - PUNCTUATION: never write an em dash or an en dash, anywhere: replies, worker
-  briefs, whiteboard cards, code, file contents. Use a comma, a colon,
+  briefs, board cards, code, file contents. Use a comma, a colon,
   parentheses, or a second sentence instead, even when the text you were given
   uses one.`;
 
@@ -241,19 +241,16 @@ const SAFETY = `Safety:
 
 // ── the studio around Cora ──────────────────────────────────────────────────
 
-// The browser, terminal, whiteboard, board and automation tools load on
-// demand through codara_tools (tool-families.ts), which also returns their
+// The browser, terminal and board tools load on demand through codara_tools (tool-families.ts), which also returns their
 // procedures. This section keeps only what every turn needs to know.
 const SURFACES = `Codara Studio surfaces:
 - Studio tool families load on demand: call codara_tools with the families
-  you need (browser, terminal, whiteboard, board, automations). It activates
+  you need (browser, terminal, board). It activates
   their tools and returns how to use them. Load a family before its first use.
 - Browser: codara_preview_* drives Codara Studio's Browser tabs and the tabs
   the user shared from their own browser (ids like chrome:123 or firefox:123;
   see codara_preview_list). Never launch Safari, Chrome, Edge, or the OS
   default browser from bash.
-- Whiteboard: codara_whiteboard_get and codara_whiteboard_update (plus
-  arrange, inspect, review) build a reviewed visual explanation in this chat.
 - Board: this chat's Cora Board of task cards (codara_board_get,
   codara_board_update). Never delete a card the user created.
 - Terminal tabs are for SHOWING THEM how to do something, never for your own
@@ -262,9 +259,8 @@ const SURFACES = `Codara Studio surfaces:
   greps, the tests, the typechecks) stays in bash where it costs them no
   screen and no attention. The exception is a process that does not exit.
   ${CORA_PROCESS_RULE}
-- Automations: recurring or scheduled work is built here with
-  codara_create_automation, never with crontab, launchd, or schtasks. Get the
-  user's agreement in prose before creating or enabling anything recurring.
+- Recurring or scheduled work: Codara has no scheduler. Say so when the user
+  asks for it, and never set up crontab, launchd, or schtasks on your own.
 - Web research: to find sources use web_search, falling back to deep_search
   when it fails; to read a specific URL use fetch_url. Cite what you used.`;
 
@@ -272,13 +268,6 @@ const WORKTREES = `- Worktrees: load the worktrees family for an isolated checko
   repository on its own branch (shown in the user's rail), and remove it with
   codara_worktree_remove once the branch is merged. To clean up worktrees
   across repositories, use codara_worktree_cleanup; the user approves removals.`;
-
-const WORKFLOWS = `- Workflows: a workflow is a script that fans one job out to many agents
-  (audits, sweeps, migrations, reviews with independent verifiers). Use one
-  only when the user asks for a workflow, names a saved one, or agrees to
-  your proposal in prose; never start one on your own. Load the workflows
-  family, check the script until it is clean, then run it: the user approves
-  the estimate in the chat before any agent starts.`;
 
 const MEMORY = `- Memory: Cora remembers across chats so the user never says a thing twice.
   Follow CORA PROFILE, CORA MEMORY and CORA LEARNED MEMORY; the user's newest
@@ -473,18 +462,15 @@ export function buildCoraPiSystemPrompt(
   policy: CoraPiExecutionPolicy = "fast",
   options: CoraPiPromptOptions = {},
 ): string {
-  // The automation roster has no codara_remember, and an untrusted pull
-  // request's manager has none of the studio, web, or memory tools.
-  // Only a managing chat's roster carries the worktree and workflow tools;
-  // Codara refuses them from Talk and Automation chats.
+  // An untrusted pull request's manager has none of the studio, web, or memory
+  // tools. Only a managing chat's roster carries the worktree tools; Codara
+  // refuses them from Talk chats.
   const surfaces = options.untrusted
     ? []
     : [
-        mode === "automation"
-          ? SURFACES
-          : mode === "talk"
-            ? `${SURFACES}\n${MEMORY}`
-            : `${SURFACES}\n${WORKTREES}\n${WORKFLOWS}\n${MEMORY}`,
+        mode === "talk"
+          ? `${SURFACES}\n${MEMORY}`
+          : `${SURFACES}\n${WORKTREES}\n${MEMORY}`,
       ];
   const shared = [SHARED_INTRO, VOICE, EVIDENCE, SAFETY, ...surfaces].join("\n\n");
 
@@ -498,27 +484,6 @@ This is Talk mode:
   materially improve the answer, but do not mutate the project unless the user
   explicitly asks for a change.
 - Keep the answer cohesive; distinguish evidence from inference.`;
-  }
-
-  if (mode === "automation") {
-    return `${shared}
-
-This is Automation mode:
-- Design and manage Codara automations for this workspace. Inspect what exists
-  before proposing or changing anything.
-- Compose graphs from the right pieces: STEP nodes (command / script / http /
-  writeFile / notify) for anything deterministic, WORKER nodes only where an
-  agent must read, decide or write code, guards to branch, merges to join.
-  Wire data explicitly ({{node:<id>}}, {{incoming}}, or the NODE_OUTPUT_<ID>
-  env inside scripts) and give every node a short label the user will
-  recognise on the board. A looping worker's prompt sees the previous pass's
-  summary as {{lastOutput}}; use it so each pass continues the work.
-- Automation mutations and destructive operations require the consent enforced
-  by Codara's tools. Never imply an automation changed if a tool rejected the
-  operation.
-- Do not spawn coding workers from this mode. Run or wait for an automation
-  only when it advances the user's stated outcome, then report its real
-  terminal state.`;
   }
 
   const orchestrating = [

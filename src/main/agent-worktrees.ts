@@ -76,7 +76,7 @@ import { parseGitHubRemoteUrl } from "./github-ci-watch";
 // No Electron import: the socket passes every app dependency in, so the unit
 // suite drives this module against throwaway repositories.
 
-export type WorktreeCallerRole = "manager" | "studio" | "talk" | "worker" | "automation";
+export type WorktreeCallerRole = "manager" | "studio" | "talk" | "worker";
 
 export interface WorktreeCaller {
   role: WorktreeCallerRole;
@@ -345,7 +345,7 @@ export const REGENERABLE_IGNORED_PATTERNS: readonly string[] = [
 export const WORKTREE_MESSAGES: Record<WorktreeCode, string> = {
   WORKTREE_DISABLED: "agent worktrees are turned off in Settings > Git",
   WORKTREE_FORBIDDEN:
-    "worktree changes are unavailable to workers, automation and talk chats, and finished runs",
+    "worktree changes are unavailable to workers and talk chats, and finished runs",
   WORKTREE_NO_WORKSPACE: "could not tell which Codara workspace you run in",
   WORKTREE_REMOTE_UNSUPPORTED: "worktrees are not supported for SSH workspaces yet",
   WORKTREE_NOT_A_REPO: "your workspace is not a git repository",
@@ -394,7 +394,7 @@ export const WORKTREE_MESSAGES: Record<WorktreeCode, string> = {
 
 export const WORKTREE_HINTS: Partial<Record<WorktreeCode, string>> = {
   WORKTREE_DISABLED: "ask the user",
-  WORKTREE_FORBIDDEN: "call it from a terminal or Cora chat of your own workspace; workers and automations cannot change worktrees",
+  WORKTREE_FORBIDDEN: "call it from a terminal or Cora chat of your own workspace; workers cannot change worktrees",
   WORKTREE_REMOTE_UNSUPPORTED: "use a local workspace; pass workspace: a local repository's id or folder",
   WORKTREE_BRANCH_NOT_FOUND: "check the name with git branch -a, or drop checkout:true to make a new branch",
   WORKTREE_BASE_NOT_FOUND: "pass base: a branch, tag or commit that exists, or leave it out to fork from the default branch",
@@ -795,9 +795,10 @@ const PACKAGE_MANIFESTS = [
 
 // Folders a tool writes again beside its own configuration, at any depth
 // (the root included): Terraform's .terraform/ next to the lock file
-// terraform init writes, holding only what init writes there. Only beside
-// that file and with nothing else in it, so a hand-made folder of that name,
-// or a note left in one, is asked about.
+// terraform init writes, or to the configuration it reads, holding only what
+// init writes there. Only beside one of those files and with nothing else in
+// it, so a hand-made folder of that name, or a note left in one, is asked
+// about.
 interface ToolOutputDir {
   beside: readonly string[];
   holds: readonly string[];
@@ -808,11 +809,15 @@ interface ToolOutputDir {
 const TOOL_OUTPUT_WALK_LIMIT = 5_000;
 
 // What terraform init writes below .terraform/: provider binaries
-// (terraform-provider-*, with lock.json in the old plugins/ layout) or links
-// into its plugin cache under providers/ and plugins/, and under modules/
+// (terraform-provider-*, with lock.json in the old plugins/ layout), the
+// documents packed beside them, or links into its plugin cache under
+// providers/ and plugins/, and under modules/
 // its modules.json beside one folder per module that file names, each a
 // clone (checked on its own: isPristineModuleDownload). Anything else, or a
 // walk cut short, is someone's.
+const PROVIDER_BINARY = /^terraform-provider-/;
+const PROVIDER_DOCUMENT = /^(?:LICENSE|README|CHANGELOG|NOTICE)(?:\.(?:md|txt))?$/;
+
 function terraformOutputOnly(absolute: string): boolean {
   let budget = TOOL_OUTPUT_WALK_LIMIT;
   const entries = (dir: string) => {
@@ -828,10 +833,12 @@ function terraformOutputOnly(absolute: string): boolean {
       const dir = stack.pop()!;
       const children = entries(dir);
       if (!children) return false;
+      const unpacked = children.some((child) => child.isFile() && PROVIDER_BINARY.test(child.name));
       for (const child of children) {
         if ((budget -= 1) < 0) return false;
         if (child.isDirectory()) stack.push(join(dir, child.name));
-        else if (!child.isSymbolicLink() && !/^terraform-provider-/.test(child.name) && child.name !== "lock.json") return false;
+        else if (child.isSymbolicLink() || PROVIDER_BINARY.test(child.name) || child.name === "lock.json") continue;
+        else if (!unpacked || !PROVIDER_DOCUMENT.test(child.name)) return false;
       }
     }
   }
@@ -965,7 +972,7 @@ function moduleFolders(manifest: string): Set<string> | null {
 
 const TOOL_OUTPUT_DIRS: Readonly<Record<string, ToolOutputDir>> = {
   ".terraform": {
-    beside: [".terraform.lock.hcl"],
+    beside: [".terraform.lock.hcl", "main.tf"],
     holds: ["providers", "modules", "plugins", "plugin_path", "terraform.tfstate", "environment"],
     deep: terraformOutputOnly,
   },
@@ -1286,15 +1293,13 @@ const RECOVERY_REF_SUFFIXES = 20;
 
 export async function saveRecoveryRef(repoRoot: string, base: string, oid: string): Promise<string | null> {
   const nameFor = (n: number) => (n === 1 ? base : `${base}-${n}`);
-  let newest = 0;
-  let newestOid: string | null = null;
-  for (let n = 1; n <= RECOVERY_REF_SUFFIXES; n += 1) {
-    const at = await revParse(repoRoot, nameFor(n));
-    if (at) {
-      newest = n;
-      newestOid = at;
-    }
-  }
+  const names = Array.from({ length: RECOVERY_REF_SUFFIXES }, (_, i) => nameFor(i + 1));
+  // One read for all names. A name also matches the refs below it, so only
+  // exact names count.
+  const listed = await readGitText(repoRoot, ["for-each-ref", "--format=%(objectname) %(refname)", ...names]);
+  const oids = new Map(listed.split(/\r?\n/).map((line) => [line.slice(line.indexOf(" ") + 1), line.slice(0, line.indexOf(" "))]));
+  const newest = names.reduce((last, name, i) => (oids.has(name) ? i + 1 : last), 0);
+  const newestOid = oids.get(nameFor(newest));
   if (newest && newestOid === oid) return nameFor(newest);
   for (let n = newest + 1; n <= RECOVERY_REF_SUFFIXES; n += 1) {
     const ref = nameFor(n);
@@ -1319,7 +1324,7 @@ export async function gateCaller(
   if (options.mutation && preferences.agentWorktreesEnabled === false) {
     return refusal("WORKTREE_DISABLED");
   }
-  if (caller.role === "worker" || caller.role === "automation") {
+  if (caller.role === "worker") {
     return refusal("WORKTREE_FORBIDDEN", undefined, { reason: `${caller.role} sessions cannot manage worktrees` });
   }
   if (!caller.runId) return { preferences };
@@ -1332,9 +1337,6 @@ export async function gateCaller(
   if (!run) return refusal("WORKTREE_FORBIDDEN", undefined, { reason: "the calling run was not found" });
   if (TERMINAL_RUN_STATUSES.has(run.status)) {
     return refusal("WORKTREE_FORBIDDEN", undefined, { reason: `the calling run is ${run.status}` });
-  }
-  if (run.automationId) {
-    return refusal("WORKTREE_FORBIDDEN", undefined, { reason: "automation runs cannot manage worktrees" });
   }
   return { run, preferences };
 }
@@ -2298,29 +2300,39 @@ interface VerifyOptions {
 /** How long the tab of the agent that made a worktree must be quiet before it stops holding finished work. */
 export const MAKER_IDLE_MS = 30 * 60_000;
 
+// Moves of a branch that commit nothing, by their words in its reflog.
+const FOLLOWS_BASE = /: Fast-forward$|^reset: |^[Bb]ranch: |^rebase\b.*(?:\(finish\)|finished)/;
+
 /**
  * Whether the worktree's own work is in its base: merged by a pull request
  * or by content, or merged as an ancestor with a commit of its own. A
  * worktree with no commit of its own yet reads as merged too, but its agent
  * has not started, so its open tab still holds it. Its own commit is a head
- * past the commit its branch was created at (the branch's reflog); without
+ * past the commit its branch was created at (the branch's reflog), reached
+ * by more than following the base; a new branch in a used folder starts at
+ * work already merged, however that was proved. Without
  * a reflog, a head committed in a later second than the worktree was made.
  */
 export async function finishedWork(
   repoRoot: string,
-  merge: { state: string; proof?: string },
+  merge: { state: string; proof?: string; pullRequest?: { headRefName?: string } },
   head: string | null,
   branch: string | null,
   workspaces: readonly Workspace[],
 ): Promise<boolean> {
   if (merge.state !== "merged") return false;
-  if (merge.proof !== "ancestor") return true;
+  // Its own pull request says whose work it is, also after a move to a better name.
+  if (branch && merge.proof === "pull-request" && merge.pullRequest?.headRefName === branch) return true;
+  const reused = branch !== null && workspaces.length > 0 && workspaces.every((workspace) => workspace.copyBranch?.branch !== branch);
+  if (merge.proof !== "ancestor" && !reused) return true;
   if (!head) return false;
   if (branch) {
-    const log = await readGitText(repoRoot, ["reflog", "show", "--format=%H", `refs/heads/${branch}`, "--"]);
-    const start = log.split("\n").filter((line) => /^[0-9a-f]{40,64}$/i.test(line)).pop();
-    if (start) return start.toLowerCase() !== head.toLowerCase();
+    const log = await readGitText(repoRoot, ["reflog", "show", "--format=%H %gs", `refs/heads/${branch}`, "--"]);
+    const moves = log.split("\n").map((line) => /^([0-9a-f]{40,64})(?: (.*))?$/i.exec(line)).filter((move) => move !== null);
+    const start = moves.pop()?.[1];
+    if (start) return start.toLowerCase() !== head.toLowerCase() && moves.some((move) => !FOLLOWS_BASE.test(move[2] ?? ""));
   }
+  if (merge.proof !== "ancestor") return true;
   const made = workspaces.map((workspace) => Date.parse(workspace.copyBranch?.createdAt ?? "")).filter(Number.isFinite);
   if (!made.length) return false;
   const seconds = Number(await readGitText(repoRoot, ["log", "-1", "--format=%ct", head]));
@@ -2338,7 +2350,7 @@ export interface RemovalVerdict {
   target: string | null;
   targetCommit: string | null;
   proof?: MergeProof;
-  pullRequest?: { number: number; url: string };
+  pullRequest?: { number: number; url: string; headRefName?: string };
   mergeStatus: "merged" | "unmerged" | "unknown" | "unchecked";
   // Not merged, but given up by the agent that made it and asks to remove
   // it: its pull request was closed without merging, none is open, and the
@@ -2837,7 +2849,7 @@ export async function verifyRemovable(
     if (switched) block("WORKTREE_BRANCH_MISMATCH");
     if (verdict.archive.length) block("WORKTREE_IGNORED_FILES");
     const finished = await finishedWork(
-      scope.repoCwd, { state: verdict.mergeStatus, proof: verdict.proof }, verdict.tip, copy.branch, [workspace],
+      scope.repoCwd, { state: verdict.mergeStatus, proof: verdict.proof, pullRequest: verdict.pullRequest }, verdict.tip, copy.branch, [workspace],
     ).catch(() => false);
     const kept = isKeptBranch(copy.branch, verdict.target);
     if (!finished || !verdict.proof || kept) {
@@ -2914,7 +2926,7 @@ export async function verifyRemovable(
     const ownerInside = allPanes.includes(ownerPane) || ownerShellInside || !processesKnown;
     const finished =
       (ownerIdle || !ownerInside) &&
-      (await finishedWork(scope.repoCwd, { state: verdict.mergeStatus, proof: verdict.proof }, verdict.tip, switched ?? copy.branch, [workspace]).catch(
+      (await finishedWork(scope.repoCwd, { state: verdict.mergeStatus, proof: verdict.proof, pullRequest: verdict.pullRequest }, verdict.tip, switched ?? copy.branch, [workspace]).catch(
         () => false,
       ));
     if (finished) verdict.blockers = verdict.blockers.filter((code) => code !== "WORKTREE_OWNED_BY_LIVE_AGENT");

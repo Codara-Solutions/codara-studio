@@ -1,6 +1,5 @@
 import { catchUpAskedHeadline, catchUpIsOwnPrompt } from "./catch-up-asked";
 import { catchUpSubjectState } from "./catch-up-summary";
-import type { PaneChatTurn } from "./pane-chat";
 import { previewKindForPath } from "./preview-kind";
 import { CREDENTIAL_HOME_PATHS, isSecretFilePath } from "./secret-files";
 import type { SessionTranscriptMessage } from "./session-search";
@@ -16,6 +15,16 @@ export interface SessionResultGroup {
   requestAt?: number | null;
   at: number | null;
   items: SessionResult[];
+}
+
+export interface TranscriptCommand { title: string; failed: boolean }
+
+export interface TranscriptTurn {
+  /** Index of the user message that opened the turn. */
+  index: number;
+  commands: TranscriptCommand[];
+  /** Paths the edit tools reported changing. */
+  files: string[];
 }
 
 export interface ResultFile {
@@ -61,7 +70,7 @@ function isCheckCommand(title: string): boolean {
     /^(?:(?:npx|pnpm exec|bunx)\s+)?(?:playwright test|vitest|jest|tsc|eslint|pytest|python3? -m pytest|node --test|go test|cargo (?:test|check|build))(\s|$)/.test(cmd);
 }
 
-function replyResults(text: string, turn?: PaneChatTurn): SessionResult[] {
+function replyResults(text: string, turn?: TranscriptTurn): SessionResult[] {
   const items = new Map<string, SessionResult>();
   const add = (kind: SessionResult["kind"], value: string) => {
     if (!value || items.has(value)) return;
@@ -105,20 +114,18 @@ function replyResults(text: string, turn?: PaneChatTurn): SessionResult[] {
     }
   }
   const checks = new Map<string, boolean>();
-  for (const step of turn?.steps ?? []) {
+  for (const { title, failed } of turn?.commands ?? []) {
     // An argument like scripts/test-layout.cjs is not evidence that a check ran.
-    if (step.kind === "command" && isCheckCommand(step.title)) {
-      checks.set(step.title, step.status === "error");
-    }
+    if (isCheckCommand(title)) checks.set(title, failed);
   }
   for (const [title, failed] of checks) if (failed) add("failed", title);
-  for (const changed of turn?.files ?? []) file(changed.path, true);
+  for (const path of turn?.files ?? []) file(path, true);
   return [...items.values()];
 }
 
 /** Rebuild from the active branch. A rollback must remove its files and
  * checks even when the new prompt uses exactly the same words. */
-export function sessionResults(messages: SessionTranscriptMessage[], turns?: PaneChatTurn[]): SessionResultGroup[] {
+export function sessionResults(messages: SessionTranscriptMessage[], turns?: TranscriptTurn[]): SessionResultGroup[] {
   const groups: SessionResultGroup[] = [];
   const byIndex = new Map(turns?.map(turn => [turn.index, turn]));
   for (let index = 0; index < messages.length;) {

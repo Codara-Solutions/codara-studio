@@ -28,9 +28,7 @@ const KIND_LABEL: Record<DockableTabKind, string> = {
   chat: "Chat",
   diff: "Diff",
   workspace: "Workspace",
-  whiteboard: "Whiteboard",
   usage: "Usage",
-  automations: "Automations",
 };
 
 function pct(fraction: number): string {
@@ -137,7 +135,7 @@ export default function DockedPaneChrome({
           fontSize: 11,
         }}
       />
-      <button
+      {view !== "simulator" && <button
         type="button"
         className="spark-btn spark-dock-chrome__btn"
         style={btnStyle}
@@ -146,7 +144,7 @@ export default function DockedPaneChrome({
         aria-label="Undock to tab"
       >
         <UndockIcon />
-      </button>
+      </button>}
       <button
         type="button"
         className="spark-btn spark-dock-chrome__btn"

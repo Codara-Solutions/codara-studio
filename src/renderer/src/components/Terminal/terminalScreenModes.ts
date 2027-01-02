@@ -23,7 +23,7 @@ type TerminalWithMouseCore = Terminal & {
 };
 
 function mouseEncodingOf(term: Terminal): TerminalMouseEncoding {
-  // xterm 5.5 keeps the report encoding off its public `modes`.
+  // xterm 6.0 keeps the report encoding off its public `modes`.
   const encoding = (term as TerminalWithMouseCore)._core?.coreMouseService?.activeEncoding;
   return encoding === "SGR" || encoding === "SGR_PIXELS" ? encoding : "DEFAULT";
 }
