@@ -11,8 +11,9 @@ import * as linkRaces from "./link-races.test.mjs";
 import * as packing from "./pack.test.mjs";
 import * as policy from "./policy.test.mjs";
 import * as presence from "./presence.test.mjs";
+import * as publishing from "./publish.test.mjs";
 
-const suites = [policy, presence, packing, groupTab, linkClient, linkRaces];
+const suites = [policy, presence, packing, publishing, groupTab, linkClient, linkRaces];
 
 let failed = false;
 for (const suite of suites) {

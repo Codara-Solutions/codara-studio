@@ -3,8 +3,7 @@
 //
 //   node extensions/chrome/build/pack.mjs [--out <dir>]
 //
-// It only builds the upload; publishing stays a manual step in the store's
-// dashboard (see ../STORE.md). The zip holds exactly what Load unpacked reads,
+// It only builds the upload; publish.mjs sends it (see ../STORE.md). The zip holds exactly what Load unpacked reads,
 // with fixed timestamps so the same sources give the same bytes.
 
 import { readFileSync, readdirSync, statSync, mkdirSync, writeFileSync } from "node:fs";

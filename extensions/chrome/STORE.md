@@ -2,8 +2,21 @@
 
 The extension is published in the Chrome Web Store:
 https://chromewebstore.google.com/detail/naefnckhpahogojgfpgbhaomphahamfh
-(Settings, Browser opens it). Each upload is a manual step in the store's
-dashboard; the Edge Add-ons store has no listing.
+(Settings, Browser opens it). The Edge Add-ons store has no listing.
+
+## Publish an update
+
+Raise `version` in `manifest.json`, merge it, then run the workflow:
+
+```sh
+gh workflow run chrome-extension.yml                   # upload and submit for review
+gh workflow run chrome-extension.yml -f action=status  # only say where it stands
+```
+
+It runs from `main` only, in the `chrome-web-store` environment, and signs in
+to Google as a service account through workload identity federation: no key is
+stored. Chrome updates everyone once the review passes. The listing's text and
+pictures are still changed by hand in the store's dashboard.
 
 ## Build the upload
 
