@@ -284,6 +284,8 @@ async function main() {
     assert.deepEqual(kept(answer, tool("x"), tool("y"), said("end", "Done.")), ["end"], "more work means a new answer");
     assert.deepEqual(kept(answer, tool("x"), said("end", "A full second answer. ".repeat(20))), ["end"]);
     assert.deepEqual(kept(said("n", "Let me check the tests. ".repeat(10)), chore("n1"), said("end", "Done.")), ["end"], "progress is not an answer");
+    const list = said("list", "To be exact:\n- **One:** the first part.\n- **Two:** the second part.\n- **Three:** the third part.");
+    assert.deepEqual(kept(tool("x"), answer, list), ["answer", "list"], "an addition with no step in between");
     const reply = said("reply", "The limits come from the account itself, so the bar only shows what it reports to us, and nothing is guessed along the way.");
     assert.deepEqual(kept(reply, { ...asked("s"), steered: true }, tool("x"), tool("y"), said("end", "Done.")), ["reply", "s", "end"]);
   });
