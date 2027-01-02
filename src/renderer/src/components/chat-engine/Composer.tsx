@@ -11,7 +11,7 @@ import LazyFileNodeIcon from "../file-icons/LazyFileNodeIcon";
 import { editText, heldMarks } from "./imageMarks";
 import { useDraftMarks } from "./useDraftMarks";
 import { pasteDraftImages } from "./pasteImages";
-import { completeMention } from "./fileMentions";
+import { completeMention, enterFolder } from "./fileMentions";
 import { composerPlaceholder, findTrigger, menuItems, reportPrompt, scopeLabel, type MenuItem, type StudioAction, type Trigger } from "./commandMenu";
 import {
   EMPTY_DRAFT, isEmptyDraft, readDraft, stepHistory, subscribeDraft, writeDraft, type ComposerDraft, type HistoryPosition,
@@ -281,7 +281,7 @@ export const Composer = forwardRef<ComposerHandle, {
     else props.openInTerminal?.();
   };
 
-  const accept = (item: MenuItem) => {
+  const accept = (item: MenuItem, goInside = false) => {
     if (!trigger) return;
     const without = draft.text.slice(0, trigger.start) + draft.text.slice(trigger.end).replace(/^ /, "");
     if (item.type === "mention") {
@@ -291,8 +291,9 @@ export const Composer = forwardRef<ComposerHandle, {
       update({ agents: added.agents });
       place(text + rest, text.length);
     } else if (item.type === "file") {
-      const next = completeMention(draft.text, trigger, item.path);
+      const next = (goInside && item.isDir ? enterFolder : completeMention)(draft.text, trigger, item.path);
       place(next.draft, next.caret);
+      setHighlighted(0);
     } else if (item.type === "studio" && item.action !== "report") {
       place(without, trigger.start);
       act(item.action);
@@ -343,7 +344,7 @@ export const Composer = forwardRef<ComposerHandle, {
       }
       if (items.length && (event.key === "Tab" || event.key === "Enter") && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
         event.preventDefault();
-        accept(items[active]);
+        accept(items[active], event.key === "Tab");
         return;
       }
     }
@@ -388,11 +389,12 @@ export const Composer = forwardRef<ComposerHandle, {
         {items.map((item, index) => <button key={item.id} id={menuId + index} type="button" role="option" tabIndex={-1} aria-selected={index === active}
           // The text keeps the focus, so typing goes on filtering.
           onMouseDown={event => event.preventDefault()} onMouseMove={() => setHighlighted(index)} onClick={() => accept(item)}>
-          {item.type === "file" ? <LazyFileNodeIcon name={item.label} isDir={false} size={16} />
+          {item.type === "file" ? <LazyFileNodeIcon name={item.label} isDir={item.isDir} size={16} />
             : item.type === "mention" ? <AgentMark runtime={item.agent.runtime} />
             : <Icon name={item.type === "agent" && item.command.kind === "skill" ? "skill" : "command"} />}
           <strong>{item.label}</strong><span title={item.detail}>{item.detail}</span>
           {item.type === "agent" && item.command.scope && <small>{scopeLabel(item.command, trigger.kind === "skill")}</small>}
+          {item.type === "file" && item.isDir && index === active && item.path.toLowerCase() !== trigger.query.toLowerCase() && <small>Tab to look inside</small>}
         </button>)}
         {!items.length && <p className="ce-quiet">{emptyMenu}</p>}
       </div>}
@@ -402,7 +404,7 @@ export const Composer = forwardRef<ComposerHandle, {
           <button type="button" aria-label={"Remove skill " + draft.skill.name} onClick={() => update({ skill: undefined })}><Icon name="close" size={11} /></button>
         </span>}
         {draft.files.map(file => {
-          const name = file.split(/[\\/]/).pop();
+          const name = file.replace(/[\\/]$/, "").split(/[\\/]/).pop();
           return <span key={file} className="ce-attached" title={file}><Icon name="file" /><span>{name}</span>
             <button type="button" className="ce-ghost" aria-label={"Remove " + name} onClick={() => update({ files: readDraft(draftKey).files.filter(item => item !== file) })}><Icon name="close" size={14} /></button>
           </span>;

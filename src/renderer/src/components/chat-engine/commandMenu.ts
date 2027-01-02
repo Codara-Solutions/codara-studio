@@ -5,7 +5,7 @@ import { fileMention, fileSuggestions } from "./fileMentions";
 export type StudioAction = "model" | "permissions" | "fast" | "compact" | "mcp" | "report" | "terminal";
 
 export type MenuItem =
-  | { id: string; type: "file"; label: string; detail: string; path: string }
+  | { id: string; type: "file"; label: string; detail: string; path: string; isDir: boolean }
   | { id: string; type: "mention"; label: string; detail: string; agent: OpenAgent }
   | { id: string; type: "studio"; label: string; detail: string; action: StudioAction }
   | { id: string; type: "agent"; label: string; detail: string; command: ChatCommand };
@@ -81,7 +81,7 @@ export function menuItems(trigger: Trigger, context: {
         detail: [agent.workspace, agent.asleep ? "Asleep" : context.agentStates?.[agent.paneId]].filter(Boolean).join(", "),
       }));
     return [...agents, ...fileSuggestions(context.cwd, context.files ?? [], trigger.query).map((file): MenuItem => ({
-      id: "file:" + file.path, type: "file", label: file.name, detail: file.folder, path: file.path,
+      id: "file:" + file.path, type: "file", label: file.name, detail: file.folder, path: file.path, isDir: file.isDir,
     }))];
   }
   const { snapshot } = context;
