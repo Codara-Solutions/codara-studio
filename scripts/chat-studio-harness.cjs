@@ -100,7 +100,7 @@ async function loadStudio(more = { exports: "", stubs: {} }) {
       export * as panes from "./chat-engine/studio-panes";
       export * as notifier from "./terminal-agent-notify";
       export * as board from "./agent-board";
-      export { AgentSessions } from "./agent-sessions";
+      export { AgentSessions, sessionResult } from "./agent-sessions";
       export { SessionChats } from "./agent-session-chats";
       export { inboxPanes } from "./session-inbox-live";
       export { SessionInbox } from "./session-inbox";

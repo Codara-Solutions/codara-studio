@@ -22,6 +22,9 @@ export function scopeLabel(command: ChatCommand, inSkillMenu: boolean): string |
   return command.scope ? SCOPE[command.scope] + (inSkillMenu ? " Skill" : "") : null;
 }
 
+/** Pi and Oh My Pi put "skill:" in the name itself; the others do not. A skill reads the same in each. */
+export const skillName = (name: string) => name.replace(/^skill:/, "");
+
 export interface Trigger { kind: "file" | "command" | "skill"; query: string; start: number; end: number }
 
 export function findTrigger(text: string, caret: number): Trigger | null {
@@ -100,15 +103,19 @@ export function menuItems(trigger: Trigger, context: {
     add(context.terminal !== false, "terminal", "terminal", "Continue this session in Terminal");
   }
   const taken = new Set(items.map(item => item.label));
+  // A command may have the skill's name, and is what typing that name runs.
+  const named = new Set([...taken, ...(snapshot?.commands ?? []).filter(({ kind }) => kind !== "skill").map(({ name }) => "/" + name)]);
   for (const command of snapshot?.commands ?? []) {
     if (trigger.kind === "skill" && command.kind !== "skill") continue;
-    const label = command.kind !== "skill" ? "/" + command.name : (trigger.kind === "skill" ? "$" : "/skill:") + command.name;
+    const sign = trigger.kind === "skill" ? "$" : "/";
+    const label = command.kind !== "skill" ? "/" + command.name
+      : sign + (named.has(sign + skillName(command.name)) ? "skill:" : "") + skillName(command.name);
     if (taken.has(label)) continue;
     taken.add(label);
     items.push({ id: command.kind + ":" + command.name, type: "agent", label, detail: command.description || command.hint || "", command });
   }
   return items
-    .map((item, index) => ({ item, index, score: trigger.query ? rank(item.type === "agent" ? item.command.name : item.label.slice(1), trigger.query) : 0 }))
+    .map((item, index) => ({ item, index, score: trigger.query ? rank(item.type === "agent" ? skillName(item.command.name) : item.label.slice(1), skillName(trigger.query)) : 0 }))
     .filter(entry => entry.score >= 0)
     .sort((a, b) => a.score - b.score || a.index - b.index)
     .slice(0, 60).map(entry => entry.item);

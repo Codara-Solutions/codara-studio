@@ -114,6 +114,7 @@ test("the list shows the model and effort it runs with now, not those it was sta
   const it = await child({ runs: { model: "gpt-6.1-sol", effort: "medium" } });
   const engine = () => sessions.childrenFor(PARENT, "ws", () => null).filter((entry) => entry.id === it.id).map((entry) => [entry.model, entry.effort])[0];
   assert.deepEqual(engine(), ["gpt-6.1-sol", "medium"]);
+  assert.equal(mod.sessionResult(it.view()).model, "gpt-6.1-sol", "its starter named no model, and is told which one answers");
   it.agent.emit({ type: "patch", patch: { settings: { model: "gpt-6.1-sol", effort: "xhigh" } } });
   await clock.advance(1000);
   assert.deepEqual(engine(), ["gpt-6.1-sol", "xhigh"]);

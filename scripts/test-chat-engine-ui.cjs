@@ -660,7 +660,10 @@ async function main() {
       ["command", "command", "skill", "skill", "file", null, null, null]);
     const context = { snapshot: snapshot({ commands: [{ name: "model", kind: "command" }, { name: "my-review", kind: "command" }, { name: "review", kind: "skill" }] }), cwd: "/w", files: null };
     const names = query => lib.menuItems({ kind: "command", query, start: 0, end: 0 }, context).map(item => item.label);
-    assert.deepEqual(names("rev"), ["/skill:review", "/my-review"]);
+    assert.deepEqual(names("rev"), ["/review", "/my-review"]);
+    const pi = { ...context, snapshot: snapshot({ commands: [{ name: "skill:lint", kind: "skill" }, { name: "skill:fix", kind: "skill" }, { name: "fix", kind: "command" }] }) };
+    assert.deepEqual(lib.menuItems({ kind: "command", query: "skill:lint", start: 0, end: 0 }, pi).map(item => [item.label, item.command.name]), [["/lint", "skill:lint"]]);
+    assert.deepEqual(lib.menuItems({ kind: "command", query: "fix", start: 0, end: 0 }, pi).map(item => item.label), ["/skill:fix", "/fix"]);
     assert.deepEqual(lib.menuItems({ kind: "skill", query: "", start: 0, end: 0 }, context).map(item => item.label), ["$review"]);
   });
 
