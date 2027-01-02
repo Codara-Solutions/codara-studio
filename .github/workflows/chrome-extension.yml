@@ -1,0 +1,58 @@
+name: Chrome extension
+
+# Uploads extensions/chrome to the Chrome Web Store and submits it for review
+# (extensions/chrome/STORE.md). Google trusts this repository's main branch in
+# the chrome-web-store environment and nothing else, so there is no key.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "publish uploads and submits for review; status only says where it stands"
+        type: choice
+        options: [publish, status]
+        default: publish
+
+concurrency:
+  group: chrome-extension
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  store:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Codara-Solutions/codara-studio'
+    environment: chrome-web-store
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Sign in to Google
+        id: google
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.CWS_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.CWS_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+          access_token_lifetime: 900s
+          create_credentials_file: false
+      - name: Upload and submit
+        env:
+          ACTION: ${{ inputs.action }}
+          CWS_PUBLISHER: ${{ vars.CWS_PUBLISHER }}
+          CWS_TOKEN: ${{ steps.google.outputs.access_token }}
+        run: |
+          if [ "$ACTION" = status ]; then
+            node extensions/chrome/build/publish.mjs --status
+          else
+            node extensions/chrome/build/publish.mjs
+          fi
