@@ -575,7 +575,7 @@ function Agents({ agents }: { agents: AgentsBlock["agents"] }) {
 }
 
 /** The last line of a chat where only work in the background still runs. */
-export function WaitingLine({ agents, stopping, stop }: { agents: ToolItem[]; stopping: boolean; stop?(): unknown }) {
+export function WaitingLine({ agents, after, stopping, stop }: { agents: ToolItem[]; /** The agent goes on by itself after this. */ after: { items: ToolItem[]; label: string; since: number } | null; stopping: boolean; stop?(): unknown }) {
   const { asking } = useChatRows();
   const [asked, setAsked] = useState(false);
   const [open, setOpen] = useState(false);
@@ -584,7 +584,10 @@ export function WaitingLine({ agents, stopping, stop }: { agents: ToolItem[]; st
   const needing = agents.filter(agent => needsYou(agent, asking));
   // Subagents have rows of their own to open.
   const work = agents.filter(agent => agent.kind !== "subagent");
-  const label = <>
+  const label = after && !needing.length ? <>
+    <span className="ce-waiting-label is-after">{after.label}</span>
+    <span className="ce-waiting-names"><Elapsed since={after.since} /> · continues by itself</span>
+  </> : <>
     <span className="ce-waiting-label">{waitingLabel(agents, needing.length)}</span>
     <span className="ce-waiting-names">{(needing.length ? needing : agents).map(agent => agent.kind === "command" && agent.detail || agent.title).join(", ")}</span>
   </>;
