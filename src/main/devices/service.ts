@@ -1,4 +1,4 @@
-import type { Device, DevicePlatform, DevicePoint, DeviceSession } from "@shared/devices";
+import type { Device, DevicePlatform, DevicePoint, DeviceSession, TouchPhase } from "@shared/devices";
 
 // Who uses which device. A device is shared by everyone who opened it and is
 // let go with the last of them: shut down when Codara booted it, only
@@ -59,8 +59,7 @@ export class DeviceService {
         if (this.held.get(id) === opened) this.held.delete(id);
       };
       opened.session.then((session) => session.onGone(() => {
-        forget();
-        void session.close().catch(() => undefined);
+        if (this.held.get(id) === opened) void this.letGo(id, opened);
       }), forget);
     }
     held.owners.set(owner.key, { owner, missed: 0 });
@@ -113,20 +112,37 @@ export class DeviceService {
   }
 }
 
+/** Runs the calls one after another. */
+export function inTurn<A>(act: (input: A) => Promise<void>): (input: A) => Promise<void> {
+  let last = Promise.resolve();
+  return (input) => {
+    const turn = last.then(() => act(input));
+    last = turn.catch(() => undefined);
+    return turn;
+  };
+}
+
+/** A touch may fail before anyone waits for it; whoever waits still hears of it. */
+function touch(session: DeviceSession, phase: TouchPhase, at: DevicePoint): Promise<void> {
+  const touched = session.touch(phase, at);
+  touched.catch(() => undefined);
+  return touched;
+}
+
 /** Touches keep their order without waiting for each other, so a slow link does not turn a tap into a long press. */
 export async function swipe(session: DeviceSession, from: DevicePoint, to: DevicePoint): Promise<void> {
-  const touches = [session.touch("down", from)];
+  const touches = [touch(session, "down", from)];
   for (let step = 1; step <= SWIPE_STEPS; step += 1) {
     await sleep(SWIPE_MS / SWIPE_STEPS);
     const part = step / SWIPE_STEPS;
-    touches.push(session.touch("move", { x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part }));
+    touches.push(touch(session, "move", { x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part }));
   }
-  touches.push(session.touch("up", to));
+  touches.push(touch(session, "up", to));
   await Promise.all(touches);
 }
 
 export async function tap(session: DeviceSession, at: DevicePoint): Promise<void> {
-  const down = session.touch("down", at);
+  const down = touch(session, "down", at);
   await sleep(TAP_MS);
-  await Promise.all([down, session.touch("up", at)]);
+  await Promise.all([down, touch(session, "up", at)]);
 }

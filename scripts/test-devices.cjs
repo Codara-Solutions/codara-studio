@@ -66,6 +66,32 @@ function fakeBackend(platform, startedHere = true) {
   };
 }
 
+function fakeSdk(name, emulator, adb) {
+  const sdk = path.join(out, name);
+  for (const [file, body] of [["emulator/emulator", emulator], ["platform-tools/adb", adb]]) {
+    fs.mkdirSync(path.dirname(path.join(sdk, file)), { recursive: true });
+    fs.writeFileSync(path.join(sdk, file), `#!/bin/sh\nSDK="${sdk}"\n${body}\n`, { mode: 0o755 });
+  }
+  return sdk;
+}
+
+/** With this SDK, a fresh home and no network. */
+async function withSdk(sdk, act) {
+  const before = { ANDROID_HOME: process.env.ANDROID_HOME, CODARA_HOME_DIR: process.env.CODARA_HOME_DIR };
+  const { fetch } = globalThis;
+  Object.assign(process.env, { ANDROID_HOME: sdk, CODARA_HOME_DIR: path.join(out, "home") });
+  globalThis.fetch = async () => { throw new Error("offline"); };
+  try {
+    await act();
+  } finally {
+    globalThis.fetch = fetch;
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
 const tests = {
   async "a device is let go with its last owner, and an owner counts as gone after two misses"() {
     const backend = fakeBackend("android");
@@ -102,14 +128,19 @@ const tests = {
     await assert.rejects(devices.open("ios:m:1", { key: "pane:a", alive: () => true }), /closing/);
   },
 
-  async "a device that went away by itself can be opened again"() {
+  async "a device that went away by itself is opened again only once the old one is closed"() {
     const backend = fakeBackend("android");
     const devices = new service.DeviceService([backend]);
     const owner = { key: "pane:a", alive: () => true };
-    await devices.open("android:x", owner);
+    const first = await devices.open("android:x", owner);
+    let closed;
+    first.close = () => new Promise((resolve) => { closed = () => { backend.log.push("close"); resolve(); }; });
     backend.gone[0]();
     await assert.rejects(devices.session("android:x", "pane:a"), /first/);
-    await devices.open("android:x", owner);
+    const again = devices.open("android:x", owner);
+    await waitUntil(() => closed);
+    closed();
+    await again;
     assert.deepEqual(backend.log, ["open android:x", "close", "open android:x"]);
     await devices.closeAll();
   },
@@ -172,40 +203,43 @@ const tests = {
     })).listen(0, "127.0.0.1");
     await new Promise((resolve) => server.once("listening", resolve));
     const { port } = server.address();
-    const socket = await android.adbSocket("emulator-5554", "localabstract:scrcpy_1", port);
+    const socket = await android.adbSocket("emulator-5554", "localabstract:scrcpy_1", { port });
     let text = "";
     socket.on("data", (chunk) => { text += chunk; });
     await waitUntil(() => text === "hello");
     assert.deepEqual(asked, ["001chost:transport:emulator-5554", "0016localabstract:scrcpy_1"]);
     socket.destroy();
-    await assert.rejects(android.adbSocket("emulator-5554", "localabstract:missing", port), /refused/);
+    await assert.rejects(android.adbSocket("emulator-5554", "localabstract:missing", { port }), /refused/);
     server.close();
+    const silent = net.createServer((socket) => socket.once("data", () => socket.write("OKAY"))).listen(0, "127.0.0.1");
+    await new Promise((resolve) => silent.once("listening", resolve));
+    const held = new Promise((resolve) => silent.once("connection", (socket) => socket.once("close", resolve)));
+    await assert.rejects(android.adbSocket("emulator-5554", "localabstract:scrcpy_1", { port: silent.address().port, timeout: 50 }), /does not answer/);
+    await held;
+    silent.close();
+  },
+
+  async "two emulators opened together get a port each, and another program's emulator is not taken for ours"() {
+    if (process.platform === "win32") return;
+    const sdk = fakeSdk("two", `[ "$1" = -list-avds ] && { echo one; echo two; echo three; exit; }
+echo "$2" > "$SDK/emulator-$4"; exec sleep 60`, `case "$*" in *boot_completed*) [ -f "$SDK/$2" ] || exit 1; echo 1; sed s/three/stranger/ "$SDK/$2";; esac`);
+    await withSdk(sdk, async () => {
+      const backend = android.androidBackend();
+      const opened = await Promise.allSettled(["one", "two"].map((name) => backend.open(`android:${name}`)));
+      for (const { reason } of opened) assert.match(reason.message, /offline/, "both booted, up to the download");
+      const ports = fs.readdirSync(sdk).filter((file) => file.startsWith("emulator-"));
+      assert.deepEqual(ports.map((file) => fs.readFileSync(path.join(sdk, file), "utf8").trim()).sort(), ["one", "two"]);
+      await assert.rejects(backend.open("android:three"), /is another emulator/);
+    });
   },
 
   async "an emulator without a graphics card draws in software, and one that cannot be used is stopped"() {
     if (process.platform === "win32") return;
-    const sdk = path.join(out, "sdk");
-    const script = (file, body) => {
-      fs.mkdirSync(path.dirname(path.join(sdk, file)), { recursive: true });
-      fs.writeFileSync(path.join(sdk, file), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-    };
-    script("emulator/emulator", `[ "$1" = -list-avds ] && { echo phone; exit; }
-echo "$$ $*" >> "${sdk}/started"
-case "$*" in *swiftshader*) touch "${sdk}/up";; *) echo "Could not start renderer";; esac
-exec sleep 60`);
-    script("platform-tools/adb", `case "$*" in *boot_completed*) [ -f "${sdk}/up" ] && echo 1;; esac`);
-    const before = { ANDROID_HOME: process.env.ANDROID_HOME, CODARA_HOME_DIR: process.env.CODARA_HOME_DIR, fetch: globalThis.fetch };
-    Object.assign(process.env, { ANDROID_HOME: sdk, CODARA_HOME_DIR: path.join(out, "home") });
-    globalThis.fetch = async () => { throw new Error("offline"); };
-    try {
-      await assert.rejects(android.androidBackend().open("android:phone"), /offline/);
-    } finally {
-      globalThis.fetch = before.fetch;
-      for (const key of ["ANDROID_HOME", "CODARA_HOME_DIR"]) {
-        if (before[key] === undefined) delete process.env[key];
-        else process.env[key] = before[key];
-      }
-    }
+    const sdk = fakeSdk("plain", `[ "$1" = -list-avds ] && { echo phone; exit; }
+echo "$$ $*" >> "$SDK/started"
+case "$*" in *swiftshader*) touch "$SDK/up";; *) echo "Could not start renderer";; esac
+exec sleep 60`, `case "$*" in *boot_completed*) [ -f "$SDK/up" ] && printf '1\\nphone\\n';; esac`);
+    await withSdk(sdk, () => assert.rejects(android.androidBackend().open("android:phone"), /offline/));
     const started = fs.readFileSync(path.join(sdk, "started"), "utf8").trim().split("\n");
     assert.deepEqual(started.map((line) => [line.includes("-no-window"), line.includes("swiftshader")]), [[true, false], [true, true]]);
     for (const line of started) assert.throws(() => process.kill(Number(line.split(" ")[0]), 0), /ESRCH/, "the emulator is stopped");
@@ -269,6 +303,23 @@ exec sleep 60`);
     server.closeAllConnections();
     server.close();
     sockets.close();
+  },
+
+  async "codara_device: an agent's exit to the prompt lets its device go, a chat between turns keeps it"() {
+    const backend = fakeBackend("android");
+    const devices = new service.DeviceService([backend]);
+    const agents = new Set(["terminal", "chat"]);
+    const host = { paneRuns: () => true, paneAgentRuns: (id) => agents.has(id), devices: () => devices };
+    const open = (pane) => tool.deviceTools["device.action"].run({ id: `android:${pane}`, action: "open", driver: { key: `pane:${pane}` } }, "device.action", host);
+    for (const pane of ["terminal", "chat", "unknown"]) await open(pane);
+    agents.delete("terminal");
+    await devices.dropGoneOwners();
+    await devices.session("android:terminal", "pane:terminal");
+    await devices.dropGoneOwners();
+    await assert.rejects(devices.session("android:terminal", "pane:terminal"), /first/);
+    await devices.session("android:chat", "pane:chat");
+    await devices.session("android:unknown", "pane:unknown");
+    await devices.closeAll();
   },
 
   async "codara_device: only who opened a device drives it, and bad arguments are said"() {

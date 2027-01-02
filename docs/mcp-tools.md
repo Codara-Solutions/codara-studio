@@ -843,7 +843,7 @@ as the owner again. Another agent still cannot.
 ### iPhone simulators and Android emulators
 
 `codara_device` (socket method `device.action`) shows and drives a simulator.
-Android emulators run on this computer, without a window, from its own Android
+Android emulators run on this computer (macOS or Linux), without a window, from its own Android
 SDK. iPhone simulators run on a Mac with Xcode and Apple silicon that Codara
 reaches over SSH. It is refused to a Cora run on an imported pull request from
 an untrusted source.
@@ -860,7 +860,8 @@ an untrusted source.
 
 A device Codara started shuts down once the last chat, run or process that
 opened it closes it or ends, and when Codara quits or loses the Mac. One that
-was already running is left running.
+was already running is left running. An agent in a terminal ends when it exits to
+the prompt; a chat keeps its device between turns.
 
 The first `open` fetches pinned, checksummed tools: scrcpy-server (0.7 MB,
 into `<codara home>/device-tools`), or serve-sim on the Mac (3 MB, into

@@ -24,6 +24,8 @@ export interface PreviewToolHost {
   devices?(): DeviceService;
   /** Whether a terminal or a chat still holds this pane. */
   paneRuns?(paneId: string): boolean;
+  /** Whether its chat, or an agent in its terminal, is still there: between turns and after a failed one too. */
+  paneAgentRuns?(paneId: string): boolean;
   /** The agent CLI running in a terminal pane (claude, codex, ...), for the tab's driving banner. */
   paneRuntime?(paneId: string): string | null;
   /** Aborts when the caller stops waiting for this call: its request timed out or its connection closed. */

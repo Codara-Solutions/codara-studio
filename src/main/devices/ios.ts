@@ -8,7 +8,7 @@ import { getConnection, getConnectionStatus, shQuote, type ExecOptions, type Exe
 import { listHosts } from "../remote/ssh-hosts";
 import { HELPER_SCRIPT, installScript } from "./ios-helper";
 import { messageReader } from "./scrcpy";
-import { DeviceError, type DeviceBackend } from "./service";
+import { DeviceError, inTurn, type DeviceBackend } from "./service";
 
 // iPhone simulators on a Mac reached over SSH. The helper there listens on
 // the Mac's loopback only and wants a token; this side reaches it through the
@@ -18,6 +18,8 @@ const LIST = "command -v xcrun >/dev/null && xcrun simctl list devices available
 const INSTALL_MS = 300_000;
 const BOOT_MS = 180_000;
 const ANSWER_MS = 10_000;
+// The helper ends after a minute without one.
+const HEARTBEAT_MS = 15_000;
 const TOUCH = 0x03;
 const BUTTON = 0x04;
 const KEY = 0x06;
@@ -95,6 +97,8 @@ async function startHelper(mac: Mac, udid: string, token: string, tools?: string
     client.exec(`exec ${shQuote(node)} --input-type=module -e ${shQuote(HELPER_SCRIPT)}`, (error, opened) => error ? reject(error) : resolve(opened)));
   channel.write(`${JSON.stringify({ udid, token, root })}\n`);
   channel.on("error", () => undefined);
+  const heartbeat = setInterval(() => { if (channel.writable) channel.write("\n"); }, HEARTBEAT_MS);
+  channel.once("close", () => clearInterval(heartbeat));
   let problem = "";
   channel.stderr.on("data", (chunk: Buffer) => { problem = (problem + chunk).slice(-400); });
   const started = await new Promise<{ port: number; booted: boolean; error?: string }>((resolve, reject) => {
@@ -146,9 +150,9 @@ async function attach(mac: Mac, udid: string, device: Device, tools?: string): P
   const end = (): void => {
     if (!closed) for (const listener of gone) listener();
   };
-  channel.once("close", end);
+  const ended = new Promise<void>((resolve) => channel.once("close", () => { end(); resolve(); }));
   const input = await connect().then((socket) => new Promise<WebSocket>((resolve, reject) => {
-    const opened = new WebSocket(`ws://127.0.0.1:${port}/helper/${udid}/ws`, { headers, createConnection: () => socket as never });
+    const opened = new WebSocket(`ws://127.0.0.1:${port}/helper/${udid}/ws`, { headers, handshakeTimeout: ANSWER_MS, createConnection: () => socket as never });
     opened.once("open", () => resolve(opened));
     opened.once("error", reject);
   })).catch((error: unknown) => {
@@ -194,14 +198,14 @@ async function attach(mac: Mac, udid: string, device: Device, tools?: string): P
       return () => void stream.destroy();
     },
     touch: (phase, at) => send(TOUCH, { type: phase === "down" ? "begin" : phase === "up" ? "end" : "move", x: at.x, y: at.y }),
-    async type(text) {
+    type: inTurn(async (text: string) => {
       const copied = await mac.exec(`LANG=en_US.UTF-8 xcrun simctl pbcopy ${udid}`, { stdin: text });
       if (copied.code !== 0) throw new DeviceError("The simulator did not take the text.");
       await key("down", USAGE_COMMAND);
       await key("down", USAGE_V);
       await key("up", USAGE_V);
       await key("up", USAGE_COMMAND);
-    },
+    }),
     async enter() {
       await key("down", USAGE_ENTER);
       await key("up", USAGE_ENTER);
@@ -220,7 +224,7 @@ async function attach(mac: Mac, udid: string, device: Device, tools?: string): P
       closed = true;
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, 30_000);
-        channel.once("close", () => { clearTimeout(timer); resolve(); });
+        void ended.then(() => { clearTimeout(timer); resolve(); });
         input.terminate();
         channel.end();
       });

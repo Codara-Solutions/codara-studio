@@ -35,15 +35,20 @@ printf '%s\\n%s\\n' "$node" "$sim"`;
 /**
  * Serves one simulator on a loopback port of the Mac that answers only with
  * the token. The token comes over stdin, out of sight of \`ps\`. The end of
- * stdin is the end of the session, however it ended: a simulator this script
- * booted then shuts down.
+ * stdin is the end of the session, however it ended, and so is a minute without
+ * a line on it: a dead network closes nothing. A simulator this script booted
+ * then shuts down.
  */
 export const HELPER_SCRIPT = `
 import http from "node:http";
 import { execFile } from "node:child_process";
 import { createInterface } from "node:readline";
 const lines = createInterface({ input: process.stdin });
-const ended = new Promise((done) => lines.once("close", done));
+const ended = new Promise((done) => {
+  lines.once("close", done);
+  const quiet = setTimeout(done, 60_000);
+  lines.on("line", () => quiet.refresh());
+});
 const { udid, token, root } = JSON.parse(await new Promise((line) => lines.once("line", line)));
 const simctl = (...args) => new Promise((done) => execFile("xcrun", ["simctl", ...args], { maxBuffer: 1e8 }, (error, out) => done(out)));
 const devices = JSON.parse(await simctl("list", "devices", "-j")).devices;

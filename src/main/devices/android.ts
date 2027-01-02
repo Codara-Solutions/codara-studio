@@ -11,7 +11,7 @@ import {
   KEY_ENTER, KEY_HOME, keyMessage, messageReader, pasteMessage,
   SCRCPY_SHA256, SCRCPY_URL, SCRCPY_VERSION, touchMessage, videoReader,
 } from "./scrcpy";
-import { DeviceError, type DeviceBackend } from "./service";
+import { DeviceError, inTurn, type DeviceBackend } from "./service";
 
 // Android emulators on this computer. The emulator and adb come from the
 // user's Android SDK; scrcpy-server, run on the device, gives the picture and
@@ -20,8 +20,9 @@ import { DeviceError, type DeviceBackend } from "./service";
 
 const BOOT_MS = 180_000;
 const SERVER_START_MS = 15_000;
+const ADB_ANSWER_MS = 5_000;
+const AVD_NAME = "getprop ro.boot.qemu.avd_name; getprop ro.kernel.qemu.avd_name";
 const ON_DEVICE = `/data/local/tmp/codara-scrcpy-${SCRCPY_VERSION}.jar`;
-const EXE = process.platform === "win32" ? ".exe" : "";
 // The emulator ends with Codara, however Codara ends: a crash closes the pipe too.
 const TIED_TO_STDIN = 'exec 3<&0; "$@" </dev/null 3<&- & p=$!; { cat <&3 >/dev/null; kill $p; } 2>/dev/null & wait $p';
 
@@ -32,34 +33,41 @@ function findSdk(): string | null {
   const places = [
     process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT,
     join(home, "Android", "Sdk"), join(home, "Library", "Android", "sdk"),
-    process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Android", "Sdk"),
   ];
-  return places.find((place) => place && existsSync(join(place, "platform-tools", `adb${EXE}`))) || null;
+  return places.find((place) => place && existsSync(join(place, "platform-tools", "adb"))) || null;
 }
 
 function run(file: string, args: string[], timeout = 15_000): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    execFile(file, args, { encoding: "buffer", timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    execFile(file, args, { encoding: "buffer", timeout, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) reject(new DeviceError(stderr.toString().trim().slice(0, 400) || error.message));
       else resolve(stdout);
     });
   });
 }
 
-/** A socket to a service of the device ("localabstract:name"), through the adb server. */
-export async function adbSocket(serial: string, service: string, port = Number(process.env.ANDROID_ADB_SERVER_PORT) || 5037): Promise<Socket> {
+/**
+ * A socket to a service of the device ("localabstract:name"), through the adb
+ * server, past a greeting of so many bytes. One that stays silent is dropped.
+ */
+export async function adbSocket(
+  serial: string, service: string,
+  { greeting = 0, port = Number(process.env.ANDROID_ADB_SERVER_PORT) || 5037, timeout = ADB_ANSWER_MS } = {},
+): Promise<Socket> {
   const socket = connect(port, "127.0.0.1");
+  socket.on("error", () => undefined);
+  const timer = setTimeout(() => socket.destroy(new DeviceError("adb does not answer.")), timeout);
   const read = async (size: number): Promise<Buffer> => {
     for (;;) {
       const bytes = socket.read(size) as Buffer | null;
       if (bytes) return bytes;
-      await new Promise<void>((resolve, reject) => {
+      if (socket.destroyed || socket.readableEnded) throw socket.errored ?? new Error("adb closed the connection");
+      await new Promise<void>((resolve) => {
         const done = (): void => {
-          for (const event of ["readable", "end", "error"]) socket.off(event, done);
-          if (socket.readableEnded || socket.errored) reject(socket.errored ?? new Error("adb closed the connection"));
-          else resolve();
+          for (const event of ["readable", "end", "close"]) socket.off(event, done);
+          resolve();
         };
-        for (const event of ["readable", "end", "error"]) socket.on(event, done);
+        for (const event of ["readable", "end", "close"]) socket.on(event, done);
       });
     }
   };
@@ -68,14 +76,24 @@ export async function adbSocket(serial: string, service: string, port = Number(p
       socket.write(Buffer.byteLength(request).toString(16).padStart(4, "0") + request);
       if ((await read(4)).toString() !== "OKAY") throw new Error(`adb refused ${request}`);
     }
+    if (greeting) await read(greeting);
     return socket;
   } catch (error) {
     socket.destroy();
     throw error;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-async function scrcpyServer(): Promise<string> {
+let fetching: Promise<string> | null = null;
+
+/** Devices opened together share one download. */
+function scrcpyServer(): Promise<string> {
+  return (fetching ??= fetchScrcpyServer().finally(() => { fetching = null; }));
+}
+
+async function fetchScrcpyServer(): Promise<string> {
   const file = join(codaraHome(), "device-tools", `scrcpy-server-v${SCRCPY_VERSION}`);
   const matches = (data: Buffer): boolean => createHash("sha256").update(data).digest("hex") === SCRCPY_SHA256;
   const saved = await fs.readFile(file).catch(() => null);
@@ -90,12 +108,20 @@ async function scrcpyServer(): Promise<string> {
   return file;
 }
 
-async function freeEmulatorPort(): Promise<number> {
+/** Ports of emulators still booting, which may not have taken theirs yet. */
+const reserved = new Set<number>();
+
+async function reserveEmulatorPort(): Promise<number> {
   const free = (port: number): Promise<boolean> => new Promise((resolve) => {
     const server = createServer().once("error", () => resolve(false));
     server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
   });
-  for (let port = 5554; port <= 5680; port += 2) if (await free(port) && await free(port + 1)) return port;
+  for (let port = 5554; port <= 5680; port += 2) {
+    if (reserved.has(port)) continue;
+    reserved.add(port);
+    if (await free(port) && await free(port + 1)) return port;
+    reserved.delete(port);
+  }
   throw new DeviceError("No free port for another emulator.");
 }
 
@@ -127,21 +153,14 @@ async function startScrcpy(adb: string, serial: string, kind: "video" | "control
   const id = randomInt(1, 0x7fffffff).toString(16).padStart(8, "0");
   const child = spawn(adb, ["-s", serial, "shell", `CLASSPATH=${ON_DEVICE}`, "app_process", "/", "com.genymobile.scrcpy.Server", SCRCPY_VERSION,
     `scid=${id}`, "log_level=warn", "tunnel_forward=true", "audio=false", `video=${kind === "video"}`, `control=${kind === "control"}`,
-    "cleanup=false", "send_device_meta=false", "clipboard_autosync=false"], { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+    "cleanup=false", "send_device_meta=false", "clipboard_autosync=false"], { stdio: ["ignore", "ignore", "pipe"] });
   let problem = "";
   child.stderr.on("data", (chunk: Buffer) => { problem = (problem + chunk).slice(-400); });
   child.on("error", (error) => { problem = error.message; });
   const until = Date.now() + SERVER_START_MS;
   while (Date.now() < until && child.exitCode === null) {
-    const socket = await adbSocket(serial, `localabstract:scrcpy_${id}`).catch(() => null);
-    if (socket) {
-      const greeted = await new Promise<boolean>((resolve) => {
-        socket.once("readable", () => resolve(socket.read(1) !== null));
-        socket.once("close", () => resolve(false));
-      });
-      if (greeted) return { socket, stop: () => { socket.destroy(); child.kill(); } };
-      socket.destroy();
-    }
+    const socket = await adbSocket(serial, `localabstract:scrcpy_${id}`, { greeting: 1 }).catch(() => null);
+    if (socket) return { socket, stop: () => { socket.destroy(); child.kill(); } };
     await sleep(100);
   }
   child.kill();
@@ -161,7 +180,6 @@ async function attach(adb: string, serial: string, device: Device, emulator: Chi
     pasted?.();
     return 9;
   }));
-  control.socket.on("error", () => undefined);
   control.socket.on("close", () => { if (!closed) for (const listener of gone) listener(); });
   const send = (message: Buffer): Promise<void> => new Promise((resolve, reject) => {
     control.socket.write(message, (error) => error ? reject(new DeviceError("The emulator is gone.")) : resolve());
@@ -178,7 +196,6 @@ async function attach(adb: string, serial: string, device: Device, emulator: Chi
     async watch(onFrame, onEnd) {
       const video = await startScrcpy(adb, serial, "video");
       video.socket.on("data", videoReader(onFrame));
-      video.socket.on("error", () => undefined);
       video.socket.on("close", () => onEnd?.());
       return video.stop;
     },
@@ -187,13 +204,13 @@ async function attach(adb: string, serial: string, device: Device, emulator: Chi
       if (phase === "down") size = displaySize();
       await send(touchMessage(phase, at.x, at.y, ...await size));
     },
-    async type(text) {
+    type: inTurn(async (text: string) => {
       const answered = new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(new DeviceError("The emulator did not take the text.")), 5_000);
         pasted = () => { clearTimeout(timer); resolve(); };
       });
       await Promise.all([send(pasteMessage(text)), answered]);
-    },
+    }),
     enter: () => send(keyMessage(KEY_ENTER)),
     home: () => send(keyMessage(KEY_HOME)),
     async rotate() {
@@ -225,19 +242,25 @@ async function stopEmulator(child: ChildProcess): Promise<void> {
   await new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, 10_000);
     child.once("exit", () => { clearTimeout(timer); resolve(); });
-    if (process.platform === "win32") child.kill();
-    else child.stdin?.end();
+    child.stdin?.end();
   });
 }
 
 async function boot(sdk: string, adb: string, name: string, drawing: string[] = []): Promise<{ serial: string; child: ChildProcess }> {
-  const port = await freeEmulatorPort();
+  const port = await reserveEmulatorPort();
+  try {
+    return await bootOn(port, sdk, adb, name, drawing);
+  } finally {
+    reserved.delete(port);
+  }
+}
+
+async function bootOn(port: number, sdk: string, adb: string, name: string, drawing: string[]): Promise<{ serial: string; child: ChildProcess }> {
   const serial = `emulator-${port}`;
-  const command = [join(sdk, "emulator", `emulator${EXE}`), "-avd", name, "-port", String(port), "-no-window", "-no-audio", "-no-boot-anim", "-no-snapshot-save", ...drawing];
+  const command = [join(sdk, "emulator", "emulator"), "-avd", name, "-port", String(port), "-no-window", "-no-audio", "-no-boot-anim", "-no-snapshot-save", ...drawing];
   const env = { ...process.env, ANDROID_HOME: sdk };
   sanitizeAppImageChildEnv(env);
-  const [file, ...args] = process.platform === "win32" ? command : ["/bin/sh", "-c", TIED_TO_STDIN, "sh", ...command];
-  const child = spawn(file, args, { env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+  const child = spawn("/bin/sh", ["-c", TIED_TO_STDIN, "sh", ...command], { env, stdio: ["pipe", "pipe", "pipe"] });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk: Buffer) => { output = (output + chunk).slice(-4_000); });
   child.on("error", (error) => { output += error.message; });
@@ -245,8 +268,14 @@ async function boot(sdk: string, adb: string, name: string, drawing: string[] = 
   // Without a graphics card on this display it says so and then hangs.
   const cannotDraw = (): boolean => output.includes("Could not start renderer");
   while (Date.now() < until && child.exitCode === null && child.pid && !cannotDraw()) {
-    const state = await run(adb, ["-s", serial, "shell", "getprop", "sys.boot_completed"], 5_000).catch(() => null);
-    if (state?.toString().trim() === "1") return { serial, child };
+    const answer = await run(adb, ["-s", serial, "shell", `getprop sys.boot_completed; ${AVD_NAME}`], 5_000).catch(() => null);
+    const [booted, ...names] = answer?.toString().split("\n").map((line) => line.trim()) ?? [];
+    if (booted === "1") {
+      if (names.includes(name)) return { serial, child };
+      // Another program's emulator took the port first.
+      output += `\nERROR: ${serial} is another emulator. Open it again.`;
+      break;
+    }
     await sleep(500);
   }
   await stopEmulator(child);
@@ -257,20 +286,21 @@ async function boot(sdk: string, adb: string, name: string, drawing: string[] = 
 
 export function androidBackend(): DeviceBackend {
   const tools = (): { sdk: string; adb: string } => {
+    if (process.platform === "win32") throw new DeviceError("Android emulators do not work in Codara on Windows yet.");
     const sdk = findSdk();
     if (!sdk) throw new DeviceError("No Android SDK on this computer. Android Studio installs one; ANDROID_HOME names another place.");
-    return { sdk, adb: join(sdk, "platform-tools", `adb${EXE}`) };
+    return { sdk, adb: join(sdk, "platform-tools", "adb") };
   };
   /** Virtual device name to adb serial. Real phones are left out. */
   const running = async (adb: string): Promise<Map<string, string>> => {
     const serials = [...(await run(adb, ["devices"])).toString().matchAll(/^(emulator-\d+)\s+device$/gm)].map((match) => match[1]);
     const names = await Promise.all(serials.map(async (serial) =>
-      (await run(adb, ["-s", serial, "shell", "getprop ro.boot.qemu.avd_name; getprop ro.kernel.qemu.avd_name"]).catch(() => Buffer.alloc(0))).toString().trim().split(/\s+/)[0]));
+      (await run(adb, ["-s", serial, "shell", AVD_NAME]).catch(() => Buffer.alloc(0))).toString().trim().split(/\s+/)[0]));
     return new Map(names.map((name, index) => [name, serials[index]]));
   };
   const list = async (): Promise<Device[]> => {
     const { sdk, adb } = tools();
-    const names = (await run(join(sdk, "emulator", `emulator${EXE}`), ["-list-avds"])).toString().split(/\r?\n/).filter((line) => /^[\w.-]+$/.test(line));
+    const names = (await run(join(sdk, "emulator", "emulator"), ["-list-avds"])).toString().split(/\r?\n/).filter((line) => /^[\w.-]+$/.test(line));
     const up = await running(adb);
     return names.map((name) => ({ id: `android:${name}`, name, platform: "android", machine: null, running: up.has(name) }));
   };
