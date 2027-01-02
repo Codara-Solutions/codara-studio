@@ -2,11 +2,12 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { PassThrough, type Duplex, type Readable } from "node:stream";
 import type { AgentMachine, MachineChild } from "../chat-engine/machine";
-import { shQuote } from "./connections";
+import { shQuote } from "./sh-quote";
 
 // Chat's agents on an SSH machine. Each one is a command on the host's shared
 // connection, with its input and output on the channel. It ends with the
 // channel: the end of its input is every agent's own signal to save and leave.
+// One that does not take it is ended there, also when this computer is gone.
 
 export interface MachineChannel extends Duplex {
   stderr: Readable;
@@ -14,7 +15,8 @@ export interface MachineChannel extends Duplex {
 }
 
 export interface MachineConnection {
-  command(command: string): Promise<MachineChannel>;
+  /** `opened` runs before anything can come from the channel. */
+  command(command: string, opened: (channel: MachineChannel) => void): Promise<void>;
 }
 
 const GRACE_MS = 5_000;
@@ -27,11 +29,19 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 // Terminals there read the user's own shell files, which put agents on PATH
 // and may hold their sign-in, so the agent starts from that shell too. What
 // those files print goes nowhere, and they cannot read the agent's input.
+// The shell itself hands that over: an interactive bash keeps 3, 4 and 5 from
+// whatever it starts.
 const START = `exec 3<&0 4>&1 5>&2 </dev/null >/dev/null 2>&1
 printf '%s %s\\n' "$CODARA_MARK" "$$" >&4
+(
+  trap '' TERM HUP
+  while kill -0 "$PPID" && kill -0 "$$"; do sleep 2; done
+  kill -0 "$PPID" && exit
+  sleep 5; kill -TERM "-$$"; sleep 3; kill -KILL "-$$"
+) 3<&- 4>&- 5>&- &
 case "\${SHELL##*/}" in
-  bash|zsh|ksh|fish) exec "$SHELL" -ilc 'exec sh -c "$CODARA_RUN"' ;;
-  *) exec sh -lc 'exec sh -c "$CODARA_RUN"' ;;
+  bash|zsh|ksh|fish) exec "$SHELL" -ilc 'exec sh -c "$CODARA_RUN" <&3 >&4 2>&5' ;;
+  *) exec sh -lc 'exec sh -c "$CODARA_RUN" <&3 >&4 2>&5' ;;
 esac`;
 
 const KNOWN_FOLDERS = "$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin:/home/linuxbrew/.linuxbrew/bin:/snap/bin";
@@ -43,8 +53,8 @@ export function startCommand(mark: string, command: { file: string; args: string
     "unset CODARA_RUN CODARA_MARK",
     `export PATH="$PATH:${KNOWN_FOLDERS}"`,
     ...env,
-    ...(options.cwd ? [`cd ${shQuote(options.cwd)} 2>&5 || exit 1`] : []),
-    `exec ${[command.file, ...command.args].map(shQuote).join(" ")} <&3 >&4 2>&5 3<&- 4>&- 5>&-`,
+    ...(options.cwd ? [`cd ${shQuote(options.cwd)} || exit 1`] : []),
+    `exec ${[command.file, ...command.args].map(shQuote).join(" ")} 3<&- 4>&- 5>&-`,
   ].join("\n");
   return `CODARA_MARK=${shQuote(mark)} CODARA_RUN=${shQuote(run)} exec sh -c ${shQuote(START)}`;
 }
@@ -84,10 +94,10 @@ class SshChild extends EventEmitter {
   private readonly exited: Promise<void>;
   private ending: Promise<void> | null = null;
 
-  constructor(private readonly machine: SshMachine, opening: Promise<MachineChannel>, private readonly mark: string) {
+  constructor(private readonly machine: SshMachine, command: (opened: (channel: MachineChannel) => void) => Promise<void>, private readonly mark: string) {
     super();
     this.exited = new Promise((resolve) => this.once("gone", resolve));
-    opening.then((channel) => this.attach(channel), (error: unknown) => {
+    command((channel) => this.attach(channel)).catch((error: unknown) => {
       this.stdout.end();
       this.stderr.end();
       this.finish();
@@ -147,7 +157,8 @@ class SshChild extends EventEmitter {
     if (this.gone) return false;
     this.killed = true;
     // It leads the session sshd made for it, so its number names the whole group.
-    if (this.there) void this.machine.run('kill -"$1" -- "-$2"', [signal.replace(/^SIG/, ""), String(this.there)]).catch(() => undefined);
+    // No "--" before it: dash does not take one.
+    if (this.there) void this.machine.run('kill -"$1" "-$2"', [signal.replace(/^SIG/, ""), String(this.there)]).catch(() => undefined);
     else this.channel?.close();
     return true;
   }
@@ -192,12 +203,14 @@ export class SshMachine implements AgentMachine {
 
   spawn(command: { file: string; args: string[] }, options: { cwd?: string; env: NodeJS.ProcessEnv }): MachineChild {
     const mark = `codara-${randomUUID()}`;
-    return new SshChild(this, this.connection.command(startCommand(mark, command, options)), mark) as unknown as MachineChild;
+    return new SshChild(this, (opened) => this.connection.command(startCommand(mark, command, options), opened), mark) as unknown as MachineChild;
   }
 
   async run(script: string, args: string[] = [], stdin: string | Buffer = ""): Promise<Buffer> {
-    const channel = await this.connection.command(["exec sh -c", shQuote(script), "sh", ...args.map(shQuote)].join(" "));
-    return new Promise((resolve, reject) => {
+    // A server may print a greeting here too. The answer starts after the mark.
+    const mark = `codara-${randomUUID()}\n`;
+    const command = ["exec sh -c", shQuote(`printf '%s\\n' ${mark.trim()}\n${script}`), "sh", ...args.map(shQuote)].join(" ");
+    return new Promise((resolve, reject) => void this.connection.command(command, (channel) => {
       const out: Buffer[] = [];
       let size = 0;
       let code: number | null = null;
@@ -218,11 +231,13 @@ export class SshMachine implements AgentMachine {
       channel.on("exit", (status: number | null) => { code = status; });
       channel.once("close", () => {
         clearTimeout(timer);
-        if (code === 0) resolve(Buffer.concat(out));
+        const answer = Buffer.concat(out);
+        const at = answer.indexOf(mark);
+        if (code === 0 && at >= 0) resolve(answer.subarray(at + mark.length));
         else reject(new Error(code === null ? `The connection to ${this.name} was lost.` : `A command on ${this.name} failed.`));
       });
       channel.end(stdin);
-    });
+    }).catch(reject));
   }
 
   list(): Promise<Entry[]> {

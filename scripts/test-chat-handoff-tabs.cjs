@@ -128,7 +128,7 @@ async function main() {
   test("a tampered chat is dropped and the pane restores as a terminal", () => {
     for (const bad of [
       "x", {}, chat({ runtime: "bash" }), chat({ nativeSessionId: "a; rm -rf /" }), chat({ nativeSessionId: 5 }),
-      chat({ cwd: "" }), chat({ cwd: REMOTE }), chat({ accountProfileId: "../x" }),
+      chat({ cwd: "" }), chat({ accountProfileId: "../x" }),
     ]) {
       const node = leaf({ engineChat: bad, agentSession: pointer() });
       mod.cleanupTransientTerminalState(node);
@@ -163,12 +163,11 @@ async function main() {
     assert.equal(mod.savedChatLeaf(plain, pointer()), plain);
     assert.ok(!("agentView" in relaunch(leaf({ agentView: "terminal" }), true)));
   });
-  test("the view last picked for new sessions is kept, except where Chat cannot run", () => {
+  test("the view last picked for new sessions is kept", () => {
     mod.store.set("codara.sessions.launchView", "terminal");
-    assert.equal(mod.launchView("/w"), "terminal");
+    assert.equal(mod.launchView(), "terminal");
     mod.setLaunchView("chat");
-    assert.equal(mod.launchView("/w"), "chat");
-    assert.equal(mod.launchView(REMOTE), "terminal");
+    assert.equal(mod.launchView(), "chat");
     mod.store.clear();
   });
 
@@ -184,9 +183,14 @@ async function main() {
       assert.equal(launch({ autorun: command, worker: mod.createManualAgentLaunchWorker(runtime, "p1") }).engineChat?.runtime, runtime);
     }
   });
+  test("an agent on an SSH machine starts in Chat, and its terminal there does not move to it", () => {
+    const pane = leaf({ cwd: REMOTE, worker, autorun: "claude --dangerously-skip-permissions" });
+    assert.deepEqual(mod.engineChatLaunch(pane).engineChat, { runtime: "claude", nativeSessionId: null, cwd: REMOTE });
+    assert.equal(mod.mayOpenInChat(pane), false);
+  });
   test("everything driven through its terminal stays there", () => {
     for (const extra of [
-      { cwd: REMOTE }, { machineAttachment: {} }, { guestSession: "g" }, { origin: { kind: "phone" } },
+      { cwd: REMOTE, autorun: "agy", worker: mod.createManualAgentLaunchWorker("antigravity", "p1") }, { machineAttachment: {} }, { guestSession: "g" }, { origin: { kind: "phone" } },
       { openedBy: {} }, { agentOwner: {} }, { delegated: true }, { worker: { ...worker, source: "spark" } }, { worker: null },
       { autorun: "claude --dangerously-skip-permissions --model x" }, { autorun: `claude --resume ${SESSION} --fork-session`, agentSession: pointer() },
     ]) assert.ok(!launch(extra).engineChat, JSON.stringify(extra));

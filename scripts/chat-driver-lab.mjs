@@ -22,6 +22,7 @@ await build({
       `export { ompDriver } from "./src/main/chat-engine/omp";`,
       `export { piDriver } from "./src/main/chat-engine/pi";`,
       `export { DeliveryUncertainError } from "./src/main/chat-engine/driver";`,
+      `export { SshMachine } from "./src/main/remote/agent-machine";`,
       `export { questionForm } from "./src/main/chat-engine/acp/forms";`,
       `export { fileChange, patchChange } from "./src/main/chat-engine/acp/diff";`,
       `export { applyChatEvent, NO_CHAT_CAPABILITIES } from "@shared/chat-engine";`,
@@ -66,12 +67,12 @@ export class Chat {
   logs = [];
   snapshot = { items: [], requests: [], models: [], settings: {}, usage: {}, queue: [], turnId: null, seq: 0, capabilities: drivers.NO_CHAT_CAPABILITIES };
 
-  static async open(driver, { binary, cwd, env, nativeSessionId, settings, signal, launchArgs = [], mcpServer }) {
+  static async open(driver, { binary, cwd, env, nativeSessionId, settings, signal, launchArgs = [], mcpServer, machine }) {
     const chat = new Chat();
     Chat.opened.push(chat);
     chat.cwd = cwd;
     chat.session = await driver.open({
-      request: { runtime: driver.runtime, cwd, paneId: null, nativeSessionId, settings }, binary, env, launchArgs, signal, ...(mcpServer ? { mcpServer } : {}),
+      request: { runtime: driver.runtime, cwd, paneId: null, nativeSessionId, settings }, binary, env, launchArgs, signal, ...(machine ? { machine } : {}), ...(mcpServer ? { mcpServer } : {}),
       emit: (event) => {
         chat.events.push(event);
         chat.snapshot = drivers.applyChatEvent(chat.snapshot, { id: "chat", seq: chat.events.length, event });

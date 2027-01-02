@@ -41,7 +41,7 @@ async function input() {
   assert.deepEqual(open({ evil: 1, settings: { model: "m", evil: 2 }, nativeSessionId: "0198-ab" }),
     { runtime: "codex", cwd: ROOT, paneId: "p", nativeSessionId: "0198-ab", settings: { model: "m" } });
   assert.equal(open({ paneId: null }).paneId, null);
-  for (const bad of [{ runtime: "bash" }, { runtime: "__proto__" }, { cwd: "relative" }, { cwd: "ssh://host/x" }, { cwd: `${ROOT}\0` }, { cwd: 3 },
+  for (const bad of [{ runtime: "bash" }, { runtime: "__proto__" }, { cwd: "relative" }, { cwd: "ssh://host" }, { cwd: `${ROOT}\0` }, { cwd: 3 },
     { paneId: "" }, { paneId: "x".repeat(600) }, { nativeSessionId: "--dangerous" }, { nativeSessionId: "" }, { nativeSessionId: 4 },
     { settings: [] }, { settings: { fastMode: "yes" } }, { accountProfileId: {} }]) {
     assert.throws(() => open(bad), parse.ChatInputError, JSON.stringify(bad));
@@ -259,6 +259,7 @@ async function launch() {
       export const assertManualAgentLaunchAllowed = (mode) => { if (mode !== "trusted") throw new Error("untrusted pull request"); };`,
     "../preferences-store": "export const loadPreferences = async () => ({ piSessionProfileId: 'pi-pref' }); export const claudeSkipAccountPrompt = async () => true;",
     "../storage": "export const loadState = async () => ({ workspaces: [] });",
+    "../remote/connections": "export const getConnection = async () => { throw new Error('unreachable'); };",
     "../pi-session-launch": `export const piLaunchLogin = async (id, _cwd, _args, extra) => {
       globalThis.__launch.pi = [id, extra];
       return { unset: ["XAI_API_KEY"], set: { PI_CODING_AGENT_DIR: "/tmp/login" }, args: ["--session-dir", "d"], release: async () => { globalThis.__launch.released.push("pi login"); } }; };`,
@@ -333,7 +334,8 @@ async function launch() {
   const alone = await prepare({ paneId: null });
   assert.ok(!Object.keys(alone.env).some((key) => /^SPARK_PANE|^SPARK_AGENT_TOKEN/.test(key)), "another Studio's pane is not claimed");
 
-  await assert.rejects(prepare({ cwd: "ssh://host/x" }), /this computer only/);
+  await assert.rejects(prepare({ cwd: "ssh://host/x", runtime: "antigravity" }), /this computer only/);
+  await assert.rejects(prepare({ cwd: "ssh://host/x", runtime: "claude" }), /only if you trust/);
   await assert.rejects(prepare({ cwd: path.join(OUT, "gone") }), /no longer exists/);
   calls.missing = true;
   await assert.rejects(prepare(), /Cannot find Codex/);
