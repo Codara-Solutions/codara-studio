@@ -93,7 +93,7 @@ async function check(surface) {
     await expect(agents).toHaveText(["Pi", "Oh My Pi"]);
     await expect(status).toHaveCount(0);
     await agents.nth(1).click();
-    assert.deepEqual(await page.evaluate(() => window.started), home ? ["omp", "terminal"] : ["omp"], "an agent on a host opens in Terminal");
+    assert.deepEqual(await page.evaluate(() => window.started), home ? ["omp", "chat"] : ["omp"], "an agent on a host opens the way the switch says");
     for (let i = 0; i < 3; i++) await show("box");
     assert.deepEqual(await calls(), [["box", false]], "rendering again reads nothing");
 
