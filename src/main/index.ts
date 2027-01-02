@@ -52,6 +52,7 @@ import { setManagedGrokConfigTransform } from "./orchestration/cli-account-homes
 import { runGlobalConfigCleanup } from "./global-config-cleanup";
 import { registerPreviewBridge } from "./preview-bridge";
 import { routeGuestPopups } from "./guest-popups";
+import { keepKeysFromFrames } from "./secret-request/open";
 import { isFreshPartition } from "../shared/browser-partition";
 import { openLinkFromApp } from "./open-link";
 import { registerVisualScheme, visualNavigation } from "./chat-visuals/html-frame";
@@ -1055,6 +1056,7 @@ function createWindow(): void {
   // is trusted the moment the renderer can send it, while the fail-closed
   // initial state keeps a forged in-page URL (pushState) from ever qualifying.
   registerTrustedMainWindow(windowForEvents);
+  keepKeysFromFrames(windowContents);
   // A new window (macOS recreates it from the dock) has no mounted renderer
   // yet, and a closed one has none at all: terminal and preview ops wait.
   markRendererNotReady();

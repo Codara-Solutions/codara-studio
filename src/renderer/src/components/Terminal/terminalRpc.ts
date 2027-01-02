@@ -22,6 +22,7 @@ import { closePaneOverlay, openPaneOverlay } from "./paneOverlays";
 import { assignPaneToGroup } from "../../tabs/tabGroupBridge";
 import { tabLinkBridge } from "../../tabs/tabLinkBridge";
 import { editorOpenBridge } from "../../tabs/editorOpenBridge";
+import { SECRET_HELD, secretFieldHeld } from "../../lib/secretHold";
 import { previewTabOpener } from "../Preview/registry";
 import { sanitizeTerminalAgentOwner } from "@shared/agent-terminal-owner";
 import type { ChatEngineRuntime } from "@shared/chat-engine";
@@ -102,7 +103,13 @@ function heldFolders(value: unknown): string[] {
   return value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0).slice(0, 8);
 }
 
+/** What would put something in front of the user, or the keyboard elsewhere. */
+function movesTheScreen({ op, params }: BridgeRequest): boolean {
+  return op === "tabAct" || op === "openFile" || op === "overlay" || (op === "create" && params.requestedFromPane === true);
+}
+
 async function dispatch(req: BridgeRequest): Promise<unknown> {
+  if (secretFieldHeld() && movesTheScreen(req)) throw new Error(SECRET_HELD);
   switch (req.op) {
     case "workspaceHeld":
     {

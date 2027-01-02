@@ -175,6 +175,7 @@ import {
 } from "./tabs/agentTerminalPlacement";
 import { setTabGroupBridge } from "./tabs/tabGroupBridge";
 import { finishedGroupPanes } from "./tabs/tabGroups";
+import { secretFieldHeld } from "./lib/secretHold";
 import { flashTabStripItems, OPEN_TAB_LINK_EVENT, setTabLinkBridge } from "./tabs/tabLinkBridge";
 import { setEditorOpenBridge, type EditorOpenRequest } from "./tabs/editorOpenBridge";
 import { resolveTabLink, type SplitDirection, type TabLinkMember, type WorkspaceTabsSnapshot } from "./tabs/tabLinks";
@@ -543,6 +544,12 @@ function hasAlternateScreenTerminal(tabs: Tab[]): boolean {
     });
     if (alternate) return true;
   }
+  return false;
+}
+
+/** The user's own command from outside the window, which a secret being typed holds back. */
+function toastSecretHeld(): false {
+  emitLocalToast("You are typing a secret", "Save or skip it first, then try again.", "warning");
   return false;
 }
 
@@ -4962,7 +4969,8 @@ export default function App() {
       if (typeof detail?.url === "string") {
         openInSparkBrowser(detail.url, {
           forceNew: detail.forceNew === true,
-          background: detail.background === true,
+          // A page can open tabs by script.
+          background: detail.background === true || secretFieldHeld(),
           ...(typeof detail.sourceWebContentsId === "number"
             ? { sourceWebContentsId: detail.sourceWebContentsId }
             : {}),
@@ -5047,7 +5055,7 @@ export default function App() {
     const handler = (event: Event) => {
       const url = (event as CustomEvent<{ url?: unknown }>).detail?.url;
       const ref = parseTabLink(url);
-      if (!ref) return;
+      if (!ref || secretFieldHeld()) return;
       if (focusTabLink(ref)) return;
       const workspaceKnown = workspacesRef.current.some((workspace) => workspace.id === ref.workspaceId);
       emitLocalToast(
@@ -5155,6 +5163,10 @@ export default function App() {
   useEffect(
     () =>
       window.spark.windowControls.onDesktopOpenPath?.(async (request) => {
+        if (secretFieldHeld()) {
+          toastSecretHeld();
+          return "ignored";
+        }
         if (visibleModalDialog()) return "ignored";
         if (request.kind === "folder") {
           await openFolderAsWorkspace(request.path);
@@ -6082,7 +6094,7 @@ export default function App() {
   // this can run against one that predates it, and a throw here takes the
   // whole window down.
   useEffect(
-    () => window.spark.windowControls.onDesktopNewTerminal?.(() => runShortcutCommand("tab.newTerminal")),
+    () => window.spark.windowControls.onDesktopNewTerminal?.(() => (secretFieldHeld() ? toastSecretHeld() : runShortcutCommand("tab.newTerminal"))),
     [runShortcutCommand],
   );
 
