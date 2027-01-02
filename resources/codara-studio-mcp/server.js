@@ -926,7 +926,7 @@ const WORKTREE_TOOLS = [
   {
     name: "codara_worktree_cleanup",
     description:
-      "mine removes this session's own clean, idle, merged worktrees by absolute paths, without asking, and keeps branches. For all others scan, then remove with paths and reason: the user approves.",
+      "For general cleanup scan local repos, then remove with paths and reason for user approval. mine: this session's own clean, idle, merged worktrees by absolute paths; keeps branches, no picker.",
     inputSchema: {
       type: "object",
       properties: {

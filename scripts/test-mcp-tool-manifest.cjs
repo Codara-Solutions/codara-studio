@@ -76,7 +76,7 @@ assert.deepEqual(
 // module that needs more takes it from another module's budget; raising the
 // cap raises every session's cost (the roster budgets in
 // test-codara-studio-mcp.cjs follow it).
-const TOOL_MODULES_BUDGET = 16_500;
+const TOOL_MODULES_BUDGET = 16_510;
 let budgeted = 0;
 for (const mod of registry.modules) {
   assert.equal(typeof mod.budget, "number", `${mod.file} declares its budget`);

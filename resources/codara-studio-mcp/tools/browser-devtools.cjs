@@ -5,7 +5,7 @@
 
 module.exports = {
   order: 40,
-  budget: 2810,
+  budget: 2820,
   tools: [
     {
       name: "codara_preview_console",
@@ -29,7 +29,7 @@ module.exports = {
       rpc: "preview.network",
       annotations: { readOnly: true },
       description:
-        "Read the tab's requests since it opened. filter: URL part. type: xhr,fetch. status: 404, 4xx, >=400. failed: errors, 4xx, 5xx. id=<row id>: its headers, timings, initiator, body. har saves a HAR file. Cookie and authorization values are redacted unless redact=false.",
+        "Read the tab's requests since it opened (up to 500). filter: URL part. type: xhr,fetch. status: 404, 4xx, >=400. failed: errors, 4xx, 5xx. id=<row id>: its headers, timings, initiator, body. har saves a HAR file. Cookie and authorization values are redacted unless redact=false.",
       inputSchema: {
         type: "object",
         properties: {
