@@ -486,6 +486,22 @@ async function main() {
     assert.equal(lib.createTimeline()({ items: over, active: false, turns: { t: { startedAt: 1, endedAt: 5000, status: "done" } } })[0].endedAt, 5000);
   });
 
+  test("an agent that goes on by itself is waiting, and one with only a server left is not", () => {
+    const work = (id, title, rest) => tool(id, "command", { title, taskId: id, status: "running", background: true, at: 10, ...rest });
+    const wait = (taskIds, rest) => tool("w", "mcp", { at: 20, mcp: { server: "codara-studio", tool: "codara_wait", arguments: { for: "GitHub's checks", taskIds } }, ...rest });
+    const after = (...items) => lib.goesOnAfter(lib.createTimeline()({ items: [asked("u"), ...items], active: false }), 1000);
+    const ids = (...items) => after(...items)?.items.map(item => item.id);
+    const tests = work("t", "npm test"), server = work("s", "npm run dev"), odd = work("o", "./serve.sh");
+    assert.equal(after(server), null);
+    assert.deepEqual([ids(tests, server), after(tests, server).label], [["t"], "Waiting on a command"]);
+    assert.deepEqual([ids(tests, odd, wait(["t"])), after(tests, odd, wait(["t"])).label], [["t"], "Waiting for GitHub's checks"]);
+    assert.deepEqual(ids(server, wait(["s"])), ["s"]);
+    // Work it started after it said so still counts, without its words.
+    assert.equal(after(wait(["gone"]), work("n", "npm test", { at: 30 })).label, "Waiting on a command");
+    assert.equal(after({ ...tests, status: "done" }, wait(["t"])), null);
+    assert.equal(after(tests, { id: "x", type: "notice", turnId: "t", at: 40, level: "error", text: "No" }), null);
+  });
+
   test("the hint names only what the agent has", () => {
     const hint = commands => lib.composerPlaceholder(snapshot({ commands }));
     assert.equal(lib.composerPlaceholder(null), "Ask anything. @ agents and files");

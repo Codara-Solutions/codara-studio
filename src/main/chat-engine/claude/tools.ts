@@ -231,7 +231,7 @@ export function describeTool(name: string, input: Input, servers: McpServer[]): 
   }
 }
 
-export interface ToolOutcome extends Pick<ToolItem, "output" | "outputTruncated" | "exitCode" | "changes" | "agent"> { result?: unknown; background?: boolean }
+export interface ToolOutcome extends Pick<ToolItem, "output" | "outputTruncated" | "exitCode" | "changes" | "agent" | "taskId"> { result?: unknown; background?: boolean }
 
 /** What a finished call adds to its row. `structured` is Claude's own record of the result, when it kept one. */
 export function toolOutcome(name: string, input: Input, content: unknown, structured: unknown, isError: boolean, cwd: string): ToolOutcome {
@@ -240,7 +240,7 @@ export function toolOutcome(name: string, input: Input, content: unknown, struct
   if (name.startsWith("mcp__")) return { ...output, result: mcpResult(content, structured, isError) };
   const record = isRecord(structured) ? structured : {};
   if (name === "Bash" || name === "PowerShell") {
-    if (typeof record.backgroundTaskId === "string") return { background: true };
+    if (typeof record.backgroundTaskId === "string") return { background: true, taskId: record.backgroundTaskId };
     const code = isError ? /^Exit code (\d+)\n?/.exec(plain) : null;
     if (code) return { exitCode: Number(code[1]), ...(plain.length > code[0].length ? clip(plain.slice(code[0].length)) : {}) };
     const streams = [text(record.stdout), text(record.stderr)].filter(Boolean).join("\n");

@@ -402,6 +402,26 @@ const WORKSPACE_STATUS_TOOL = {
   },
 };
 
+// Only for Claude in Chat: no other agent wakes by itself when background work
+// ends. Chat and the rail read the call itself (src/shared/background-wait.ts),
+// so nothing is sent or stored.
+const WAIT_TOOL = {
+  name: "codara_wait",
+  description:
+    "Call before you end your turn to wait for background commands, so Chat shows you waiting, not done. Not for dev servers or subagents. List all you wait for: a new call replaces the last.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      for: { type: "string", maxLength: 80, description: "Completes \"Waiting for\", such as: GitHub's checks on #12" },
+      taskIds: { type: "array", minItems: 1, maxItems: 20, items: { type: "string" }, description: "The commands' background IDs." },
+    },
+    required: ["for", "taskIds"],
+    additionalProperties: false,
+  },
+  // Claude Code loads other tools on demand, and would end its turn without this one.
+  _meta: { "anthropic/alwaysLoad": true },
+};
+
 // Cora's task list for the workspace: one list and inbox any agent in it and
 // the user share, rendered to TASKS.md. Like the status, the workspace is
 // always the caller's own. Only the verify gate closes a task, so no tool
@@ -1651,6 +1671,7 @@ const READ_ONLY_TOOL_NAMES = new Set([
   "codara_recall",
   "codara_session_search",
   "codara_catch_up_read",
+  "codara_wait",
   "codara_session_status",
   "codara_session_wait",
   "codara_session_list_all",
@@ -1752,7 +1773,11 @@ function offersProjectContext() {
 
 function projectTools() {
   const tools = visualsOff() ? TOOLS.filter((tool) => !VISUAL_TOOL_NAMES.has(tool.name)) : TOOLS;
-  return offersProjectContext() ? [...tools, annotated(PROJECT_CONTEXT_TOOL)] : tools;
+  return [...tools, ...(offersWait() ? [annotated(WAIT_TOOL)] : []), ...(offersProjectContext() ? [annotated(PROJECT_CONTEXT_TOOL)] : [])];
+}
+
+function offersWait() {
+  return IN_CHAT && !IS_UNTRUSTED_PULL_REQUEST && worktreeCallerRole() === "studio" && /^claude/i.test(CLIENT_NAME);
 }
 
 const VISUAL_TOOL_NAMES = new Set(["codara_present", "codara_html_preview", "codara_html_render"]);
@@ -1814,6 +1839,9 @@ function buildInstructions() {
     parts.push(
       "The user follows several agents at once. At each milestone, leave a short note with codara_workspace_status: what is done, what is left, or why you are blocked.",
     );
+  }
+  if (listed.has("codara_wait")) {
+    parts.push("Before you end a turn to wait for a background command, call codara_wait. Otherwise the user thinks you are done.");
   }
   const visible = any([
     ["codara_worktree_create", "worktrees"],
@@ -2495,6 +2523,11 @@ async function callTool(params, ctx = {}) {
     const refusal = applyRunIdentity(name, "preview.run", args);
     if (refusal) return toolError(refusal);
     return await callRunBatch(args, ctx);
+  }
+  if (name === WAIT_TOOL.name && offersWait()) {
+    const ids = params.arguments?.taskIds;
+    if (!Array.isArray(ids) || !ids.some((id) => typeof id === "string" && id.trim())) return toolError("taskIds needs the background ID of each command you wait for.");
+    return { content: [{ type: "text", text: "Shown while those commands run. End your turn now: you are woken when one ends." }] };
   }
   const projectTool = name === PROJECT_CONTEXT_TOOL.name && offersProjectContext();
   const method = projectTool ? "project.context" : name && TOOL_TO_RPC[name];

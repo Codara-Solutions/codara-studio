@@ -1,3 +1,4 @@
+import { backgroundWaitOf, isAwaited, saidAwaited, type BackgroundWait } from "@shared/background-wait";
 import type { ChatChild } from "@shared/agent-sessions";
 import { beginsTurn, type ChatFileChange, type ChatItem, type ChatSnapshot, type ChatTurn } from "@shared/chat-engine";
 import type { RecordedFile } from "@shared/recorded-file";
@@ -334,7 +335,22 @@ export function waitingOn(turns: Turn[], active: boolean): ToolItem[] {
   return [];
 }
 
-export function waitingLabel(items: ToolItem[], needing = 0): string {
+/**
+ * What an agent that ended its turn goes on after by itself, and its own words
+ * for it. Null when it is done, or was stopped: a dev server may still run.
+ */
+export function goesOnAfter(turns: Turn[], now: number): { items: ToolItem[]; label: string } | null {
+  const newest = turns[turns.length - 1];
+  if (!newest || newest.active || newest.outcome !== "done") return null;
+  let wait: BackgroundWait | null = null;
+  for (const turn of turns) for (const item of turn.source) wait = backgroundWaitOf(item) ?? wait;
+  const items = waitingOn(turns, false).filter(item => !item.session && isAwaited(item, wait, now));
+  if (!items.length) return null;
+  const named = wait !== null && items.some(item => saidAwaited(item, wait) === true);
+  return { items, label: named && wait?.label ? "Waiting for " + wait.label : waitingLabel(items, 0, true) };
+}
+
+export function waitingLabel(items: ToolItem[], needing = 0, waiting = false): string {
   if (needing) return needing === 1 ? "A subagent needs you" : needing + " subagents need you";
   const agents = items.filter(item => item.kind === "subagent").length;
   const commands = items.filter(item => item.kind === "command").length;
@@ -342,7 +358,7 @@ export function waitingLabel(items: ToolItem[], needing = 0): string {
   const some = (n: number, one: string) => n === 1 ? "a " + one : n + " " + one + "s";
   const groups = [agents && some(agents, "subagent"), commands && some(commands, "command"), rest && some(rest, "background task")].filter(Boolean);
   // Nobody waits for a dev server to end.
-  return (agents === items.length ? "Waiting on " : "Running ") + (groups.length > 1 ? groups.slice(0, -1).join(", ") + " and " : "") + groups[groups.length - 1];
+  return (waiting || agents === items.length ? "Waiting on " : "Running ") + (groups.length > 1 ? groups.slice(0, -1).join(", ") + " and " : "") + groups[groups.length - 1];
 }
 
 /** Whether the last row already shows what the agent is doing. */
