@@ -512,6 +512,7 @@ import { registerChatHandoffIpc } from "./chat-engine/handoff";
 import { registerAntigravityIpc } from "./antigravity-cli";
 import { chatOwnsSession, forgetChatSession, registerChatEngineIpc } from "./chat-engine/ipc";
 import { registerComputersIpc } from "./computers/ipc";
+import { registerSimulatorIpc } from "./devices/panel-ipc";
 import { openChats } from "./chat-engine/studio-panes";
 import { isAntigravityConversationId } from "./antigravity-presence";
 import { currentAntigravityConversations } from "./session-search/antigravity-summaries";
@@ -4047,6 +4048,7 @@ export function registerIpc(): void {
   registerAntigravityIpc(handle);
   registerChatEngineIpc(handle);
   registerComputersIpc(handle);
+  registerSimulatorIpc(handle);
   registerWorktreeCleanupIpc(handle);
   registerCrossWorkspaceIpc(handle);
   registerTabActionIpc(handle);

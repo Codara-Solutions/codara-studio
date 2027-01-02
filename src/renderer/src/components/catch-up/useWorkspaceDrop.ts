@@ -16,7 +16,8 @@ export function useWorkspaceDrop(root: RefObject<HTMLDivElement | null>, enabled
       const rect = root.current?.getBoundingClientRect();
       if (rect && point.clientX >= rect.left && point.clientX < rect.right &&
         point.clientY >= rect.top && point.clientY < rect.bottom) {
-        return tools.resolve(tabId, paneId);
+        const view = tools.resolve(tabId, paneId);
+        return view === "catchUp" ? view : undefined;
       }
     };
     const target = (point: { clientX: number; clientY: number }) => {

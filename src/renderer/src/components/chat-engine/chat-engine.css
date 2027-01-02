@@ -94,6 +94,7 @@
   border-radius: 8px; border: 1px solid var(--rule); font-size: 13px; font-weight: 500; background: var(--panel); overflow-wrap: anywhere; transition: scale 150ms var(--ease-out);
 }
 .ce-root .ce-btn:active:not(:disabled) { scale: .97; }
+.ce-root .ce-device { margin: 4px 0 4px 26px; }
 .ce-root .ce-btn.is-pill { border-radius: 14px; padding-inline: 12px; }
 .ce-root .ce-inline { flex: none; font-weight: 500; color: var(--ink); border-radius: 4px; }
 .ce-root .ce-inline:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }

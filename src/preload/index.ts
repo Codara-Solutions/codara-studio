@@ -92,6 +92,7 @@ import { workerFeedApi } from "./areas/worker-feed";
 import { portsApi } from "./areas/ports";
 import { chatEngineApi } from "./areas/chat-engine";
 import { computersApi } from "./areas/computers";
+import { simulatorApi } from "./areas/simulator";
 import type { MarkdownImageRequest } from "@shared/markdown-image";
 import type { SshKeyImportResult, SshKeyInfo } from "@shared/ssh-keys";
 import type { MachineAgentTools, MachineAttachment, MachineFolder, MachinesSnapshot } from "@shared/machines";
@@ -1650,6 +1651,7 @@ const api = {
   worktreeCleanup: worktreeCleanupApi,
   chatEngine: chatEngineApi,
   computers: computersApi,
+  simulator: simulatorApi,
   crossWorkspace: crossWorkspaceApi,
   tabActions: tabActionsApi,
   featureTips: featureTipsApi,

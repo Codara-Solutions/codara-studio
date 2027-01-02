@@ -88,6 +88,8 @@ export type SimulatorEvent =
   /** The picture ended although the device is still there. */
   | { type: "stopped" }
   | { type: "gone" }
+  /** The panel's tab was closed. */
+  | { type: "closed" }
   | ({ type: "agent"; turned?: boolean } & DeviceActivity);
 
 /** window.spark.simulator: the one device the window's panel holds. A string answer says what went wrong. */

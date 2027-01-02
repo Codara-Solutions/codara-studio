@@ -75,6 +75,7 @@ import TabBar, { TAB_GROUP_MENU_EVENT, type PickerHints, type TabGroupActions } 
 import type { WorkspaceView } from "./components/catch-up/workspace-views";
 import { WorkspaceMenuContext, type PaneSource } from "./tabs/WorkspaceMenuItems";
 import DockedSurface from "./tabs/DockedSurface";
+import { DockSlotTabIdContext } from "./tabs/dockChromeSlot";
 import { LazyPartBoundary, lazyPart, preloadWhenIdle, useLatch } from "./lazyParts";
 import TerminalStack from "./tabs/TerminalStack";
 import { buildDockIndex, isDockLeaf } from "./tabs/dock";
@@ -318,6 +319,7 @@ const DiffStack = lazyPart("Diff", () => import("./tabs/DiffStack")).Component;
 const PreviewStack = lazyPart("Preview", () => import("./tabs/PreviewStack")).Component;
 const EditorStack = lazy(() => import("./tabs/EditorStack"));
 const UsageStack = lazy(() => import("./tabs/UsageStack"));
+const SimulatorPanel = lazy(() => import("./components/simulator/SimulatorPanel"));
 const WorkspaceTool = lazy(() => import("./components/catch-up/CatchUpPanel").then(m => ({ default: m.WorkspaceTool })));
 
 // React StrictMode intentionally remounts effects in development. The ready
@@ -4371,7 +4373,12 @@ export default function App() {
       open(view: WorkspaceView, source?: PaneSource) {
         const current = tabsRef.current;
         if (id !== current.tabsWorkspaceId) return;
-        current.openWorkspaceTab(view, source);
+        if (view !== "simulator" || source) return current.openWorkspaceTab(view, source);
+        // Beside what the user is looking at, never over it.
+        const host = current.tabs.find(tab => tab.id === current.activeId);
+        const docked = current.tabs.find(tab => tab.kind === "workspace" && tab.tool === view);
+        if (docked && buildDockIndex(current.tabs).get(docked.id)?.hostTabId === current.activeId) return;
+        current.openWorkspaceTab(view, host?.kind === "terminal" ? { tabId: host.id, paneId: host.activePaneId } : undefined);
       },
       browse({ tabId, paneId }: PaneSource) {
         const current = tabsRef.current;
@@ -4399,6 +4406,13 @@ export default function App() {
       },
     };
   }, [activeWorkspace?.id]);
+
+  // The panel unmounts with a workspace switch; the device goes only with the tab.
+  const hasSimulator = [tabs.tabs, ...tabs.inactiveWorkspaceLayouts.map(layout => layout.tabs)]
+    .some(list => list.some(tab => tab.kind === "workspace" && tab.tool === "simulator"));
+  useEffect(() => {
+    if (!hasSimulator) void window.spark.simulator?.letGo();
+  }, [hasSimulator]);
 
   const handleNewTerminalTab = useCallback(() => {
     tabs.newTerminalTab(activeWorkspace?.cwd ?? undefined);
@@ -6701,7 +6715,7 @@ export default function App() {
             position: "relative",
           }}
         >
-          {computerChat && <Suspense fallback={null}><ComputerChatView /></Suspense>}
+          {computerChat && <WorkspaceMenuContext.Provider value={null}><Suspense fallback={null}><ComputerChatView /></Suspense></WorkspaceMenuContext.Provider>}
           {workspaces.length === 0 ? (
             <>
               <div className="empty-window-grip" onDoubleClick={() => void window.spark.windowControls.toggleMaximize().catch(() => undefined)} />
@@ -7812,7 +7826,9 @@ const Workspace = React.memo(function Workspace({
         {workspace && tabs.tabsWorkspaceId === workspace.id && visibleTabs.map(tab => tab.kind === "workspace" && (
           <DockedSurface key={tab.id} tabId={tab.id} active={effectiveActiveId === tab.id} docked={dockIndex.has(tab.id)}>
             {visible => <Suspense fallback={null}>
-              <WorkspaceTool workspaceId={workspace.id} view={tab.tool} visible={visible} />
+              {tab.tool === "simulator"
+                ? <DockSlotTabIdContext.Provider value={tab.id}><SimulatorPanel visible={visible} /></DockSlotTabIdContext.Provider>
+                : <WorkspaceTool workspaceId={workspace.id} view={tab.tool} visible={visible} />}
             </Suspense>}
           </DockedSurface>
         ))}

@@ -11,6 +11,7 @@ export const WorkspaceMenuContext = React.createContext<{
 
 const icons: Record<WorkspaceView, string> = {
   catchUp: "M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2",
+  simulator: "M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3zM10.5 18h3",
 };
 
 export function WorkspaceToolIcon({ view }: { view: WorkspaceView }) {
