@@ -31,7 +31,7 @@ export function store({ publisher, token, fetch = globalThis.fetch, pause = (ms)
   const revision = (status) => status && { state: status.state, version: status.distributionChannels?.[0]?.crxVersion };
   const status = async () => {
     const now = await call(`${item}:fetchStatus`);
-    return { published: revision(now.publishedItemRevisionStatus), submitted: revision(now.submittedItemRevisionStatus), upload: now.lastAsyncUploadState };
+    return { published: revision(now.publishedItemRevisionStatus), submitted: revision(now.submittedItemRevisionStatus), upload: now.lastAsyncUploadState, warned: now.warned, takenDown: now.takenDown };
   };
   return {
     status,
@@ -44,6 +44,8 @@ export function store({ publisher, token, fetch = globalThis.fetch, pause = (ms)
       }
       if (uploadState !== "SUCCEEDED") throw new Error(`The store did not take the package (${uploadState}). Nothing was submitted.`);
       const { state, warningInfo } = await call(`${item}:publish`, { method: "POST" });
+      // The store can answer 200 and still not have it in review.
+      if (!/^(PENDING_REVIEW|PUBLISHED|PUBLISHED_TO_TESTERS)$/.test(state)) throw new Error(`The store took the package but did not submit it (${state}).`);
       return { state, warnings: (warningInfo?.warnings ?? []).map(({ description, reason }) => description ?? reason) };
     },
   };

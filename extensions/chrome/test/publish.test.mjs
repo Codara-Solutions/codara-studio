@@ -23,6 +23,10 @@ export async function run() {
   await assert.rejects(refused.web.publish(Buffer.from("zip")), /Nothing was submitted/);
   assert.deepEqual(refused.asked, ["POST upload"]);
 
+  for (const answer of [{ state: "REJECTED" }, {}]) {
+    await assert.rejects(fakeStore({ uploadState: "SUCCEEDED" }, answer).web.publish(Buffer.from("zip")), /did not submit it/);
+  }
+
   const old = fakeStore({ status: 400, error: { message: "Version is not higher" } });
   await assert.rejects(old.web.publish(Buffer.from("zip")), /400: Version is not higher/);
 
