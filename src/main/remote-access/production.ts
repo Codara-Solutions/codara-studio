@@ -131,6 +131,7 @@ import {
   saveState,
 } from "../storage";
 import {
+  cachedStudioTerminalInventory,
   onStudioTerminalInventoryChanged,
   requestTerminalOp,
 } from "../terminal-bridge";
@@ -490,6 +491,12 @@ export function getRemoteAccessService(): RemoteAccessService {
         page: async (visualId, theme) => (await import("../chat-visuals/phone-page")).readPhonePage(visualId, theme),
         shrink: async (url, full) => (await import("./phone-picture")).phonePicture(url, full),
         limits: async () => (await import("./phone-limits")).readPhoneLimits(),
+        load: async () => {
+          const { cpuPercent, ramPercent, gpuPercent } = await (await import("../system-metrics")).systemResourceSnapshot();
+          return { cpu: cpuPercent, memory: ramPercent, ...(gpuPercent === null ? {} : { gpu: gpuPercent }) };
+        },
+        // A chat at rest is only in the list of tabs.
+        tabOf: (key) => terminalPanePlacement(key) ?? cachedStudioTerminalInventory()?.find(({ paneId }) => paneId === key) ?? null,
         useAccount: async (accountId) => (await import("./phone-limits")).usePhoneAccount(accountId),
         files: async (cwd) => (await (await import("../fs-tree")).listFiles(cwd)).files,
         secret: async (id, value) => {

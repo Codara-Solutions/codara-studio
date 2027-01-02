@@ -124,6 +124,8 @@ async function studio(options = {}) {
     page: async (id) => state.pages[id] ?? null,
     shrink: async (url, full) => (url.startsWith("data:") ? `${full ? "full" : "small"} ${url}` : null),
     limits: async () => [],
+    load: async () => ({ cpu: 12, memory: 41 }),
+    tabOf: (key) => state.tabs?.find(({ paneId }) => paneId === key) ?? null,
     files: async (cwd) => { state.asked.push(["files", cwd]); return ["src/app.ts", "docs/my notes.md"].map((name) => ({ path: `${cwd}/${name}` })); },
     secret: async (...answer) => { state.asked.push(["secret", ...answer]); return answer[1] === "bad" ? { ok: false, error: "Only a value on one line can be saved here." } : { ok: true, value: undefined }; },
     useAccount: async (id) => {
@@ -217,7 +219,8 @@ test("the overview has every chat, also one that rests, and what a new one can s
   assert.deepEqual([running.key, running.workspaceId, running.state, running.at], [`${it.prefix}-run`, "ws", "idle", 5_000]);
   assert.match(running.detail, /^Fixed the long/);
   assert.equal(running.detail.length <= 140, true);
-  assert.deepEqual(resting, { key: `${it.prefix}-rest`, workspaceId: "tree", runtime: "codex", title: "Yesterday", state: "resting", requests: 0 });
+  assert.deepEqual(resting, { key: `${it.prefix}-rest`, workspaceId: "tree", runtime: "codex", title: "Yesterday", state: "resting", requests: 0,
+    mention: { name: "Codex: Yesterday", link: `codara://tab/tree/t2/${it.prefix}-rest` } });
   assert.equal(seen.chats.length, 2);
   const [agent] = seen.agents;
   assert.deepEqual([agent.runtime, agent.favourites, agent.defaults, seen.agents.length], ["codex", ["m-2"], { model: "m-2" }, 1]);
@@ -225,6 +228,11 @@ test("the overview has every chat, also one that rests, and what a new one can s
   it.agent.emit(approval("r1", "npm publish"));
   const [asking] = (await call("chats.overview")).chats;
   assert.deepEqual([asking.requests, asking.detail], [1, "npm publish"]);
+});
+
+test("the phone sees how busy the computer is", async (it) => {
+  const { call } = await it.phone();
+  assert.deepEqual(await call("chats.load"), { cpu: 12, memory: 41 });
 });
 
 test("an agent that an agent started is read at rest without starting it, and woken for a message", async (it) => {

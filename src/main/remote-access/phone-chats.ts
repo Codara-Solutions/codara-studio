@@ -8,7 +8,10 @@ import {
 } from "@shared/chat-engine";
 import type { ComputerChat } from "@shared/computers";
 import { fileSuggestions, mentionedFiles } from "@shared/file-mentions";
-import type { PhoneAccountLimits, PhoneChatAgent, PhoneChatChild, PhoneChatOverview, PhoneChatSummary, PhoneVisualPart } from "@shared/phone-chats";
+import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
+import { isDefaultTabTitle } from "@shared/agent-session-name";
+import type { PhoneAccountLimits, PhoneChatAgent, PhoneChatChild, PhoneChatOverview, PhoneChatSummary, PhoneComputerLoad, PhoneVisualPart } from "@shared/phone-chats";
+import { mentionName, tabLink } from "@shared/tab-links";
 import type { Workspace } from "@shared/types";
 import { pictureUrlIn, type OpenChat } from "../chat-engine/engine";
 import { ChatInputError, INPUT_LIMITS, parseId, parseInput, parseSendOptions, parseSettings } from "../chat-engine/ipc-input";
@@ -26,7 +29,7 @@ import type { PhoneSessions } from "./phone-sessions";
 // so it has the level "full" of src/main/computers, whose backend does the work.
 // The older chats.* methods in engine-chats.ts stay as they are.
 
-export type PhoneChatMethod = `chats.${"overview" | "open" | "start" | "trust" | "follow" | "unfollow" | "earlier" | "post" | "configure" | "unqueue" | "compact" | "close" | "settle" | "children" | "visual" | "picture" | "app" | "limits" | "useAccount" | "files" | "commands" | "secret"}`;
+export type PhoneChatMethod = `chats.${"overview" | "open" | "start" | "trust" | "follow" | "unfollow" | "earlier" | "post" | "configure" | "unqueue" | "compact" | "close" | "settle" | "children" | "visual" | "picture" | "app" | "limits" | "useAccount" | "files" | "commands" | "secret" | "load"}`;
 
 // What a reply holds besides items and requests, so that it always fits a 1 MiB frame.
 const LIST_BYTES = 96 * 1024;
@@ -93,6 +96,9 @@ export interface PhoneChatsDeps {
   /** A picture of a message as a data URL, small or to look at closely. Null: a phone cannot show it. */
   shrink(url: string, full: boolean): Promise<string | null>;
   limits(): Promise<PhoneAccountLimits[]>;
+  load(): Promise<PhoneComputerLoad>;
+  /** The tab a chat is in. */
+  tabOf(key: string): { workspaceId: string; tabId: string } | null;
   /** New chats of its agent use this account from now on, as when it is picked in Studio. */
   useAccount(accountId: string): Promise<ChatResult<unknown>>;
   /** Every file of this folder that Studio lists. */
@@ -327,7 +333,7 @@ export class PhoneChats {
       groups: groups.map((group) => ({ ...group, name: group.name.slice(0, NAME_CHARS) })), railOrder,
       // The ones that run come first.
       chats: thatFit(chats.map((about) => {
-        const summary = summaryOf(about, this.deps.backend.chat(about.key));
+        const summary = { ...summaryOf(about, this.deps.backend.chat(about.key)), ...mentionOf(about, this.deps.tabOf(about.key)) };
         // A finished chat that asked something waits for the user, as in the Agents view.
         return summary.state === "idle" && asked[about.key]
           ? { ...summary, state: "waiting" as const, detail: asked[about.key].slice(0, DETAIL_CHARS) } : summary;
@@ -390,6 +396,7 @@ class Session implements PhoneChatSession {
     switch (method) {
       case "chats.limits":
         return deps.limits().then((accounts) => ({ ok: true, value: { accounts } }), () => ({ ok: false, error: "The limits could not be read." }));
+      case "chats.load": return { ok: true, value: await deps.load() };
       case "chats.useAccount": {
         const accountId = parseId(params.accountId, "account");
         // The text of an error can hold a path.
@@ -626,6 +633,14 @@ function openSecret(items: readonly ChatItem[]): string | undefined {
   if (!openSecretIds.size) return undefined;
   const item = newest(items, (each) => each.type === "visual" && openSecretIds.has(each.visual.id));
   return item?.type === "visual" && item.visual.kind === "card" && item.visual.card.type === "secret" ? item.visual.card.name : undefined;
+}
+
+/** The name and link the desktop's @ menu gives this agent. */
+function mentionOf({ key, runtime, title }: ComputerChat, tab: { workspaceId: string; tabId: string } | null): Pick<PhoneChatSummary, "mention"> {
+  if (!tab) return {};
+  const label = AGENT_CLI_LABELS[runtime];
+  const name = isDefaultTabTitle(title) || title!.trim().toLowerCase() === label.toLowerCase() ? label : mentionName(`${label}: ${title}`);
+  return { mention: { name, link: tabLink(tab.workspaceId, tab.tabId, key) } };
 }
 
 function summaryOf(about: ComputerChat, chat: OpenChat | null): PhoneChatSummary {
