@@ -145,7 +145,8 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // One-shot sessions, owner controls, model hints and verbose fields add 2,600 to studio and execute.
 // The two HTML visual tools add 2,250 to studio, 1,650 of it beyond the room codara_present left: their page and theme rules are what makes a page fit the chat.
 // The home widget tool adds 800 to studio: its guide comes with action list instead.
-const LIST_BUDGET = { studio: 48_300, chat: 48_300, run: 39_000, execute: 76_300 };
+// Shorter descriptions took about 3,800 off studio. The budgets sit just above the lists, so text cannot grow back unnoticed.
+const LIST_BUDGET = { studio: 44_400, chat: 44_400, run: 26_000, execute: 65_500 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",
@@ -463,16 +464,7 @@ function sortedEqual(actual, expected, label) {
       ["paneId"],
       "codara_terminal_close required fields mismatch",
     );
-    assert.match(
-      terminalClose.description,
-      /idempotent/,
-      "codara_terminal_close must document retry safety",
-    );
-    assert.match(
-      terminalClose.description,
-      /another run's terminal/,
-      "codara_terminal_close must document run ownership",
-    );
+    assert.strictEqual(terminalClose.annotations.idempotentHint, true, "codara_terminal_close is safe to retry");
 
     // codara_remember: the two axes a manager has to get right are which file it
     // writes to and whether it is appending or rewriting, so both are required
@@ -592,9 +584,8 @@ function sortedEqual(actual, expected, label) {
     assert.equal(byName(studio, "codara_session_run").inputSchema.properties.autoClose.default, true);
     assert.equal(delegate.inputSchema.properties.userRequestedHarness.type, "boolean");
     assert.match(delegate.inputSchema.properties.launchReason.description, /tab-ok/);
-    assert.match(delegate.inputSchema.properties.brief.description, /Lead with the task/);
     assert.match(delegate.description, /parent’s subagent list/);
-    assert.match(delegate.inputSchema.properties.workspace.description, /inherit the current agent’s folder/);
+    assert.match(delegate.inputSchema.properties.workspace.description, /approval/);
     assert.deepEqual(delegate.inputSchema.properties.runtime.enum,
       ["claude", "codex", "grok", "pi", "omp", "antigravity"]);
     assert.strictEqual(byName(studio, "codara_terminal_read").annotations.readOnlyHint, true);
@@ -683,7 +674,7 @@ function sortedEqual(actual, expected, label) {
     }
     assert.strictEqual(byName(execute, "codara_spawn_terminals").annotations.destructiveHint, true);
     assert.deepStrictEqual(byName(studio, "codara_terminal_read").inputSchema.properties.mode.enum, ["text", "screen"]);
-    assert.match(byName(studio, "codara_terminal_read").inputSchema.properties.lines.description, /default 200/);
+    assert.match(byName(studio, "codara_terminal_read").inputSchema.properties.lines.description, /default 200/i);
     assert.ok(
       byName(studio, "codara_preview_wait_for").inputSchema.properties.timeoutMs.maximum < 60_000,
       "a browser wait must end before the 60 s client timeout",

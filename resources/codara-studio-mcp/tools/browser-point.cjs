@@ -11,7 +11,7 @@ module.exports = {
       name: "codara_preview_inspect",
       rpc: "preview.inspect",
       annotations: { readOnly: true },
-      description: "Describe an element (ref, selector or x,y) to edit it: box model, styles, CSS rules, source file:line, image.",
+      description: "Describe an element (ref or selector, or x,y) to edit it: styles, CSS rules, source file:line, image.",
       inputSchema: {
         type: "object",
         properties: { tabId: { type: "string" }, ref: { type: "string" }, x: { type: "number" }, y: { type: "number" } },

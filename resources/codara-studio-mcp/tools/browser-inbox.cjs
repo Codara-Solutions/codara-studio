@@ -7,17 +7,17 @@
 
 module.exports = {
   order: 50,
-  budget: 380,
+  budget: 290,
   tools: [
     {
       name: "codara_preview_inbox",
       rpc: "preview.inbox",
       description:
-        "What the user queued for you in Codara (git problems to fix), oldest first: text, source tab, URL, file paths. Read items are removed unless peek=true.",
+        "What the user queued for you in Codara (git problems to fix). Read items are removed unless peek.",
       inputSchema: {
         type: "object",
         properties: {
-          limit: { type: "number", description: "Default 20." },
+          limit: { type: "number" },
           peek: { type: "boolean" },
         },
         additionalProperties: false,

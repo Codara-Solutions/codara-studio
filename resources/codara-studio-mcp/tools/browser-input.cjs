@@ -6,7 +6,7 @@
 
 module.exports = {
   order: 30,
-  budget: 2532,
+  budget: 2120,
   tools: [
     {
       name: "codara_preview_mouse",
@@ -18,7 +18,7 @@ module.exports = {
       rpc: "preview.scroll",
       step: { order: 90 },
       description:
-        "Trusted wheel scroll at a selector's center or CSS-pixel x, y. Positive deltaY scrolls down.",
+        "Wheel scroll at a selector or CSS-pixel x, y. Positive deltaY is down.",
       inputSchema: {
         type: "object",
         properties: {
@@ -37,7 +37,7 @@ module.exports = {
       rpc: "preview.hover",
       step: { order: 100 },
       description:
-        "Trusted mouse move over a selector's center or CSS-pixel x, y: real :hover styles, tooltips, mouseenter.",
+        "Move the mouse over a selector or CSS-pixel x, y.",
       inputSchema: {
         type: "object",
         properties: {
@@ -53,7 +53,7 @@ module.exports = {
       name: "codara_preview_drag",
       rpc: "preview.drag",
       description:
-        "Trusted drag between two points, each { selector } or { x, y } in CSS pixels.",
+        "Drag between two points, each { selector } or { x, y } in CSS pixels.",
       inputSchema: {
         type: "object",
         required: ["from", "to"],
@@ -69,7 +69,7 @@ module.exports = {
             properties: { selector: { type: "string" }, x: { type: "number" }, y: { type: "number" } },
             additionalProperties: false,
           },
-          steps: { type: "number", description: "Default 12, max 100." },
+          steps: { type: "number", description: "Max 100." },
         },
         additionalProperties: false,
       },
@@ -103,7 +103,7 @@ module.exports = {
       rpc: "preview.upload",
       annotations: { openWorld: true },
       description:
-        "Set the files of an <input type=file> to absolute local paths. The page gets their contents: upload only what the task needs.",
+        "Put absolute local paths in an <input type=file>. The page gets their contents: upload only what the task needs.",
       inputSchema: {
         type: "object",
         required: ["selector", "paths"],
