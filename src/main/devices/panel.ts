@@ -66,7 +66,7 @@ export class SimulatorPanel {
   async touch(phase: TouchPhase, at: DevicePoint): Promise<void> {
     await this.act((session) => session.touch(phase, at));
   }
-  type = (text: string) => this.act((session) => session.type(text));
+  type = (text: string) => this.act((session) => session.type(text, true));
   press = (key: DeviceKey) => this.act((session) => session.press(key));
   home = () => this.act((session) => session.home());
 

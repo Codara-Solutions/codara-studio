@@ -188,6 +188,12 @@ const tests = {
     assert.deepEqual([...paste], [9, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 2, 0xc3, 0xb1]);
   },
 
+  "iPhone: typed letters are keys, and what depends on the keyboard is pasted"() {
+    assert.deepEqual(ios.typedKeys("Az 10"), [[4, true], [29, false], [0x2c, false], [0x1e, false], [0x27, false]].map(([usage, shift]) => ({ usage, shift })));
+    assert.equal(ios.typedKeys("é"), null);
+    assert.equal(ios.typedKeys("a@b"), null);
+  },
+
   "scrcpy: a stream cut anywhere gives whole frames, key frames with their parameters"() {
     const packet = (flag, body) => { const head = Buffer.alloc(12); head[0] = flag; head.writeUInt32BE(body.length, 8); return Buffer.concat([head, Buffer.from(body)]); };
     const session = Buffer.alloc(12);

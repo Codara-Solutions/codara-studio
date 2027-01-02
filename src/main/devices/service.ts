@@ -145,10 +145,10 @@ export class DeviceService {
 }
 
 /** Runs the calls one after another. */
-export function inTurn<A>(act: (input: A) => Promise<void>): (input: A) => Promise<void> {
+export function inTurn<A extends unknown[]>(act: (...input: A) => Promise<void>): (...input: A) => Promise<void> {
   let last = Promise.resolve();
-  return (input) => {
-    const turn = last.then(() => act(input));
+  return (...input) => {
+    const turn = last.then(() => act(...input));
     last = turn.catch(() => undefined);
     return turn;
   };

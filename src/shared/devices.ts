@@ -48,7 +48,8 @@ export interface DeviceSession {
   watch(onFrame: (frame: DeviceFrame) => void, onEnd?: () => void): Promise<() => void>;
   touch(phase: TouchPhase, at: DevicePoint): Promise<void>;
   /** Puts text into the focused field as a paste, so any language works. */
-  type(text: string): Promise<void>;
+  /** `byKeys` is for what a person types, letter after letter; a device may still paste it. */
+  type(text: string, byKeys?: boolean): Promise<void>;
   enter(): Promise<void>;
   press(key: DeviceKey): Promise<void>;
   home(): Promise<void>;

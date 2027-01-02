@@ -28,6 +28,16 @@ const ANSWER = 0x84;
 const USAGE_V = 0x19;
 const USAGES: Record<DeviceKey, number> = { enter: 0x28, backspace: 0x2a, right: 0x4f, left: 0x50, down: 0x51, up: 0x52 };
 const USAGE_COMMAND = 0xe3;
+const USAGE_SHIFT = 0xe1;
+
+/** The keys for a short typed text, or null for one with a character that keyboards put in different places. */
+export function typedKeys(text: string): { usage: number; shift: boolean }[] | null {
+  if (!/^[a-z0-9 ]{1,40}$/i.test(text)) return null;
+  return [...text].map((letter) => ({
+    usage: letter === " " ? 0x2c : letter === "0" ? 0x27 : letter < "A" ? 0x1e + Number(letter) - 1 : 0x04 + letter.toLowerCase().charCodeAt(0) - 97,
+    shift: letter >= "A" && letter <= "Z",
+  }));
+}
 const START_CODE = Buffer.from([0, 0, 0, 1]);
 
 /** What of an SSH connection this needs, so a test can stand in for a Mac. */
@@ -210,7 +220,15 @@ async function attach(mac: Mac, udid: string, device: Device, tools?: string, an
       return () => void stream.destroy();
     },
     touch: (phase, at) => send(TOUCH, { type: phase === "down" ? "begin" : phase === "up" ? "end" : "move", x: at.x, y: at.y }),
-    type: inTurn(async (text: string) => {
+    type: inTurn(async (text: string, byKeys?: boolean) => {
+      const keys = byKeys ? typedKeys(text) : null;
+      if (keys) {
+        // iOS puts a space between two words pasted one after the other.
+        await Promise.all(keys.flatMap(({ usage, shift }) => [
+          ...(shift ? [key("down", USAGE_SHIFT)] : []), key("down", usage), key("up", usage), ...(shift ? [key("up", USAGE_SHIFT)] : []),
+        ]));
+        return;
+      }
       const copied = await mac.exec(`LANG=en_US.UTF-8 xcrun simctl pbcopy ${udid}`, { stdin: text });
       if (copied.code !== 0) throw new DeviceError("The simulator did not take the text.");
       await key("down", USAGE_COMMAND);
