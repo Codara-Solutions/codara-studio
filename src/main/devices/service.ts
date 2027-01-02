@@ -1,0 +1,132 @@
+import type { Device, DevicePlatform, DevicePoint, DeviceSession } from "@shared/devices";
+
+// Who uses which device. A device is shared by everyone who opened it and is
+// let go with the last of them: shut down when Codara booted it, only
+// disconnected from when it already ran.
+
+const CHECK_OWNERS_MS = 5_000;
+const TAP_MS = 50;
+const SWIPE_MS = 300;
+const SWIPE_STEPS = 15;
+
+export class DeviceError extends Error {}
+
+export interface DeviceBackend {
+  platform: DevicePlatform;
+  /** `machine` also connects that SSH machine; without it only connected ones answer. */
+  list(machine?: string): Promise<{ devices: Device[]; notes?: string[] }>;
+  open(id: string): Promise<DeviceSession>;
+}
+
+export interface DeviceOwner {
+  key: string;
+  /** False once the chat, run or process that opened the device is gone. */
+  alive(): boolean | Promise<boolean>;
+}
+
+interface Held {
+  session: Promise<DeviceSession>;
+  owners: Map<string, { owner: DeviceOwner; missed: number }>;
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+export class DeviceService {
+  private readonly held = new Map<string, Held>();
+  private readonly closing = new Map<string, Promise<void>>();
+  private timer: NodeJS.Timeout | null = null;
+  private stopped = false;
+
+  constructor(private readonly backends: readonly DeviceBackend[]) {}
+
+  async list(machine?: string): Promise<{ devices: Device[]; notes: string[] }> {
+    const answers = await Promise.all(this.backends.map((backend) =>
+      backend.list(machine).catch((error: unknown) => ({ devices: [], notes: [error instanceof Error ? error.message : String(error)] }))));
+    return { devices: answers.flatMap((answer) => answer.devices), notes: answers.flatMap((answer) => answer.notes ?? []) };
+  }
+
+  async open(id: string, owner: DeviceOwner): Promise<DeviceSession> {
+    await this.closing.get(id);
+    if (this.stopped) throw new DeviceError("Codara is closing.");
+    let held = this.held.get(id);
+    if (!held) {
+      const backend = this.backends.find((candidate) => id.startsWith(`${candidate.platform}:`));
+      if (!backend) throw new DeviceError(`No device "${id}". List the devices for their ids.`);
+      const opened: Held = { session: backend.open(id), owners: new Map() };
+      held = opened;
+      this.held.set(id, opened);
+      const forget = (): void => {
+        if (this.held.get(id) === opened) this.held.delete(id);
+      };
+      opened.session.then((session) => session.onGone(() => {
+        forget();
+        void session.close().catch(() => undefined);
+      }), forget);
+    }
+    held.owners.set(owner.key, { owner, missed: 0 });
+    this.timer ??= setInterval(() => void this.dropGoneOwners(), CHECK_OWNERS_MS);
+    this.timer.unref?.();
+    return held.session;
+  }
+
+  /** The device, for someone who opened it. */
+  session(id: string, ownerKey: string): Promise<DeviceSession> {
+    const held = this.held.get(id);
+    if (!held?.owners.has(ownerKey)) return Promise.reject(new DeviceError(`Open "${id}" first.`));
+    return held.session;
+  }
+
+  async close(id: string, ownerKey: string): Promise<void> {
+    const held = this.held.get(id);
+    if (!held?.owners.delete(ownerKey) || held.owners.size) return;
+    await this.letGo(id, held);
+  }
+
+  /** Quit: everything Codara booted shuts down. */
+  async closeAll(): Promise<void> {
+    this.stopped = true;
+    await Promise.all([...this.held].map(([id, held]) => this.letGo(id, held)).concat([...this.closing.values()]));
+  }
+
+  /** Twice in a row: a pane holds neither agent for a moment while it moves between Chat and a terminal. */
+  async dropGoneOwners(): Promise<void> {
+    for (const [id, held] of [...this.held]) {
+      for (const [key, entry] of [...held.owners]) {
+        entry.missed = (await Promise.resolve(entry.owner.alive()).catch(() => true)) ? 0 : entry.missed + 1;
+        if (entry.missed >= 2 && held.owners.get(key) === entry) await this.close(id, key);
+      }
+    }
+  }
+
+  private letGo(id: string, held: Held): Promise<void> {
+    this.held.delete(id);
+    if (!this.held.size && this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+    // A device still booting is closed once it is up.
+    const done = held.session.then((session) => session.close()).catch(() => undefined).finally(() => {
+      if (this.closing.get(id) === done) this.closing.delete(id);
+    });
+    this.closing.set(id, done);
+    return done;
+  }
+}
+
+/** Touches keep their order without waiting for each other, so a slow link does not turn a tap into a long press. */
+export async function swipe(session: DeviceSession, from: DevicePoint, to: DevicePoint): Promise<void> {
+  const touches = [session.touch("down", from)];
+  for (let step = 1; step <= SWIPE_STEPS; step += 1) {
+    await sleep(SWIPE_MS / SWIPE_STEPS);
+    const part = step / SWIPE_STEPS;
+    touches.push(session.touch("move", { x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part }));
+  }
+  touches.push(session.touch("up", to));
+  await Promise.all(touches);
+}
+
+export async function tap(session: DeviceSession, at: DevicePoint): Promise<void> {
+  const down = session.touch("down", at);
+  await sleep(TAP_MS);
+  await Promise.all([down, session.touch("up", at)]);
+}
