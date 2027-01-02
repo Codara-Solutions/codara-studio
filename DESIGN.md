@@ -3075,3 +3075,17 @@ Antigravity and Pi have separate Google sign-ins.
   over it and gives each mark the place of its first character, so caret,
   selection, undo and spelling are the field's own. Other marks in the text use
   the same layer.
+
+## Simulator panel (2027-01-02)
+
+Etienne chose the panel beside the chat: an iPhone simulator or an Android
+emulator, live, in the same kind of pane as the other workspace tools.
+
+- One band: the device, where it runs with a status dot, enlarge and close. In
+  a narrow pane the place shrinks to its dot before the name shortens.
+- The phone is the only thing on the stage: a thin dark frame, scaled to fit.
+  Under it, icons only: home, rotate, copy a picture, turn off.
+- The frame takes an accent ring while the phone has the keyboard.
+- An agent's tap or swipe shows a short ring where it lands. An agent that opens
+  a device moves nothing on screen: its turn in the chat gets "Show the phone".
+- Every state without a picture is one sentence and at most one button.
