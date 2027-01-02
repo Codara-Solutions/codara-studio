@@ -163,7 +163,8 @@ const AGENT_COLORS = {
   grok: ["oklch(0.48 0.16 128)", "oklch(0.82 0.18 128)"],
   pi: ["oklch(0.5 0.15 300)", "oklch(0.74 0.14 300)"],
 };
-const ACCENT = ["#2aa298", "#2aa298"];
+// Studio's gold, for an agent without a colour of its own.
+const ACCENT = ["#c8922e", "#dcaf70"];
 
 /** The view the page draws: plain data, no page content. */
 export function presenceView({ name, runtime, glow, state, id, keyless }) {
