@@ -230,10 +230,10 @@ async function stopEmulator(child: ChildProcess): Promise<void> {
   });
 }
 
-async function boot(sdk: string, adb: string, name: string): Promise<{ serial: string; child: ChildProcess }> {
+async function boot(sdk: string, adb: string, name: string, drawing: string[] = []): Promise<{ serial: string; child: ChildProcess }> {
   const port = await freeEmulatorPort();
   const serial = `emulator-${port}`;
-  const command = [join(sdk, "emulator", `emulator${EXE}`), "-avd", name, "-port", String(port), "-no-window", "-no-audio", "-no-boot-anim", "-no-snapshot-save"];
+  const command = [join(sdk, "emulator", `emulator${EXE}`), "-avd", name, "-port", String(port), "-no-window", "-no-audio", "-no-boot-anim", "-no-snapshot-save", ...drawing];
   const env = { ...process.env, ANDROID_HOME: sdk };
   sanitizeAppImageChildEnv(env);
   const [file, ...args] = process.platform === "win32" ? command : ["/bin/sh", "-c", TIED_TO_STDIN, "sh", ...command];
@@ -242,12 +242,15 @@ async function boot(sdk: string, adb: string, name: string): Promise<{ serial: s
   for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk: Buffer) => { output = (output + chunk).slice(-4_000); });
   child.on("error", (error) => { output += error.message; });
   const until = Date.now() + BOOT_MS;
-  while (Date.now() < until && child.exitCode === null && child.pid) {
+  // Without a graphics card on this display it says so and then hangs.
+  const cannotDraw = (): boolean => output.includes("Could not start renderer");
+  while (Date.now() < until && child.exitCode === null && child.pid && !cannotDraw()) {
     const state = await run(adb, ["-s", serial, "shell", "getprop", "sys.boot_completed"], 5_000).catch(() => null);
     if (state?.toString().trim() === "1") return { serial, child };
     await sleep(500);
   }
   await stopEmulator(child);
+  if (cannotDraw() && !drawing.length) return boot(sdk, adb, name, ["-gpu", "swiftshader_indirect"]);
   const reason = output.split("\n").filter((line) => /ERROR|FATAL|ENOENT/.test(line)).slice(-2).join(" ");
   throw new DeviceError(`The emulator "${name}" did not start. ${reason}`.trim());
 }
