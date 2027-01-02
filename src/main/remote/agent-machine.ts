@@ -31,7 +31,7 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 // and may hold their sign-in, so the agent starts from that shell too. What
 // those files print goes nowhere, and they cannot read the agent's input.
 // The shell itself hands that over: an interactive bash keeps 3, 4 and 5 from
-// whatever it starts.
+// whatever it starts. The bash of a Mac closes 3 to 19 as it logs in.
 // The watcher outlives both: what is left of the agent's group goes once the
 // agent is gone, or a moment after the connection is. On some servers that
 // process is not the user's to signal, and only a new parent tells it went.
@@ -48,7 +48,8 @@ printf '%s %s\\n' "$CODARA_MARK" "$$" >&4
   kill -TERM "-$$"; sleep 3; kill -KILL "-$$"
 ) 3<&- 4>&- 5>&- &
 case "\${SHELL##*/}" in
-  bash|zsh|ksh|fish) exec "$SHELL" -ilc 'exec sh -c "$CODARA_RUN" <&3 >&4 2>&5' ;;
+  bash) exec "$SHELL" -c 'exec 23<&3 24>&4 25>&5; exec "$SHELL" -ilc "exec sh -c \\"\\$CODARA_RUN\\" <&23 >&24 2>&25 23<&- 24>&- 25>&-"' ;;
+  zsh|ksh|fish) exec "$SHELL" -ilc 'exec sh -c "$CODARA_RUN" <&3 >&4 2>&5' ;;
   *) exec sh -lc 'exec sh -c "$CODARA_RUN" <&3 >&4 2>&5' ;;
 esac`;
 
