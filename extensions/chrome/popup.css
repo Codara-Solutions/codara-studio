@@ -1,13 +1,14 @@
-/* Studio's own tokens (src/renderer/src/styles.css): Codara Daylight when the
-   browser is light, Codara Classic when it is dark. No colour of the popup's
-   own; DESIGN.md "The extension's popup". */
+/* Studio's own tokens (src/renderer/src/styles.css): Graphite Light when the
+   browser is light, Graphite when it is dark. Switches and the main button are
+   the ink, so the only colours are the agents' and what needs attention;
+   DESIGN.md "The extension's popup". */
 :root {
-  --bg: #faf9f5; --panel: #f3f0e9; --panel-2: #eae7dd; --panel-3: #ddd9cc;
-  --ink: #211f1a; --ink-dim: #4a473f; --muted: #6f6b61;
-  --rule: #dcd7c9; --rule-strong: #c2bcab;
-  --accent: #2aa298; --accent-ink: #14110d;
+  --bg: #ffffff; --panel: #f4f4f6; --panel-2: #e9e9ed; --panel-3: #dcdde3;
+  --ink: #111214; --ink-dim: #3e4046; --muted: #575961;
+  --rule: #dedfe4; --rule-strong: #a3a5ae;
+  --accent: var(--ink); --accent-ink: var(--bg);
   --agent-claude: oklch(0.58 0.17 50); --agent-codex: oklch(0.5 0.13 175); --agent-grok: oklch(0.48 0.16 128); --agent-pi: oklch(0.5 0.15 300);
-  --danger: #c0392b; --on-danger: #ffffff; --ok: #4e8a3c; --warn: #b8790a;
+  --danger: #c22f2b; --on-danger: #ffffff; --ok: #0f7a50; --warn: #ab5a00;
   --font-sans: "Inter", -apple-system, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
   --r-control: 7px; --r-surface: 10px;
@@ -16,11 +17,11 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0e0d0b; --panel: #171513; --panel-2: #201e1b; --panel-3: #292724;
-    --ink: #f4f3f1; --ink-dim: #bdbcb8; --muted: #8c8a84;
-    --rule: #34332f; --rule-strong: #5a5853;
+    --bg: #181818; --panel: #131313; --panel-2: #242424; --panel-3: #303030;
+    --ink: #f0f0f0; --ink-dim: #bdbdbd; --muted: #ababab;
+    --rule: #303030; --rule-strong: #444444;
     --agent-claude: oklch(0.76 0.16 52); --agent-codex: oklch(0.74 0.13 175); --agent-grok: oklch(0.82 0.18 128); --agent-pi: oklch(0.74 0.14 300);
-    --danger: oklch(0.7 0.2 25); --on-danger: #1a0d0b; --ok: oklch(0.78 0.16 145); --warn: oklch(0.8 0.16 80);
+    --danger: #ed8585; --on-danger: #1a0d0b; --ok: #74be99; --warn: #dcaf70;
     color-scheme: dark;
   }
 }
@@ -80,6 +81,12 @@ button.link:hover { color: var(--ink); text-decoration: underline; }
 .seg { display: flex; gap: 2px; padding: 2px; background: var(--panel-2); border-radius: var(--r-control); }
 .seg button { flex: 1; font: inherit; font-size: 12px; padding: 4px 0; border: 0; border-radius: 5px; background: transparent; color: var(--ink-dim); cursor: pointer; }
 .seg button[aria-checked="true"] { background: var(--bg); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+
+/* The chosen part stands above its track, as in Studio. */
+@media (prefers-color-scheme: dark) {
+  .seg { background: var(--panel); }
+  .seg button[aria-checked="true"] { background: var(--panel-3); }
+}
 
 .agentchip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; flex: 0 0 auto; }
 /* A long agent name takes at most 60% of its row; what it did last gets the rest. */

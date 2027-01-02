@@ -438,8 +438,8 @@ pages) it still showed a share button that could never work.
 
 **Rules:**
 
-- The popup uses its own warm tokens (light or dark, as the browser is) copied into `popup.css`, and no colour of
-  its own. An agent's dot uses `--agent-<runtime>`, otherwise the accent.
+- The popup uses Studio's Graphite tokens (light or dark, as the browser is) copied into `popup.css`, and no colour of
+  its own: switches and the main button are the ink. An agent's dot uses `--agent-<runtime>`, otherwise the ink.
 - Each reach is a view of the sharing state that already existed (every tab,
   shared windows, tabs shared one by one, stopped tabs): picking one never
   shares more than the switches it replaced, and what a user had before the

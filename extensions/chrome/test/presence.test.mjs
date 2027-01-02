@@ -128,7 +128,7 @@ export function run() {
   assert.equal(view.glow, false);
   assert.equal(view.id, "3f1c-aa");
   assert.equal(presenceView({ id: "x\"; alert(1)" }).id, "", "an id is word characters only");
-  assert.equal(presenceView({ runtime: "x;}body{display:none" }).light, "#2aa298", "an unknown agent uses the accent");
+  assert.equal(presenceView({ runtime: "x;}body{display:none" }).light, "#c8922e", "an unknown agent uses the accent");
   assert.equal(presenceView({ name: "", state: "stopped" }).state, "stopped");
   assert.equal(presenceView({ name: "A".repeat(99) }).name.length, 40);
   // What take() returns is checked before it means anything.
@@ -158,7 +158,7 @@ export function run() {
   const pill = find((node) => node.className.includes("pill"));
   const wrap = find((node) => node.className === "r");
   assert.equal(api.hostNode(), host);
-  assert.equal(wrap.style.vars["--c"], "#2aa298", "the colour lives inside the shadow root");
+  assert.equal(wrap.style.vars["--c"], "#c8922e", "the colour lives inside the shadow root");
   assert.equal(host.style.vars["--c"], undefined, "nothing on the host for the page to read");
   // A Stop is bound to the agent shown when it was pressed, even if another
   // agent takes the pill before the extension reads it.
