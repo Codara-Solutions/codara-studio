@@ -1,5 +1,5 @@
 import { BrowserWindow, type WebContents } from "electron";
-import { secretIsTyped } from "./secret-request/open";
+import { secretIsAsked } from "./secret-request/open";
 
 // Where a page inside the in-app browser may open a new window. A guest has
 // no window-open handler of its own unless one is set here, and Electron's
@@ -98,7 +98,7 @@ export function routeGuestPopups(
       overrideBrowserWindowOptions: {
         ...(parent ? { parent } : {}),
         // Shown below, without the keyboard.
-        ...(secretIsTyped() ? { show: false } : {}),
+        ...(secretIsAsked() ? { show: false } : {}),
         // window.open sizes are the page's, not the frame's.
         useContentSize: true,
         fullscreen: false,
@@ -108,7 +108,7 @@ export function routeGuestPopups(
     };
   });
   contents.on("did-create-window", (window) => {
-    if (secretIsTyped()) window.showInactive();
+    if (secretIsAsked()) window.showInactive();
     routeGuestPopups(window.webContents, host, sourceId);
   });
 }

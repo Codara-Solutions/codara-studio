@@ -6,8 +6,8 @@ export const openSecretIds = new Set<string>();
 
 let held: SecretHeld = null;
 
-/** The user is typing a secret in the main window: no new window may take the keyboard. */
-export const secretIsTyped = (): boolean => held === "typed";
+/** A box for a secret is on screen in the main window: no new window may take the keyboard. */
+export const secretIsAsked = (): boolean => held !== null;
 export function setSecretHeld(now: unknown): void {
   held = now === "typed" || now === "shown" ? now : null;
 }
