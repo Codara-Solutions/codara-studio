@@ -17,6 +17,7 @@ import { skillOf } from "../computers/host-session";
 import { Once } from "../computers/once";
 import { catchUpEvent, eventFor, snapshotFor } from "../computers/protocol";
 import { bytes, forPhone, newestThatFit, REQUEST_BYTES, requestsThatFit, TEXT_CHARS } from "./engine-chats";
+import { openSecretIds } from "../secret-request/open";
 import type { RemoteImageAttachment } from "./image-upload";
 import type { PhoneSessions } from "./phone-sessions";
 
@@ -257,7 +258,7 @@ export class PhoneChats {
     }
   }
 
-  /** What "/" can name in a chat that has not started: what the agent offers in this repository, else everywhere. */
+  /** What "/" can name in a chat that has not started: what the agent offers in this repository, else what Studio last saw it offer. */
   async commands(workspaceId: string, runtime: unknown): Promise<NonNullable<ChatSnapshot["commands"]>> {
     const { backend } = this.deps;
     const all = this.deps.workspaces();
@@ -265,15 +266,16 @@ export class PhoneChats {
       const workspace = all.find((each) => each.id === id);
       return workspace?.copyBranch?.repoCwd ?? workspace?.cwd;
     };
-    const lists = (await backend.overview()).chats.filter((chat) => chat.runtime === runtime).flatMap((chat) => {
+    const { chats, agents } = await backend.overview();
+    const lists = chats.filter((chat) => chat.runtime === runtime).flatMap((chat) => {
       const commands = backend.chat(chat.key)?.current.commands;
       return commands ? [{ workspaceId: chat.workspaceId, commands }] : [];
     });
     const own = lists.find((list) => list.workspaceId === workspaceId) ?? lists.find((list) => home(list.workspaceId) === home(workspaceId));
     if (own) return own.commands;
-    const [first, ...others] = lists;
-    return first?.commands.filter((command) => command.scope !== "project"
-      && others.every(({ commands }) => commands.some(({ name, kind }) => name === command.name && kind === command.kind))) ?? [];
+    // The same list of agents as the overview asks for, which Studio keeps.
+    const known = await this.deps.agents(agents.map((agent) => agent.runtime));
+    return known.find((agent) => agent.runtime === runtime)?.commands ?? [];
   }
 
   /** Any running chat a phone may follow. */
@@ -332,7 +334,7 @@ export class PhoneChats {
       }), OVERVIEW_CHATS_BYTES),
       settled: this.deps.settled().filter((key) => chats.some((chat) => chat.key === key)),
       agents: agents.map(({ runtime, problem }) => {
-        const about: Omit<PhoneChatAgent, "runtime"> = startable.find((agent) => agent.runtime === runtime)
+        const { commands: _commands, ...about }: Omit<PhoneChatAgent, "runtime"> = startable.find((agent) => agent.runtime === runtime)
           ?? { models: [], favourites: [], permissionModes: [], defaults: {} };
         return {
           ...about, runtime, ...(problem ? { problem } : {}),
@@ -429,6 +431,9 @@ class Session implements PhoneChatSession {
         const secretId = parseId(params.secretId, "secret");
         const { value } = params;
         if (value !== null && typeof value !== "string") throw new ChatInputError("Invalid value.");
+        // Asked again after a lost answer.
+        const shown = newest(chat.current.items, (item) => item.type === "visual" && item.visual.id === secretId);
+        if (shown?.type === "visual" && shown.visual.kind === "card" && shown.visual.card.type === "secret" && shown.visual.card.outcome === "saved") return DONE;
         return chat.hasVisual(secretId) ? empty(await deps.secret(secretId, value)) : GONE;
       }
       case "chats.picture": return this.pictureIn(chat.id, chat.pictureUrl(...pictureOf(params)), params);
@@ -542,7 +547,7 @@ class Session implements PhoneChatSession {
 
 async function commandsNamed(chat: OpenChat): Promise<void> {
   const until = Date.now() + COMMANDS_WAIT_MS;
-  while (!chat.current.commands && chat.phase !== "failed" && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100));
+  while (!chat.current.commands && !["failed", "closing", "closed"].includes(chat.phase) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100));
 }
 
 const startOf = ({ at }: Params): number => (typeof at === "number" && Number.isSafeInteger(at) && at > 0 ? at : 0);
@@ -616,15 +621,25 @@ function newest(items: readonly ChatItem[], wanted: (item: ChatItem) => boolean)
   return items[index];
 }
 
+/** The name of a secret the agent waits for. */
+function openSecret(items: readonly ChatItem[]): string | undefined {
+  if (!openSecretIds.size) return undefined;
+  const item = newest(items, (each) => each.type === "visual" && openSecretIds.has(each.visual.id));
+  return item?.type === "visual" && item.visual.kind === "card" && item.visual.card.type === "secret" ? item.visual.card.name : undefined;
+}
+
 function summaryOf(about: ComputerChat, chat: OpenChat | null): PhoneChatSummary {
   const title = about.title?.slice(0, NAME_CHARS) ?? null;
   if (!chat) return { ...about, title };
   const { items, requests, turnStartedAt = 0, turns = {} } = chat.current;
+  const secret = openSecret(items);
   const last = newest(items, (item) => !(item.type === "user" && item.timeUnknown));
   const at = Math.max(turnStartedAt, last?.at ?? 0, last?.type === "tool" ? last.endedAt ?? 0 : 0, ...Object.values(turns).map(({ startedAt, endedAt }) => endedAt ?? startedAt));
   const [asked] = requests;
   const words = !asked ? newest(items, (item) => item.type === "assistant" && !item.parentId && item.text.trim() !== "")
     : { text: asked.type === "approval" ? asked.title : asked.type === "question" ? asked.questions[0]?.text ?? "" : asked.type === "plan" ? asked.text : asked.message };
   const detail = words && "text" in words ? words.text.slice(0, 4 * DETAIL_CHARS).replace(/\s+/g, " ").trim().slice(0, DETAIL_CHARS) : "";
-  return { ...about, title, ...(at ? { at } : {}), ...(detail ? { detail } : {}) };
+  const shown = { ...about, title, ...(at ? { at } : {}), ...(detail ? { detail } : {}) };
+  // Its agent still works, on a tool that waits for the user.
+  return secret && !asked ? { ...shown, state: "waiting", detail: `${secret} is needed` } : shown;
 }

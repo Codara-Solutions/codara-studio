@@ -895,25 +895,38 @@ test("steer joins the running turn, and queues where it cannot", async () => {
 });
 
 test("a message sent while the chat is only compacted waits, and is no steer", async () => {
-  for (const typed of [true, false]) {
+  for (const typed of [true, false]) for (const status of ["done", "error", "stopped"]) {
     const world = setup({ auto: ["open", "close", "send", "steer"] });
     const { registry } = world;
     const chat = await world.open();
     const process = world.fake.last;
+    const item = (more) => process.emit({ type: "item", item: { turnId: "t1", at: 1, ...more } });
     const compacting = typed ? registry.send(chat.id, text("/compact"), { clientId: "c1" }) : registry.compact(chat.id);
     await tick();
     process.turn("t1");
-    process.emit({ type: "item", item: { id: "k", turnId: "t1", at: 1, type: "compact", status: "running" } });
+    item({ id: "k", type: "compact", status: "running" });
+    item({ id: "s", type: "assistant", text: "A subagent beside it", streaming: false, parentId: "agent" });
     assert.equal(ok(await registry.send(chat.id, text("do X"), { steer: true, clientId: "c2" })).delivery, "queued");
-    process.emit({ type: "item", item: { id: "k", turnId: "t1", at: 1, type: "compact", status: "done" } });
-    process.end("t1");
-    if (!typed) process.pending("compact").resolve();
-    ok(await compacting);
+    item({ id: "k", type: "compact", status: status === "done" ? "done" : "error" });
+    process.end("t1", status);
+    if (!typed) process.pending("compact")[status === "done" ? "resolve" : "reject"](new Error("Overloaded"));
+    await compacting;
     await tick();
-    const { items } = await world.snap(chat.id);
+    const { items, queueHeld } = await world.snap(chat.id);
     assert.equal(process.named("steer").length, 0);
-    assert.deepEqual([items.at(-1).text, items.at(-1).steered], ["do X", undefined]);
+    if (status === "stopped") assert.equal(queueHeld, true, "the user stopped it");
+    else {
+      const sent = items.find((each) => each.text === "do X");
+      assert.deepEqual([sent?.steered, queueHeld ?? false], [undefined, false], `${typed} ${status}`);
+    }
   }
+});
+
+test("a /compact that joined running work does not keep the next message from it", async () => {
+  const { registry, chat, process } = await working({ auto: ["open", "close", "send", "steer"] });
+  ok(await registry.send(chat.id, text("/compact"), { steer: true }));
+  assert.equal(ok(await registry.send(chat.id, text("stop that"), { steer: true })).delivery, "accepted");
+  assert.equal(process.named("steer").length, 2);
 });
 
 test("a steer the turn outran is sent as its own message, once", async () => {

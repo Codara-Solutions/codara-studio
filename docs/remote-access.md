@@ -166,7 +166,7 @@ encrypted stream, and `production.ts` binds it to the app's live services.
   | `chats.limits {}` | `{ accounts }`: what every subscription has used of its limits |
   | `chats.useAccount { accountId }` | `{}`; new chats of its agent use that account, as when it is picked in Studio. Antigravity has only one |
   | `chats.files { chatId?, workspaceId?, query }` | `{ files }`: what "@" and these letters can name in the folder of that chat, else of that workspace. Names only. `chats.post` attaches what the text names |
-  | `chats.commands { workspaceId, runtime }` | `{ commands }`: what "/" can name in a chat that has not started, as far as running chats of that agent tell |
+  | `chats.commands { workspaceId, runtime }` | `{ commands }`: what "/" can name in a chat that has not started, from a running chat of that agent in the repository, else what Studio last saw it offer |
   | `chats.secret { chatId, secretId, value }` | `{}`; saves what the user typed for the `secret` of a notice in the file it names, or skips it with null. The value is in no chat, log or answer |
   | `chats.compact { chatId }` | `{}` |
   | `chats.close { key, force? }` | `{}`; closes its tab. Refused while the agent works, unless forced |

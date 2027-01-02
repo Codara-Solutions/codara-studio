@@ -1,5 +1,5 @@
 import type { AgentSessionStatus } from "./agent-sessions";
-import type { ChatEngineRuntime, ChatModel, ChatPermissionMode, ChatSettings } from "./chat-engine";
+import type { ChatCommand, ChatEngineRuntime, ChatModel, ChatPermissionMode, ChatSettings } from "./chat-engine";
 import type { ComputerChat } from "./computers";
 
 // What a paired phone gets in answer to chats.overview (docs/remote-access.md).
@@ -14,6 +14,8 @@ export interface PhoneChatAgent {
   favourites: string[];
   permissionModes: ChatPermissionMode[];
   defaults: ChatSettings;
+  /** Those of no single project. Only for chats.commands. */
+  commands?: ChatCommand[];
 }
 
 export interface PhoneChatSummary extends ComputerChat {

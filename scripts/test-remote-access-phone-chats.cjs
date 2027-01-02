@@ -99,7 +99,7 @@ async function studio(options = {}) {
     branch: async (cwd) => ({ "/work/app": "main", "/work/lab": "lab-2" })[cwd] ?? null, mergedInto: (id) => (id === "lab" ? "main" : undefined),
     organization: async () => ({ groups: [{ id: "web", name: "Websites", collapsed: true }], railOrder: ["web", "tree"] }),
     agents: async (runtimes) => runtimes.map((runtime) => ({
-      runtime, favourites: ["m-2"], permissionModes: [{ id: "ask", label: "Ask" }], defaults: { model: "m-2" },
+      runtime, favourites: ["m-2"], permissionModes: [{ id: "ask", label: "Ask" }], defaults: { model: "m-2" }, commands: [{ name: `${runtime}-help`, kind: "command" }],
       models: Array.from({ length: 3_000 }, (_, index) => ({ id: `m-${index}`, label: `Model ${index}`, efforts: [] })).reverse(),
     })),
     worktree: async (workspaceId) => {
@@ -673,12 +673,12 @@ test("the phone finds files and commands, and a named file goes with the message
   assert.deepEqual(it.agent.named("send")[0].args[0].files, ["/work/app/src/app.ts", "/work/app/docs/my notes.md"]);
 
   const commands = async (workspaceId, runtime = "codex") => (await call("chats.commands", { workspaceId, runtime })).commands.map(({ name }) => name);
-  assert.deepEqual(await commands("ws"), []);
+  assert.deepEqual(await commands("ws"), ["codex-help"]);
   it.agent.emit({ type: "patch", patch: { commands: [{ name: "review", kind: "skill" }, { name: "deploy", kind: "skill", scope: "project" }] } });
   assert.deepEqual(await commands("ws"), ["review", "deploy"]);
   assert.deepEqual(await commands("tree"), ["review", "deploy"], "a worktree has those of its repository");
-  assert.deepEqual(await commands("far"), ["review"]);
-  assert.deepEqual(await commands("ws", "claude"), []);
+  assert.deepEqual(await commands("far"), ["codex-help"]);
+  assert.ok((await call("chats.overview")).agents.every((agent) => !("commands" in agent)));
 });
 
 test("a secret is answered from the phone and is in nothing the phone gets", async (it) => {
@@ -689,6 +689,8 @@ test("a secret is answered from the phone and is in nothing the phone gets", asy
   show();
   const shown = async () => (await call("chats.follow", { chatId: it.chatId })).snapshot.items.at(-1);
   assert.deepEqual((await shown()).secret, { id: "s1", name: "API_KEY", reason: "To send the mail.", file: ".env", outside: false });
+  const listed = async () => (await call("chats.overview")).chats.find(({ key }) => key === `${it.prefix}-run`);
+  assert.deepEqual([(await listed()).state, (await listed()).detail], ["waiting", "API_KEY is needed"]);
   const answer = { chatId: it.chatId, secretId: "s1" };
   assert.match((await ask("chats.secret", { ...answer, value: "bad" })).error.message, /one line/);
   assert.ok((await ask("chats.secret", answer)).error, "no value is not a skip");
@@ -697,7 +699,10 @@ test("a secret is answered from the phone and is in nothing the phone gets", asy
   assert.deepEqual(it.state.asked.at(-1), ["secret", "s1", "hunter2"]);
   mod.openSecretIds.delete("s1");
   show({ outcome: "saved" });
+  assert.equal((await listed()).state, "idle");
   const done = await shown();
+  assert.deepEqual(await call("chats.secret", { ...answer, value: "hunter2" }), {}, "asked again after a lost answer");
+  assert.equal(it.state.asked.filter(([op]) => op === "secret").length, 2);
   assert.deepEqual([done.secret, done.text], [undefined, "API_KEY was saved on your computer."]);
   assert.ok(!JSON.stringify([stream.frames, it.logged]).includes("hunter2"));
 });

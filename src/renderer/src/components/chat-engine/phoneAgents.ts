@@ -18,6 +18,7 @@ export function phoneAgents(runtimes: readonly ChatEngineRuntime[]): Promise<Pho
     return {
       runtime, models: preview.models, favourites: starredModels(runtime),
       permissionModes: preview.capabilities.permissionModes, defaults,
+      ...(preview.commands ? { commands: preview.commands } : {}),
     };
   }));
 }

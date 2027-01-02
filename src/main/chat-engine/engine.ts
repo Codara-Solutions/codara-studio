@@ -627,6 +627,8 @@ export class OpenChat {
     const current = this.view.turnId === event.turnId || (!this.view.turnId && this.awaitingTurn !== null);
     // An agent may report only the end of a turn.
     const unseen = !this.view.turnId;
+    // What waited for a summary that failed has lost nothing by it.
+    const goesOn = event.status === "error" && !this.stopping && this.onlyCompacts;
     const asked = unseen ? this.asked : this.askedTurn;
     this.commit({ ...event, at: event.at ?? Date.now() });
     if (!current) return;
@@ -639,7 +641,7 @@ export class OpenChat {
       this.commit({ type: "request-closed", id: request.id });
       this.answering.delete(request.id);
     }
-    if (event.status !== "done" || this.stopping) this.held = true;
+    if ((event.status !== "done" && !goesOn) || this.stopping) this.held = true;
     // One the agent began by itself says nothing about what the user stopped.
     else if (asked) this.held = false;
     this.advance();
@@ -787,9 +789,11 @@ export class OpenChat {
     if (this.exclusive) return true;
     const items = this.all();
     let last = items.length - 1;
-    while (items[last]?.type === "compact" || items[last]?.type === "notice") last--;
+    // A subagent works beside it, and Studio adds rows of its own.
+    while (last >= 0 && (items[last].parentId || ["compact", "notice", "visual"].includes(items[last].type))) last--;
     const asked = items[last];
-    return this.view.capabilities.compact && asked?.type === "user" && /^\s*\/compact(?:\s|$)/.test(asked.text);
+    // Joined to other work, it has not begun while that goes on.
+    return this.view.capabilities.compact && asked?.type === "user" && (!asked.steered || this.compacting !== null) && /^\s*\/compact(?:\s|$)/.test(asked.text);
   }
 
   private unsupportedInput(input: ChatInput): string | null {
