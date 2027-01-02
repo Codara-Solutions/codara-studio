@@ -17,7 +17,7 @@ async function load() {
   const { outputFiles } = await esbuild.build({
     stdin: { resolveDir: path.join(root, "src/renderer/src/components/chat-engine"), loader: "ts", contents: `
       export * from "./chatClient"; export * from "./turns"; export * from "./sessions"; export * from "./continueAgents"; export * from "./composerDraft";
-      export * from "./commandMenu"; export * from "./draftMentions"; export * from "./formSchema"; export { agentAtWork, endedAgents, sessionRow } from "@shared/pane-agent"; export { nextPinned } from "./useStickToBottom";` },
+      export * from "./commandMenu"; export * from "./draftMentions"; export * from "./formSchema"; export * from "./openedPhone"; export { agentAtWork, endedAgents, sessionRow } from "@shared/pane-agent"; export { nextPinned } from "./useStickToBottom";` },
     bundle: true, write: false, platform: "node", format: "cjs", alias: { "@shared": path.join(root, "src/shared") }, external: ["react"],
   });
   const module = { exports: {} };
@@ -502,6 +502,14 @@ async function main() {
     assert.equal(after(wait(["gone"]), work("n", "npm test", { at: 30 })).label, "Waiting on a command");
     assert.equal(after({ ...tests, status: "done" }, wait(["t"])), null);
     assert.equal(after(tests, { id: "x", type: "notice", turnId: "t", at: 40, level: "error", text: "No" }), null);
+  });
+
+  test("the way to a phone stays only while the agent leaves it on", () => {
+    const step = (action, id = "android:pixel", args = { action, id }) => ({ id: action + id, type: "tool", status: "done", mcp: { server: "codara-studio", tool: "codara_device", arguments: args } });
+    assert.equal(lib.openedPhone([step("open"), step("tap")]), "android:pixel");
+    assert.equal(lib.openedPhone([step("open"), step("close")]), null);
+    assert.equal(lib.openedPhone([step("open"), step("open", "ios:a"), step("close", "ios:a")]), "android:pixel");
+    assert.equal(lib.openedPhone([step("open", "x", JSON.stringify({ action: "open", id: "x" })), { ...step("open", "y"), status: "error" }]), "x");
   });
 
   test("the hint names only what the agent has", () => {
