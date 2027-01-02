@@ -3,7 +3,7 @@ import http from "node:http";
 import type { Duplex } from "node:stream";
 import type { ClientChannel } from "ssh2";
 import WebSocket from "ws";
-import type { Device, DeviceElement, DeviceFrame, DevicePoint, DeviceSession } from "@shared/devices";
+import type { Device, DeviceElement, DeviceFrame, DeviceKey, DevicePoint, DeviceSession } from "@shared/devices";
 import { getConnection, getConnectionStatus, shQuote, type ExecOptions, type ExecResult } from "../remote/connections";
 import { listHosts } from "../remote/ssh-hosts";
 import { HELPER_SCRIPT, installScript } from "./ios-helper";
@@ -26,8 +26,18 @@ const KEY = 0x06;
 const ORIENTATION = 0x07;
 const ANSWER = 0x84;
 const USAGE_V = 0x19;
-const USAGE_ENTER = 0x28;
+const USAGES: Record<DeviceKey, number> = { enter: 0x28, backspace: 0x2a, right: 0x4f, left: 0x50, down: 0x51, up: 0x52 };
 const USAGE_COMMAND = 0xe3;
+const USAGE_SHIFT = 0xe1;
+
+/** The keys for a short typed text, or null for one with a character that keyboards put in different places. */
+export function typedKeys(text: string): { usage: number; shift: boolean }[] | null {
+  if (!/^[a-z0-9 ]{1,40}$/i.test(text)) return null;
+  return [...text].map((letter) => ({
+    usage: letter === " " ? 0x2c : letter === "0" ? 0x27 : letter < "A" ? 0x1e + Number(letter) - 1 : 0x04 + letter.toLowerCase().charCodeAt(0) - 97,
+    shift: letter >= "A" && letter <= "Z",
+  }));
+}
 const START_CODE = Buffer.from([0, 0, 0, 1]);
 
 /** What of an SSH connection this needs, so a test can stand in for a Mac. */
@@ -194,6 +204,9 @@ async function attach(mac: Mac, udid: string, device: Device, tools?: string, an
     input.send(Buffer.concat([Buffer.from([tag]), Buffer.from(JSON.stringify({ ...body, ack }))]), (error) => { if (error) answer(error.message); });
   });
   const key = (type: "down" | "up", usage: number): Promise<void> => send(KEY, { type, usage });
+  const press = async (name: DeviceKey): Promise<void> => {
+    await Promise.all([key("down", USAGES[name]), key("up", USAGES[name])]);
+  };
   let sideways = false;
 
   return {
@@ -207,7 +220,15 @@ async function attach(mac: Mac, udid: string, device: Device, tools?: string, an
       return () => void stream.destroy();
     },
     touch: (phase, at) => send(TOUCH, { type: phase === "down" ? "begin" : phase === "up" ? "end" : "move", x: at.x, y: at.y }),
-    type: inTurn(async (text: string) => {
+    type: inTurn(async (text: string, byKeys?: boolean) => {
+      const keys = byKeys ? typedKeys(text) : null;
+      if (keys) {
+        // iOS puts a space between two words pasted one after the other.
+        await Promise.all(keys.flatMap(({ usage, shift }) => [
+          ...(shift ? [key("down", USAGE_SHIFT)] : []), key("down", usage), key("up", usage), ...(shift ? [key("up", USAGE_SHIFT)] : []),
+        ]));
+        return;
+      }
       const copied = await mac.exec(`LANG=en_US.UTF-8 xcrun simctl pbcopy ${udid}`, { stdin: text });
       if (copied.code !== 0) throw new DeviceError("The simulator did not take the text.");
       await key("down", USAGE_COMMAND);
@@ -215,16 +236,15 @@ async function attach(mac: Mac, udid: string, device: Device, tools?: string, an
       await key("up", USAGE_V);
       await key("up", USAGE_COMMAND);
     }),
-    async enter() {
-      await key("down", USAGE_ENTER);
-      await key("up", USAGE_ENTER);
-    },
+    enter: () => press("enter"),
+    press,
     home: () => send(BUTTON, { button: "home" }),
     async rotate() {
       sideways = !sideways;
       // The one message serve-sim does not answer.
       input.send(Buffer.concat([Buffer.from([ORIENTATION]), Buffer.from(JSON.stringify({ orientation: sideways ? "landscape_left" : "portrait" }))]));
     },
+    turned: () => sideways,
     screenshot: async () => ({ data: await read("/screenshot"), mimeType: "image/jpeg" }),
     elements: async () => readSnapshot(JSON.parse((await read("/ax/snapshot")).toString()) as Snapshot),
     onGone: (listener) => void gone.add(listener),
@@ -238,6 +258,7 @@ async function attach(mac: Mac, udid: string, device: Device, tools?: string, an
         channel.end();
       });
     },
+    shutDown: async () => void await mac.exec(`xcrun simctl shutdown ${udid}`),
   };
 }
 
@@ -252,6 +273,8 @@ const studioHosts: Hosts = {
   connected: (id) => getConnectionStatus(id).state === "connected",
   get: getConnection,
 };
+
+export const NOT_CONNECTED = "Machines not asked because they are not connected: ";
 
 export function iosBackend(hosts: Hosts = studioHosts, tools?: string, answerMs?: number): DeviceBackend {
   const simulators = async (hostId: string): Promise<Device[]> => {
@@ -276,7 +299,7 @@ export function iosBackend(hosts: Hosts = studioHosts, tools?: string, answerMs?
         return [];
       })))).flat();
       const others = ids.filter((id) => !asked.includes(id));
-      if (!machine && others.length) notes.push(`Machines not asked because they are not connected: ${others.join(", ")}.`);
+      if (!machine && others.length) notes.push(`${NOT_CONNECTED}${others.join(", ")}.`);
       return { devices, notes };
     },
     async open(id) {

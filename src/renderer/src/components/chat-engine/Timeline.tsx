@@ -4,7 +4,7 @@ import type { ChatEngineState, ChatItem } from "@shared/chat-engine";
 import CopyMessageControl from "../chat/CopyMessageControl";
 import { Icon, Spinner } from "./icons";
 import { useChatRows } from "./chatContext";
-import { BlockView, ChangedFiles, countRender, Elapsed, Time, UserMessage, WaitingLine } from "./rows";
+import { BlockView, ChangedFiles, countRender, Elapsed, OpenedPhone, Time, UserMessage, WaitingLine } from "./rows";
 import { duration, goesOnAfter, showsActivity, waitingOn, type Turn } from "./turns";
 
 // The order of a turn, its header and the live line follow T3 Code
@@ -52,6 +52,7 @@ const TurnView = React.memo(function TurnView({ turn, open, waiting, toggle }: {
     </div>}
     {shown.map(block => <BlockView key={block.key} block={block} />)}
     {turn.changes.length > 0 && <ChangedFiles files={turn.changes} />}
+    <OpenedPhone items={turn.source} />
     {answer && <ReplyActions item={answer} />}
   </section>;
 });

@@ -1,4 +1,4 @@
-import type { Device, DevicePlatform, DevicePoint, DeviceSession, TouchPhase } from "@shared/devices";
+import type { Device, DeviceActivity, DevicePlatform, DevicePoint, DeviceSession, TouchPhase } from "@shared/devices";
 
 // Who uses which device. A device is shared by everyone who opened it and is
 // let go with the last of them: shut down when Codara booted it, only
@@ -36,6 +36,7 @@ export class DeviceService {
   private readonly closing = new Map<string, Promise<void>>();
   private timer: NodeJS.Timeout | null = null;
   private stopped = false;
+  private readonly watchers = new Set<(activity: DeviceActivity) => void>();
   private checking = false;
 
   constructor(private readonly backends: readonly DeviceBackend[]) {}
@@ -82,6 +83,26 @@ export class DeviceService {
     await this.letGo(id, held);
   }
 
+  /** The keys of everyone who has this device open. */
+  owners(id: string): string[] {
+    return [...this.held.get(id)?.owners.keys() ?? []];
+  }
+
+  /** Ends the device for everyone who has it open. */
+  async turnOff(id: string): Promise<void> {
+    const held = this.held.get(id);
+    if (held) await this.letGo(id, held, true);
+  }
+
+  onActivity(listener: (activity: DeviceActivity) => void): void {
+    this.watchers.add(listener);
+  }
+
+  /** An agent did this. */
+  acted(activity: DeviceActivity): void {
+    for (const listener of this.watchers) listener(activity);
+  }
+
   /** Quit: everything Codara booted shuts down. */
   async closeAll(): Promise<void> {
     this.stopped = true;
@@ -105,14 +126,17 @@ export class DeviceService {
     }
   }
 
-  private letGo(id: string, held: Held): Promise<void> {
+  private letGo(id: string, held: Held, shutDown = false): Promise<void> {
     this.held.delete(id);
     if (!this.held.size && this.timer) {
       clearInterval(this.timer);
       this.timer = null;
     }
     // A device still booting is closed once it is up.
-    const done = held.session.then((session) => session.close()).catch(() => undefined).finally(() => {
+    const done = held.session.then(async (session) => {
+      if (shutDown) await session.shutDown().catch(() => undefined);
+      await session.close();
+    }).catch(() => undefined).finally(() => {
       if (this.closing.get(id) === done) this.closing.delete(id);
     });
     this.closing.set(id, done);
@@ -121,10 +145,10 @@ export class DeviceService {
 }
 
 /** Runs the calls one after another. */
-export function inTurn<A>(act: (input: A) => Promise<void>): (input: A) => Promise<void> {
+export function inTurn<A extends unknown[]>(act: (...input: A) => Promise<void>): (...input: A) => Promise<void> {
   let last = Promise.resolve();
-  return (input) => {
-    const turn = last.then(() => act(input));
+  return (...input) => {
+    const turn = last.then(() => act(...input));
     last = turn.catch(() => undefined);
     return turn;
   };

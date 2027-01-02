@@ -1,4 +1,4 @@
-import type { DeviceFrame, TouchPhase } from "@shared/devices";
+import type { DeviceFrame, DeviceKey, TouchPhase } from "@shared/devices";
 
 // The wire format of scrcpy-server (Apache-2.0), which Codara runs on an
 // Android device for its picture and input. It changes between versions, so
@@ -9,7 +9,7 @@ export const SCRCPY_URL = `https://github.com/Genymobile/scrcpy/releases/downloa
 export const SCRCPY_SHA256 = "24c077cb675b72adfa759e9d46a561585201a999fba172e196de85c71aae7e56";
 
 export const KEY_HOME = 3;
-export const KEY_ENTER = 66;
+export const KEYS: Record<DeviceKey, number> = { enter: 66, backspace: 67, up: 19, down: 20, left: 21, right: 22 };
 const ACTION = { down: 0, up: 1, move: 2 } as const;
 const FINGER = -2n;
 
@@ -33,6 +33,16 @@ export function touchMessage(phase: TouchPhase, x: number, y: number, width: num
   message.writeUInt16BE(width, 18);
   message.writeUInt16BE(height, 20);
   message.writeUInt16BE(phase === "up" ? 0 : 0xffff, 22);
+  return message;
+}
+
+/** Types it on the device's own key map, which has plain ASCII only. Null when the text needs a paste. */
+export function keysMessage(text: string): Buffer | null {
+  if (!/^[ -~]{1,300}$/.test(text)) return null;
+  const message = Buffer.alloc(5 + text.length);
+  message.writeUInt8(1, 0);
+  message.writeUInt32BE(text.length, 1);
+  message.write(text, 5, "latin1");
   return message;
 }
 

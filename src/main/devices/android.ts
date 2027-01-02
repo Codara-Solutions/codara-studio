@@ -8,7 +8,7 @@ import type { Device, DeviceElement, DeviceSession } from "@shared/devices";
 import { codaraHome } from "../codara-home";
 import { sanitizeAppImageChildEnv } from "../env-sanitize";
 import {
-  KEY_ENTER, KEY_HOME, keyMessage, messageReader, pasteMessage,
+  KEY_HOME, KEYS, keyMessage, keysMessage, messageReader, pasteMessage,
   SCRCPY_SHA256, SCRCPY_URL, SCRCPY_VERSION, touchMessage, videoReader,
 } from "./scrcpy";
 import { DeviceError, inTurn, type DeviceBackend } from "./service";
@@ -20,6 +20,7 @@ import { DeviceError, inTurn, type DeviceBackend } from "./service";
 
 const BOOT_MS = 180_000;
 const SERVER_START_MS = 15_000;
+const PASTE_MS = 250;
 const ADB_ANSWER_MS = 5_000;
 const AVD_NAME = "getprop ro.boot.qemu.avd_name; getprop ro.kernel.qemu.avd_name";
 const ON_DEVICE = `/data/local/tmp/codara-scrcpy-${SCRCPY_VERSION}.jar`;
@@ -208,13 +209,18 @@ async function attach(adb: string, serial: string, device: Device, emulator: Chi
       await send(touchMessage(phase, at.x, at.y, ...await size));
     },
     type: inTurn(async (text: string) => {
+      const typed = keysMessage(text);
+      if (typed) return send(typed);
       const answered = new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(new DeviceError("The emulator did not take the text.")), 5_000);
         pasted = () => { clearTimeout(timer); resolve(); };
       });
       await Promise.all([send(pasteMessage(text)), answered]);
+      // The app reads the clipboard a moment later, and a next text would be there already.
+      await sleep(PASTE_MS);
     }),
-    enter: () => send(keyMessage(KEY_ENTER)),
+    enter: () => send(keyMessage(KEYS.enter)),
+    press: (key) => send(keyMessage(KEYS[key])),
     home: () => send(keyMessage(KEY_HOME)),
     async rotate() {
       // Turning the phone itself: scrcpy's own rotation is undone at once by
@@ -223,6 +229,7 @@ async function attach(adb: string, serial: string, device: Device, emulator: Chi
       const sideways = tilt !== null && Math.abs(Number(tilt[1])) > Math.abs(Number(tilt[2]));
       for (let turns = sideways ? 3 : 1; turns > 0; turns--) await run(adb, ["-s", serial, "emu", "rotate"]);
     },
+    turned: () => false,
     async screenshot() {
       return { data: await shell("screencap -p"), mimeType: "image/png" };
     },
@@ -237,6 +244,7 @@ async function attach(adb: string, serial: string, device: Device, emulator: Chi
       control.stop();
       if (emulator) await stopEmulator(emulator);
     },
+    shutDown: async () => void await run(adb, ["-s", serial, "emu", "kill"]),
   };
 }
 

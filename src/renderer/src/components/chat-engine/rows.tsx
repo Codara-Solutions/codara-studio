@@ -1,6 +1,6 @@
 import { isAgentInboxNotice } from "@shared/agent-sessions";
 import { studioTypedMessage } from "@shared/studio-message";
-import React, { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import type { ChatImage, ChatItem, ChatQueued } from "@shared/chat-engine";
 import { continueTime } from "@shared/chat-limit";
@@ -15,6 +15,9 @@ import { shouldCollapseUserMessage } from "../chat/turn-fold";
 import ChangeCounts from "../Terminal/ChangeCounts";
 import RecordedPatch from "../Terminal/RecordedPatch";
 import "../Terminal/recorded-diff.css";
+import { WorkspaceMenuContext } from "../../tabs/WorkspaceMenuItems";
+import { PhoneIcon } from "../icons";
+import { openDevice } from "../simulator/simulatorStore";
 import type { PendingSend } from "./chatClient";
 import { agentEngine } from "./agentMemory";
 import { useChatRows } from "./chatContext";
@@ -318,6 +321,29 @@ function pretty(value: unknown): string {
 
 function meaningful(value: unknown): boolean {
   return value != null && value !== "" && !(typeof value === "object" && !Object.keys(value).length);
+}
+
+/** The device this step opened, null for any other step. */
+function openedDevice(item: ChatItem): string | null {
+  if (item.type !== "tool" || item.status !== "done" || !item.mcp || !/(^|_)codara_device$/.test(item.mcp.tool)) return null;
+  const given = item.mcp.arguments;
+  const args: unknown = typeof given === "string" ? parsed(given) : given;
+  const { action, id } = (args ?? {}) as { action?: unknown; id?: unknown };
+  return action === "open" && typeof id === "string" ? id : null;
+}
+
+function parsed(text: string): unknown {
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+/** The way to the phone an agent opened in this turn. Nothing opens by itself. */
+export function OpenedPhone({ items }: { items: ChatItem[] }) {
+  const workspace = useContext(WorkspaceMenuContext);
+  const device = useMemo(() => items.map(openedDevice).filter(Boolean).at(-1), [items]);
+  if (!device || !workspace) return null;
+  return <div><button type="button" className="ce-btn" onClick={() => { workspace.open("simulator"); void openDevice(device); }}>
+    <PhoneIcon /> Show the phone
+  </button></div>;
 }
 
 function FileDiffs({ files }: { files: RecordedFile[] }) {

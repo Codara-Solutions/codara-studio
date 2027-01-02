@@ -31,9 +31,9 @@ test("Catch-up opens as a tab and beside a terminal", async () => {
     };
     await newTab.click();
     const menu = page.getByRole("menu", { name: "New tab" });
-    await expect(menu.getByRole("menuitem")).toHaveCount(5);
+    await expect(menu.getByRole("menuitem")).toHaveCount(6);
     await expect(menu).not.toContainText(/New file|Jupyter notebook|Markdown|CSV table/);
-    for (const name of ["Home", "Terminal", "Browser", "Catch-up", "Usage"]) {
+    for (const name of ["Home", "Terminal", "Browser", "Catch-up", "Simulator", "Usage"]) {
       await expect(menu.getByRole("menuitem", { name, exact: true })).toBeVisible();
     }
     if (process.env.VIEWER_BAR_SHOTS) {
@@ -67,7 +67,7 @@ test("Catch-up opens as a tab and beside a terminal", async () => {
     if (process.env.VIEWER_BAR_SHOTS) {
       await paneMenu.screenshot({ path: join(process.env.VIEWER_BAR_SHOTS, "pane-plus.png") });
     }
-    await expect(paneMenu.getByRole("menuitem")).toHaveCount(9);
+    await expect(paneMenu.getByRole("menuitem")).toHaveCount(10);
     await expect(paneMenu).not.toContainText(/--yolo|--dangerously/);
     await expect(page.locator("body")).not.toHaveAttribute("data-partial-menu", "true");
     if (process.platform !== "win32") {

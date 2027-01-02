@@ -68,6 +68,7 @@ async function act(params: Record<string, unknown>, host: PreviewToolHost): Prom
   if (action === "open") {
     const agentSeen = host.paneAgentRuns?.(key.replace(/^pane:/, "")) ?? false;
     const { device, startedHere } = await service.open(id, { key, alive: () => ownerAlive(key, host, agentSeen) });
+    service.acted({ id, action });
     return { ...device, shutsDownOnClose: startedHere };
   }
   if (action === "close") {
@@ -76,17 +77,25 @@ async function act(params: Record<string, unknown>, host: PreviewToolHost): Prom
   }
   const session = await service.session(id, key);
   if (action === "look") return look(session);
-  if (action === "tap") await tap(session, point(params, "x", "y"));
-  else if (action === "swipe") await swipe(session, point(params, "x", "y"), point(params, "toX", "toY"));
-  else if (action === "type") {
+  if (action === "tap") {
+    const at = point(params, "x", "y");
+    service.acted({ id, action, from: at, to: at });
+    await tap(session, at);
+  } else if (action === "swipe") {
+    const [from, to] = [point(params, "x", "y"), point(params, "toX", "toY")];
+    service.acted({ id, action, from, to });
+    await swipe(session, from, to);
+  } else if (action === "type") {
     const typed = text(params, "text");
     if (!typed) throw new PreviewToolParamsError("text is missing.");
     const line = typed.replace(/\n$/, "");
     if (line) await session.type(line);
     if (line !== typed) await session.enter();
   } else if (action === "home") await session.home();
-  else if (action === "rotate") await session.rotate();
-  else throw new PreviewToolParamsError("action is one of list, open, look, tap, swipe, type, home, rotate, close.");
+  else if (action === "rotate") {
+    await session.rotate();
+    service.acted({ id, action });
+  } else throw new PreviewToolParamsError("action is one of list, open, look, tap, swipe, type, home, rotate, close.");
   return { ok: true };
 }
 
