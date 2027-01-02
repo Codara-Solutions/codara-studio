@@ -48,7 +48,7 @@ printf '%s\\n%s\\n' "$node" "$sim"`;
  */
 export const HELPER_SCRIPT = `
 import http from "node:http";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -60,16 +60,22 @@ const ended = new Promise((done) => {
   lines.on("line", () => quiet.refresh());
 });
 const { udid, token, root } = JSON.parse(await new Promise((line) => lines.once("line", line)));
-const simctl = (...args) => new Promise((done) => execFile("xcrun", ["simctl", ...args], { maxBuffer: 1e8 }, (error, out) => done({ ok: !error, out })));
+// A shutdown that hangs would hold up every later helper. A first boot may be slow.
+const simctl = (...args) => new Promise((done) => execFile("xcrun", ["simctl", ...args], { maxBuffer: 1e8, timeout: args[0] === "shutdown" ? 60_000 : 0 },
+  (error, out, problem) => done({ ok: !error, out, problem })));
 const simulator = async () => Object.values(JSON.parse((await simctl("list", "devices", "-j")).out).devices).flat().find((device) => device.udid === udid);
 const folder = join(dirname(root), "running");
 const owner = join(folder, udid);
 const here = owner + "." + process.pid;
 const leaving = here + ".leaving";
+// The pid of a helper that crashed may be another program's by now.
+const isHelper = (pid) => {
+  try { return execFileSync("ps", ["-ww", "-o", "command=", "-p", pid], { encoding: "utf8" }).includes("simMiddleware"); } catch (error) { return error.status !== 1; }
+};
 const others = (state) => readdirSync(folder).filter((name) => {
   const [id, pid, is] = name.split(".");
   if (id !== udid || !pid || Number(pid) === process.pid) return false;
-  try { process.kill(Number(pid), 0); } catch { rmSync(join(folder, name), { force: true }); return false; }
+  if (!isHelper(pid)) { rmSync(join(folder, name), { force: true }); return false; }
   return is === state;
 });
 const isOurs = (found) => {
@@ -84,14 +90,19 @@ const claim = async () => {
   while (!over && found?.state === "Shutting Down") { await sleep(200); found = await simulator(); }
   if (over) return false;
   if (found?.state !== "Shutdown") return isOurs(found);
-  if (!(await simctl("boot", udid)).ok) return false;
+  const boot = await simctl("boot", udid);
+  if (!boot.ok) {
+    // serve-sim would boot it itself, and nobody would shut it down.
+    if ((await simulator())?.state === "Shutdown") throw new Error(boot.problem.trim() || "It did not boot.");
+    return false;
+  }
   writeFileSync(owner, String((await simulator()).lastBootedAt));
   return true;
 };
 const claimed = claim();
 void ended.then(async () => {
   over = true;
-  await claimed;
+  await claimed.catch(() => undefined);
   renameSync(here, leaving);
   if (!others(undefined).length) {
     if (isOurs(await simulator())) await simctl("shutdown", udid);
@@ -104,8 +115,10 @@ const { simMiddleware, startDeviceInProcess } = await import("file://" + encodeU
 const serve = simMiddleware({ basePath: "", device: udid, authToken: token, requireTokenOnLoopback: true, allowExec: false });
 const server = http.createServer((request, response) => serve(request, response, () => response.writeHead(404).end()));
 server.on("upgrade", (request, socket, head) => serve.handleUpgrade(request, socket, head));
-const booted = await claimed;
-if (!over) server.listen(0, "127.0.0.1", async () => {
+let problem;
+const booted = await claimed.catch((error) => { problem = error.message; return false; });
+if (problem) console.log(JSON.stringify({ port: 0, booted, error: problem }));
+else if (!over) server.listen(0, "127.0.0.1", async () => {
   const { port } = server.address();
   const error = await startDeviceInProcess(udid, port, "").catch((reason) => reason);
   console.log(JSON.stringify({ port, booted, error: error ? String(error.message ?? error) : undefined }));
