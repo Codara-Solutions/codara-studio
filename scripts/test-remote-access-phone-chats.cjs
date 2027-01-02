@@ -42,6 +42,7 @@ const EXPORTS = `
   export { phonePage, phoneMcpApp } from "./chat-visuals/phone-page";
   export { followSettled, rememberSettled, settledPanes } from "./settled-agents";
   export { StudioChatsBackend } from "./computers/studio-chats";
+  export { openSecretIds } from "./secret-request/open";
   export { applyChatEvent } from "@shared/chat-engine";
 `;
 
@@ -98,7 +99,7 @@ async function studio(options = {}) {
     branch: async (cwd) => ({ "/work/app": "main", "/work/lab": "lab-2" })[cwd] ?? null, mergedInto: (id) => (id === "lab" ? "main" : undefined),
     organization: async () => ({ groups: [{ id: "web", name: "Websites", collapsed: true }], railOrder: ["web", "tree"] }),
     agents: async (runtimes) => runtimes.map((runtime) => ({
-      runtime, favourites: ["m-2"], permissionModes: [{ id: "ask", label: "Ask" }], defaults: { model: "m-2" },
+      runtime, favourites: ["m-2"], permissionModes: [{ id: "ask", label: "Ask" }], defaults: { model: "m-2" }, commands: [{ name: `${runtime}-help`, kind: "command" }],
       models: Array.from({ length: 3_000 }, (_, index) => ({ id: `m-${index}`, label: `Model ${index}`, efforts: [] })).reverse(),
     })),
     worktree: async (workspaceId) => {
@@ -123,6 +124,8 @@ async function studio(options = {}) {
     page: async (id) => state.pages[id] ?? null,
     shrink: async (url, full) => (url.startsWith("data:") ? `${full ? "full" : "small"} ${url}` : null),
     limits: async () => [],
+    files: async (cwd) => { state.asked.push(["files", cwd]); return ["src/app.ts", "docs/my notes.md"].map((name) => ({ path: `${cwd}/${name}` })); },
+    secret: async (...answer) => { state.asked.push(["secret", ...answer]); return answer[1] === "bad" ? { ok: false, error: "Only a value on one line can be saved here." } : { ok: true, value: undefined }; },
     useAccount: async (id) => {
       if (id === "broken") throw new Error("EACCES: open '/home/me/accounts.json'");
       state.asked.push(["account", id]);
@@ -654,6 +657,54 @@ test("a message arrives once with its picture, waits its turn, and comes back on
   assert.deepEqual(await call("chats.unqueue", back), { text: "Later", imageCount: 1 });
   assert.deepEqual(await call("chats.unqueue", back), { text: "Later", imageCount: 1 });
   assert.equal((await ask("chats.unqueue", { ...back, once: "u-2" })).ok, false);
+});
+
+test("the phone finds files and commands, and a named file goes with the message", async (it) => {
+  const { call, ask } = await it.phone();
+  const found = async (query, where = { chatId: it.chatId }) => (await call("chats.files", { ...where, query })).files.map(({ path }) => path);
+  assert.deepEqual(await found("app"), ["src/app.ts"]);
+  assert.deepEqual(await found("src"), ["src/", "src/app.ts"]);
+  assert.equal(it.state.asked.filter(([op]) => op === "files").length, 1, "one walk for all the letters");
+  assert.deepEqual(await found("notes", { workspaceId: "tree" }), ["docs/my notes.md"]);
+  assert.deepEqual(it.state.asked.at(-1), ["files", "/work/tree"]);
+  assert.ok((await ask("chats.files", { workspaceId: "nowhere", query: "" })).error);
+
+  await call("chats.post", { chatId: it.chatId, clientId: "c-1", text: 'Read @src/app.ts and @"docs/my notes.md"' });
+  assert.deepEqual(it.agent.named("send")[0].args[0].files, ["/work/app/src/app.ts", "/work/app/docs/my notes.md"]);
+
+  const commands = async (workspaceId, runtime = "codex") => (await call("chats.commands", { workspaceId, runtime })).commands.map(({ name }) => name);
+  assert.deepEqual(await commands("ws"), ["codex-help"]);
+  it.agent.emit({ type: "patch", patch: { commands: [{ name: "review", kind: "skill" }, { name: "deploy", kind: "skill", scope: "project" }] } });
+  assert.deepEqual(await commands("ws"), ["review", "deploy"]);
+  assert.deepEqual(await commands("tree"), ["review", "deploy"], "a worktree has those of its repository");
+  assert.deepEqual(await commands("far"), ["codex-help"]);
+  assert.ok((await call("chats.overview")).agents.every((agent) => !("commands" in agent)));
+});
+
+test("a secret is answered from the phone and is in nothing the phone gets", async (it) => {
+  const { call, ask, stream } = await it.phone();
+  const card = { type: "secret", name: "API_KEY", reason: "To send the mail.", file: "/work/app/.env", shown: ".env", outside: false };
+  const show = (more) => it.registry.peek(it.chatId).showVisual({ id: "s1", title: "Secret: API_KEY", at: 1, kind: "card", card: { ...card, ...more } });
+  mod.openSecretIds.add("s1");
+  show();
+  const shown = async () => (await call("chats.follow", { chatId: it.chatId })).snapshot.items.at(-1);
+  assert.deepEqual((await shown()).secret, { id: "s1", name: "API_KEY", reason: "To send the mail.", file: ".env", outside: false });
+  const listed = async () => (await call("chats.overview")).chats.find(({ key }) => key === `${it.prefix}-run`);
+  assert.deepEqual([(await listed()).state, (await listed()).detail], ["waiting", "API_KEY is needed"]);
+  const answer = { chatId: it.chatId, secretId: "s1" };
+  assert.match((await ask("chats.secret", { ...answer, value: "bad" })).error.message, /one line/);
+  assert.ok((await ask("chats.secret", answer)).error, "no value is not a skip");
+  assert.ok((await ask("chats.secret", { ...answer, secretId: "s2", value: "x" })).error, "of another chat");
+  assert.deepEqual(await call("chats.secret", { ...answer, value: "hunter2" }), {});
+  assert.deepEqual(it.state.asked.at(-1), ["secret", "s1", "hunter2"]);
+  mod.openSecretIds.delete("s1");
+  show({ outcome: "saved" });
+  assert.equal((await listed()).state, "idle");
+  const done = await shown();
+  assert.deepEqual(await call("chats.secret", { ...answer, value: "hunter2" }), {}, "asked again after a lost answer");
+  assert.equal(it.state.asked.filter(([op]) => op === "secret").length, 2);
+  assert.deepEqual([done.secret, done.text], [undefined, "API_KEY was saved on your computer."]);
+  assert.ok(!JSON.stringify([stream.frames, it.logged]).includes("hunter2"));
 });
 
 test("a chat is set up and compacted, and what is wrong is refused in words", async (it) => {

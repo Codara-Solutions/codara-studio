@@ -3799,6 +3799,9 @@ export class RpcSession {
         case "chats.app":
         case "chats.limits":
         case "chats.useAccount":
+        case "chats.files":
+        case "chats.commands":
+        case "chats.secret":
           await this.handlePhoneChat(id, method, params);
           return;
         case "terminal.list": {

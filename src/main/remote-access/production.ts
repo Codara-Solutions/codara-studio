@@ -491,6 +491,11 @@ export function getRemoteAccessService(): RemoteAccessService {
         shrink: async (url, full) => (await import("./phone-picture")).phonePicture(url, full),
         limits: async () => (await import("./phone-limits")).readPhoneLimits(),
         useAccount: async (accountId) => (await import("./phone-limits")).usePhoneAccount(accountId),
+        files: async (cwd) => (await (await import("../fs-tree")).listFiles(cwd)).files,
+        secret: async (id, value) => {
+          const answer = await (await import("../secret-request/requests")).answerSecret(id, value);
+          return answer.ok ? { ok: true, value: undefined } : { ok: false, error: answer.error };
+        },
         app: {
           callTool: async (...call) => (await import("../chat-visuals/mcp-app")).callMcpAppTool(...call),
           readResource: async (...call) => (await import("../chat-visuals/mcp-app")).readMcpAppResource(...call),

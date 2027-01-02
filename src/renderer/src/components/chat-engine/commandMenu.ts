@@ -1,6 +1,6 @@
 import type { ChatCommand, ChatSnapshot } from "@shared/chat-engine";
 import type { OpenAgent } from "../agent-board/openAgents";
-import { fileMention, fileSuggestions } from "./fileMentions";
+import { fileMention, fileSuggestions } from "@shared/file-mentions";
 
 export type StudioAction = "model" | "permissions" | "fast" | "compact" | "mcp" | "report" | "terminal";
 

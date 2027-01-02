@@ -627,6 +627,8 @@ export class OpenChat {
     const current = this.view.turnId === event.turnId || (!this.view.turnId && this.awaitingTurn !== null);
     // An agent may report only the end of a turn.
     const unseen = !this.view.turnId;
+    // What waited for a summary that failed has lost nothing by it.
+    const goesOn = event.status === "error" && !this.stopping && this.onlyCompacts;
     const asked = unseen ? this.asked : this.askedTurn;
     this.commit({ ...event, at: event.at ?? Date.now() });
     if (!current) return;
@@ -639,7 +641,7 @@ export class OpenChat {
       this.commit({ type: "request-closed", id: request.id });
       this.answering.delete(request.id);
     }
-    if (event.status !== "done" || this.stopping) this.held = true;
+    if ((event.status !== "done" && !goesOn) || this.stopping) this.held = true;
     // One the agent began by itself says nothing about what the user stopped.
     else if (asked) this.held = false;
     this.advance();
@@ -768,7 +770,7 @@ export class OpenChat {
     const refusal = this.notReady() ?? (this.leaving ? "This chat is changing agents." : this.unsupportedInput(message.input));
     if (refusal) return refuse(refusal);
     if (!this.busy && !this.drainTimer) return this.sendNow(message);
-    if (steer && this.view.turnId && this.view.capabilities.steer && this.session?.steer) {
+    if (steer && !this.onlyCompacts && this.view.turnId && this.view.capabilities.steer && this.session?.steer) {
       try {
         return ok({ delivery: await this.deliver(message, "steer") });
       } catch {
@@ -780,6 +782,18 @@ export class OpenChat {
       }
     }
     return this.enqueue(message, false);
+  }
+
+  /** Nothing works that a message could join: the user, or Studio, asked for the summary alone. */
+  private get onlyCompacts(): boolean {
+    if (this.exclusive) return true;
+    const items = this.all();
+    let last = items.length - 1;
+    // A subagent works beside it, and Studio adds rows of its own.
+    while (last >= 0 && (items[last].parentId || ["compact", "notice", "visual"].includes(items[last].type))) last--;
+    const asked = items[last];
+    // Joined to other work, it has not begun while that goes on.
+    return this.view.capabilities.compact && asked?.type === "user" && (!asked.steered || this.compacting !== null) && /^\s*\/compact(?:\s|$)/.test(asked.text);
   }
 
   private unsupportedInput(input: ChatInput): string | null {

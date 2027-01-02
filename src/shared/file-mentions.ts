@@ -1,3 +1,5 @@
+import { makeRemotePath, parseRemotePath } from "./remote";
+
 // An open quote goes on past spaces: @"My folder/rea
 export function fileMention(text: string, caret: number) {
   const match = /(?:^|\s)@(?:"([^"\n]*)|([^\s@]*))$/u.exec(text.slice(0, caret));
@@ -55,4 +57,27 @@ export function fileSuggestions(cwd: string, files: readonly { path: string }[],
     .slice(0, 20).map(({ path, split, isDir }) => ({
       name: path.slice(split), folder: path.slice(0, split), path: isDir ? path + "/" : path, isDir,
     }));
+}
+
+/** Workspace files named with @ in the text, as absolute paths. */
+export function mentionedFiles(text: string, cwd: string): string[] {
+  const separator = cwd.includes("\\") && !cwd.includes("/") ? "\\" : "/";
+  const host = parseRemotePath(cwd)?.hostId;
+  const files: string[] = [];
+  for (const match of text.matchAll(/(?:^|\s)@("(?:[^"\\]|\\.)*"|[^\s"@]+)/gu)) {
+    let path = match[1];
+    if (path[0] === '"') {
+      try {
+        path = JSON.parse(path) as string;
+      } catch {
+        continue;
+      }
+    }
+    // Only what the file picker inserts: "@someone" is not a path.
+    if (!/[\\/.]/.test(path) || /^\.+$/.test(path)) continue;
+    path = path.replace(/[.,;:!?)]+$/, "");
+    const absolute = /^(?:[\\/]|[A-Za-z]:[\\/])/.test(path);
+    files.push(absolute ? host && path.startsWith("/") ? makeRemotePath(host, path) : path : cwd.replace(/[\\/]+$/, "") + separator + path.replace(/^\.[\\/]/, ""));
+  }
+  return [...new Set(files)];
 }

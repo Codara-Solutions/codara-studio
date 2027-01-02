@@ -7,6 +7,7 @@ import {
   type ChatResult, type ChatSnapshot,
 } from "@shared/chat-engine";
 import type { ComputerChat } from "@shared/computers";
+import { fileSuggestions, mentionedFiles } from "@shared/file-mentions";
 import type { PhoneAccountLimits, PhoneChatAgent, PhoneChatChild, PhoneChatOverview, PhoneChatSummary, PhoneVisualPart } from "@shared/phone-chats";
 import type { Workspace } from "@shared/types";
 import { pictureUrlIn, type OpenChat } from "../chat-engine/engine";
@@ -16,6 +17,7 @@ import { skillOf } from "../computers/host-session";
 import { Once } from "../computers/once";
 import { catchUpEvent, eventFor, snapshotFor } from "../computers/protocol";
 import { bytes, forPhone, newestThatFit, REQUEST_BYTES, requestsThatFit, TEXT_CHARS } from "./engine-chats";
+import { openSecretIds } from "../secret-request/open";
 import type { RemoteImageAttachment } from "./image-upload";
 import type { PhoneSessions } from "./phone-sessions";
 
@@ -24,7 +26,7 @@ import type { PhoneSessions } from "./phone-sessions";
 // so it has the level "full" of src/main/computers, whose backend does the work.
 // The older chats.* methods in engine-chats.ts stay as they are.
 
-export type PhoneChatMethod = `chats.${"overview" | "open" | "start" | "trust" | "follow" | "unfollow" | "earlier" | "post" | "configure" | "unqueue" | "compact" | "close" | "settle" | "children" | "visual" | "picture" | "app" | "limits" | "useAccount"}`;
+export type PhoneChatMethod = `chats.${"overview" | "open" | "start" | "trust" | "follow" | "unfollow" | "earlier" | "post" | "configure" | "unqueue" | "compact" | "close" | "settle" | "children" | "visual" | "picture" | "app" | "limits" | "useAccount" | "files" | "commands" | "secret"}`;
 
 // What a reply holds besides items and requests, so that it always fits a 1 MiB frame.
 const LIST_BYTES = 96 * 1024;
@@ -42,6 +44,8 @@ const NAME_CHARS = 200;
 const DETAIL_CHARS = 140;
 const PICTURES_KEPT = 40;
 const FOLLOWED = 32;
+const FILES_MS = 15_000;
+const COMMANDS_WAIT_MS = 10_000;
 
 /** The id of a session at rest, which has no chat: reading it starts no agent. */
 const SAVED = "saved:";
@@ -91,6 +95,10 @@ export interface PhoneChatsDeps {
   limits(): Promise<PhoneAccountLimits[]>;
   /** New chats of its agent use this account from now on, as when it is picked in Studio. */
   useAccount(accountId: string): Promise<ChatResult<unknown>>;
+  /** Every file of this folder that Studio lists. */
+  files(cwd: string): Promise<readonly { path: string }[]>;
+  /** The user's answer to a secret an agent waits for. Null skips it. */
+  secret(id: string, value: string | null): Promise<ChatResult>;
   /** What an MCP App the phone shows asks of its own server. */
   app: PhoneAppCalls;
   events(listener: (envelope: ChatEventEnvelope) => void): () => void;
@@ -123,6 +131,9 @@ export class PhoneChats {
 
   /** The answers of approved app tools, by the device and the id it gave. */
   private readonly runs = new Map<string, Map<string, { answer: Promise<ChatResult<unknown>>; done: boolean }>>();
+
+  /** The phone asks again with every letter. */
+  private listed: { cwd: string; at: number; files: Promise<readonly { path: string }[]> } | null = null;
 
   constructor(readonly deps: PhoneChatsDeps) {
     this.once = new Once(deps.backend);
@@ -231,6 +242,42 @@ export class PhoneChats {
     return { ok: true, value: undefined };
   }
 
+  /** What "@" and these letters can name in the folder of a chat, or of a workspace. */
+  async files({ chatId, workspaceId, query }: Params): Promise<ChatResult<unknown>> {
+    if (typeof query !== "string" || query.length > INPUT_LIMITS.path) throw new ChatInputError("Invalid search.");
+    const chat = chatId === undefined ? null : this.find(parseId(chatId).replace(SAVED, ""));
+    const cwd = chat?.current.cwd ?? this.deps.workspaces().find(({ id }) => id === workspaceId)?.cwd;
+    if (!cwd) return GONE;
+    if (this.listed?.cwd !== cwd || Date.now() - this.listed.at > FILES_MS) this.listed = { cwd, at: Date.now(), files: this.deps.files(cwd) };
+    const { listed } = this;
+    try {
+      return { ok: true, value: { files: fileSuggestions(cwd, await listed.files, query) } };
+    } catch {
+      if (this.listed === listed) this.listed = null;
+      return { ok: false, error: "Studio could not list this folder." };
+    }
+  }
+
+  /** What "/" can name in a chat that has not started: what the agent offers in this repository, else what Studio last saw it offer. */
+  async commands(workspaceId: string, runtime: unknown): Promise<NonNullable<ChatSnapshot["commands"]>> {
+    const { backend } = this.deps;
+    const all = this.deps.workspaces();
+    const home = (id: string) => {
+      const workspace = all.find((each) => each.id === id);
+      return workspace?.copyBranch?.repoCwd ?? workspace?.cwd;
+    };
+    const { chats, agents } = await backend.overview();
+    const lists = chats.filter((chat) => chat.runtime === runtime).flatMap((chat) => {
+      const commands = backend.chat(chat.key)?.current.commands;
+      return commands ? [{ workspaceId: chat.workspaceId, commands }] : [];
+    });
+    const own = lists.find((list) => list.workspaceId === workspaceId) ?? lists.find((list) => home(list.workspaceId) === home(workspaceId));
+    if (own) return own.commands;
+    // The same list of agents as the overview asks for, which Studio keeps.
+    const known = await this.deps.agents(agents.map((agent) => agent.runtime));
+    return known.find((agent) => agent.runtime === runtime)?.commands ?? [];
+  }
+
   /** Any running chat a phone may follow. */
   find(id: string): OpenChat | null {
     return this.deps.backend.chat(id) ?? this.deps.sessions.chat(id);
@@ -287,7 +334,7 @@ export class PhoneChats {
       }), OVERVIEW_CHATS_BYTES),
       settled: this.deps.settled().filter((key) => chats.some((chat) => chat.key === key)),
       agents: agents.map(({ runtime, problem }) => {
-        const about: Omit<PhoneChatAgent, "runtime"> = startable.find((agent) => agent.runtime === runtime)
+        const { commands: _commands, ...about }: Omit<PhoneChatAgent, "runtime"> = startable.find((agent) => agent.runtime === runtime)
           ?? { models: [], favourites: [], permissionModes: [], defaults: {} };
         return {
           ...about, runtime, ...(problem ? { problem } : {}),
@@ -348,6 +395,8 @@ class Session implements PhoneChatSession {
         // The text of an error can hold a path.
         return deps.useAccount(accountId).then(empty, () => ({ ok: false, error: "The account could not be changed." }));
       }
+      case "chats.files": return this.chats.files(params);
+      case "chats.commands": return { ok: true, value: { commands: commandsThatFit(await this.chats.commands(parseId(params.workspaceId, "workspace"), params.runtime)) } };
       case "chats.overview": return { ok: true, value: await this.chats.overview() };
       case "chats.start": return this.chats.start(this.device, params);
       case "chats.trust": return empty(await this.chats.trust(parseId(params.workspaceId, "workspace")));
@@ -378,6 +427,15 @@ class Session implements PhoneChatSession {
     const { id } = chat;
     switch (method) {
       case "chats.children": return { ok: true, value: { children: await this.chats.children(chat) } };
+      case "chats.secret": {
+        const secretId = parseId(params.secretId, "secret");
+        const { value } = params;
+        if (value !== null && typeof value !== "string") throw new ChatInputError("Invalid value.");
+        // Asked again after a lost answer.
+        const shown = newest(chat.current.items, (item) => item.type === "visual" && item.visual.id === secretId);
+        if (shown?.type === "visual" && shown.visual.kind === "card" && shown.visual.card.type === "secret" && shown.visual.card.outcome === "saved") return DONE;
+        return chat.hasVisual(secretId) ? empty(await deps.secret(secretId, value)) : GONE;
+      }
       case "chats.picture": return this.pictureIn(chat.id, chat.pictureUrl(...pictureOf(params)), params);
       case "chats.app": return this.app(chat, params);
       case "chats.follow":
@@ -396,9 +454,12 @@ class Session implements PhoneChatSession {
       }
       case "chats.post": {
         const { text, imageIds, skill, clientId, steer } = params;
+        // A chat that just started has not named its skills yet.
+        if (skill) await commandsNamed(chat);
         const known = skillOf(chat, skill);
         const images = imageIds === undefined ? undefined : await this.chats.picturesOf(this.device, imageIds);
-        const input = parseInput({ text, ...(images?.length ? { images } : {}), ...(known ? { skill: known } : {}) });
+        const files = typeof text === "string" && chat.current.capabilities.files ? mentionedFiles(text, chat.current.cwd) : [];
+        const input = parseInput({ text, ...(files.length ? { files } : {}), ...(images?.length ? { images } : {}), ...(known ? { skill: known } : {}) });
         const options = parseSendOptions({ clientId: parseId(clientId, "message"), ...(steer === undefined ? {} : { steer }) });
         if (this.closed) return GONE;
         backend.wrote?.(chat, input.text);
@@ -484,6 +545,11 @@ class Session implements PhoneChatSession {
   }
 }
 
+async function commandsNamed(chat: OpenChat): Promise<void> {
+  const until = Date.now() + COMMANDS_WAIT_MS;
+  while (!chat.current.commands && !["failed", "closing", "closed"].includes(chat.phase) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100));
+}
+
 const startOf = ({ at }: Params): number => (typeof at === "number" && Number.isSafeInteger(at) && at > 0 ? at : 0);
 
 const pictureOf = ({ itemId, imageId }: Params): [string, string] => [parseId(itemId, "message"), parseId(imageId, "picture")];
@@ -555,15 +621,25 @@ function newest(items: readonly ChatItem[], wanted: (item: ChatItem) => boolean)
   return items[index];
 }
 
+/** The name of a secret the agent waits for. */
+function openSecret(items: readonly ChatItem[]): string | undefined {
+  if (!openSecretIds.size) return undefined;
+  const item = newest(items, (each) => each.type === "visual" && openSecretIds.has(each.visual.id));
+  return item?.type === "visual" && item.visual.kind === "card" && item.visual.card.type === "secret" ? item.visual.card.name : undefined;
+}
+
 function summaryOf(about: ComputerChat, chat: OpenChat | null): PhoneChatSummary {
   const title = about.title?.slice(0, NAME_CHARS) ?? null;
   if (!chat) return { ...about, title };
   const { items, requests, turnStartedAt = 0, turns = {} } = chat.current;
+  const secret = openSecret(items);
   const last = newest(items, (item) => !(item.type === "user" && item.timeUnknown));
   const at = Math.max(turnStartedAt, last?.at ?? 0, last?.type === "tool" ? last.endedAt ?? 0 : 0, ...Object.values(turns).map(({ startedAt, endedAt }) => endedAt ?? startedAt));
   const [asked] = requests;
   const words = !asked ? newest(items, (item) => item.type === "assistant" && !item.parentId && item.text.trim() !== "")
     : { text: asked.type === "approval" ? asked.title : asked.type === "question" ? asked.questions[0]?.text ?? "" : asked.type === "plan" ? asked.text : asked.message };
   const detail = words && "text" in words ? words.text.slice(0, 4 * DETAIL_CHARS).replace(/\s+/g, " ").trim().slice(0, DETAIL_CHARS) : "";
-  return { ...about, title, ...(at ? { at } : {}), ...(detail ? { detail } : {}) };
+  const shown = { ...about, title, ...(at ? { at } : {}), ...(detail ? { detail } : {}) };
+  // Its agent still works, on a tool that waits for the user.
+  return secret && !asked ? { ...shown, state: "waiting", detail: `${secret} is needed` } : shown;
 }
