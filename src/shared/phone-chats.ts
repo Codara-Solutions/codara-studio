@@ -1,6 +1,7 @@
 import type { AgentSessionStatus } from "./agent-sessions";
 import type { ChatCommand, ChatEngineRuntime, ChatModel, ChatPermissionMode, ChatSettings } from "./chat-engine";
 import type { ComputerChat } from "./computers";
+import type { TabMention } from "./tab-links";
 
 // What a paired phone gets in answer to chats.overview (docs/remote-access.md).
 
@@ -23,7 +24,12 @@ export interface PhoneChatSummary extends ComputerChat {
   at?: number;
   /** What it waits for, else the start of the agent's newest words. */
   detail?: string;
+  /** How a message to another agent names this one. Absent without a tab. */
+  mention?: TabMention;
 }
+
+/** How busy the computer is, in percent. */
+export interface PhoneComputerLoad { cpu: number; memory: number; /** Absent when it cannot be read. */ gpu?: number }
 
 /** An agent this chat started, which works in a chat of its own. Its id is the key of that chat. */
 export interface PhoneChatChild {

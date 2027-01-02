@@ -149,7 +149,7 @@ encrypted stream, and `production.ts` binds it to the app's live services.
 
   | Method | Answer |
   | --- | --- |
-  | `chats.overview {}` | `{ workspaces, groups, railOrder, chats, settled, agents }`: every workspace with its colour, icon, folder, branch, the project a worktree hangs under and whether it is merged, the folders and the order of the rail, every chat, the ones that rest too, the keys of those the user settled in the Agents view, and what a new chat of each agent can start with |
+  | `chats.overview {}` | `{ workspaces, groups, railOrder, chats, settled, agents }`: every workspace with its colour, icon, folder, branch, the project a worktree hangs under and whether it is merged, the folders and the order of the rail, every chat, the ones that rest too, the keys of those the user settled in the Agents view, and what a new chat of each agent can start with. A chat with a tab has a `mention`, the name and link a message to another agent holds |
   | `chats.open { key, wake? }` | `{ chatId }`; wakes a chat that rests. An agent's own session (`as-` key) is only read, unless `wake` |
   | `chats.start { once, workspaceId, runtime, settings?, newWorktree? }` | `{ key, chatId }`; the same `once` is the same chat |
   | `chats.trust { workspaceId }` | `{}`; after the error `needs-trust`, then start again with the same `once` |
@@ -164,6 +164,7 @@ encrypted stream, and `production.ts` binds it to the app's live services.
   | `chats.picture { chatId, itemId, imageId, full?, at? }` | `{ text, size, version }`: a picture of a message as a data URL, in parts as above. Small, unless `full` |
   | `chats.app { chatId, visualId, tool, args, approved?, once? }`, or with `uri`, or with `context` | `{ value }`: what an MCP App asks of its own server. A tool that may change something answers `{ kind: "ask" }` until the user approved that call, and then needs `once` |
   | `chats.limits {}` | `{ accounts }`: what every subscription has used of its limits |
+  | `chats.load {}` | `{ cpu, memory, gpu? }`: how busy the computer is, in percent |
   | `chats.useAccount { accountId }` | `{}`; new chats of its agent use that account, as when it is picked in Studio. Antigravity has only one |
   | `chats.files { chatId?, workspaceId?, query }` | `{ files }`: what "@" and these letters can name in the folder of that chat, else of that workspace. Names only. `chats.post` attaches what the text names |
   | `chats.commands { workspaceId, runtime }` | `{ commands }`: what "/" can name in a chat that has not started, from a running chat of that agent in the repository, else what Studio last saw it offer |
