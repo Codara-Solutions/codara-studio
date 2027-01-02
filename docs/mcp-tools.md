@@ -97,7 +97,7 @@ environment variable that Codara sets for the agent:
 
 | Set | Who sees it | What it adds |
 |---|---|---|
-| `studio` (default) | Agents you run yourself in any terminal | Browser, terminals, sessions, `codara_tab`, `codara_notify_user`, `codara_workspace_status`, `codara_workspace` in a Studio pane, the task list tools, `codara_session_search`, `codara_catch_up_read`, `codara_catch_up_pin`, `codara_open_file`, `codara_feedback_send` and the worktree tools. The board is available inside a Cora chat. |
+| `studio` (default) | Agents you run yourself in any terminal | Browser, terminals, sessions, `codara_tab`, `codara_device`, `codara_notify_user`, `codara_workspace_status`, `codara_workspace` in a Studio pane, the task list tools, `codara_session_search`, `codara_catch_up_read`, `codara_catch_up_pin`, `codara_open_file`, `codara_feedback_send` and the worktree tools. The board is available inside a Cora chat. |
 | `execute` | A Cora chat that orchestrates work | `studio`, plus orchestration, the task list tools, `codara_session_search`, the worktree tools, `codara_open_file` and `codara_feedback_send` |
 
 A Cora chat that answers directly, without workers, gets `studio` plus
@@ -839,6 +839,35 @@ which run, or which agent CLI session in which workspace, opened it. After a
 relaunch, when that run or the resumed session (Claude Code and Codex keep
 their session id) writes to, closes or acts on the pane, Codara recognizes it
 as the owner again. Another agent still cannot.
+
+### iPhone simulators and Android emulators
+
+`codara_device` (socket method `device.action`) shows and drives a simulator.
+Android emulators run on this computer, without a window, from its own Android
+SDK. iPhone simulators run on a Mac with Xcode and Apple silicon that Codara
+reaches over SSH. It is refused to a Cora run on an imported pull request from
+an untrusted source.
+
+| `action` | What it does |
+|---|---|
+| `list` | The devices, and notes on what was not asked. Only connected Macs answer; `machine` names one to connect. |
+| `open` | Starts the device or joins a running one. `shutsDownOnClose` says which. |
+| `look` | The picture and its elements, each as `role "label"="value" x,y`. |
+| `tap`, `swipe` | At `x`, `y`, and for a swipe to `toX`, `toY`: fractions of the picture from its top left. |
+| `type` | Pastes `text` into the focused field, so any language works. A newline at the end presses Enter. |
+| `home`, `rotate` | The Home button, and a turn between portrait and landscape. A turned iPhone keeps an upright picture with the app on its side. |
+| `close` | Lets the device go. |
+
+A device Codara started shuts down once the last chat, run or process that
+opened it closes it or ends, and when Codara quits or loses the Mac. One that
+was already running is left running.
+
+The first `open` fetches pinned, checksummed tools: scrcpy-server (0.7 MB,
+into `<codara home>/device-tools`), or serve-sim on the Mac (3 MB, into
+`~/.codara/device-tools`, plus Node, 58 MB, when the Mac has none from version
+22 on). The Mac's helper listens on its loopback only, wants a token, and is
+reached through the SSH connection. In the app, `src/main/devices/` offers the
+same actions and a live H.264 stream (`src/shared/devices.ts`).
 
 ### Dev servers
 

@@ -18,6 +18,7 @@ import { listProcessesWithCommands, processChain, processChainIn, processStartMs
 import { latestSessionStart } from "./agent-session-registry";
 import { agentPaneOfProcesses, chatInPane, chatPanesUnder, chatSession, onChatChanged, onSessionChat, sendToChat, sessionChatPlace } from "./chat-engine/studio-panes";
 import { CallerPaneResolver, ROOT_CALLER_PROCESS } from "./caller-pane";
+import { deviceService } from "./devices";
 import { processCwds } from "./pi-session-tracker";
 import { cachedStudioTerminalInventory, requestTerminalOp } from "./terminal-bridge";
 import { createDeadline, createOpOptions, lookupOptions, type CreateDeadline } from "./terminal-create-deadline";
@@ -3355,6 +3356,8 @@ const PREVIEW_TOOL_HOST: PreviewToolHost = {
   // Only an exited agent loses nothing when its pane closes.
   agentRunningIn: (paneId) =>
     terminalAgentStateSnapshot().some((entry) => entry.paneId === paneId && entry.state !== "done" && entry.state !== "error"),
+  paneRuns,
+  devices: deviceService,
   paneRuntime: paneAgentRuntime,
 };
 

@@ -222,10 +222,12 @@ async function attach(adb: string, serial: string, device: Device, emulator: Chi
 
 async function stopEmulator(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
-  const ended = new Promise<void>((resolve) => child.once("exit", () => resolve()));
-  if (process.platform === "win32") child.kill();
-  else child.stdin?.end();
-  await Promise.race([ended, sleep(10_000)]);
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 10_000);
+    child.once("exit", () => { clearTimeout(timer); resolve(); });
+    if (process.platform === "win32") child.kill();
+    else child.stdin?.end();
+  });
 }
 
 async function boot(sdk: string, adb: string, name: string): Promise<{ serial: string; child: ChildProcess }> {

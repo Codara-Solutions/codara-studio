@@ -94,6 +94,7 @@ async function startHelper(mac: Mac, udid: string, token: string, tools?: string
   const channel = await new Promise<ClientChannel>((resolve, reject) =>
     client.exec(`exec ${shQuote(node)} --input-type=module -e ${shQuote(HELPER_SCRIPT)}`, (error, opened) => error ? reject(error) : resolve(opened)));
   channel.write(`${JSON.stringify({ udid, token, root })}\n`);
+  channel.on("error", () => undefined);
   let problem = "";
   channel.stderr.on("data", (chunk: Buffer) => { problem = (problem + chunk).slice(-400); });
   const started = await new Promise<{ port: number; booted: boolean; error?: string }>((resolve, reject) => {
@@ -217,10 +218,12 @@ async function attach(mac: Mac, udid: string, device: Device, tools?: string): P
     async close() {
       if (closed) return;
       closed = true;
-      const stopped = new Promise<void>((resolve) => channel.once("close", () => resolve()));
-      input.terminate();
-      channel.end();
-      await Promise.race([stopped, new Promise((resolve) => setTimeout(resolve, 30_000))]);
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 30_000);
+        channel.once("close", () => { clearTimeout(timer); resolve(); });
+        input.terminate();
+        channel.end();
+      });
     },
   };
 }
