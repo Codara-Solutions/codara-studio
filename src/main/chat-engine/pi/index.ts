@@ -788,7 +788,8 @@ class PiSession implements ChatDriverSession {
     if (this.process?.running) await this.interrupt(CLOSE_STOP_MS).catch(() => false);
     await this.end();
     // Pi writes the file with its first answer; before that there is nothing to resume.
-    return { nativeSessionId: await this.isSaved() ? this.sessionId : null, settings: this.settings };
+    // A machine that is gone keeps the conversation: it opens again once it is back.
+    return { nativeSessionId: await this.isSaved().catch(() => true) ? this.sessionId : null, settings: this.settings };
   }
 }
 

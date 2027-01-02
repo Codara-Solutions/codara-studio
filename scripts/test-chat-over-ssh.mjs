@@ -27,7 +27,7 @@ const binary = path.join(home, ".local", "bin", "pi");
 // It starts something of its own, which outlives it unless it is ended too.
 writeFileSync(binary, `#!/bin/sh\ncase "$*" in *--version*) ;; *) (trap "" HUP; exec sleep 600) >/dev/null 2>&1 & echo $! >> "${home}/children" ;; esac\n"${process.execPath}" "${fake}" "$@"\n`);
 chmodSync(binary, 0o755);
-writeFileSync(path.join(home, ".profile"), `echo "loud profile"\nexport FAKE_LOG="${log}"\nexport CLAUDE_CONFIG_DIR="${home}/moved"\n`);
+writeFileSync(path.join(home, ".profile"), `echo "loud profile"\nexport FAKE_LOG="${log}"\nexport CLAUDE_CONFIG_DIR="${home}/moved"\nexport LC_ALL=xx_XX.UTF-8\n`);
 
 // Most servers give their users bash, which treats an agent's streams in its own way.
 const shell = existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";

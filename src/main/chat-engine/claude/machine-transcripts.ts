@@ -6,7 +6,7 @@ import { machineOutput, type AgentMachine } from "../machine";
 // Claude keeps its conversations where it runs. One on another machine is
 // copied here to be read, by the same code as any other, and removed with the chat.
 
-const CONFIG = { file: "sh", args: ["-c", 'printf %s "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"'] };
+const CONFIG = { file: "sh", args: ["-c", 'printf "\\n<%s>\\n" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"'] };
 const FIND = 'for file in "$2"/projects/*/"$1.jsonl"; do [ -f "$file" ] && printf %s "$file" && exit 0; done; exit 0';
 
 // Every file as "<bytes> <name>\n" and then the bytes: a file that grows
@@ -32,7 +32,8 @@ export class MachineTranscripts {
   async fetch(sessionId: string): Promise<string | null> {
     if (!/^[\w-]+$/.test(sessionId)) return null;
     // The user's shell files there can move it, so it is asked the way Claude is started.
-    const config = await (this.config ??= machineOutput(this.machine, CONFIG, {}));
+    // A shell can print a warning around it.
+    const config = await (this.config ??= machineOutput(this.machine, CONFIG, {}).then((said) => /^<(.+)>$/m.exec(said ?? "")?.[1] ?? null));
     if (!config) {
       this.config = null;
       throw new Error(`The conversation could not be read from ${this.machine.name}.`);

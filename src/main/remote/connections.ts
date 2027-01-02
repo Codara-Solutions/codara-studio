@@ -1231,7 +1231,8 @@ class RemoteConnection {
 
   /** A command that is spoken to while it runs (Chat's agents, agent-machine.ts). */
   async command(command: string, opened: (channel: ClientChannel) => void): Promise<void> {
-    const client = await this.ensure();
+    const client = this.client;
+    if (!client) throw new Error(`SSH connection to ${this.host.id} is not open.`);
     return new Promise((resolve, reject) => {
       client.exec(command, (err, stream) => {
         if (err) return reject(err);

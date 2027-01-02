@@ -105,7 +105,10 @@ async function prepareMachineLaunch({ runtime, cwd }: ChatOpenRequest): Promise<
   const [{ getConnection }, { SshMachine }] = await Promise.all([import("../remote/connections"), import("../remote/agent-machine")]);
   let machine: AgentMachine;
   try {
-    machine = new SshMachine(there.hostId, await getConnection(there.hostId));
+    const connection = await getConnection(there.hostId);
+    // Only here: nothing a chat does later, its clean-up least of all, may connect again by itself.
+    await connection.ensure();
+    machine = new SshMachine(there.hostId, connection);
     await machine.run("exit 0");
   } catch {
     throw new ChatEngineError(`Could not connect to ${there.hostId}. Check the machine in Settings, Machines, then try again.`);

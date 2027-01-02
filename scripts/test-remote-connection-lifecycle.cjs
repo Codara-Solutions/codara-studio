@@ -194,7 +194,8 @@ async function testDisconnectDuringConnect(api, harness) {
   const hostId = "disconnect-during-connect";
   const connection = await api.getConnection(hostId);
   await assert.rejects(connection.exec("probe", { stillAttached: () => true }), /disconnected/);
-  assert.equal(harness.clients.length, 0, "observing a disconnected pane never dials");
+  await assert.rejects(connection.command("kill", () => undefined), /not open/);
+  assert.equal(harness.clients.length, 0, "neither a disconnected pane nor what a chat cleans up after it dials");
   const resultPromise = observe(connection.ensure());
   await waitForClientCount(harness, 1);
   const client = harness.clients[0];

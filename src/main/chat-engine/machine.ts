@@ -44,8 +44,9 @@ export async function machineOutput(machine: AgentMachine, command: { file: stri
   return code === 0 ? said.join("") : null;
 }
 
-export const machineHas = (machine: AgentMachine, path: string): Promise<boolean> =>
-  machine.run('[ -e "$1" ]', [path]).then(() => true, () => false);
+/** Rejects when the machine cannot be asked. */
+export const machineHas = async (machine: AgentMachine, path: string): Promise<boolean> =>
+  (await machine.run('[ ! -e "$1" ] || printf yes', [path])).toString("utf8") === "yes";
 
 /** Undefined when it is missing, null when it is larger than `max` or cannot be read. */
 export async function machineText(machine: AgentMachine, path: string, max: number): Promise<string | null | undefined> {
