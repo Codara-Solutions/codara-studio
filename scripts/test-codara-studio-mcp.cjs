@@ -97,6 +97,7 @@ const TERMINAL_STUDIO_TOOLS = [
   "codara_session_inbox",
   "codara_session_relay",
   "codara_session_search",
+  "codara_watch_pull_request",
   "codara_catch_up_read",
   "codara_catch_up_pin",
   "codara_open_file",
