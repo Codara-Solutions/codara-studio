@@ -402,6 +402,20 @@ const WORKSPACE_STATUS_TOOL = {
   },
 };
 
+// src/main/pull-request-agent-watch.ts follows it and writes to the caller's
+// own chat or pane.
+const PULL_REQUEST_TOOL = {
+  name: "codara_watch_pull_request",
+  description:
+    "Watch an open pull request instead of polling: then end your turn. You are woken when its checks fail or all pass, on comments, reviews and conflicts, and when it merges or closes.",
+  inputSchema: {
+    type: "object",
+    properties: { url: { type: "string" }, stop: { type: "boolean" } },
+    required: ["url"],
+    additionalProperties: false,
+  },
+};
+
 // Only for Claude in Chat: no other agent wakes by itself when background work
 // ends. Chat and the rail read the call itself (src/shared/background-wait.ts),
 // so nothing is sent or stored.
@@ -1609,6 +1623,7 @@ if (IS_EXECUTE_MODE) {
     ...SESSION_TOOLS,
     ...SESSION_RELAY_TOOLS,
     SESSION_SEARCH_TOOL,
+    PULL_REQUEST_TOOL,
     CATCH_UP_READ_TOOL,
     CATCH_UP_PIN_TOOL,
     OPEN_FILE_TOOL,
@@ -1628,6 +1643,7 @@ if (IS_EXECUTE_MODE) {
     ...SESSION_RELAY_TOOL_TO_RPC,
     codara_session_search: "session.search",
     codara_catch_up_read: "catchUp.read",
+    codara_watch_pull_request: "pullRequest.watch",
     codara_catch_up_pin: "catchUp.pin",
     codara_open_file: "file.open",
     codara_feedback_send: "feedback.send",
@@ -1711,8 +1727,10 @@ const IDEMPOTENT_TOOL_NAMES = new Set([
   "codara_worktree_remove",
   "codara_plan_update",
   "codara_name_chat",
+  "codara_watch_pull_request",
 ]);
 const OPEN_WORLD_TOOL_NAMES = new Set([
+  "codara_watch_pull_request",
   ...TOOL_REGISTRY.annotations.openWorld,
   "codara_terminal_run",
   "codara_terminal_create",
@@ -1967,6 +1985,7 @@ const CALLER_LOCATED_RPCS = new Set([
   "workspace.action",
   "project.context",
   "session.search",
+  "pullRequest.watch",
   "catchUp.read",
   "catchUp.pin",
   "file.open",
@@ -2795,7 +2814,7 @@ function toolManifest() {
     board: names(BOARD_TOOLS),
     memory: names([DIRECT_MEMORY_TOOL, RECALL_TOOL]),
     orchestration: names(EXECUTE_TOOLS),
-    sessions: names([...SESSION_TOOLS, ...SESSION_RELAY_TOOLS, SESSION_SEARCH_TOOL, CATCH_UP_READ_TOOL, CATCH_UP_PIN_TOOL]),
+    sessions: names([...SESSION_TOOLS, ...SESSION_RELAY_TOOLS, SESSION_SEARCH_TOOL, PULL_REQUEST_TOOL, CATCH_UP_READ_TOOL, CATCH_UP_PIN_TOOL]),
   };
 }
 
