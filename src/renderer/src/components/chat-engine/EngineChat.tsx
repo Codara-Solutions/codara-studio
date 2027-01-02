@@ -27,6 +27,7 @@ import { collapseMentions } from "./draftMentions";
 import { chosenAgent, rememberAgent, rememberChosenSettings } from "./agentMemory";
 import { takeFirstMessage } from "./firstMessage";
 import { Icon, Spinner } from "./icons";
+import { secretFieldHeld } from "../../lib/secretHold";
 import { asSecret, useSecretSlot } from "../chat-visuals/SecretPrompt";
 import { publishChat } from "./openChats";
 import { QuoteButton } from "./QuoteButton";
@@ -275,7 +276,7 @@ export default function EngineChat(props: EngineChatProps) {
   useReveal(content, paneId, visible, itemsNow);
 
   useEffect(() => {
-    if (!visible || !active) return;
+    if (!visible || !active || secretFieldHeld()) return;
     const focused = document.activeElement;
     // Another pane's field may hold a half-typed line.
     if (!focused || focused === document.body || !focused.matches("input, textarea, [contenteditable=true]")) composer.current?.focus();

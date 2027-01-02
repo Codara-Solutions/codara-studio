@@ -14,5 +14,7 @@ export const chatVisualsApi = {
   openSecrets: (): Promise<string[]> => ipcRenderer.invoke("chatVisuals:openSecrets"),
   /** Writes what the user typed to the card's file; null skips. */
   answerSecret: (id: string, value: string | null): Promise<SecretAnswer> => ipcRenderer.invoke("chatVisuals:answerSecret", id, value),
+  /** Whether the user is typing a secret: no page may take the keyboard then. */
+  holdSecret: (held: boolean): Promise<void> => ipcRenderer.invoke("chatVisuals:holdSecret", held),
   remove: (id: string): Promise<void> => ipcRenderer.invoke("chatVisuals:remove", id),
 };

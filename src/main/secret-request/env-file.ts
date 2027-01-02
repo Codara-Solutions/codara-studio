@@ -11,6 +11,9 @@ import { isEnvFileName, setEnvValue } from "./env-text";
 
 const MAX_FILE_BYTES = 1024 * 1024;
 
+/** Characters that are not seen, or turn the text around them. */
+export const HIDDEN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+
 /** A reason for the user and the agent. Holds paths, never a value. */
 export class SecretFileError extends Error {}
 
@@ -66,7 +69,7 @@ export async function resolveSecretFile(requested: string, workspace: string): P
   if (!path.isAbsolute(requested)) throw new SecretFileError("file must be an absolute path.");
   const real = await realFile(requested);
   // A link can lead to a name that would read as another one in the box.
-  if (/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(real)) throw new SecretFileError("file leads to a path with characters that hide what it is.");
+  if (HIDDEN.test(real)) throw new SecretFileError("file leads to a path with characters that hide what it is.");
   if (!isEnvFileName(path.basename(real))) {
     throw new SecretFileError(`${real} is not an env file. Use a name such as .env, .env.local or .dev.vars.`);
   }

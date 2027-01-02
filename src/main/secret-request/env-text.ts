@@ -34,20 +34,22 @@ function quoted(value: string): string | null {
 // is never taken for an assignment. A "#" starts a comment only after a space.
 // The bare form goes word by word, so a long run of spaces is read once.
 const ASSIGNMENT =
-  /^([ \t]*(?:export[ \t]+)?([\w.-]+)[ \t]*=[ \t]*)('(?:\\'|[^'])*'(?=[ \t]*(?:#.*)?$)|"(?:\\"|[^"])*"(?=[ \t]*(?:#.*)?$)|`(?:\\`|[^`])*`(?=[ \t]*(?:#.*)?$)|[^ \t\r\n\u2028\u2029]*(?:[ \t]+[^ \t#\r\n\u2028\u2029][^ \t\r\n\u2028\u2029]*)*)/gm;
+  /^([ \t]*(?:export[ \t]+)?([\w.-]+)[ \t]*=[ \t]*)((?<=[ \t])(?=#)|'(?:\\'|[^'])*'(?=[ \t]*(?:#.*)?$)|"(?:\\"|[^"])*"(?=[ \t]*(?:#.*)?$)|`(?:\\`|[^`])*`(?=[ \t]*(?:#.*)?$)|[^ \t\r\n\u2028\u2029]*(?:[ \t]+[^ \t#\r\n\u2028\u2029][^ \t\r\n\u2028\u2029]*)*)/gm;
 
 /**
  * The text with NAME set. Every line that sets NAME gets the value: readers
- * disagree on whether the first or the last one counts. Nothing else changes.
+ * disagree on whether the first or the last one counts. A comment after it
+ * stays, set off by a space: a shell reads `a#c` as one word.
  */
 export function setEnvValue(text: string, name: string, value: string): string {
   const written = quoted(value);
   if (written === null) throw new Error("This value cannot be written to an env file.");
   let found = false;
-  const next = text.replace(ASSIGNMENT, (line: string, before: string, key: string) => {
+  const next = text.replace(ASSIGNMENT, (line: string, before: string, key: string, old: string, at: number) => {
     if (key !== name) return line;
     found = true;
-    return before + written;
+    // With no old value the space before the comment was not a separator.
+    return (old ? before : before.trimEnd()) + written + (text[at + line.length] === "#" ? " " : "");
   });
   if (found) return next;
   const eol = text.includes("\r\n") ? "\r\n" : "\n";

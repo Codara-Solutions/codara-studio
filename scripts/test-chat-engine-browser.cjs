@@ -58,6 +58,41 @@ async function main() {
     await expectSoon(box(page)).toHaveValue("");
   });
 
+  test("focus that moves by itself leaves a secret alone, and the user's own click does not", async page => {
+    await page.evaluate(() => { window.engine.openSecrets = ["s1"]; });
+    await start(page, { state: "working", turnId: "t", items: [user("u"), { id: "s1", type: "visual", turnId: "t", at: 2, visual: { id: "s1", title: "Secret: KEY_A", at: 2, kind: "card",
+      card: { type: "secret", name: "KEY_A", reason: "To send a test email.", file: "/work/atlas/.env.local", shown: ".env.local", outside: false } } }] });
+    const field = page.getByLabel("KEY_A", { exact: true });
+    await field.click();
+    await page.keyboard.type("FAKE_a");
+    await page.evaluate(() => {
+      const pane = document.createElement("input");
+      pane.id = "other-pane";
+      pane.style.cssText = "position:fixed;top:0;left:0;z-index:99";
+      const frame = document.createElement("iframe");
+      frame.srcdoc = "<input autofocus>";
+      document.body.append(pane, frame);
+      pane.focus();
+    });
+    await page.keyboard.type("b");
+    await page.evaluate(() => new Promise(done => {
+      const inside = document.querySelector("iframe").contentWindow;
+      const take = () => { inside.focus(); inside.document.querySelector("input").focus(); setTimeout(done, 50); };
+      if (inside.document.querySelector("input")) take(); else document.querySelector("iframe").onload = take;
+    }));
+    await page.keyboard.type("c");
+    await expectSoon(field).toHaveValue("FAKE_abc");
+    await page.locator("#other-pane").click();
+    await page.keyboard.type("mine");
+    await expectSoon(page.locator("#other-pane")).toHaveValue("mine");
+
+    // Ended with text in the field and the focus elsewhere.
+    await page.evaluate(item => window.engine.emit({ type: "item", item }), { id: "s1", type: "visual", turnId: "t", at: 2, visual: { id: "s1", title: "Secret: KEY_A", at: 2, kind: "card",
+      card: { type: "secret", name: "KEY_A", reason: "x", file: "/work/atlas/.env.local", shown: ".env.local", outside: false, outcome: "expired" } } });
+    await expectSoon(page.getByRole("status").filter({ hasText: "The agent stopped waiting. Nothing was saved." })).toBeVisible();
+    await expectSoon(field).toHaveValue("");
+  });
+
   test("a secret takes the message box and gives it back with its draft", async page => {
     const visual = (id, name, outcome) => ({ id, type: "visual", turnId: "t", at: 2, visual: { id, title: "Secret: " + name, at: 2, kind: "card",
       card: { type: "secret", name, reason: "To send a test email.", file: "/work/atlas/.env.local", shown: ".env.local", outside: false, ...(outcome ? { outcome } : {}) } } });

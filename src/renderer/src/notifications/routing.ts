@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import type { NavigationTarget, TerminalAgentTarget } from "@shared/types";
 import { notificationLink, targetWorkspaceId } from "@shared/notify-center";
+import { releaseSecretField } from "../lib/secretHold";
 
 // Click-routing for the unified notifications pipeline: one navigateTo()
 // shared by the toast cards, the notification center, and native
@@ -113,6 +114,8 @@ export function useNotifyFocusRouting(navigateTo: NavigateTo, enabled = true): v
   useEffect(() => {
     if (!enabled) return;
     return window.spark.notifications.onFocusTarget?.((target, entryId) => {
+      // A click outside this page, and still the user's.
+      releaseSecretField();
       const outcome = navigateTo(target);
       if (entryId && outcome !== "gone") {
         void window.spark.notifications.markRead(entryId).catch(() => undefined);

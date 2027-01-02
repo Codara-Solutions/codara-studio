@@ -856,7 +856,7 @@ a { color: inherit; }
 }
 
 /* What the pointer carries once a tab leaves the strip. */
-[data-tab-held] :is(webview, iframe) {
+:is([data-tab-held], [data-secret-held]) :is(webview, iframe) {
   pointer-events: none !important;
 }
 

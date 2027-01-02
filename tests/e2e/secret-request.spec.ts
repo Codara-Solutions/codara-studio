@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "playwright";
 import { execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,12 +14,11 @@ const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
 test.skip(process.platform === "win32", "the pane helper needs a POSIX shell");
 
-test("a secret an agent asks for goes from its pane to the env file and nowhere else", async () => {
-  test.setTimeout(120_000);
+/** Studio with one workspace, whose git ignores .env.local. */
+async function launch() {
   const root = await realpath(await mkdtemp(join(tmpdir(), "codara-secret-e2e-")));
   const home = join(root, "home");
   const cwd = join(root, "project");
-  const value = "FAKE_e2e_canary_7f3a";
   await mkdir(home);
   await mkdir(cwd);
   execFileSync("git", ["init", "-q", cwd]);
@@ -30,10 +31,17 @@ test("a secret an agent asks for goes from its pane to the env file and nowhere 
     args: ["."],
     env: { ...cleanEnv(home), SPARK_SKIP_LEGACY_MIGRATION: "1", SPARK_NO_SHELL_INTEGRATION: "1", SPARK_ALLOW_MULTI: "1" },
   });
+  const page = await app.firstWindow();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator('[data-workspace-id="ws-secret"]')).toBeVisible({ timeout: 20_000 });
+  return { root, home, cwd, app, page };
+}
+
+test("a secret an agent asks for goes from its pane to the env file and nowhere else", async () => {
+  test.setTimeout(120_000);
+  const value = "FAKE_e2e_canary_7f3a";
+  const { root, home, cwd, app, page } = await launch();
   try {
-    const page = await app.firstWindow();
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await expect(page.locator('[data-workspace-id="ws-secret"]')).toBeVisible({ timeout: 20_000 });
     const created = await rpcRaw({ home }, "terminal.create", { workspaceId: "ws-secret", cwd }, { timeoutMs: 20_000 });
     // Naming a pane is not enough: no box for a caller that is not in it.
     const forged = await rpcRaw({ home }, "secret.request", { callerPaneId: created.result.paneId, name: "K", reason: "r", file: join(cwd, ".env.local") }, { timeoutMs: 10_000 });
@@ -61,4 +69,69 @@ test("a secret an agent asks for goes from its pane to the env file and nowhere 
   }
   expect(holders).toEqual([join(cwd, ".env.local")]);
   await rm(root, { recursive: true, force: true });
+});
+
+test("an agent that moves the screen while a secret is typed gets none of it", async () => {
+  test.setTimeout(180_000);
+  const { root, home, cwd, app, page } = await launch();
+  const server = createServer((_request, response) => response.setHeader("content-type", "text/html").end("<title>Form</title><input id=i autofocus>"));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const call = (method: string, params: object) => rpcRaw({ home }, method, params, { timeoutMs: 20_000 });
+  const activeTab = () => page.locator('[data-tab-id][aria-selected="true"]').getAttribute("data-tab-id");
+  try {
+    const other = (await call("terminal.create", { workspaceId: "ws-secret", cwd })).result;
+    const mine = (await call("terminal.create", { workspaceId: "ws-secret", cwd })).result;
+    const callerPaneId = mine.paneId;
+    const site = (await call("preview.navigate", { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, callerPaneId })).result;
+    const act = (action: string, tabId: string) => call("tab.action", { action, link: `codara://tab/ws-secret/${tabId}`, callerPaneId });
+    expect((await act("focus", mine.tabId)).result?.ok).toBe(true);
+    void mcpToolInPane(home, callerPaneId, "codara_request_secret", { name: "KEY_A", reason: "r", file: join(cwd, ".env.local") }).catch(() => null);
+    const field = page.getByLabel("KEY_A", { exact: true });
+    await expect(field).toBeVisible({ timeout: 30_000 });
+    await field.click();
+    await page.keyboard.type("FAKE_a");
+
+    for (const tabId of [other.tabId, site.tabId]) {
+      expect((await act("focus", tabId)).error?.message).toContain("typing a secret");
+      await page.keyboard.type("b");
+    }
+    expect((await act("split", site.tabId)).error?.message).toContain("typing a secret");
+    await expect(field).toHaveValue("FAKE_abb");
+
+    // The user's own switches work. A page beside the box takes nothing either
+    // (the split draws the box anew, empty).
+    await page.locator(`[data-tab-id="${other.tabId}"]`).click();
+    await expect.poll(activeTab).toBe(other.tabId);
+    await page.locator(`[data-tab-id="${mine.tabId}"]`).click();
+    expect((await act("split", site.tabId)).error).toBeUndefined();
+    await expect(field).toBeVisible();
+    await field.click();
+    await call("preview.evaluate", { tabId: site.tabId, callerPaneId, code: "window.focus(); document.querySelector('#i').focus(); 1" });
+    await page.keyboard.type("c");
+    await call("preview.click", { tabId: site.tabId, callerPaneId, selector: "#i", trusted: true });
+    await page.keyboard.type("d");
+    await expect(field).toHaveValue("cd");
+    const shown = await call("preview.evaluate", { tabId: site.tabId, callerPaneId, code: "document.querySelector('#i').value" });
+    expect(shown.result.value).toBe("");
+
+    // The agent ends its own pane, and the box with it.
+    await call("preview.close", { tabId: site.tabId, callerPaneId });
+    await expect(page.locator("webview")).toHaveCount(0);
+    await field.click();
+    await page.keyboard.type("FAKE_head");
+    await call("terminal.close", { paneId: callerPaneId, callerPaneId });
+    await expect(field).toHaveCount(0);
+    await expect.poll(activeTab).toBe(other.tabId);
+    await page.keyboard.type("LOST_TAIL");
+    await page.keyboard.press("Enter");
+    expect(JSON.stringify(await call("terminal.read", { paneId: other.paneId }))).not.toContain("LOST_TAIL");
+    await page.locator(`[data-tab-id="${other.tabId}"]`).click();
+    await page.locator(`[data-terminal-pane-id="${other.paneId}"]`).click();
+    await page.keyboard.type("echo usable");
+    await expect.poll(async () => JSON.stringify(await call("terminal.read", { paneId: other.paneId }))).toContain("echo usable");
+  } finally {
+    await app.close();
+    server.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });

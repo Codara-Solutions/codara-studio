@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useRef, useState, type KeyboardEvent, type SyntheticEvent } from "react";
 import type { ChatCard, ChatVisual } from "@shared/chat-visuals";
+import { endSecretField, holdSecretField, releaseSecretField } from "../../lib/secretHold";
 import { Icon } from "../chat-engine/icons";
 import "./secret-prompt.css";
 
@@ -34,6 +35,7 @@ export interface SecretSlot {
   /** Nobody waits any more. The box stays, and takes nothing, until the user puts it away. */
   ended: boolean;
   answered(id: string): boolean;
+  /** The field has focus or text in it. */
   hold(typing: boolean): void;
   /** Main no longer knew it. */
   gone(id: string): void;
@@ -102,13 +104,27 @@ export function SecretPrompt({ slot, secret: { id, card } }: { slot: SecretSlot;
   const [error, setError] = useState("");
   useEffect(() => {
     const input = field.current;
-    const clear = () => { if (input) input.value = ""; };
+    const clear = () => {
+      if (!input) return;
+      input.value = "";
+      endSecretField(input);
+    };
     if (ended) clear();
     return clear;
   }, [ended]);
+  const typing = () => {
+    const input = field.current;
+    if (!input) return;
+    const focused = document.activeElement === input;
+    slot.hold(focused || !!input.value);
+    if (focused && !busy && !ended) holdSecretField(input);
+  };
+  // A failed save gives the field back.
+  useEffect(typing, [error]);
 
   const answer = async (value: string | null) => {
     if (busy || ended) return;
+    releaseSecretField();
     setBusy(true);
     setError("");
     const result = await window.spark.chatVisuals.answerSecret(id, value)
@@ -121,11 +137,11 @@ export function SecretPrompt({ slot, secret: { id, card } }: { slot: SecretSlot;
   const save = card.outside ? "Save outside the workspace" : "Save";
 
   return <form className="secret-prompt" aria-label={`Secret: ${card.name}`} autoComplete="off" onKeyDown={keepKeys} onKeyUp={keepKeys} onInput={keep}
-    onFocus={() => slot.hold(true)} onBlur={() => slot.hold(false)}
     onSubmit={event => { event.preventDefault(); void answer(field.current?.value ?? ""); }}>
     <label>
       <span className="secret-prompt-name" title={card.reason}><Icon name="key" size={15} /><span>{card.name}</span></span>
       <input ref={field} className="secret-prompt-field" type="password" autoComplete="new-password" spellCheck={false} readOnly={busy || ended} placeholder={ended ? "" : "Paste or type it here"}
+        onFocus={typing} onInput={typing} onBlur={typing}
         onPaste={event => {
           event.stopPropagation();
           if (ended) return;

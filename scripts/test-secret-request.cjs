@@ -79,6 +79,10 @@ function envText({ setEnvValue, secretValueProblem }) {
   assert.equal(setEnvValue("# API_KEY=x\nA=1", "API_KEY", "FAKE_1"), "# API_KEY=x\nA=1\nAPI_KEY=FAKE_1\n");
   assert.equal(setEnvValue("API_KEY=\nB=2\n", "API_KEY", "FAKE_$&$1"), "API_KEY='FAKE_$&$1'\nB=2\n");
 
+  for (const [before, after] of [["K= # c", "K=FAKE_1 # c"], ["K='a'#c", "K=FAKE_1 #c"], ["K=\"a\" # c", "K=FAKE_1 # c"]]) {
+    assert.equal(setEnvValue(`${before}\nB=2\n`, "K", "FAKE_1"), `${after}\nB=2\n`, "the comment stays a comment");
+  }
+
   for (const value of ["FAKE_plain-1./+=", "FAKE a b", "FAKE_#$`\"!*", "FAKE_it's", "FAKE_\\n", " FAKE_edge "]) {
     assert.equal(secretValueProblem(value), null, value);
     const line = setEnvValue("", "K", value);
@@ -164,7 +168,7 @@ async function main() {
     await answer(skipped.visual.id, null);
     assert.equal((await skipped.result).reason, "skipped");
     const stop = new AbortController();
-    const left = await ask({ file: env }, stop.signal);
+    const left = await ask({ file: env, reason: "To test \u{1f469}\u200d\u{1f4bb}\u2764\ufe0f." }, stop.signal);
     stop.abort();
     assert.equal((await left.result).reason, "no_answer");
     assert.equal((await answer(left.visual.id, VALUE)).gone, true);
@@ -177,6 +181,8 @@ async function main() {
     await refused({ file: path.join(workspace, ".env.local") }, /Git tracks .* or would upload it/);
     await refused({ file: path.join(workspace, "run.sh") }, /not an env file/);
     await refused({ file: path.join(workspace, "none", ".env") }, /does not exist/);
+    await refused({ file: env, reason: "To send\u200e mail." }, /cannot be seen/);
+    await refused({ file: path.join(workspace, "\u200b.env") }, /hide what it is/);
     await refused({ file: env, name: "A=B" }, /variable name/);
     await refused({ file: env, link: "file:///etc/passwd" }, /https/);
 
@@ -186,10 +192,12 @@ async function main() {
       const link = path.join(workspace, ".env.link");
       fs.symlinkSync(shared, link);
       await refused({ file: link }, /link to nothing/);
-      const disguised = path.join(root, "\u202efolder");
-      fs.mkdirSync(disguised);
-      fs.symlinkSync(disguised, path.join(workspace, "plain"));
-      await refused({ file: path.join(workspace, "plain", ".env") }, /hide what it is/);
+      for (const [at, mark] of [..."\u202e\u200e\u200f\u061c\u200b"].entries()) {
+        const disguised = path.join(root, `${mark}folder`);
+        fs.mkdirSync(disguised);
+        fs.symlinkSync(disguised, path.join(workspace, `plain${at}`));
+        await refused({ file: path.join(workspace, `plain${at}`, ".env") }, /hide what it is/);
+      }
       fs.writeFileSync(shared, "");
       const linked = await ask({ file: link });
       assert.deepEqual([linked.visual.card.file, linked.visual.card.shown, linked.visual.card.outside], [shared, shared, true]);

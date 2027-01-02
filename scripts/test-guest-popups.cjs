@@ -43,7 +43,7 @@ const electronStubPlugin = {
 async function load() {
   const outfile = path.join(OUT_DIR, "guest-popups.bundle.cjs");
   await build({
-    entryPoints: [path.join(ROOT, "src", "main", "guest-popups.ts")],
+    stdin: { resolveDir: path.join(ROOT, "src", "main"), contents: `export * from "./guest-popups"; export { setSecretHeld } from "./secret-request/open";` },
     bundle: true,
     platform: "node",
     format: "cjs",
@@ -82,7 +82,7 @@ function fakeContents(type, url, ownerWindow = null) {
 }
 
 async function main() {
-  const { decideGuestPopup, routeGuestPopups } = await load();
+  const { decideGuestPopup, routeGuestPopups, setSecretHeld } = await load();
   const opener = "https://app.example.com/page";
   const decide = (url, disposition, features = "", openerUrl = opener) =>
     decideGuestPopup({ url, disposition, features, openerUrl });
@@ -159,6 +159,15 @@ async function main() {
   const nested = popupContents.handler({ url: "about:blank", disposition: "new-window", features: "width=300" });
   assert.equal(nested.overrideBrowserWindowOptions.parent, popupWindow);
   console.log("ok 4 a popup window's own links follow the same rules");
+
+  let quiet = 0;
+  setSecretHeld(true);
+  const typed = guest.handler({ url: "about:blank", disposition: "new-window", features: "width=300" });
+  assert.equal(typed.overrideBrowserWindowOptions.show, false);
+  guest.emit("did-create-window", { webContents: popupContents, showInactive: () => { quiet += 1; } });
+  assert.equal(quiet, 1, "a popup opened while the user types a secret comes up without the keyboard");
+  setSecretHeld(false);
+  assert.ok(!("show" in guest.handler({ url: "about:blank", disposition: "new-window", features: "width=300" }).overrideBrowserWindowOptions));
   console.log("ok 5 new tabs name the browser tab they came from");
 }
 
