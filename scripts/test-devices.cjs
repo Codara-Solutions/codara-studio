@@ -388,7 +388,7 @@ exec sleep 60`, `case "$*" in *boot_completed*) [ -f "$SDK/up" ] && printf '1\\n
 cd "${mac}"; read -r now at < state
 case "$2" in
 list) printf '{"devices":{"iOS":[{"udid":"U-1","state":"%s","lastBootedAt":"%s"}]}}' "$(echo $now | tr _ ' ')" "$at";;
-boot) echo "boot $now" >> log; [ "$now" = Shutdown ] || exit 1; echo "Booted boot-$(wc -l < log)" > next; mv next state;;
+boot) [ ! -e broken ] || { echo "no runtime" >&2; exit 1; }; echo "boot $now" >> log; [ "$now" = Shutdown ] || exit 1; echo "Booted boot-$(wc -l < log)" > next; mv next state;;
 shutdown) echo shutdown >> log; echo "Shutting_Down $at" > next; mv next state; sleep 0.5; echo "Shutdown $at" > next; mv next state;;
 esac
 `, { mode: 0o755 });
@@ -405,7 +405,7 @@ esac
       child.stdout.on("data", (chunk) => { output += chunk; });
       child.stdin.write(`${JSON.stringify({ udid: "U-1", token: "t", root })}\n`);
       await waitUntil(() => output.includes("\n"));
-      helper.booted = JSON.parse(output).booted;
+      Object.assign(helper, JSON.parse(output));
       return helper;
     };
     const end = async (helper, signal) => { if (signal) helper.child.kill(signal); else helper.child.stdin.end(); await helper.exited; };
@@ -431,6 +431,20 @@ esac
       assert.equal(joined.booted, false);
       await end(joined);
       assert.equal(log().length, 3, "a boot of the user is left running, whatever a crash left behind");
+
+      set("Shutdown before");
+      // This test's own pid: a live process that is no helper.
+      const reused = path.join(mac, "running", `U-1.${process.pid}`);
+      fs.writeFileSync(reused, "");
+      fs.writeFileSync(`${reused}.leaving`, "");
+      await end(await start());
+      assert.deepEqual(log().slice(3), ["boot Shutdown", "shutdown"], "a crashed helper's pid that another program has now counts for nothing");
+
+      fs.writeFileSync(path.join(mac, "broken"), "");
+      const failed = await start();
+      assert.match(failed.error, /no runtime/, "a boot that fails is not left to serve-sim, whose boot nobody would end");
+      await end(failed);
+      assert.deepEqual(fs.readdirSync(path.join(mac, "running")), []);
     } finally {
       for (const { child } of helpers) child.kill("SIGKILL");
     }
@@ -469,12 +483,15 @@ esac
   },
 };
 
+// A test that waits for ever empties the event loop, and Node then ends with this code.
+process.exitCode = 1;
 (async () => {
   try {
     for (const [name, test] of Object.entries(tests)) {
       await test();
       console.log(`ok  ${name}`);
     }
+    process.exitCode = 0;
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
   }
