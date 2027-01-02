@@ -1239,44 +1239,26 @@ export type PiSubscriptionAuthEvent =
 // extend this interface — additive only, every key has a default.
 export type ThemeMode = "dark" | "light";
 
-// Curated set: five dark workbench palettes plus four light ones. Dark first,
-// then light, so the settings picker reads as two clean groups. Every id maps
-// to a `:root[data-theme="…"]` block in styles.css and a swatch in
-// SettingsDialog's APP_THEME_META.
-export type ThemePref =
-  | "codara-classic"
-  | "catppuccin-mocha"
-  | "dracula"
-  | "one-dark"
-  | "graphite"
-  | "codara-daylight"
-  | "github-light"
-  | "rose-pine-dawn"
-  | "catppuccin-latte";
-
-export const APP_THEME_IDS: readonly ThemePref[] = [
-  "codara-classic",
-  "catppuccin-mocha",
-  "dracula",
-  "one-dark",
-  "graphite",
-  "codara-daylight",
-  "github-light",
-  "rose-pine-dawn",
-  "catppuccin-latte",
-] as const;
+// One dark theme and its white opposite. Colours are in styles.css, picked by
+// the mode.
+export const APP_THEME_IDS = ["graphite", "graphite-light"] as const;
+export type ThemePref = (typeof APP_THEME_IDS)[number];
 
 export const APP_THEME_MODE: Readonly<Record<ThemePref, ThemeMode>> = {
-  "codara-classic": "dark",
-  "catppuccin-mocha": "dark",
-  dracula: "dark",
-  "one-dark": "dark",
   graphite: "dark",
-  "codara-daylight": "light",
-  "github-light": "light",
-  "rose-pine-dawn": "light",
-  "catppuccin-latte": "light",
+  "graphite-light": "light",
 };
+
+// Light themes of earlier versions, which settings files still name.
+const OLD_LIGHT_THEMES = new Set([
+  "light", "codara-daylight", "github-light", "rose-pine-dawn", "catppuccin-latte", "spark-light", "spark-daylight",
+  "cora-daylight", "paper-lantern", "frosted-glass", "sage-terminal", "solar-flare",
+]);
+
+/** The theme a saved value means. A removed one keeps its light or dark side. */
+export function normalizeTheme(value: unknown): ThemePref {
+  return value === "graphite-light" || OLD_LIGHT_THEMES.has(value as string) ? "graphite-light" : "graphite";
+}
 
 // CodeMirror 6 editor theme ids exposed in the editor settings dropdown.
 // Each id maps to an Extension in src/renderer/src/components/editor-cm/themes.ts.
@@ -1671,7 +1653,7 @@ export const DEFAULT_NOTIFICATION_CHANNELS: NotificationChannelsPref = {
 export const DEFAULT_COPY_BRANCH_SETUP_COMMAND = "";
 
 export const DEFAULT_PREFERENCES: AppPreferences = {
-  theme: "codara-classic",
+  theme: "graphite",
   vimMode: false,
   editorWordWrap: "auto",
   editorTheme: "github-dark",

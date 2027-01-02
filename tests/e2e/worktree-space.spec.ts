@@ -70,11 +70,11 @@ test("free up space shares equal packages and skips a worktree in use", async ()
     const shot = async (name: string): Promise<void> => {
       const dir = process.env.CODARA_SPACE_SHOTS;
       if (!dir) return;
-      for (const [mode, theme] of [["light", "codara-daylight"], ["dark", "codara-classic"]]) {
+      for (const [mode, theme] of [["light", "graphite-light"], ["dark", "graphite"]]) {
         await page.evaluate(
           ([mode, theme]) => {
             const html = document.documentElement;
-            html.classList.remove("light", "dark", "theme-codara-daylight", "theme-codara-classic");
+            html.classList.remove("light", "dark", "theme-graphite-light", "theme-graphite");
             html.classList.add(mode, `theme-${theme}`);
             html.dataset.theme = theme;
             html.dataset.themeMode = mode;

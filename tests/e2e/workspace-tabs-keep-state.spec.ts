@@ -78,7 +78,7 @@ async function studio(): Promise<Studio> {
   );
   await writeFile(
     join(home, "spark-preferences.json"),
-    JSON.stringify({ gitAutoFetchEnabled: false, theme: "codara-classic", onboardingDone: true }),
+    JSON.stringify({ gitAutoFetchEnabled: false, theme: "graphite", onboardingDone: true }),
   );
   const app = await electron.launch({
     args: ["."],

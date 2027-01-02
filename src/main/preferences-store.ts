@@ -1,7 +1,6 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import {
-  APP_THEME_IDS,
   DEFAULT_AGENT_WORKTREE_LIMIT,
   DEFAULT_AUTOSAVE_DELAY_MS,
   DEFAULT_GIT_AUTO_FETCH_INTERVAL_MINUTES,
@@ -10,6 +9,7 @@ import {
   MAX_WORKSPACE_SWITCH_HUD_MS,
   DEFAULT_NOTIFICATION_CHANNELS,
   DEFAULT_PREFERENCES,
+  normalizeTheme,
   EDITOR_THEME_IDS,
   EDITOR_WORD_WRAP_VALUES,
   LINK_OPEN_TARGETS,
@@ -23,7 +23,6 @@ import {
   type MarkupOpenMode,
   type NotificationChannelsPref,
   type PrefKey,
-  type ThemePref,
 } from "@shared/types";
 import { normalizeBrowserDefaultZoom, normalizeBrowserZoomScope } from "@shared/browser-zoom";
 import { normalizeKeepAwakeMode } from "@shared/keep-awake";
@@ -60,53 +59,6 @@ function prefsPath(): string {
 
 function isEditorThemeId(value: unknown): value is EditorThemeId {
   return typeof value === "string" && (EDITOR_THEME_IDS as readonly string[]).includes(value);
-}
-
-function normalizeTheme(value: unknown): ThemePref {
-  if (typeof value !== "string") return DEFAULT_PREFERENCES.theme;
-  if ((APP_THEME_IDS as readonly string[]).includes(value)) return value as ThemePref;
-  // Legacy / removed light themes (incl. the pre-rename spark-daylight and
-  // cora-daylight ids) collapse to the flagship light palette.
-  if (
-    value === "light" ||
-    value === "spark-light" ||
-    value === "spark-daylight" ||
-    value === "cora-daylight" ||
-    value === "paper-lantern" ||
-    value === "frosted-glass" ||
-    value === "sage-terminal" ||
-    value === "solar-flare"
-  ) {
-    return "codara-daylight";
-  }
-  // Legacy / removed dark themes (incl. the pre-rename spark-classic and
-  // cora-classic ids and retired Gruvbox / Solarized / Rosé Pine / Everforest /
-  // Kanagawa) collapse to Codara Classic.
-  if (
-    value === "dark" ||
-    value === "system" ||
-    value === "spark-dark" ||
-    value === "spark-classic" ||
-    value === "cora-classic" ||
-    value === "github-dark" ||
-    value === "tokyo-night" ||
-    value === "nord" ||
-    value === "monokai" ||
-    value === "gruvbox-dark" ||
-    value === "solarized-dark" ||
-    value === "rose-pine" ||
-    value === "everforest" ||
-    value === "kanagawa-wave" ||
-    value === "ember-forge" ||
-    value === "midnight-bloom" ||
-    value === "aurora-circuit" ||
-    value === "cobalt-harbor" ||
-    value === "neon-orchard" ||
-    value === "velvet-dusk"
-  ) {
-    return "codara-classic";
-  }
-  return DEFAULT_PREFERENCES.theme;
 }
 
 function normalizeKeybindings(value: unknown): AppPreferences["keybindings"] {

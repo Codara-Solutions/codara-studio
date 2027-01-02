@@ -232,7 +232,7 @@ async function shoot(page: Page, name: string): Promise<void> {
 
 test("pressing a meter lists what each pane uses and jumps there", async () => {
   test.setTimeout(SHOTS ? 180_000 : 120_000);
-  const fixture = await prepareFixture("codara-classic");
+  const fixture = await prepareFixture("graphite");
   const app = await launch(fixture);
   try {
     const page = await app.firstWindow();
@@ -392,7 +392,7 @@ async function cpuList(page: Page, theme: string, fixture: Fixture, electronApp:
 
 test("the CPU list ranks everything and a runaway leads with its owner", async () => {
   test.setTimeout(SHOTS ? 120_000 : 90_000);
-  const fixture = await prepareFixture("codara-classic");
+  const fixture = await prepareFixture("graphite");
   const app = await launch(fixture);
   try {
     const page = await app.firstWindow();
@@ -407,7 +407,7 @@ test("the CPU list ranks everything and a runaway leads with its owner", async (
 test("a process that outlives its closed pane is traced back, not lost in Other apps", async () => {
   test.skip(process.platform !== "linux", "only Linux reads a process's inherited environment");
   test.setTimeout(90_000);
-  const fixture = await prepareFixture("codara-classic");
+  const fixture = await prepareFixture("graphite");
   const app = await launch(fixture);
   const pidFile = join(fixture.root, "holder.pid");
   try {
@@ -459,7 +459,7 @@ test("a process that outlives its closed pane is traced back, not lost in Other 
 });
 
 test("resource tabs fit across themes and distinguish GPU load from video memory", async () => {
-  const fixture = await prepareFixture("dracula");
+  const fixture = await prepareFixture("graphite");
   const app = await launch(fixture);
   try {
     const page = await app.firstWindow();
@@ -534,7 +534,7 @@ const appsMoment = (chromeBytes: number) => ({
 
 test("other apps are rows of their own, and quitting one asks first", async () => {
   test.setTimeout(90_000);
-  const fixture = await prepareFixture("codara-classic");
+  const fixture = await prepareFixture("graphite");
   const electronApp = await launch(fixture);
   try {
     const page = await electronApp.firstWindow();
@@ -566,7 +566,7 @@ test("other apps are rows of their own, and quitting one asks first", async () =
     await expect(quit).toHaveCSS("opacity", "0");
     await chrome.hover();
     await expect(quit).toHaveCSS("opacity", "1");
-    for (const [name, theme] of [["dark", "codara-classic"], ["light", "codara-daylight"]] as const) {
+    for (const [name, theme] of [["dark", "graphite"], ["light", "graphite-light"]] as const) {
       if (!SHOTS) break;
       await page.evaluate((id) => window.spark.preferences.set("theme", id), theme);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
@@ -613,7 +613,7 @@ test("other apps are rows of their own, and quitting one asks first", async () =
 test("quitting another app asks that app, and only that one", async () => {
   test.skip(process.platform !== "darwin", "Studio quits other apps on macOS only");
   test.setTimeout(120_000);
-  const fixture = await prepareFixture("codara-classic");
+  const fixture = await prepareFixture("graphite");
   // An app of the test's own, in the menu bar class so nothing shows, that
   // holds enough memory for a row. Real process data, a real quit.
   const name = `Test Holder ${process.pid}`;
@@ -682,7 +682,7 @@ test("quitting another app asks that app, and only that one", async () => {
 test("light theme screenshot", async () => {
   test.skip(!SHOTS, "set CODARA_SHOTS_DIR to capture the light theme");
   test.setTimeout(120_000);
-  const fixture = await prepareFixture("codara-daylight");
+  const fixture = await prepareFixture("graphite-light");
   const app = await launch(fixture);
   try {
     const page = await app.firstWindow();

@@ -116,7 +116,7 @@ async function main() {
       if (name === "compare") await page.locator(".chat-visual-stage").waitFor();
     };
 
-    for (const [theme, mode] of [["graphite", "dark"], ["codara-daylight", "light"]]) {
+    for (const [theme, mode] of [["graphite", "dark"], ["graphite-light", "light"]]) {
       await page.evaluate(([theme, mode]) => Object.assign(document.documentElement.dataset, { theme, themeMode: mode }), [theme, mode]);
       for (const width of [320, 760]) {
         await page.setViewportSize({ width, height: 900 });

@@ -24,7 +24,7 @@ type FakeControls = {
 
 const WIDTHS = [720, 1280] as const;
 
-for (const theme of ["codara-daylight", "codara-classic"] as const) {
+for (const theme of ["graphite-light", "graphite"] as const) {
   test(`agent tools update installed CLIs and roll back failed versions (${theme})`, async ({}, testInfo) => {
     test.setTimeout(120_000);
     const root = await mkdtemp(join(tmpdir(), "codara-agent-cli-updates-"));

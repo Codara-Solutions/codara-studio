@@ -50,8 +50,8 @@ const allowed = (row: Offender) =>
   );
 
 const SHOTS = process.env.TEXT_EDGE_SHOTS;
-const DARK = "codara-classic" as const;
-const LIGHT = "codara-daylight" as const;
+const DARK = "graphite" as const;
+const LIGHT = "graphite-light" as const;
 const WIDTHS = [
   { name: "narrow", left: 196, right: 300 },
   { name: "default", left: 240, right: 360 },

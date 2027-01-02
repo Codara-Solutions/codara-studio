@@ -367,7 +367,7 @@ test("search reaches history, scopes bulk actions and works with the Failed tab"
     await expect(row(page, "older").locator(".nc-body mark")).toHaveText("session");
     await expect(row(page, "done-1")).toBeVisible();
     await expect(row(page, "failed")).toHaveCount(0);
-    await page.evaluate(() => window.spark.preferences.set("theme", "codara-daylight"));
+    await page.evaluate(() => window.spark.preferences.set("theme", "graphite-light"));
     await expect(page.locator("html")).toHaveAttribute("data-theme-mode", "light");
     await panel(page).screenshot({ path: join(shots, "6-search.png"), animations: "disabled" });
     await search.press("ArrowDown");

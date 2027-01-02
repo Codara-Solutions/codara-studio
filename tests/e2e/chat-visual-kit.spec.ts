@@ -36,7 +36,7 @@ async function show(visual: ChatVisual, options: { width?: number; mode?: "light
   await harness.page.evaluate(({ visual, width, mode, draft }) => {
     (window as unknown as Page).show([]);
     (window as unknown as Page).laneWidth = width;
-    document.documentElement.dataset.theme = mode === "light" ? "codara-daylight" : "codara-classic";
+    document.documentElement.dataset.theme = mode === "light" ? "graphite-light" : "graphite";
     document.documentElement.dataset.themeMode = mode;
     (window as unknown as Page).draw(draft);
     setTimeout(() => (window as unknown as Page).show([visual]), 0);

@@ -18,6 +18,15 @@ choice refers to another, and one line says what a report holds. It lives in
 Settings > Privacy; the first run does not ask. Feedback an agent
 writes is always reviewed, so it has a note and no control.
 
+## Two themes (2027-01)
+
+**Chosen:** Graphite, in the charcoal it already had, and Graphite Light, in the
+phone app's white, with one fixed accent each. The phone's true black was tried
+here and turned down: it looks better on the phone than on a large screen. The seven other themes are gone; a saved one opens as
+Graphite or Graphite Light, whichever matches its dark or light side. The two
+quietest greys of the light one are a little stronger than on the phone, because the desktop
+also writes them on selected rows. The editor keeps its own syntax colours.
+
 ## Workspace menu and delegated tabs
 
 The compact text menu follows the terminal pane menu. Keep rename, icon,
@@ -429,8 +438,7 @@ pages) it still showed a share button that could never work.
 
 **Rules:**
 
-- The popup uses Studio's tokens (Codara Daylight when the browser is light,
-  Codara Classic when it is dark) copied into `popup.css`, and no colour of
+- The popup uses its own warm tokens (light or dark, as the browser is) copied into `popup.css`, and no colour of
   its own. An agent's dot uses `--agent-<runtime>`, otherwise the accent.
 - Each reach is a view of the sharing state that already existed (every tab,
   shared windows, tabs shared one by one, stopped tabs): picking one never

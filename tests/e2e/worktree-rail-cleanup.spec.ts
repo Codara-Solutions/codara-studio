@@ -432,7 +432,7 @@ test("Clean up stops a program left running in a merged worktree, after naming i
     const setTheme = (page: Page, mode: "dark" | "light") =>
       page.evaluate((next) => {
         const root = document.documentElement;
-        root.dataset.theme = next === "light" ? "codara-daylight" : "codara-classic";
+        root.dataset.theme = next === "light" ? "graphite-light" : "graphite";
         root.dataset.themeMode = next;
         root.classList.toggle("light", next === "light");
       }, mode);

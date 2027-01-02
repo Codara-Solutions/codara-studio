@@ -10,6 +10,7 @@ import {
   APP_THEME_IDS,
   APP_THEME_MODE,
   DEFAULT_PREFERENCES,
+  normalizeTheme,
   type ThemePref,
 } from "@shared/types";
 import { readAppTokens } from "../lib/theme-tokens";
@@ -26,53 +27,6 @@ import { ThemeContext, type ThemeContextValue } from "./theme-context";
 type Theme = ThemePref;
 
 const FAST_PATH_KEY = "spark-ui-theme-shadow";
-
-function normalizeTheme(value: unknown): Theme {
-  if (typeof value !== "string") return DEFAULT_PREFERENCES.theme;
-  if ((APP_THEME_IDS as readonly string[]).includes(value)) return value as Theme;
-  // Legacy / removed light themes (incl. the pre-rename spark-daylight and
-  // cora-daylight ids) collapse to the flagship light palette.
-  if (
-    value === "light" ||
-    value === "spark-light" ||
-    value === "spark-daylight" ||
-    value === "cora-daylight" ||
-    value === "paper-lantern" ||
-    value === "frosted-glass" ||
-    value === "sage-terminal" ||
-    value === "solar-flare"
-  ) {
-    return "codara-daylight";
-  }
-  // Legacy / removed dark themes (incl. the pre-rename spark-classic and
-  // cora-classic ids and retired Gruvbox / Solarized / Rosé Pine / Everforest /
-  // Kanagawa) collapse to Codara Classic.
-  if (
-    value === "dark" ||
-    value === "system" ||
-    value === "spark-dark" ||
-    value === "spark-classic" ||
-    value === "cora-classic" ||
-    value === "github-dark" ||
-    value === "tokyo-night" ||
-    value === "nord" ||
-    value === "monokai" ||
-    value === "gruvbox-dark" ||
-    value === "solarized-dark" ||
-    value === "rose-pine" ||
-    value === "everforest" ||
-    value === "kanagawa-wave" ||
-    value === "ember-forge" ||
-    value === "midnight-bloom" ||
-    value === "aurora-circuit" ||
-    value === "cobalt-harbor" ||
-    value === "neon-orchard" ||
-    value === "velvet-dusk"
-  ) {
-    return "codara-classic";
-  }
-  return DEFAULT_PREFERENCES.theme;
-}
 
 function readFastShadow(): Theme {
   if (typeof window === "undefined") return DEFAULT_PREFERENCES.theme;

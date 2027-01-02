@@ -123,8 +123,8 @@ const OPEN_QUESTION = "Keep the old importer or remove it?";
 // pull request's proof. Run headless like the rest.
 const SHOTS = process.env.AGENT_RAIL_SHOTS;
 const SHOT_THEMES = [
-  ["dark", "codara-classic"],
-  ["light", "codara-daylight"],
+  ["dark", "graphite"],
+  ["light", "graphite-light"],
 ] as const;
 
 async function railShots(page: Page, name: string): Promise<void> {
@@ -1172,13 +1172,13 @@ test("a sleeping agent's whole process tree is gone and the memory it held is re
 // in the dark and the light theme.
 async function shootBothThemes(page: Page, folder: string, name: string): Promise<void> {
   for (const [mode, themeId] of [
-    ["dark", "codara-classic"],
-    ["light", "codara-daylight"],
+    ["dark", "graphite"],
+    ["light", "graphite-light"],
   ] as const) {
     await page.evaluate(
       ([mode, themeId]) => {
         const root = document.documentElement;
-        root.classList.remove("light", "dark", "theme-codara-daylight", "theme-codara-classic");
+        root.classList.remove("light", "dark", "theme-graphite-light", "theme-graphite");
         root.classList.add(mode, `theme-${themeId}`);
         root.dataset.theme = themeId;
         root.dataset.themeMode = mode;

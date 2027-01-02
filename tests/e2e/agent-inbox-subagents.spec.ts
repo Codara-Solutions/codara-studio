@@ -84,13 +84,13 @@ async function sendNote(app: ElectronApplication, workspaceId: string, status: s
 async function shoot(page: Page, name: string): Promise<void> {
   if (!SHOTS) return;
   for (const [mode, themeId] of [
-    ["dark", "codara-classic"],
-    ["light", "codara-daylight"],
+    ["dark", "graphite"],
+    ["light", "graphite-light"],
   ] as const) {
     await page.evaluate(
       ([mode, themeId]) => {
         const root = document.documentElement;
-        root.classList.remove("light", "dark", "theme-codara-daylight", "theme-codara-classic");
+        root.classList.remove("light", "dark", "theme-graphite-light", "theme-graphite");
         root.classList.add(mode, `theme-${themeId}`);
         root.dataset.theme = themeId;
         root.dataset.themeMode = mode;
