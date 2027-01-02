@@ -49,7 +49,7 @@ test("a tmux session opens in a tab or a split, survives both, and comes back af
   const shots = process.env.SPARK_TMUX_SHOTS || testInfo.outputPath("shots");
   await mkdir(shots, { recursive: true });
   const bothThemes = async (page: Page, name: string) => {
-    for (const [mode, theme] of [["light", "codara-daylight"], ["dark", "codara-classic"]] as const) {
+    for (const [mode, theme] of [["light", "graphite-light"], ["dark", "graphite"]] as const) {
       await page.evaluate((id) => window.spark.preferences.set("theme", id), theme);
       await expect(page.locator("html")).toHaveAttribute("data-theme-mode", mode);
       await page.waitForTimeout(400);

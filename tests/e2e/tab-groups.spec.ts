@@ -297,7 +297,7 @@ test("tab search reaches an offscreen local page and stays inside a narrow windo
   try {
     let page: Page;
     ({ app, page } = await fixture.launch());
-    await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
+    await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
     await page.locator('button[aria-label="Toggle workspaces"]').click();
     await page.locator('button[aria-label="Toggle right sidebar"]').click();
     const names = ["Overview", "Typography", "Colors", "Release notes", "Shortcuts", "Account", "Settings",
@@ -427,7 +427,7 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
         path: join(process.env.CODARA_PROOF_DIR, "tabs-" + theme + ".png"), animations: "disabled",
       });
     }
-    await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
+    await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
     const original = await page.locator(".spark-tab--active").getAttribute("data-tab-id");
     for (const [position, id] of Object.entries({ first: p1, middle: p2, last: term })) {
       await page.locator(tab(id)).click();

@@ -87,7 +87,7 @@ async function firstRun(theme: string, run: (ctx: { app: ElectronApplication; pa
       for (const [size, width, height] of [["small", 800, 600], ["normal", 1360, 900]] as const) {
         await page.setViewportSize({ width, height });
         await page.waitForTimeout(250);
-        await takeScreenshot(page, { path: join(shots, `${name}-${theme === "codara-classic" ? "dark" : "light"}-${size}.png`), animations: "disabled" });
+        await takeScreenshot(page, { path: join(shots, `${name}-${theme === "graphite" ? "dark" : "light"}-${size}.png`), animations: "disabled" });
       }
     };
     await run({ app, page, data, shot });
@@ -99,7 +99,7 @@ async function firstRun(theme: string, run: (ctx: { app: ElectronApplication; pa
 
 const progress = async (data: string) => JSON.parse(await readFile(join(data, "onboarding.json"), "utf8"));
 
-for (const theme of ["codara-daylight", "codara-classic"]) {
+for (const theme of ["graphite-light", "graphite"]) {
   test(`from nothing installed to a first message (${theme})`, async ({}, testInfo) => {
     test.setTimeout(120_000);
     await firstRun(theme, async ({ app, page, data, shot }) => {
@@ -166,7 +166,7 @@ for (const theme of ["codara-daylight", "codara-classic"]) {
 
 test("an agent that is already signed in needs only a folder", async () => {
   test.setTimeout(90_000);
-  await firstRun("codara-daylight", async ({ page }) => {
+  await firstRun("graphite-light", async ({ page }) => {
     const guide = page.locator(".onboarding-dialog");
     await expect(guide.locator(".agent-install")).toHaveCount(1);
     await expect(guide.getByRole("group", { name: "Claude Code", exact: true })).toContainText("Ready · me@example.com");
@@ -178,7 +178,7 @@ test("an agent that is already signed in needs only a folder", async () => {
 
 test("a folder without an agent, a skipped sign-in and an app that needs a restart all leave", async () => {
   test.setTimeout(90_000);
-  await firstRun("codara-daylight", async ({ app, page, data }) => {
+  await firstRun("graphite-light", async ({ app, page, data }) => {
     const guide = page.locator(".onboarding-dialog");
     await guide.getByRole("button", { name: "Choose a folder", exact: true }).click();
     await expect(guide.getByText("My first project")).toBeVisible();

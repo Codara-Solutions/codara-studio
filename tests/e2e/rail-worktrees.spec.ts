@@ -15,7 +15,7 @@ import { takeScreenshot } from "./screenshot";
 // A click anywhere on the row opens the project, the chevron only folds it, and the
 // merged worktrees wait in their own fold until Remove, after a confirm
 // that names them, removes them.
-// RAIL_WORKTREES_SHOTS=<dir> also saves the rail in dracula and daylight.
+// RAIL_WORKTREES_SHOTS=<dir> also saves the rail in both themes.
 
 interface Fixture {
   root: string;
@@ -219,7 +219,7 @@ setTimeout(() => process.exit(0), 170000);
       ],
     }),
   );
-  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "dracula" }));
+  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "graphite" }));
 
   return {
     root,
@@ -251,14 +251,14 @@ const children = (page: Page, workspaceId: string) => page.locator(`[data-rail-c
 
 async function shots(page: Page, name: string): Promise<void> {
   const dir = process.env.RAIL_WORKTREES_SHOTS;
-  for (const theme of ["dracula", "codara-daylight"] as const) {
+  for (const theme of ["graphite", "graphite-light"] as const) {
     await page.evaluate((value) => window.spark.preferences.set("theme", value), theme);
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
     const path = dir ? join(dir, `${name}-${theme}.png`) : test.info().outputPath(`${name}-${theme}.png`);
     await takeScreenshot(page.locator('[data-rail-list="top"]'), { path });
     await test.info().attach(`${name}-${theme}`, { path, contentType: "image/png" });
   }
-  await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
+  await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
 }
 
 test("worktrees hang under their project with their PR and their agent", async () => {
@@ -399,7 +399,7 @@ test("worktrees hang under their project with their PR and their agent", async (
       await expect(confirm).toContainText("Remove 2 merged worktrees?");
       await expect(confirm.locator("li")).toHaveText(["widgets · feat/old", "widgets · feat/older"]);
       if (process.env.RAIL_WORKTREES_SHOTS) {
-        await takeScreenshot(page, { path: join(process.env.RAIL_WORKTREES_SHOTS, "rail-worktrees-clean-up-confirm-dracula.png") });
+        await takeScreenshot(page, { path: join(process.env.RAIL_WORKTREES_SHOTS, "rail-worktrees-clean-up-confirm-graphite.png") });
       }
       await confirm.getByRole("button", { name: "Cancel" }).click();
       await expect(confirm).toHaveCount(0);

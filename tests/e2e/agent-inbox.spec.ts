@@ -276,7 +276,7 @@ async function headingsAgree(page: Page): Promise<void> {
 async function setTheme(page: Page, mode: "dark" | "light"): Promise<void> {
   await page.evaluate((next) => {
     const root = document.documentElement;
-    root.dataset.theme = next === "light" ? "codara-daylight" : "codara-classic";
+    root.dataset.theme = next === "light" ? "graphite-light" : "graphite";
     root.dataset.themeMode = next;
     root.classList.toggle("light", next === "light");
   }, mode);

@@ -28,7 +28,7 @@ function freePort(): Promise<number> {
   });
 }
 
-for (const theme of ["codara-daylight", "codara-classic"] as const) {
+for (const theme of ["graphite-light", "graphite"] as const) {
   test(`the connect card walks Firefox through adding the extension (${theme})`, async ({}, testInfo) => {
     test.setTimeout(120_000);
     const root = await mkdtemp(join(tmpdir(), "codara-firefox-card-"));

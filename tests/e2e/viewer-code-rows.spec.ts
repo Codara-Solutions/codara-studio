@@ -118,11 +118,11 @@ const windowFullScreen = (app: ElectronApplication) =>
 const editorFullScreen = async (page: Page) => ((await page.locator(".viewer-bar__view:visible").boundingBox())?.x ?? 0) > 1300;
 
 async function setTheme(page: Page, mode: "dark" | "light") {
-  const id = mode === "light" ? "codara-daylight" : "codara-classic";
+  const id = mode === "light" ? "graphite-light" : "graphite";
   await page.evaluate(
     ([themeMode, themeId]) => {
       const root = document.documentElement;
-      root.classList.remove("light", "dark", "theme-codara-daylight", "theme-codara-classic");
+      root.classList.remove("light", "dark", "theme-graphite-light", "theme-graphite");
       root.classList.add(themeMode, `theme-${themeId}`);
       root.dataset.theme = themeId;
       root.dataset.themeMode = themeMode;

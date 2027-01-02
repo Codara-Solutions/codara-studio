@@ -12,7 +12,7 @@ import { openCommitBox } from "./source-control-fixture";
 // active one is last and holds today's detail, a lane's row unfolds it without
 // switching workspace, its next step is one click, and the commit box sits at
 // the top of the active lane. The journey no longer ticks failed checks.
-// SOURCE_LANES_SHOTS=<dir> also saves the panel in dracula and daylight.
+// SOURCE_LANES_SHOTS=<dir> also saves the panel in both themes.
 
 interface Fixture {
   root: string;
@@ -183,7 +183,7 @@ cat "$file"
       ],
     }),
   );
-  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "dracula" }));
+  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "graphite" }));
 
   return {
     root,
@@ -236,12 +236,12 @@ async function shots(page: Page, name: string): Promise<void> {
   const dir = process.env.SOURCE_LANES_SHOTS;
   if (!dir) return;
   const panel = page.getByRole("tablist", { name: "Source Control views" }).locator("..");
-  for (const theme of ["dracula", "codara-daylight"] as const) {
+  for (const theme of ["graphite", "graphite-light"] as const) {
     await page.evaluate((value) => window.spark.preferences.set("theme", value), theme);
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
     await panel.screenshot({ path: join(dir, `${name}-${theme}.png`) });
   }
-  await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
+  await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
 }
 
 test("every checkout is on the tree with its changes, its pull request and its next step", async () => {

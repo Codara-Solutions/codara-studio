@@ -91,7 +91,7 @@ async function bundle(dir: string): Promise<void> {
     }),
     build({ entryPoints: [join(ROOT, "src/renderer/src/styles.css")], outfile: join(dir, "styles.css"), bundle: true, logLevel: "error", loader: { ".png": "dataurl", ".svg": "dataurl", ".woff2": "dataurl" } }),
   ]);
-  await writeFile(join(dir, "index.html"), `<!doctype html><html data-theme="codara-classic" data-theme-mode="dark"><head>
+  await writeFile(join(dir, "index.html"), `<!doctype html><html data-theme="graphite" data-theme-mode="dark"><head>
 <meta http-equiv="Content-Security-Policy" content="${studioCsp()}">
 <meta charset="utf-8"><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="renderer.css">
 <style>html,body{height:auto!important;overflow:auto!important}</style></head>

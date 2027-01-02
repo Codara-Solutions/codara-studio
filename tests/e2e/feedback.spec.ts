@@ -67,19 +67,19 @@ const SIZES = [
 // Each state at both widths, on a dark and a light theme.
 async function shots(page: Page, name: string): Promise<void> {
   const dir = process.env.FEEDBACK_SHOTS;
-  for (const theme of ["codara-classic", "codara-daylight"] as const) {
+  for (const theme of ["graphite", "graphite-light"] as const) {
     await page.evaluate((value) => window.spark.preferences.set("theme", value), theme);
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
     for (const size of SIZES) {
       await page.setViewportSize({ width: size.width, height: size.height });
       await page.waitForTimeout(150);
-      const file = `${name}-${size.name}-${theme === "codara-classic" ? "dark" : "light"}.png`;
+      const file = `${name}-${size.name}-${theme === "graphite" ? "dark" : "light"}.png`;
       const path = dir ? join(dir, file) : test.info().outputPath(file);
       await takeScreenshot(page, { path });
       await test.info().attach(file, { path, contentType: "image/png" });
     }
   }
-  await page.evaluate(() => window.spark.preferences.set("theme", "codara-classic"));
+  await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
 }
 
 // The codara-studio MCP server over stdio, as an agent CLI launches it.

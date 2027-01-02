@@ -80,7 +80,7 @@ async function prepare() {
       ],
     }),
   );
-  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "dracula" }));
+  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "graphite" }));
   return { root, charts, env, git };
 }
 
@@ -106,13 +106,13 @@ test("two lanes that would clash both say so, and the warning clears with the cl
 
     const dir = process.env.SOURCE_LANES_SHOTS;
     if (dir) {
-      for (const theme of ["dracula", "codara-daylight"] as const) {
+      for (const theme of ["graphite", "graphite-light"] as const) {
         await page.evaluate((value) => window.spark.preferences.set("theme", value), theme);
         await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
         await page.waitForTimeout(400);
         await page.getByTestId("source-tree").screenshot({ path: join(dir, `collision-${theme}.png`) });
       }
-      await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
+      await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
     }
 
     await writeFile(join(fixture.charts, "session.ts"), "one\ntwo\nthree\n");
