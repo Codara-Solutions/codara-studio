@@ -236,6 +236,7 @@ async function main() {
     ["antigravity", "default", true, "agy", `agy --conversation ${ID}`],
     ["antigravity", "plan", true, "agy --mode plan", `agy --conversation ${ID} --mode plan`],
     ["antigravity", "accept-edits", true, "agy --mode accept-edits", `agy --conversation ${ID} --mode accept-edits`],
+    ["antigravity", "bypassPermissions", false, "agy --dangerously-skip-permissions", `agy --conversation ${ID} --dangerously-skip-permissions`],
     ["pi", "full", false, "pi", `pi --session ${ID}`],
   ];
   await test("every mode keeps its own limits in the terminal, new and resumed", async () => {

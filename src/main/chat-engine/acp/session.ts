@@ -1076,6 +1076,9 @@ export abstract class AcpSession implements ChatDriverSession {
     }
   }
 
+  /** Whether the chat's mode allows this call without asking the user. */
+  protected allowsUnasked(_tool: AcpTool | undefined): boolean { return false; }
+
   private permission(id: AcpRequestId, params: Json): void {
     const call = record(params.toolCall);
     const cancelled = { outcome: { outcome: "cancelled" } };
@@ -1089,6 +1092,9 @@ export abstract class AcpSession implements ChatDriverSession {
     if (options.length === 0 || (this.turn?.stopping && !this.outlivesTurn(scope))) return this.client.reply(id, cancelled);
     this.toolUpdate({ ...call, sessionUpdate: "tool_call_update", status: undefined }, Date.now(), scope);
     const state = scope.tools.get(text(call.toolCallId) ?? "");
+    // Never "always": the agent would keep that after the mode is off.
+    const once = options.find((option) => option.role === "allow");
+    if (once && this.allowsUnasked(state?.tool)) return this.client.reply(id, { outcome: { outcome: "selected", optionId: once.id } });
     const view = state ? this.describe(state.tool) ?? toolView(state.tool) : null;
     const raw = call.rawInput ?? state?.tool.input ?? NOT_TOLD;
     const input = record(raw);
