@@ -580,7 +580,7 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_start",
     description:
-      "Start a session in the parent’s subagent list. Its result or question wakes you. Never poll.",
+      "Spawn a subagent: a session in the parent’s subagent list. Its result or question wakes you. Never poll.",
     inputSchema: {
       type: "object",
       required: ["brief", "runtime"],
@@ -604,7 +604,7 @@ const SESSION_TOOLS = [
   },
   {
     name: "codara_session_run",
-    description: "Run one task in a new session and wait for its answer. Infers runtime from model. Timeout or needs_you leaves it open.",
+    description: "Spawn a subagent for one task and wait for its answer. Infers runtime from model. Timeout or needs_you leaves it open.",
     inputSchema: {
       type: "object",
       required: ["brief"],

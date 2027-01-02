@@ -385,8 +385,7 @@ export function registerMcpBridge(pi: ExtensionAPI, config: McpBridgeConfig): Mc
     if (!normalizedQuery) return [];
     // Short words and stop words are substrings of nearly every tool name
     // ("a" in "list_pods"), so they would activate unrelated tools.
-    const terms = normalizedQuery
-      .split(/\s+/)
+    const terms = [...new Set(normalizedQuery.split(/\s+/))]
       .filter((term) => term.length >= 3 && !SEARCH_STOP_WORDS.has(term));
     const scored = [...remoteTools.values()].map((tool) => {
       const name = tool.name.toLowerCase().replace(/[^a-z0-9]+/g, " ");
@@ -396,6 +395,7 @@ export function registerMcpBridge(pi: ExtensionAPI, config: McpBridgeConfig): Mc
       let score = 0;
       let nameHit = false;
       let descriptionHits = 0;
+      let covered = 0;
       if (name === normalizedQuery || remoteName === normalizedQuery) score += 40;
       if (name.includes(normalizedQuery) || remoteName.includes(normalizedQuery)) {
         score += 16;
@@ -410,18 +410,19 @@ export function registerMcpBridge(pi: ExtensionAPI, config: McpBridgeConfig): Mc
           score += 1;
           descriptionHits += 1;
         }
+        if (name.includes(term) || description.includes(term)) covered += 1;
       }
-      return { tool, score, nameHit, descriptionHits };
+      return { tool, score, nameHit, descriptionHits, covered };
     });
-    // A name hit is the strong signal. Only when no tool name matches does a
-    // description that covers most of the query qualify on its own.
-    const named = scored.filter((candidate) => candidate.nameHit);
-    const candidates = named.length > 0
-      ? named
-      : scored.filter((candidate) =>
-        terms.length > 0 && candidate.descriptionHits >= Math.ceil(terms.length / 2));
+    // A name hit qualifies, and so does a description that covers most of the
+    // query. One shared word ("task") does not stand beside a tool that
+    // answers most of what was asked.
+    const candidates = scored.filter((candidate) => candidate.nameHit ||
+      (terms.length > 0 && candidate.descriptionHits >= Math.ceil(terms.length / 2)));
+    const best = Math.max(0, ...candidates.map((candidate) => candidate.covered));
     return candidates
-      .sort((left, right) => right.score - left.score || left.tool.name.localeCompare(right.tool.name))
+      .filter((candidate) => candidate.covered * 2 >= best)
+      .sort((left, right) => right.covered - left.covered || right.score - left.score || left.tool.name.localeCompare(right.tool.name))
       .slice(0, limit)
       .map((candidate) => candidate.tool);
   }

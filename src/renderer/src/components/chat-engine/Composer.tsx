@@ -12,7 +12,7 @@ import { editText, heldMarks } from "./imageMarks";
 import { useDraftMarks } from "./useDraftMarks";
 import { pasteDraftImages } from "./pasteImages";
 import { completeMention, enterFolder } from "./fileMentions";
-import { composerPlaceholder, findTrigger, menuItems, reportPrompt, scopeLabel, type MenuItem, type StudioAction, type Trigger } from "./commandMenu";
+import { composerPlaceholder, findTrigger, menuItems, reportPrompt, scopeLabel, skillName, type MenuItem, type StudioAction, type Trigger } from "./commandMenu";
 import {
   EMPTY_DRAFT, isEmptyDraft, readDraft, stepHistory, subscribeDraft, writeDraft, type ComposerDraft, type HistoryPosition,
 } from "./composerDraft";
@@ -400,8 +400,8 @@ export const Composer = forwardRef<ComposerHandle, {
       </div>}
       {(draft.pictures.length > 0 || draft.files.length > 0 || draft.skill) && <div className="ce-attachments">
         {draft.pictures.map((picture, index) => <DraftPictureView key={picture.id} picture={picture} number={index + 1} remove={() => marks.remove(picture.id)} />)}
-        {draft.skill && <span className="ce-file is-removable"><Icon name="skill" size={13} />{draft.skill.name}
-          <button type="button" aria-label={"Remove skill " + draft.skill.name} onClick={() => update({ skill: undefined })}><Icon name="close" size={11} /></button>
+        {draft.skill && <span className="ce-file is-removable"><Icon name="skill" size={13} />{skillName(draft.skill.name)}
+          <button type="button" aria-label={"Remove skill " + skillName(draft.skill.name)} onClick={() => update({ skill: undefined })}><Icon name="close" size={11} /></button>
         </span>}
         {draft.files.map(file => {
           const name = file.replace(/[\\/]$/, "").split(/[\\/]/).pop();

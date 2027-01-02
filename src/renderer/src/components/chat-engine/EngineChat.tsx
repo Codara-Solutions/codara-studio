@@ -20,6 +20,7 @@ import { ChatClient, chatEngineApi, keptChat, type ChatView } from "./chatClient
 import { ChatRows, type ChatActions } from "./chatContext";
 import { ChatFind } from "./ChatFind";
 import { askedToContinue, continueText } from "./continueAgents";
+import { skillName } from "./commandMenu";
 import { Composer, type ComposerHandle } from "./Composer";
 import {
   draftInput, editedInput, EMPTY_DRAFT, inputDraft, isEmptyDraft, mergeDraft, readDraft, recalledDraft, seedDraft, sentInput, writeDraft, type ComposerDraft,
@@ -355,7 +356,7 @@ export default function EngineChat(props: EngineChatProps) {
     }
     // The other agent has no such skill to pick, but it can read which one was meant.
     const { skill, ...draft } = readDraft(draftKey);
-    if (skill) writeDraft(draftKey, mergeDraft({ ...EMPTY_DRAFT, text: `Use the ${skill.name} skill.` }, draft));
+    if (skill) writeDraft(draftKey, mergeDraft({ ...EMPTY_DRAFT, text: `Use the ${skillName(skill.name)} skill.` }, draft));
   }, [client, draftKey]);
 
   const quote = useCallback((text: string) => {
