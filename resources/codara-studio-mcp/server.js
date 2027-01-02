@@ -553,7 +553,7 @@ const SESSION_TOOLS = [
       type: "object",
       required: ["brief", "runtime"],
       properties: {
-        brief: { type: "string", maxLength: 60000 },
+        brief: { type: "string", maxLength: 60000, description: "Task first, then files, limits and expected result." },
         launchReason: { type: "string", description: "Local hooks only, e.g. tab-ok: <reason>" },
         userRequestedHarness: explicitHarness,
         runtime: sessionRuntime,
@@ -792,7 +792,7 @@ const OPEN_FILE_TOOL = {
 const FEEDBACK_TOOL = {
   name: "codara_feedback_send",
   description:
-    "Send Studio feedback the user asked for. They review the text first. Max 4000 characters. No private data or secrets.",
+    "Send Studio feedback the user asked for. They review the text first. Max 4000 characters. No private data or secrets. Includes version and OS.",
   inputSchema: {
     type: "object",
     required: ["message", "kind"],
@@ -884,7 +884,7 @@ const WORKTREE_TOOLS = [
   {
     name: "codara_worktree_create",
     description:
-      "Use instead of git worktree add: a worktree of your repository (or workspace's) on a new branch. Work under the returned path. Repeating a branch returns its worktree.",
+      "Use instead of git worktree add: a worktree of your repository (or workspace's) on a new branch, or checkout:true for an existing one. Work under the returned path. Repeating a branch returns its worktree.",
     inputSchema: {
       type: "object",
       properties: {

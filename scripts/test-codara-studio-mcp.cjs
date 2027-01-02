@@ -144,8 +144,8 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // One-shot sessions, owner controls, model hints and verbose fields add 2,600 to studio and execute.
 // The two HTML visual tools add 2,250 to studio, 1,650 of it beyond the room codara_present left: their page and theme rules are what makes a page fit the chat.
 // The home widget tool adds 800 to studio: its guide comes with action list instead.
-// Shorter descriptions took 3,900 off studio. The budgets sit just above the lists, so text cannot grow back unnoticed.
-const LIST_BUDGET = { studio: 44_300, chat: 44_300, run: 26_000, execute: 65_400 };
+// Shorter descriptions took about 3,800 off studio. The budgets sit just above the lists, so text cannot grow back unnoticed.
+const LIST_BUDGET = { studio: 44_400, chat: 44_400, run: 26_000, execute: 65_500 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",
