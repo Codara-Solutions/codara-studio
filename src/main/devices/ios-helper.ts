@@ -36,13 +36,23 @@ printf '%s\\n%s\\n' "$node" "$sim"`;
  * Serves one simulator on a loopback port of the Mac that answers only with
  * the token. The token comes over stdin, out of sight of \`ps\`. The end of
  * stdin is the end of the session, however it ended, and so is a minute without
- * a line on it: a dead network closes nothing. A simulator this script booted
- * then shuts down.
+ * a line on it: a dead network closes nothing. A simulator a helper booted then
+ * shuts down with the last helper on it, which may be another Studio's or one
+ * whose connection died.
+ *
+ * In `running` beside serve-sim, `<udid>` holds the time of the boot that is
+ * Codara's, so a file a crash left behind never claims a later boot, and
+ * `<udid>.<pid>` stands for each helper on it. A helper first says it is
+ * leaving and then looks for others; a new one first says it is there and then
+ * waits for who is leaving, so one of the two always sees the other.
  */
 export const HELPER_SCRIPT = `
 import http from "node:http";
 import { execFile } from "node:child_process";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
 const lines = createInterface({ input: process.stdin });
 const ended = new Promise((done) => {
   lines.once("close", done);
@@ -50,15 +60,52 @@ const ended = new Promise((done) => {
   lines.on("line", () => quiet.refresh());
 });
 const { udid, token, root } = JSON.parse(await new Promise((line) => lines.once("line", line)));
-const simctl = (...args) => new Promise((done) => execFile("xcrun", ["simctl", ...args], { maxBuffer: 1e8 }, (error, out) => done(out)));
-const devices = JSON.parse(await simctl("list", "devices", "-j")).devices;
-const booted = Object.values(devices).flat().find((device) => device.udid === udid)?.state === "Shutdown";
-void ended.then(async () => { if (booted) await simctl("shutdown", udid); process.exit(0); });
+const simctl = (...args) => new Promise((done) => execFile("xcrun", ["simctl", ...args], { maxBuffer: 1e8 }, (error, out) => done({ ok: !error, out })));
+const simulator = async () => Object.values(JSON.parse((await simctl("list", "devices", "-j")).out).devices).flat().find((device) => device.udid === udid);
+const folder = join(dirname(root), "running");
+const owner = join(folder, udid);
+const here = owner + "." + process.pid;
+const leaving = here + ".leaving";
+const others = (state) => readdirSync(folder).filter((name) => {
+  const [id, pid, is] = name.split(".");
+  if (id !== udid || !pid || Number(pid) === process.pid) return false;
+  try { process.kill(Number(pid), 0); } catch { rmSync(join(folder, name), { force: true }); return false; }
+  return is === state;
+});
+const isOurs = (found) => {
+  try { return found.state !== "Shutdown" && found.lastBootedAt === readFileSync(owner, "utf8"); } catch { return false; }
+};
+let over = false;
+const claim = async () => {
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(here, "");
+  while (!over && others("leaving").length) await sleep(200);
+  let found = await simulator();
+  while (!over && found?.state === "Shutting Down") { await sleep(200); found = await simulator(); }
+  if (over) return false;
+  if (found?.state !== "Shutdown") return isOurs(found);
+  if (!(await simctl("boot", udid)).ok) return false;
+  writeFileSync(owner, String((await simulator()).lastBootedAt));
+  return true;
+};
+const claimed = claim();
+void ended.then(async () => {
+  over = true;
+  await claimed;
+  renameSync(here, leaving);
+  if (!others(undefined).length) {
+    if (isOurs(await simulator())) await simctl("shutdown", udid);
+    rmSync(owner, { force: true });
+  }
+  rmSync(leaving);
+  process.exit(0);
+});
 const { simMiddleware, startDeviceInProcess } = await import("file://" + encodeURI(root) + "/dist/middleware.js");
 const serve = simMiddleware({ basePath: "", device: udid, authToken: token, requireTokenOnLoopback: true, allowExec: false });
 const server = http.createServer((request, response) => serve(request, response, () => response.writeHead(404).end()));
 server.on("upgrade", (request, socket, head) => serve.handleUpgrade(request, socket, head));
-server.listen(0, "127.0.0.1", async () => {
+const booted = await claimed;
+if (!over) server.listen(0, "127.0.0.1", async () => {
   const { port } = server.address();
   const error = await startDeviceInProcess(udid, port, "").catch((reason) => reason);
   console.log(JSON.stringify({ port, booted, error: error ? String(error.message ?? error) : undefined }));

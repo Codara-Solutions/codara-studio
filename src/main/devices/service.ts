@@ -37,6 +37,7 @@ export class DeviceService {
   private timer: NodeJS.Timeout | null = null;
   private stopped = false;
   private readonly watchers = new Set<(activity: DeviceActivity) => void>();
+  private checking = false;
 
   constructor(private readonly backends: readonly DeviceBackend[]) {}
 
@@ -110,11 +111,18 @@ export class DeviceService {
 
   /** Twice in a row: a pane holds neither agent for a moment while it moves between Chat and a terminal. */
   async dropGoneOwners(): Promise<void> {
-    for (const [id, held] of [...this.held]) {
-      for (const [key, entry] of [...held.owners]) {
-        entry.missed = (await Promise.resolve(entry.owner.alive()).catch(() => true)) ? 0 : entry.missed + 1;
-        if (entry.missed >= 2 && held.owners.get(key) === entry) await this.close(id, key);
+    if (this.checking) return;
+    this.checking = true;
+    try {
+      for (const [id, held] of [...this.held]) {
+        for (const [key, entry] of [...held.owners]) {
+          entry.missed = (await Promise.resolve(entry.owner.alive()).catch(() => true)) ? 0 : entry.missed + 1;
+          // Not awaited: a close can take half a minute, and the others are due in five seconds.
+          if (entry.missed >= 2 && held.owners.get(key) === entry) void this.close(id, key);
+        }
       }
+    } finally {
+      this.checking = false;
     }
   }
 

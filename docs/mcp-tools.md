@@ -859,8 +859,9 @@ an untrusted source.
 | `close` | Lets the device go. |
 
 A device Codara started shuts down once the last chat, run or process that
-opened it closes it or ends, and when Codara quits or loses the Mac. One that
-was already running is left running. An agent in a terminal ends when it exits to
+opened it closes it or ends, and when Codara quits or loses the Mac. On a Mac
+that several Studios use, it shuts down with the last of them. One that was
+already running is left running. An agent in a terminal ends when it exits to
 the prompt; a chat keeps its device between turns.
 
 The first `open` fetches pinned, checksummed tools: scrcpy-server (0.7 MB,
