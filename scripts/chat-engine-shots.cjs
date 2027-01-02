@@ -337,8 +337,8 @@ async function main() {
     for (const name of Object.keys(states)) {
       if (only && !only.test(name)) continue;
       await Promise.all([
-        shoot(name, { mode: "dark", theme: "codara-graphite", width: 960, height: 720 }), shoot(name, { mode: "light", theme: "codara-daylight", width: 960, height: 720 }),
-        shoot(name, { mode: "dark", theme: "codara-graphite", width: 320, height: 640 }), shoot(name, { mode: "light", theme: "codara-daylight", width: 320, height: 640 }),
+        shoot(name, { mode: "dark", theme: "graphite", width: 960, height: 720 }), shoot(name, { mode: "light", theme: "graphite-light", width: 960, height: 720 }),
+        shoot(name, { mode: "dark", theme: "graphite", width: 320, height: 640 }), shoot(name, { mode: "light", theme: "graphite-light", width: 320, height: 640 }),
       ]);
     }
   } finally {

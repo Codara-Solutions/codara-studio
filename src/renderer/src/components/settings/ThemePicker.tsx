@@ -13,50 +13,15 @@ const APP_THEME_META: Readonly<
     }
   >
 > = {
-  "codara-classic": {
-    label: "Codara Classic",
-    mode: "dark",
-    swatches: ["#191914", "#25241f", "#f0c419", "#f5f2e9"],
-  },
-  "catppuccin-mocha": {
-    label: "Catppuccin Mocha",
-    mode: "dark",
-    swatches: ["#1e1e2e", "#313244", "#89b4fa", "#cdd6f4"],
-  },
-  dracula: {
-    label: "Dracula",
-    mode: "dark",
-    swatches: ["#242635", "#161821", "#bd93f9", "#f6f7fc"],
-  },
-  "one-dark": {
-    label: "One Dark",
-    mode: "dark",
-    swatches: ["#282c34", "#2c313a", "#61afef", "#abb2bf"],
-  },
   graphite: {
     label: "Graphite",
     mode: "dark",
-    swatches: ["#181818", "#131313", "#818cf0", "#f0f0f0"],
+    swatches: ["#000000", "#18191b", "#8f99ff", "#f5f5f7"],
   },
-  "codara-daylight": {
-    label: "Codara Daylight",
+  "graphite-light": {
+    label: "Graphite Light",
     mode: "light",
-    swatches: ["#faf9f5", "#eae7dd", "#f0c419", "#211f1a"],
-  },
-  "github-light": {
-    label: "GitHub Light",
-    mode: "light",
-    swatches: ["#ffffff", "#eaeef2", "#0969da", "#1f2328"],
-  },
-  "rose-pine-dawn": {
-    label: "Rosé Pine Dawn",
-    mode: "light",
-    swatches: ["#faf4ed", "#f2e9e1", "#d7827e", "#575279"],
-  },
-  "catppuccin-latte": {
-    label: "Catppuccin Latte",
-    mode: "light",
-    swatches: ["#f3f5f8", "#dce0e8", "#1e66f5", "#4c4f69"],
+    swatches: ["#ffffff", "#f4f4f6", "#4f5bd5", "#111214"],
   },
 };
 

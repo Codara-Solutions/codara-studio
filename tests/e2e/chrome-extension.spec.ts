@@ -611,7 +611,7 @@ test("the Chrome extension pairs, shares one tab with agents, refuses the rest a
 // the default width; CODARA_CHROME_UPDATE_SHOTS=<dir> keeps them.
 const UPDATE_WIDTHS = [720, 1280] as const;
 
-for (const theme of ["codara-daylight", "codara-classic"] as const) {
+for (const theme of ["graphite-light", "graphite"] as const) {
   test(`an older extension is never changed by itself: Settings asks, and Update extension updates it (${theme})`, async ({}, testInfo) => {
     test.setTimeout(150_000);
     const executablePath = fullChromium();

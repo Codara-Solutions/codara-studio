@@ -119,7 +119,7 @@ async function shots(page: Page, name: string) {
   mkdirSync(SHOTS, { recursive: true });
   for (const mode of ["dark", "light"]) {
     await page.evaluate((next) => {
-      document.documentElement.dataset.theme = next === "light" ? "codara-daylight" : "codara-classic";
+      document.documentElement.dataset.theme = next === "light" ? "graphite-light" : "graphite";
       document.documentElement.dataset.themeMode = next;
       document.documentElement.classList.toggle("light", next === "light");
     }, mode);

@@ -147,7 +147,7 @@ async function prepare() {
       workspaces: [{ id: "ws-app", name: "widgets", cwd: repo, color: "#E8B45A", workers: [] }],
     }),
   );
-  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "dracula" }));
+  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "graphite" }));
   return { root, repo, logs, env };
 }
 
@@ -160,14 +160,14 @@ const jsonl = async (file: string) =>
 async function shots(page: Page, name: string, locator?: ReturnType<Page["locator"]>): Promise<void> {
   const dir = process.env.SOURCE_LANES_SHOTS;
   if (!dir) return;
-  for (const theme of ["dracula", "codara-daylight"] as const) {
+  for (const theme of ["graphite", "graphite-light"] as const) {
     await page.evaluate((value) => window.spark.preferences.set("theme", value), theme);
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
     // Colours ease between themes; the picture should show where they land.
     await page.waitForTimeout(400);
     await (locator ?? page).screenshot({ path: join(dir, `${name}-${theme}.png`) });
   }
-  await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
+  await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
 }
 
 test("an agent starts from Source Control, another reviews it, and the findings go back to its writer", async () => {

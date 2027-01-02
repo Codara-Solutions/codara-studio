@@ -324,7 +324,8 @@ async function rootTokens(page: Page) {
 test("the look shows as much as before, and Graphite survives a restart", async () => {
   test.skip(process.platform !== "linux", "measured on the Linux virtual display");
   test.setTimeout(180_000);
-  const fixture = await prepare("dracula");
+  // A theme of an earlier version: it opens as the light one.
+  const fixture = await prepare("codara-daylight");
   let app: ElectronApplication | null = null;
   try {
     let page: Page;
@@ -378,23 +379,22 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     expect(clearance, "last column clears the scrollbar").toBeGreaterThanOrEqual(-0.5);
 
     // The rail, folder and selected worktree each have their own tone.
-    const workspaceAccent = (await rootTokens(page)).accent;
-    expect(workspaceAccent).not.toBe("#818cf0");
+    expect(await rootTokens(page)).toMatchObject({ theme: "graphite-light", accent: "#4f5bd5", bg: "#ffffff" });
     let settings = await openAppearance(page);
     await settings.getByRole("button", { name: "Use Graphite theme" }).click();
     await expect.poll(async () => (await rootTokens(page)).theme).toBe("graphite");
-    await expect.poll(async () => (await rootTokens(page)).accent).toBe("#818cf0");
+    await expect.poll(async () => (await rootTokens(page)).accent).toBe("#8f99ff");
     await expect(settings.getByRole("button", { name: "Use Graphite theme" })).toHaveAttribute("aria-pressed", "true");
     await closeSettings(page);
-    await expect(page.locator(".xterm-host:visible").first()).toHaveCSS("background-color", "rgb(28, 29, 32)");
+    await expect(page.locator(".xterm-host:visible").first()).toHaveCSS("background-color", "rgb(0, 0, 0)");
     const start = page.locator(".spark-tabbar-session:visible").first();
-    await expect(start).toHaveCSS("background-color", "rgb(36, 36, 36)");
+    await expect(start).toHaveCSS("background-color", "rgb(35, 36, 40)");
     await start.hover();
-    await expect(start).toHaveCSS("background-color", "rgb(48, 48, 48)");
+    await expect(start).toHaveCSS("background-color", "rgb(48, 49, 53)");
     const clients = page.locator('[data-workspace-group-id="group-clients"]');
-    await expect(clients).toHaveCSS("background-color", "rgb(30, 30, 30)");
+    await expect(clients).toHaveCSS("background-color", "rgb(35, 36, 40)");
     await expect(page.locator(".spark-workspace-folder-label").first()).toHaveCSS("text-transform", "none");
-    await expect(page.locator('[data-workspace-id="wt-billing"][data-active]')).toHaveCSS("background-color", "rgb(48, 48, 48)");
+    await expect(page.locator('[data-workspace-id="wt-billing"][data-active]')).toHaveCSS("background-color", "rgb(48, 49, 53)");
     await expect(page.locator('[data-workspace-id="ws-orbit"] .spark-workspace-tile'))
       .toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     const selectedIcon = '[data-workspace-id="ws-orbit"] .spark-workspace-tile';
@@ -409,7 +409,7 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     await toggle.click();
     await expect(toggle).toBeChecked();
     await closeSettings(page);
-    await expect(page.locator(coloredIcon)).toHaveCSS("color", "rgb(171, 171, 171)");
+    await expect(page.locator(coloredIcon)).toHaveCSS("color", "rgb(166, 167, 175)");
     expect(await iconColor()).not.toBe(tinted);
     await expect(page.locator(selectedIcon)).toHaveCSS("color", selectedColor);
     expect(await iconColor()).not.toBe(selectedColor);
@@ -424,22 +424,22 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     app = null;
     ({ app, page } = await launch(fixture));
     await expect.poll(async () => (await rootTokens(page)).theme).toBe("graphite");
-    await expect.poll(async () => (await rootTokens(page)).accent).toBe("#818cf0");
-    expect((await rootTokens(page)).bg).toBe("#181818");
+    await expect.poll(async () => (await rootTokens(page)).accent).toBe("#8f99ff");
+    expect((await rootTokens(page)).bg).toBe("#000000");
 
-    await expect(page.locator(coloredIcon)).toHaveCSS("color", "rgb(171, 171, 171)");
+    await expect(page.locator(coloredIcon)).toHaveCSS("color", "rgb(166, 167, 175)");
     settings = await openAppearance(page);
     const restored = settings.getByRole("switch", { name: label });
     await expect(restored).toBeChecked();
-    await settings.getByRole("button", { name: "Use Dracula theme" }).click();
-    await expect.poll(async () => (await rootTokens(page)).theme).toBe("dracula");
-    await expect.poll(async () => (await rootTokens(page)).accent).toBe(workspaceAccent);
+    await settings.getByRole("button", { name: "Use Graphite Light theme" }).click();
+    await expect.poll(async () => (await rootTokens(page)).theme).toBe("graphite-light");
+    await expect.poll(async () => (await rootTokens(page)).accent).toBe("#4f5bd5");
     await expect(restored).toBeChecked();
-    await expect(page.locator(coloredIcon)).toHaveCSS("color", "rgb(185, 192, 218)");
+    await expect(page.locator(coloredIcon)).toHaveCSS("color", "rgb(87, 89, 97)");
     await restored.click();
     await expect(restored).not.toBeChecked();
     await closeSettings(page);
-    await expect(page.locator(coloredIcon)).not.toHaveCSS("color", "rgb(185, 192, 218)");
+    await expect(page.locator(coloredIcon)).not.toHaveCSS("color", "rgb(87, 89, 97)");
     await expect(page.locator(".spark-workspace-folder").first()).toHaveCSS("box-shadow", "none");
     await expect(page.locator(".spark-workspace-folder-label").first()).toHaveCSS("text-transform", "none");
 
@@ -566,7 +566,7 @@ test("look pictures: screens, close-ups and states", async () => {
   test.setTimeout(300_000);
   const set = process.env.LOOK_SET ?? "new";
   await mkdir(dir!, { recursive: true });
-  const fixture = await prepare(process.env.LOOK_THEME ?? "dracula");
+  const fixture = await prepare(process.env.LOOK_THEME ?? "graphite");
   let app: ElectronApplication | null = null;
   try {
     let page: Page;

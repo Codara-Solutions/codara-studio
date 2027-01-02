@@ -306,7 +306,7 @@ async function main() {
     path.join(home, "spark-settings.json"),
     JSON.stringify({ defaultShellId: "zsh", openRouterApiKey: "enc:v1:QUJDREVGRw==", openRouterModel: "openai/gpt-5.5" }),
   );
-  fs.writeFileSync(path.join(home, "spark-preferences.json"), JSON.stringify({ theme: "codara-classic", lastFolder: "/home/ann/code" }));
+  fs.writeFileSync(path.join(home, "spark-preferences.json"), JSON.stringify({ theme: "graphite", lastFolder: "/home/ann/code" }));
 
   const now = new Date(2026, 9, 15, 14, 2);
   const entries = await exporter.buildDiagnosticsEntries({
@@ -374,7 +374,7 @@ async function main() {
     assert.equal(first.breadcrumbs[0].message, "fetch https://[redacted]@example.com/repo.git for [email]");
     const settings = JSON.parse(read("settings/spark-settings.json"));
     assert.deepEqual(settings, { defaultShellId: "zsh", openRouterApiKey: "[redacted]", openRouterModel: "openai/gpt-5.5" });
-    assert.deepEqual(JSON.parse(read("settings/spark-preferences.json")), { theme: "codara-classic", lastFolder: "~/code" });
+    assert.deepEqual(JSON.parse(read("settings/spark-preferences.json")), { theme: "graphite", lastFolder: "~/code" });
     assert.equal(JSON.parse(read("system.json")).blackBox.crashDumpsFolder, "~/.codarastudio/crash-dumps");
     assert.deepEqual(JSON.parse(read("diagnostics/breadcrumbs.json")).breadcrumbs[0].message, "user [email] home ~");
     assert.equal(JSON.parse(read("diagnostics/event-loop.json")).windows[0].maxMs, 340);

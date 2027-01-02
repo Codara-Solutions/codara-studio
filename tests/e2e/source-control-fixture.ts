@@ -100,7 +100,7 @@ esac
       workspaces: [{ id: "ws-widgets", name: "widgets", cwd: repo, color: "#2AA298", workers: [] }],
     }),
   );
-  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "codara-classic" }));
+  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "graphite" }));
 
   return {
     root,
@@ -153,12 +153,12 @@ export async function shots(page: Page, name: string): Promise<void> {
   const dir = process.env.SOURCE_CONTROL_SHOTS;
   if (!dir) return;
   const panel = page.getByRole("tablist", { name: "Source Control views" }).locator("..");
-  for (const theme of ["codara-classic", "codara-daylight"] as const) {
+  for (const theme of ["graphite", "graphite-light"] as const) {
     await page.evaluate((value) => window.spark.preferences.set("theme", value), theme);
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
     await panel.screenshot({ path: join(dir, `${name}-${theme}.png`) });
   }
-  await page.evaluate(() => window.spark.preferences.set("theme", "codara-classic"));
+  await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
 }
 
 /** The rail's list, without its resize handle; the handle is dragged, as a user would. */

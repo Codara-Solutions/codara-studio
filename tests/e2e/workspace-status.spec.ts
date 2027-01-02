@@ -245,7 +245,7 @@ test("agents and the user set a workspace's status and progress note in the rail
 
     // Each status keeps its own tone in a dark and a light theme, and the
     // chip stays readable on the rail in both.
-    for (const theme of ["dracula", "github-light"] as const) {
+    for (const theme of ["graphite", "graphite-light"] as const) {
       await page.evaluate((name) => window.spark.preferences.set("theme", name), theme);
       await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
       const colors = await page.getByTestId("workspace-status-chip").evaluateAll((chips) =>

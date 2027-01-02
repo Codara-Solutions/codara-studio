@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 test("Catch-up opens as a tab and beside a terminal", async () => {
   const home = await mkdtemp(join(tmpdir(), "studio-views-"));
-  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ theme: "dracula" }));
+  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ theme: "graphite" }));
   await writeFile(join(home, "spark-state.json"), JSON.stringify({
     activeWorkspaceId: "ws-demo",
     workspaces: [{ id: "ws-demo", name: "Release", cwd: home, color: "#34D3C3", workers: [] }],

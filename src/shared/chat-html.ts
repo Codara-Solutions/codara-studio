@@ -36,16 +36,16 @@ export interface VisualColors {
 
 const COLORS: Record<VisualAppearance, VisualColors> = {
   dark: {
-    background: "#0e0d0b", panel: "#171513", panel2: "#201e1b", panel3: "#292724",
-    ink: "#f4f3f1", inkDim: "#bdbcb8", muted: "#9e9c95", rule: "#34332f", ruleStrong: "#5a5853",
-    accent: "#2aa298", onAccent: "#14110d",
-    danger: "#f8645f", ok: "#6fd07c", info: "#5dc3f5", warn: "#efb02f",
+    background: "#000000", panel: "#18191b", panel2: "#232428", panel3: "#303135",
+    ink: "#f5f5f7", inkDim: "#c6c7cd", muted: "#a6a7af", rule: "#2d2e33", ruleStrong: "#595a62",
+    accent: "#8f99ff", onAccent: "#10100e",
+    danger: "#ff8f86", ok: "#6fdcae", info: "#8ab8ff", warn: "#ffb86b",
   },
   light: {
-    background: "#faf9f5", panel: "#f3f0e9", panel2: "#eae7dd", panel3: "#ddd9cc",
-    ink: "#211f1a", inkDim: "#4a473f", muted: "#58554a", rule: "#dcd7c9", ruleStrong: "#c2bcab",
-    accent: "#2aa298", onAccent: "#14110d",
-    danger: "#c0392b", ok: "#3e7330", info: "#2e6f9e", warn: "#925c07",
+    background: "#ffffff", panel: "#f4f4f6", panel2: "#e9e9ed", panel3: "#dcdde3",
+    ink: "#111214", inkDim: "#3e4046", muted: "#5f6169", rule: "#dedfe4", ruleStrong: "#a3a5ae",
+    accent: "#4f5bd5", onAccent: "#ffffff",
+    danger: "#c22f2b", ok: "#0f7a50", info: "#1f5fc4", warn: "#ab5a00",
   },
 };
 

@@ -14,7 +14,7 @@ import { takeScreenshot } from "./screenshot";
 // request. Its row hangs under the project, folding the project hides it, a
 // drop aimed between them lands after the family, and a saved order with a
 // workspace in between is repaired on load.
-// RAIL_FAMILY_SHOTS=<dir> also saves the rail in dracula and daylight, at
+// RAIL_FAMILY_SHOTS=<dir> also saves the rail in both themes, at
 // the default and the narrowest rail width. The family checks are soft so a
 // run on an older build still saves every picture of what it does.
 
@@ -177,7 +177,7 @@ setTimeout(() => process.exit(0), 170000);
       workspaceRailOrder: workspaces.map((workspace) => workspace.id),
     }),
   );
-  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "dracula" }));
+  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "graphite" }));
 
   return {
     root,
@@ -223,13 +223,13 @@ async function setRailWidth(page: Page, width: number): Promise<void> {
 async function shots(page: Page, name: string): Promise<void> {
   const dir = process.env.RAIL_FAMILY_SHOTS;
   if (!dir) return;
-  for (const theme of ["dracula", "codara-daylight"] as const) {
+  for (const theme of ["graphite", "graphite-light"] as const) {
     await page.evaluate((value) => window.spark.preferences.set("theme", value), theme);
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
     const width = await page.locator('[data-rail-list="top"]').evaluate((node) => Math.round(node.getBoundingClientRect().width));
     await takeScreenshot(page.locator('[data-rail-list="top"]'), { path: join(dir, `${name}-${width}-${theme}.png`) });
   }
-  await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
+  await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
 }
 
 test("a worktree stays under its project: folded with it, and nothing lands between them", async () => {
@@ -309,7 +309,7 @@ test("a worktree stays under its project: folded with it, and nothing lands betw
         );
       const ghost = page.locator(".spark-workspace-reorder-ghost--visible");
       if (process.env.RAIL_FAMILY_SHOTS) {
-        for (const theme of ["dracula", "codara-daylight"] as const) {
+        for (const theme of ["graphite", "graphite-light"] as const) {
           await page.evaluate((value) => window.spark.preferences.set("theme", value), theme);
           await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
           await hold();
@@ -321,7 +321,7 @@ test("a worktree stays under its project: folded with it, and nothing lands betw
           await page.evaluate(() => window.dispatchEvent(new Event("blur")));
           await expect(ghost).toHaveCount(0);
         }
-        await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
+        await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
       }
       const release = await hold();
       await expect(ghost).toHaveCount(1);

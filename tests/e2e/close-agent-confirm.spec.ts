@@ -132,10 +132,10 @@ test("closing a working agent asks first; an idle one closes at once", async () 
     await expect(dialog).toContainText("It is still working and its work will stop.");
     await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
     await shot(page, "close-confirm-dark");
-    await page.evaluate(() => window.spark.preferences.set("theme", "codara-daylight"));
-    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe("codara-daylight");
+    await page.evaluate(() => window.spark.preferences.set("theme", "graphite-light"));
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe("graphite-light");
     await shot(page, "close-confirm-light");
-    await page.evaluate(() => window.spark.preferences.set("theme", "codara-classic"));
+    await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
 
     // Escape keeps the tab and the agent.
     await page.keyboard.press("Escape");
