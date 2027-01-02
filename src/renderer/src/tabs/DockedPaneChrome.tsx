@@ -135,7 +135,7 @@ export default function DockedPaneChrome({
           fontSize: 11,
         }}
       />
-      <button
+      {view !== "simulator" && <button
         type="button"
         className="spark-btn spark-dock-chrome__btn"
         style={btnStyle}
@@ -144,7 +144,7 @@ export default function DockedPaneChrome({
         aria-label="Undock to tab"
       >
         <UndockIcon />
-      </button>
+      </button>}
       <button
         type="button"
         className="spark-btn spark-dock-chrome__btn"

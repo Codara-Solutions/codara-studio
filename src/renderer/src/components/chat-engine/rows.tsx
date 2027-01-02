@@ -322,16 +322,27 @@ function meaningful(value: unknown): boolean {
   return value != null && value !== "" && !(typeof value === "object" && !Object.keys(value).length);
 }
 
-/** The device an agent's call opened, null for any other call. */
-function openedDevice({ mcp }: ToolItem): string | null {
-  if (!mcp || !/(^|_)codara_device$/.test(mcp.tool)) return null;
-  const args: unknown = typeof mcp.arguments === "string" ? parsed(mcp.arguments) : mcp.arguments;
+/** The device this step opened, null for any other step. */
+function openedDevice(item: ChatItem): string | null {
+  if (item.type !== "tool" || item.status !== "done" || !item.mcp || !/(^|_)codara_device$/.test(item.mcp.tool)) return null;
+  const given = item.mcp.arguments;
+  const args: unknown = typeof given === "string" ? parsed(given) : given;
   const { action, id } = (args ?? {}) as { action?: unknown; id?: unknown };
   return action === "open" && typeof id === "string" ? id : null;
 }
 
 function parsed(text: string): unknown {
   try { return JSON.parse(text); } catch { return null; }
+}
+
+/** The way to the phone an agent opened in this turn. Nothing opens by itself. */
+export function OpenedPhone({ items }: { items: ChatItem[] }) {
+  const workspace = useContext(WorkspaceMenuContext);
+  const device = useMemo(() => items.map(openedDevice).filter(Boolean).at(-1), [items]);
+  if (!device || !workspace) return null;
+  return <div><button type="button" className="ce-btn" onClick={() => { workspace.open("simulator"); void openDevice(device); }}>
+    <PhoneIcon /> Show the phone
+  </button></div>;
 }
 
 function FileDiffs({ files }: { files: RecordedFile[] }) {
@@ -378,8 +389,6 @@ const ToolRow = React.memo(function ToolRow({ item }: { item: ToolItem }) {
   const expandable = toolBody(item);
   const took = item.endedAt ? item.endedAt - item.at : 0;
   const mono = item.kind === "command" && !item.detail;
-  const workspace = useContext(WorkspaceMenuContext);
-  const device = openedDevice(item);
   const line = <>
     <span className="ce-row-icon"><Icon name={TOOL_ICON[item.kind]} /></span>
     <span className="ce-row-text">
@@ -399,9 +408,6 @@ const ToolRow = React.memo(function ToolRow({ item }: { item: ToolItem }) {
     <button type="button" className="ce-row" data-status={item.status} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
       {line}
     </button>
-    {device && workspace && item.status === "done" && <button type="button" className="ce-btn ce-device" onClick={() => { workspace.open("simulator"); void openDevice(device); }}>
-      <PhoneIcon /> Show the phone
-    </button>}
     <div id={id} hidden={!open}>{open && (files.length ? <FileDiffs files={files} /> : <div className="ce-panel">
       <CopyMessageControl text={[command && "$ " + command, item.output && plainOutput(item.output)].filter(Boolean).join("\n") || pretty(item.mcp?.result ?? item.mcp?.arguments)} />
       {command && <pre className="ce-command"><span aria-hidden="true">$ </span>{command}</pre>}
