@@ -192,6 +192,8 @@ const tests = {
     assert.deepEqual(ios.typedKeys("Az 10"), [[4, true], [29, false], [0x2c, false], [0x1e, false], [0x27, false]].map(([usage, shift]) => ({ usage, shift })));
     assert.equal(ios.typedKeys("é"), null);
     assert.equal(ios.typedKeys("a@b"), null);
+    assert.deepEqual(ios.typedKeys("@.\"~", true), [[0x1f, true], [0x37, false], [0x34, true], [0x35, true]].map(([usage, shift]) => ({ usage, shift })), "on the US keyboard symbols are keys too");
+    assert.equal(ios.typedKeys("é", true), null);
   },
 
   "scrcpy: a stream cut anywhere gives whole frames, key frames with their parameters"() {
