@@ -122,11 +122,18 @@ async function startHelper(mac: Mac, udid: string, token: string, tools?: string
   throw new DeviceError(`The simulator did not start. ${started.error}`);
 }
 
-async function attach(mac: Mac, udid: string, device: Device, tools?: string): Promise<DeviceSession> {
+async function attach(mac: Mac, udid: string, device: Device, tools?: string, answerMs = ANSWER_MS): Promise<DeviceSession> {
   const token = randomBytes(32).toString("hex");
   const { channel, port, booted } = await startHelper(mac, udid, token, tools);
   const headers = { Authorization: `Bearer ${token}` };
-  const connect = (): Promise<Duplex> => mac.forwardOut("127.0.0.1", port, { address: "127.0.0.1", port: 0 });
+  const connect = (): Promise<Duplex> => new Promise((resolve, reject) => {
+    let late = false;
+    const timer = setTimeout(() => { late = true; reject(new DeviceError("The simulator did not answer.")); }, answerMs);
+    mac.forwardOut("127.0.0.1", port, { address: "127.0.0.1", port: 0 }).then((socket) => {
+      if (late) socket.destroy();
+      else resolve(socket);
+    }, reject).finally(() => clearTimeout(timer));
+  });
   const get = async (path: string, signal?: AbortSignal): Promise<http.IncomingMessage> => {
     const socket = await connect();
     return new Promise((resolve, reject) => {
@@ -152,9 +159,11 @@ async function attach(mac: Mac, udid: string, device: Device, tools?: string): P
   };
   const ended = new Promise<void>((resolve) => channel.once("close", () => { end(); resolve(); }));
   const input = await connect().then((socket) => new Promise<WebSocket>((resolve, reject) => {
-    const opened = new WebSocket(`ws://127.0.0.1:${port}/helper/${udid}/ws`, { headers, handshakeTimeout: ANSWER_MS, createConnection: () => socket as never });
-    opened.once("open", () => resolve(opened));
-    opened.once("error", reject);
+    const opened = new WebSocket(`ws://127.0.0.1:${port}/helper/${udid}/ws`, { headers, createConnection: () => socket as never });
+    // ws's own handshakeTimeout does nothing with a createConnection.
+    const timer = setTimeout(() => { reject(new DeviceError("The simulator did not answer.")); socket.destroy(); }, answerMs);
+    opened.once("open", () => { clearTimeout(timer); resolve(opened); });
+    opened.once("error", (error) => { clearTimeout(timer); reject(error); });
   })).catch((error: unknown) => {
     closed = true;
     channel.end();
@@ -244,7 +253,7 @@ const studioHosts: Hosts = {
   get: getConnection,
 };
 
-export function iosBackend(hosts: Hosts = studioHosts, tools?: string): DeviceBackend {
+export function iosBackend(hosts: Hosts = studioHosts, tools?: string, answerMs?: number): DeviceBackend {
   const simulators = async (hostId: string): Promise<Device[]> => {
     const listed = await (await hosts.get(hostId)).exec(LIST, { quiet: true, timeoutMs: 60_000 });
     if (!listed.stdout.trimStart().startsWith("{")) return [];
@@ -274,7 +283,7 @@ export function iosBackend(hosts: Hosts = studioHosts, tools?: string): DeviceBa
       const [, hostId, udid] = /^ios:(.+):([0-9A-F-]{36})$/i.exec(id) ?? [];
       const device = hostId && (await hosts.ids()).includes(hostId) ? (await simulators(hostId)).find((candidate) => candidate.id === id) : undefined;
       if (!device) throw new DeviceError(`No device "${id}". List the devices for their ids.`);
-      return attach(await hosts.get(hostId), udid, device, tools);
+      return attach(await hosts.get(hostId), udid, device, tools, answerMs);
     },
   };
 }

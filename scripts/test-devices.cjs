@@ -335,6 +335,37 @@ exec sleep 60`, `case "$*" in *boot_completed*) [ -f "$SDK/up" ] && printf '1\\n
     sockets.close();
   },
 
+  async "a tunnel that stays silent ends the open, whether it never opens or never answers"() {
+    const udid = "E9ADFC55-0000-0000-0000-000000000000";
+    const silent = () => new Duplex({ read() {}, write(chunk, encoding, next) { next(); } });
+    let inputEnded = 0;
+    let tunnel;
+    const mac = {
+      exec: async (command) => ({ code: 0, stderr: "", stdout: command.includes("simctl list")
+        ? JSON.stringify({ devices: { "com.apple.CoreSimulator.SimRuntime.iOS-26-5": [{ udid, name: "iPhone 17", state: "Shutdown" }] } }) : "/node\n/sim\n" }),
+      ensure: async () => ({ exec(command, done) {
+        const channel = silent();
+        channel.stderr = new PassThrough();
+        channel.end = () => { inputEnded += 1; channel.destroy(); };
+        channel.push(`${JSON.stringify({ port: 1, booted: true })}\n`);
+        done(undefined, channel);
+      } }),
+      forwardOut: () => tunnel,
+    };
+    const backend = ios.iosBackend({ ids: async () => ["mac"], connected: () => true, get: async () => mac }, undefined, 50);
+    const opened = silent();
+    let open;
+    for (tunnel of [Promise.resolve(opened), new Promise((resolve) => { open = resolve; })]) {
+      const hung = new Promise((resolve) => setTimeout(resolve, 5_000, "hung").unref());
+      assert.match(String(await Promise.race([backend.open(`ios:mac:${udid}`).catch((error) => error.message), hung])), /did not answer/);
+    }
+    assert.equal(inputEnded, 2, "the helper ends too");
+    assert.equal(opened.destroyed, true);
+    const late = silent();
+    open(late);
+    await waitUntil(() => late.destroyed);
+  },
+
   async "codara_device: an agent's exit to the prompt lets its device go, a chat between turns keeps it"() {
     const backend = fakeBackend("android");
     const devices = new service.DeviceService([backend]);
