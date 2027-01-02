@@ -97,7 +97,7 @@ environment variable that Codara sets for the agent:
 
 | Set | Who sees it | What it adds |
 |---|---|---|
-| `studio` (default) | Agents you run yourself in any terminal | Browser, terminals, sessions, `codara_tab`, `codara_notify_user`, `codara_workspace_status`, `codara_workspace` in a Studio pane, the task list tools, `codara_session_search`, `codara_catch_up_read`, `codara_catch_up_pin`, `codara_open_file`, `codara_feedback_send` and the worktree tools. The board is available inside a Cora chat. |
+| `studio` (default) | Agents you run yourself in any terminal | Browser, terminals, sessions, `codara_tab`, `codara_device`, `codara_notify_user`, `codara_workspace_status`, `codara_workspace` in a Studio pane, the task list tools, `codara_session_search`, `codara_catch_up_read`, `codara_catch_up_pin`, `codara_open_file`, `codara_feedback_send` and the worktree tools. The board is available inside a Cora chat. |
 | `execute` | A Cora chat that orchestrates work | `studio`, plus orchestration, the task list tools, `codara_session_search`, the worktree tools, `codara_open_file` and `codara_feedback_send` |
 
 A Cora chat that answers directly, without workers, gets `studio` plus
@@ -840,6 +840,37 @@ relaunch, when that run or the resumed session (Claude Code and Codex keep
 their session id) writes to, closes or acts on the pane, Codara recognizes it
 as the owner again. Another agent still cannot.
 
+### iPhone simulators and Android emulators
+
+`codara_device` (socket method `device.action`) shows and drives a simulator.
+Android emulators run on this computer (macOS or Linux), without a window, from its own Android
+SDK. iPhone simulators run on a Mac with Xcode and Apple silicon that Codara
+reaches over SSH. It is refused to a Cora run on an imported pull request from
+an untrusted source.
+
+| `action` | What it does |
+|---|---|
+| `list` | The devices, and notes on what was not asked. Only connected Macs answer; `machine` names one to connect. |
+| `open` | Starts the device or joins a running one. `shutsDownOnClose` says which. |
+| `look` | The picture and its elements, each as `role "label"="value" x,y`. |
+| `tap`, `swipe` | At `x`, `y`, and for a swipe to `toX`, `toY`: fractions of the picture from its top left. |
+| `type` | Pastes `text` into the focused field, so any language works. A newline at the end presses Enter. |
+| `home`, `rotate` | The Home button, and a turn between portrait and landscape. A turned iPhone keeps an upright picture with the app on its side. |
+| `close` | Lets the device go. |
+
+A device Codara started shuts down once the last chat, run or process that
+opened it closes it or ends, and when Codara quits or loses the Mac. On a Mac
+that several Studios use, it shuts down with the last of them. One that was
+already running is left running. An agent in a terminal ends when it exits to
+the prompt; a chat keeps its device between turns.
+
+The first `open` fetches pinned, checksummed tools: scrcpy-server (0.7 MB,
+into `<codara home>/device-tools`), or serve-sim on the Mac (3 MB, into
+`~/.codara/device-tools`, plus Node, 58 MB, when the Mac has none from version
+22 on). The Mac's helper listens on its loopback only, wants a token, and is
+reached through the SSH connection. In the app, `src/main/devices/` offers the
+same actions and a live H.264 stream (`src/shared/devices.ts`).
+
 ### Dev servers
 
 `codara_terminal_servers` (socket method `terminal.servers`) is in every set
@@ -943,7 +974,7 @@ macOS. These tasks have no separate tab or Studio inbox reply.
 | `codara_session_run` | Runs one `brief` and waits for the answer. Studio can infer the runtime from `model`. The same harness permission applies. With `autoClose` on by default, Studio closes the session only after a verified answer with no further input. Check `closed` and any `closeError`. |
 | `codara_session_wait` | Waits for any session in `ids` to finish, fail, close or need you. Set `mode: "all"` to wait for all of them. |
 | `codara_session_status` | Returns a session's current result by `id`, or lists sessions newest first with messages cut to 500 characters. A [tab link](#naming-a-session-by-its-tab), tab id or pane id also works. Sessions started elsewhere show the same details as `codara_session_list_all`. |
-| `codara_session_message` | Sends a follow-up to a session you started, as a new turn, and clears its previous answer. |
+| `codara_session_message` | Sends a follow-up to a session you started, as a new turn, and clears its previous answer. A session that works in Chat gets it within its current turn. |
 | `codara_session_interrupt` | Requests a stop for your session's active turn by `as-` id. Wait to confirm the turn ended. The session stays open. |
 | `codara_session_close` | Closes your idle session by `as-` id and lists it under Finished in Subagents. Refuses active work and pending prompts, and in a terminal also drafts or a changed conversation. |
 
@@ -1266,9 +1297,11 @@ Only in `studio` outside a Cora chat (a Cora run announces its own outcome).
 | Tool | What it does |
 |---|---|
 | `codara_present` | Show a card in the calling pane's Chat or beside its Terminal. `title` is required and `type` picks the card. **numbers** (default): a comparison with `columns`, optional `unit` and `rows` of `label` and `values`; `quantities` turn unit rates into an editable calculator. **bar**, **line**, **area**, **pie**: the same `rows` and `columns` as x labels and series, with `null` for a gap (pie takes one column and 2 to 8 rows; bar up to 40 rows, line and area up to 200; up to 8 series). **table**: `columns` and `rows` of `cells`, up to 12 by 200. **diagram**: `mermaid` source. **gallery**: 1 to 12 `images` with `path` and `caption`. **compare**: two `images`, before then after. **choices**: a `prompt` and 2 to 8 `options` with `label` and `description`; the pick arrives as the user's next message, `<title>: <label>`, so end the turn after it. While the agent works, or when the composer holds a draft, the pick waits in the composer. Images must be PNG, JPEG, GIF, WebP or AVIF files of up to 4 MB inside the caller's local workspace or the temporary folder; a link that leaves it, a hidden credential path and SSH workspaces are refused. The card shows a workspace file as it is when opened, and keeps a copy of a temporary one (up to 3 MB together). An invalid call answers with the field to fix. Cards are saved in `chat-visuals/` under Codara's home, owner-only, and come back with the agent's session after a pane close or restart: 100 per session, 1,000 and 256 MB in all. Past that the oldest cards of closed sessions go first and leave their title. Removing a card, or deleting the session, deletes it. No markup or script runs. |
+| `codara_request_secret` | Asks the user for a secret: `name`, `reason`, `file` and an optional https `link` to where it is found. The message box of the pane's Chat, or a box beside its Terminal, takes the value and Studio writes `NAME=value` to the file, owner-only, changing nothing else in it. The call waits up to 10 minutes and answers only that the name was saved in the file, skipped or not answered. The box names the real file with links followed, and says so when it is outside the workspace. Refused: a file git tracks or does not ignore, a name that is not an env file (`.env`, `.env.*`, `*.env`, `.dev.vars`), SSH workspaces, and values of several lines or with quotes that programs read differently. The value is not in the result, the saved card, the log, a notification or what the phone gets. **It is not hidden from the agent's tools:** an agent that may read the file can open it, git is the only upload checked, and a process of yours can read it too. On Windows it always refuses for now. Some programs expand a `$` in a value even inside quotes, so a value with one can read back different. In a development build the `app.*` tools can read the box while you type. |
 | `codara_html_preview` | Optional, for drawings and pages with their own CSS. Renders a page out of sight at the chat's width and returns pictures in light and dark, its height, its text and its console messages. Nothing is shown to the user. Takes `html`, or `path` to an HTML file in the agent's folder or the temporary folder. |
 | `codara_html_render` | Shows the page in the calling pane's Chat, live and as tall as its content, and keeps it with the session. Same `html` or `path`, plus `title`. `guide: true` returns how to write a page and draws nothing. The page is checked first: a broken one is not shown, the answer lists what is wrong, and `edits` (`[{find, replace}]`) fixes the last page without sending it again. See [HTML visuals and MCP Apps](#html-visuals-and-mcp-apps). |
 | `codara_home_widget` | Makes and changes widgets on the user's Home page. `action` **list** returns their widgets and the guide to writing one; **save** adds one (`name`, and `html` or `path`) or changes the one with `id`, and returns pictures in light and dark and the console messages; **read** returns a page. See [Home widgets](#home-widgets). |
+| `codara_wait` | Only for Claude in Chat, the one agent that wakes by itself when its background work ends. Called before a turn ends: `taskIds` names the background commands it waits for and `for` says what they are. While one runs, Chat reads "Waiting for ..., continues by itself" and the rail keeps the agent at work. Without the call Studio guesses: a command counts unless it looks like a dev server or a watcher. |
 | `codara_notify_user` | Sends a Codara notification from the agent's own pane: `done` when it finished a long task, `needs_input` when it is blocked on you. Clicking it opens the pane, and nothing shows while you are already looking at that pane. When Codara already reads the agent's own turn signals in that pane (Claude Code hooks or status reports, the Codex notify program or its session file), the call returns `published: false` with `reason: "announced_by_codara"`, because an alert sent mid-turn would arrive before the real end and displace the exact one. Otherwise it shares the pane's notification key with Codara's own end-of-turn alert, so the two arrive as one. At most one per kind every 5 seconds. An agent outside a Codara terminal, or with Codara closed, gets `published: false` back rather than an error. |
 
 ### HTML visuals and MCP Apps
@@ -1592,6 +1625,7 @@ In `studio` outside a Cora chat and in `execute`.
 
 | Tool | What it does |
 |---|---|
+| `codara_watch_pull_request` | Wakes the calling agent when the pull request at `url` needs something: checks failed or all passed, a comment, a review, a conflict, merged or closed. It says who wrote, never what. The signed-in account's own comments and replies are left out, since agents write with it too. Survives a restart of Studio; `stop: true` ends it |
 | `codara_session_search` | Searches Claude Code, Codex, Grok and Pi messages and Antigravity titles and previews in Codara's local [session index](./agent-session-search.md). `query` is the words to find (at most 200 characters), `limit` the number of sessions (default 8, at most 20). Each result has the agent, session id, title, folder, last use, message count and an excerpt of at most 240 characters; a kept copy (a session whose file the agent removed, kept only with **Keep sessions the agent removed** on) also has a `kept` note saying it cannot be resumed. Read-only. |
 | `codara_catch_up_read` | The calling agent's own notes in the user's [Catch-up panel](./shortcuts-and-settings.md), and what the user did with each: `openAsks` (the asks still open, each with a short `id`, stable for the session and the ask, its `text`, `explainMoreAskedAt` when Explain more was asked, and `userReplied` when the user wrote since: the agent's next report closes it unless it asks it again) and `notes`, newest first, each with `kind` (ask or report), `text`, `state` (`showing` or `got it`), `at`, and `gotItAt` and `explainMoreAskedAt` when set. Only the notes of the terminal pane the agent runs in, and none from an earlier session in that pane (before a `/clear`, or before the agent left the pane and another started); at most 30 notes and 2 kB, `omitted` counting the rest (reports go first, then open asks are cut to fewer words, so 20 open asks all keep their ids). An ask stays open until the user answers it or the agent writes a line `Withdrawn: <ask or id>`, so an agent states it once and does not repeat it. No arguments. Read-only: Codara pushes none of this to the agent. Only for agents in the user's own terminals, not in `execute`. |
 | `codara_catch_up_pin` | Optional in a Studio terminal session with Catch-up on. Set `kind` to `decision`, `blocker`, `next` or `snippet` and send `text` (up to 400 characters). An optional `copy` field shows a literal value up to 2,048 characters. Copy uses that value or the note itself. One note per session, replaced in place. Send `kind: "clear"` to remove it. Only the user can press Copy. |

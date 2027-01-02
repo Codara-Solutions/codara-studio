@@ -12,9 +12,12 @@ import { createPaneConversations } from "./agent-pane-conversation";
 import { latestSessionStart, subscribeSessionBinds } from "./agent-session-registry";
 import { createSessionTitleCache } from "./agent-session-titles";
 import { readTranscriptTitles } from "./agent-sleep-summary";
-import { chatInPane } from "./chat-engine/studio-panes";
+import { chatInPane, onChatEvent, openChats } from "./chat-engine/studio-panes";
+import { getTrustedMainWindow } from "./main-window-trust";
 import { activeWindow } from "./notify/deliver";
 import * as pty from "./pty-manager";
+import { holdUntilRendererReady } from "./renderer-readiness";
+import { followSettled, rememberSettled } from "./settled-agents";
 import { terminalAgentActivitySnapshot } from "./terminal-agent-notify";
 
 function accountProfileId(entry: TerminalAgentActivity): string | null {
@@ -54,9 +57,29 @@ export function agentBoardActivity(): TerminalAgentActivity[] {
   });
 }
 
+async function tellWindow(paneId: string, settled: boolean): Promise<boolean> {
+  // One that loads has no listener yet, and then sends the list it had.
+  if (!getTrustedMainWindow() || !(await holdUntilRendererReady().then(() => true, () => false))) return false;
+  const contents = getTrustedMainWindow()?.webContents;
+  if (!contents || contents.isDestroyed()) return false;
+  contents.send("agent-board:settle", { paneId, settled });
+  return true;
+}
+
+let settle: ReturnType<typeof followSettled> | null = null;
+
+/** False: no window is there to keep it. */
+export const settleAgentFromPhone = async (paneId: string, settled: boolean): Promise<boolean> => (await settle?.(paneId, settled)) ?? false;
+
 export function registerAgentBoardIpc(handle: IpcHandle): void {
+  settle = followSettled({
+    events: onChatEvent,
+    paneOf: (chatId) => openChats().find((chat) => chat.id === chatId)?.paneId ?? null,
+    tell: tellWindow,
+  });
   handle("agentBoard:activity", async () => agentBoardActivity());
   handle("agentBoard:finishedPanes", async () => closableFinishedPanes());
+  handle("agentBoard:settled", async (_e, paneIds: unknown) => rememberSettled(paneIds));
   onAgentBoardChanged(() => {
     const win = activeWindow();
     if (!win || win.webContents.isDestroyed()) return;

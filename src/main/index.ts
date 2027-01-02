@@ -52,6 +52,7 @@ import { setManagedGrokConfigTransform } from "./orchestration/cli-account-homes
 import { runGlobalConfigCleanup } from "./global-config-cleanup";
 import { registerPreviewBridge } from "./preview-bridge";
 import { routeGuestPopups } from "./guest-popups";
+import { keepKeysFromFrames } from "./secret-request/open";
 import { isFreshPartition } from "../shared/browser-partition";
 import { openLinkFromApp } from "./open-link";
 import { registerVisualScheme, visualNavigation } from "./chat-visuals/html-frame";
@@ -1006,7 +1007,7 @@ function createWindow(): void {
     minHeight: 480,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: "#0e0d0b",
+    backgroundColor: "#181818",
     title: "Codara Studio",
     icon: windowIcon,
     // WindowChrome draws the Linux and Windows controls in the tab row so
@@ -1055,6 +1056,7 @@ function createWindow(): void {
   // is trusted the moment the renderer can send it, while the fail-closed
   // initial state keeps a forged in-page URL (pushState) from ever qualifying.
   registerTrustedMainWindow(windowForEvents);
+  keepKeysFromFrames(windowContents);
   // A new window (macOS recreates it from the dock) has no mounted renderer
   // yet, and a closed one has none at all: terminal and preview ops wait.
   markRendererNotReady();
@@ -2331,6 +2333,11 @@ app.on("before-quit", (event) => {
       const scrollback = flushTerminalScrollback().catch(() => undefined);
       // Beside the drains below, which together leave no room for a third wait.
       const chats = closeAllChats(2_500).catch(() => undefined);
+      // Simulators Studio booted. One that takes longer still ends with this process.
+      const devices = Promise.race([
+        import("./devices").then((m) => m.closeDevices()).catch(() => undefined),
+        new Promise((resolve) => setTimeout(resolve, 2_500)),
+      ]);
       // Drain orchestration-owned workers and all provider sessions before the
       // broad PTY sweep. This drain is single-flight and bounded (≤2s), leaving
       // room for graceful PTY teardown inside the 5s hard-exit fallback.
@@ -2342,6 +2349,7 @@ app.on("before-quit", (event) => {
       // the 5s hard-exit fallback above. See disposeAllGraceful.
       await pty.disposeAllGraceful();
       await chats;
+      await devices;
       await import("./session-search/service")
         .then((m) => m.stopSessionSearch())
         .catch(() => undefined);

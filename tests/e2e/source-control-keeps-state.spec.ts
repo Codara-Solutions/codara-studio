@@ -66,7 +66,7 @@ async function prepare(): Promise<Fixture> {
   );
   await writeFile(
     join(home, "spark-preferences.json"),
-    JSON.stringify({ gitAutoFetchEnabled: false, theme: "codara-classic", onboardingDone: true }),
+    JSON.stringify({ gitAutoFetchEnabled: false, theme: "graphite", onboardingDone: true }),
   );
   return {
     root,

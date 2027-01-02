@@ -16,6 +16,7 @@ export async function sessionChatAction(action: string, record: AgentSessionReco
   if (status === "needs_you") return "It is waiting for the user, who answers in its panel.";
   if (action === "interrupt") return sessionChats().stop(record);
   if (action === "close" && input.autoClose && (record.chat?.userAt ?? 0) > record.startedAt) return "The user wrote to this session. It stays open.";
+  if (action === "message" && status === "working") return sessionChats().steer(record, input.text, input.limit);
   if (agentSessionLive(status)) return sessionBusy(record);
   if (action === "close") return sessionChats().close(record);
   // The process it needs counts until the message is in.

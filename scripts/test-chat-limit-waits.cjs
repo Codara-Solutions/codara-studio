@@ -74,7 +74,7 @@ const sent = (world) => world.fake.processes.flatMap((process) => process.named(
 const CONTINUES = ["Build it", "Continue where you left off."];
 const quiet = (world) => {
   assert.equal(world.registry.peekPane(world.pane)?.current.continuesAt ?? null, null);
-  assert.deepEqual(world.saved(), []);
+  assert.deepEqual(world.saved().filter((entry) => !entry.declined), []);
 };
 
 test("the time is a whole minute, a little after the reset", () => {
@@ -139,6 +139,75 @@ test("nothing is asked for without a time, or after the chat moved on", async ()
   await settle();
   assert.equal((await world.waits.ask(world.chat, bare)).ok, false);
   quiet(world);
+});
+
+test("with the setting on, a chat goes on by itself at each reset, until it is cancelled", async () => {
+  const world = await limited({ automatic: () => true });
+  assert.equal(world.chat.current.continuesAt, mod.continueTime(world.resetsAt));
+  await later(mod.continueTime(world.resetsAt) - Date.now());
+  assert.deepEqual(sent(world), CONTINUES);
+
+  hit(world, Date.now() + 5 * HOUR);
+  await settle();
+  world.waits.cancel(world.pane);
+  await settle();
+  // It sleeps, Studio restarts and the chat opens again: still cancelled.
+  await world.registry.closeAll(1_000);
+  const next = studio({ file: world.file, automatic: () => true });
+  await next.waits.load();
+  const chat = await open(next, world.pane, `${world.pane}-session`);
+  next.agent.emit({ type: "item", item: world.chat.current.items.findLast((item) => item.type === "notice") });
+  await later(6 * HOUR);
+  assert.equal(chat.current.continuesAt ?? null, null);
+  assert.deepEqual(sent(next), []);
+});
+
+test("with the setting on, an agent refused again and again right after its reset is left alone", async () => {
+  const world = await limited({ automatic: () => true });
+  await later(mod.continueTime(world.resetsAt) - Date.now());
+  for (let i = 0; i < 6; i++) { hit(world, Date.now() + MINUTE); await settle(); await later(3 * MINUTE); }
+  assert.ok(sent(world).length <= 5, `${sent(world).length} messages`);
+});
+
+test("a limit told only in words gives its reset", () => {
+  const now = Date.parse("2027-01-01T12:00:00Z");
+  const after = (message) => { const limit = mod.limitFromText(message, now); return limit && (limit.resetsAt ? limit.resetsAt - now : "unknown"); };
+  assert.equal(after("Pi: You have hit your ChatGPT usage limit (plus plan). Try again in ~90 min."), 90 * MINUTE);
+  assert.equal(after("Antigravity: RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 4m42s."), 282_000);
+  assert.equal(after("Status: RESOURCE_EXHAUSTED, Details: [map[retryDelay:42s] metadata:map[quotaResetDelay:3600s quotaResetTimeStamp:2027-01-01T14:00:00Z]]"), 2 * HOUR);
+  assert.equal(after("Status: RESOURCE_EXHAUSTED, metadata:map[quotaResetDelay:3600s quotaResetTimeStamp:soon]"), HOUR);
+  assert.equal(after("You have reached your Antigravity quota for this period."), "unknown");
+  assert.equal(after("Grok is temporarily overloaded. Please try again in a moment."), null);
+});
+
+test("a chat at work when Studio closes goes on once after the restart, one at rest or long gone does not", async () => {
+  const world = studio();
+  const chat = await open(world, "cut-pane");
+  await chat.send({ text: "Build it" });
+  world.agent.turn("cut");
+  const rest = await open(world, "rest-pane");
+  await settle();
+  assert.deepEqual(world.studio.cutOff(Date.now()).map(({ paneId }) => paneId), ["cut-pane"]);
+  assert.equal(rest.working, null);
+  await Promise.all([world.waits.close(world.studio.cutOff(Date.now())), settle()]);
+  await Promise.all([world.registry.closeAll(1_000), settle()]);
+  assert.deepEqual(world.saved().map(({ paneId }) => paneId), ["cut-pane"]);
+  assert.deepEqual(sent(world), ["Build it"], "nothing goes out while Studio closes");
+  fs.copyFileSync(world.file, `${world.file}.later`);
+
+  const next = studio({ file: world.file });
+  await next.waits.load();
+  await open(next, "cut-pane", "cut-pane-session");
+  await settle();
+  assert.deepEqual(sent(next), [mod.RESTARTED_TEXT]);
+  assert.deepEqual(next.saved(), []);
+
+  await later(2 * HOUR);
+  const morning = studio({ file: `${world.file}.later` });
+  await morning.waits.load();
+  await open(morning, "cut-pane", "cut-pane-session");
+  await settle();
+  assert.deepEqual(sent(morning), []);
 });
 
 test("Cancel, a message, Rewind and another account each end the wait", async () => {

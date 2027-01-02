@@ -43,7 +43,7 @@ test("a home with automations from an older build opens without them", async () 
     workspaces: [{ id: "ws", name: "Project", cwd, color: "#42D6C7", workers: [] }],
   }));
   await writeFile(join(home, "spark-preferences.json"), JSON.stringify({
-    gitAutoFetchEnabled: false, theme: "codara-classic", onboardingDone: true,
+    gitAutoFetchEnabled: false, theme: "graphite", onboardingDone: true,
   }));
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;

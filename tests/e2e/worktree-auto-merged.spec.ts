@@ -128,13 +128,13 @@ const saveLayout = (page: Page, workspaceId: string, tabs: unknown[]) =>
 async function shoot(page: Page, name: string) {
   if (!SHOTS) return;
   for (const [theme, id] of [
-    ["light", "codara-daylight"],
-    ["dark", "codara-classic"],
+    ["light", "graphite-light"],
+    ["dark", "graphite"],
   ] as const) {
     await page.evaluate(
       ([mode, themeId]) => {
         const root = document.documentElement;
-        root.classList.remove("light", "dark", "theme-codara-daylight", "theme-codara-classic");
+        root.classList.remove("light", "dark", "theme-graphite-light", "theme-graphite");
         root.classList.add(mode, `theme-${themeId}`);
         root.dataset.theme = themeId;
         root.dataset.themeMode = mode;

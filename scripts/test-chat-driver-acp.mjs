@@ -425,6 +425,13 @@ async function antigravity() {
   assert.deepEqual(heard().find((message) => message.method === "session/new").params, { cwd: options.cwd, mcpServers: [] });
   await studioTools();
   console.log("antigravity extensions: ok");
+
+  // It says only that the quota is used up; the account says until when, for the chat's own models.
+  const limited = await Chat.open(antigravityDriver, setup("antigravity").options);
+  await limited.run("quota");
+  await until(() => last(limited, "notice")?.limit?.resetsAt, "the reset of the quota");
+  assert.equal(last(limited, "notice").limit.resetsAt, Date.parse("2099-01-01T05:00:00Z"));
+  await limited.session.close();
 }
 
 async function omp() {

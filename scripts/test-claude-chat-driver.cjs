@@ -279,6 +279,11 @@ async function savedConversations(built) {
   assert.equal(items[1].at, Date.parse(rows[2].timestamp));
   pass("a saved conversation: tools side by side, a rewind, a steered message, an interruption, a wake and a compaction");
 
+  const stopped = { ...answer(30, null, "m8", words("You've hit your 5-hour limit")), isApiErrorMessage: true, error: "rate_limit",
+    apiErrorParams: { rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: 1_798_804_800, overageStatus: "rejected", overageDisabledReason: "out_of_credits" } } };
+  assert.deepEqual(built.readHistory([stopped], CWD).items[0].limit, { label: "5-hour limit", resetsAt: 1_798_804_800_000 });
+  pass("a chat read back from disk still knows when the limit that stopped it resets");
+
   const files = await built.subagentTranscripts(file);
   const steps = await built.withSubagents(items, CWD, async (id) => (files.has(id) ? built.readSubagent(files.get(id)) : []));
   assert.deepEqual(steps.filter((item) => item.parentId === "t3").map((item) => [item.title, item.output, item.turnId]), [["x", "a:1", `turn:${uuid(12)}`]]);

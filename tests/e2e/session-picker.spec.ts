@@ -114,11 +114,11 @@ async function writeAntigravitySummaries(fixture: Fixture, rows: [string, string
 }
 
 async function setTheme(page: Page, mode: "light" | "dark") {
-  const themeId = mode === "light" ? "codara-daylight" : "codara-classic";
+  const themeId = mode === "light" ? "graphite-light" : "graphite";
   await page.evaluate(
     ([value, id]) => {
       const root = document.documentElement;
-      root.classList.remove("light", "dark", "theme-codara-daylight", "theme-codara-classic");
+      root.classList.remove("light", "dark", "theme-graphite-light", "theme-graphite");
       root.classList.add(value, `theme-${id}`);
       root.dataset.theme = id;
       root.dataset.themeMode = value;
@@ -349,9 +349,9 @@ test("the session launcher and picker start and resume in the chosen view", asyn
         await setTheme(page, mode);
         await dialog.screenshot({ path: join(SHOTS, `launcher-${mode}.png`), animations: "disabled" });
       }
-      await page.evaluate(() => { document.documentElement.dataset.theme = "dracula"; });
+      await page.evaluate(() => { document.documentElement.dataset.theme = "graphite"; });
       await page.keyboard.press("ArrowDown");
-      await dialog.screenshot({ path: join(SHOTS, "launcher-dracula.png"), animations: "disabled" });
+      await dialog.screenshot({ path: join(SHOTS, "launcher-graphite.png"), animations: "disabled" });
       await setTheme(page, "dark");
     }
     // Its terminal is open already, so choosing Chat goes there.
@@ -1079,11 +1079,11 @@ test("screenshots in light and dark", async () => {
     await page.keyboard.press("Enter");
     await expect(picker.getByTestId("session-picker-detail").getByRole("heading")).toHaveText("Spring launch");
 
-    for (const [theme, id] of [["light", "codara-daylight"], ["dark", "codara-classic"]] as const) {
+    for (const [theme, id] of [["light", "graphite-light"], ["dark", "graphite"]] as const) {
       await page.evaluate(
         ([mode, themeId]) => {
           const root = document.documentElement;
-          root.classList.remove("light", "dark", "theme-codara-daylight", "theme-codara-classic");
+          root.classList.remove("light", "dark", "theme-graphite-light", "theme-graphite");
           root.classList.add(mode, `theme-${themeId}`);
           root.dataset.theme = themeId;
           root.dataset.themeMode = mode;

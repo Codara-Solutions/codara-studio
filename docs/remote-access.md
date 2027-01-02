@@ -32,7 +32,10 @@ A paired phone can:
   files in them. A phone cannot add the home folder itself, a disk root,
   Codara's own folder, or a folder where apps keep settings and sign-ins
   (the dot folders in your home folder, such as `~/.ssh`, and `~/Library` or
-  `AppData`). Add those on the computer if you really need them;
+  `AppData`). Add those on the computer if you really need them. With
+  `newFolder`, `workspaces.add` first makes an empty folder of that name in
+  `path`, under the same rules. An older Studio ignores `newFolder` and adds
+  `path` itself, so a phone offers it only when `chats.overview` has `groups`;
 - read git status and history, and work with GitHub pull requests and issues
   (review, publish, merge, auto-merge);
 - follow Cora runs, send messages, stop, resume and undo, and edit a run's
@@ -146,8 +149,8 @@ encrypted stream, and `production.ts` binds it to the app's live services.
 
   | Method | Answer |
   | --- | --- |
-  | `chats.overview {}` | `{ workspaces, chats, agents }`: every chat, the ones that rest too, and what a new chat of each agent can start with |
-  | `chats.open { key }` | `{ chatId }`; wakes a chat that rests |
+  | `chats.overview {}` | `{ workspaces, groups, railOrder, chats, settled, agents }`: every workspace with its colour, icon, folder, branch, the project a worktree hangs under and whether it is merged, the folders and the order of the rail, every chat, the ones that rest too, the keys of those the user settled in the Agents view, and what a new chat of each agent can start with |
+  | `chats.open { key, wake? }` | `{ chatId }`; wakes a chat that rests. An agent's own session (`as-` key) is only read, unless `wake` |
   | `chats.start { once, workspaceId, runtime, settings?, newWorktree? }` | `{ key, chatId }`; the same `once` is the same chat |
   | `chats.trust { workspaceId }` | `{}`; after the error `needs-trust`, then start again with the same `once` |
   | `chats.follow { chatId }` | `{ snapshot, pendingOnComputer }`, and `chats.event` from now on |
@@ -156,8 +159,15 @@ encrypted stream, and `production.ts` binds it to the app's live services.
   | `chats.post { chatId, clientId, text, imageIds?, skill?, steer? }` | `{ delivery }`; the same `clientId` is sent once |
   | `chats.configure { chatId, settings }` | `{}` |
   | `chats.unqueue { chatId, queuedId, once }` | `{ text, skill?, imageCount? }`; its pictures do not come back |
+  | `chats.children { chatId }` | `{ children }`: the agents this chat started, each in a chat of its own. Its `id` is the key for `chats.open` |
+  | `chats.visual { visualId, theme, at? }` | `{ text, size, version }`: a page, chart, diagram or gallery as one HTML page, in parts. An MCP App comes as JSON (`PhoneMcpApp`), and the phone is its host. `at` is where to go on. An agent wrote it: show it only in a sandboxed frame without an origin, and refuse every navigation |
+  | `chats.picture { chatId, itemId, imageId, full?, at? }` | `{ text, size, version }`: a picture of a message as a data URL, in parts as above. Small, unless `full` |
+  | `chats.app { chatId, visualId, tool, args, approved?, once? }`, or with `uri`, or with `context` | `{ value }`: what an MCP App asks of its own server. A tool that may change something answers `{ kind: "ask" }` until the user approved that call, and then needs `once` |
+  | `chats.limits {}` | `{ accounts }`: what every subscription has used of its limits |
+  | `chats.useAccount { accountId }` | `{}`; new chats of its agent use that account, as when it is picked in Studio. Antigravity has only one |
   | `chats.compact { chatId }` | `{}` |
   | `chats.close { key, force? }` | `{}`; closes its tab. Refused while the agent works, unless forced |
+  | `chats.settle { key, settled }` | `{}`; puts it under Settled in the Agents view, or takes it out. New work takes it out too |
 
   Pictures go through `files.imageUpload.*`, whose `finish` also answers with an
   `imageId` for `imageIds`. Each `chats.event { envelope }` has the next `seq`.

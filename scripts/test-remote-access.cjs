@@ -2369,6 +2369,43 @@ async function main() {
     }
   }
 
+  /* ---- a new folder for a workspace, made from the phone --------------- */
+
+  {
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codara-remote-folder-")));
+    try {
+      const codaraHome = path.join(home, "code", "studio-home");
+      fs.mkdirSync(codaraHome, { recursive: true });
+      fs.mkdirSync(path.join(home, ".ssh"));
+      const make = (parent, name) => fileMutations
+        .createPhoneWorkspaceFolder({ root: home, path: parent }, name, codaraHome)
+        .then((made) => made.path, () => null);
+      const made = path.join(home, "code", "shop");
+      check(
+        "a phone makes an empty folder for a new workspace, once",
+        (await make(path.join(home, "code"), "shop")) === made &&
+          fs.readdirSync(made).length === 0 &&
+          (await make(path.join(home, "code"), "shop")) === null,
+      );
+      const refused = [
+        await make(path.join(home, ".ssh"), "keys"),
+        await make(home, ".aws"),
+        await make(codaraHome, "remote"),
+        await make(path.join(home, "code"), "../../out"),
+      ];
+      check(
+        "a phone makes no folder where it may not open a workspace",
+        refused.every((each) => each === null) &&
+          fs.readdirSync(path.join(home, ".ssh")).length === 0 &&
+          fs.readdirSync(codaraHome).length === 0 &&
+          !fs.existsSync(path.join(home, ".aws")),
+        refused,
+      );
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  }
+
   /* ---- workspace-bound file mutations --------------------------------- */
 
   {
@@ -5256,11 +5293,13 @@ async function main() {
     exReq(3, "workspaces.add", {
       path: "/Users/e/Projects/Codara",
       name: "  Mobile  ",
+      newFolder: "phone",
     });
     await flush();
     check(
       "workspaces.add trims its display name and returns appearance metadata",
       calls.at(-1)?.[1]?.name === "Mobile" &&
+        calls.at(-1)?.[1]?.newFolder === "phone" &&
         ex.outbox.at(-1)?.result?.workspace?.color === "#2AA298",
       { call: calls.at(-1), response: ex.outbox.at(-1) },
     );

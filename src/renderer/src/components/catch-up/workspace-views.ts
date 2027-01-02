@@ -2,7 +2,7 @@ import type { CatchUpPane } from "@shared/catch-up";
 import type { KnownPullRequest } from "../../git/pullRequestWatchStore";
 import { sessionResults, type SessionResult } from "@shared/session-results";
 
-export const WORKSPACE_VIEWS = { catchUp: "Catch-up" };
+export const WORKSPACE_VIEWS = { catchUp: "Catch-up", simulator: "Simulator" };
 export type WorkspaceView = keyof typeof WORKSPACE_VIEWS;
 
 export function paneResults(pane: CatchUpPane | null) {

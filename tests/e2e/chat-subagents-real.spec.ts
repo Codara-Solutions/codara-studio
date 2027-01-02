@@ -168,7 +168,7 @@ exec "${installed("codex")}" "$@"`);
     if (!PROOF) return;
     const theme = (light: boolean) => lab.page.evaluate((on) => {
       const root = document.documentElement;
-      root.dataset.theme = on ? "codara-daylight" : "codara-classic";
+      root.dataset.theme = on ? "graphite-light" : "graphite";
       root.dataset.themeMode = on ? "light" : "dark";
       root.style.setProperty("color-scheme", on ? "light" : "dark");
       root.classList.toggle("light", on);

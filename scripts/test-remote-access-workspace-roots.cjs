@@ -115,6 +115,12 @@ async function main() {
       refusalAt < body.indexOf("setAllowedRoots("),
   );
 
+  check(
+    "a new folder is the one that becomes the workspace, not the folder around it",
+    /const selected = input\.newFolder === undefined\s*\? chosen\s*: await createPhoneWorkspaceFolder\(chosen, input\.newFolder, ownHome\);/.test(body) &&
+      body.includes("cwd: selected.path"),
+  );
+
   if (failures > 0) {
     console.log(`\n${failures} check(s) failed`);
     process.exit(1);

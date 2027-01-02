@@ -33,14 +33,14 @@ const problem = (summary: string, area: string) =>
   report({ kind: "other", source: "agent", message: `[Studio issue] ${area} · flaky · affects both\n${summary}` });
 
 async function shots(page: Page, name: string): Promise<void> {
-  for (const [theme, mode] of [["codara-classic", "dark"], ["codara-daylight", "light"]] as const) {
+  for (const [theme, mode] of [["graphite", "dark"], ["graphite-light", "light"]] as const) {
     await page.evaluate((value) => window.spark.preferences.set("theme", value), theme);
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
     const file = `${name}-${mode}.png`;
     const dir = process.env.REPORTS_SHOTS;
     await takeScreenshot(page, { path: dir ? join(dir, file) : test.info().outputPath(file), animations: "disabled" });
   }
-  await page.evaluate(() => window.spark.preferences.set("theme", "codara-classic"));
+  await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
 }
 
 test("a maintainer signs in, reads reports as plain text", async () => {

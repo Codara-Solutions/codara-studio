@@ -67,6 +67,15 @@ async function currentBranchFromFiles(cwd: string): Promise<string | null> {
   return /^[0-9a-f]{40,64}$/i.test(head) ? "" : null;
 }
 
+/** The branch this folder is on, or the short commit when it is on none, without starting git. Null when only git can tell. */
+export async function branchOrCommitFromFiles(cwd: string): Promise<string | null> {
+  const branch = await currentBranchFromFiles(cwd);
+  if (branch !== "") return branch;
+  const dirs = await gitDirsAsGitFinds(cwd).catch(() => null);
+  const head = dirs && (await fs.readFile(join(dirs.gitDir, "HEAD"), "utf8").catch(() => ""));
+  return head?.trim().slice(0, 7) || null;
+}
+
 // Variables that change which config git reads, or read it from a place that
 // can differ per checkout (a relative path is resolved from each checkout).
 const CONFIG_VARIABLES = [

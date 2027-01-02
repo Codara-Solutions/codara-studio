@@ -62,7 +62,7 @@ export function insertLeafAtLeaf(
   direction: TerminalSplit["direction"],
   movingPane: TerminalLeaf,
   position: "before" | "after",
-  options?: { rebalanceLine?: boolean },
+  options?: { rebalanceLine?: boolean; ratio?: number },
 ): PaneNode {
   if (options?.rebalanceLine && node.kind === "split" && node.direction === direction) {
     const line = flattenLeafLine(node, direction);
@@ -87,7 +87,7 @@ export function insertLeafAtLeaf(
     return {
       kind: "split",
       direction,
-      ratio: 0.5,
+      ratio: options?.ratio ?? 0.5,
       a: position === "before" ? movingPane : node,
       b: position === "before" ? node : movingPane,
     };

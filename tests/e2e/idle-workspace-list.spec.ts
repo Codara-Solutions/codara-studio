@@ -295,7 +295,7 @@ test("idle agents per workspace pictures", async () => {
   const dir = process.env.IDLE_SHOTS;
   test.skip(!dir, "set IDLE_SHOTS=<dir> to render the pictures");
   test.setTimeout(120_000);
-  const theme = process.env.IDLE_THEME ?? "codara-classic";
+  const theme = process.env.IDLE_THEME ?? "graphite";
   const width = Number(process.env.IDLE_WIDTH ?? 1280);
   const set = `${theme}-${width}`;
   await mkdir(dir!, { recursive: true });

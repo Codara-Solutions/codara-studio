@@ -88,8 +88,8 @@ test("an agent's cleanup request removes only what the user approves", async ({}
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
     await expect(page.locator('[data-workspace-id="ws-repo"]')).toBeVisible({ timeout: 30_000 });
-    await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
-    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe("dracula");
+    await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe("graphite");
 
     // The scan reads only and recommends.
     const scan = await request("worktree.cleanup", { action: "scan", callerClient: "claude-code" });

@@ -31,6 +31,7 @@ function stores(): { sessions: AgentSessions; chats: SessionChats } {
     const chats: SessionChats = new SessionChats({
       sessions: store,
       open: async (request) => (await import("./chat-engine/ipc")).openSessionChat(request),
+      makeRoom: async (chat) => (await import("./chat-engine/ipc")).makeRoomInChat(chat),
       transcript: readMessages,
       inTab: (paneId) => terminalPanePlacement(paneId) !== null,
     });

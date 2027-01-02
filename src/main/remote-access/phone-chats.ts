@@ -1,13 +1,15 @@
+import { createHash } from "node:crypto";
+import { buildRailTree, RAIL_TREE_OPTIONS } from "@shared/rail-tree";
 import { readFile } from "node:fs/promises";
-import { AGENT_SESSION_RUNTIMES } from "@shared/agent-sessions";
+import { AGENT_SESSION_RUNTIMES, isSessionPane } from "@shared/agent-sessions";
 import {
   indexOfItem, type ChatEngineRuntime, type ChatEvent, type ChatEventEnvelope, type ChatInput, type ChatItem, type ChatModel, type ChatQueued,
   type ChatResult, type ChatSnapshot,
 } from "@shared/chat-engine";
 import type { ComputerChat } from "@shared/computers";
-import type { PhoneChatAgent, PhoneChatOverview, PhoneChatSummary } from "@shared/phone-chats";
+import type { PhoneAccountLimits, PhoneChatAgent, PhoneChatChild, PhoneChatOverview, PhoneChatSummary, PhoneVisualPart } from "@shared/phone-chats";
 import type { Workspace } from "@shared/types";
-import type { OpenChat } from "../chat-engine/engine";
+import { pictureUrlIn, type OpenChat } from "../chat-engine/engine";
 import { ChatInputError, INPUT_LIMITS, parseId, parseInput, parseSendOptions, parseSettings } from "../chat-engine/ipc-input";
 import type { ComputerBackend } from "../computers/host";
 import { skillOf } from "../computers/host-session";
@@ -15,13 +17,14 @@ import { Once } from "../computers/once";
 import { catchUpEvent, eventFor, snapshotFor } from "../computers/protocol";
 import { bytes, forPhone, newestThatFit, REQUEST_BYTES, requestsThatFit, TEXT_CHARS } from "./engine-chats";
 import type { RemoteImageAttachment } from "./image-upload";
+import type { PhoneSessions } from "./phone-sessions";
 
 // Chats as Studio's own Chat has them, for a paired phone: every chat also at
 // rest, followed live, started and closed. The phone is the user's own device,
 // so it has the level "full" of src/main/computers, whose backend does the work.
 // The older chats.* methods in engine-chats.ts stay as they are.
 
-export type PhoneChatMethod = `chats.${"overview" | "open" | "start" | "trust" | "follow" | "unfollow" | "earlier" | "post" | "configure" | "unqueue" | "compact" | "close"}`;
+export type PhoneChatMethod = `chats.${"overview" | "open" | "start" | "trust" | "follow" | "unfollow" | "earlier" | "post" | "configure" | "unqueue" | "compact" | "close" | "settle" | "children" | "visual" | "picture" | "app" | "limits" | "useAccount"}`;
 
 // What a reply holds besides items and requests, so that it always fits a 1 MiB frame.
 const LIST_BYTES = 96 * 1024;
@@ -30,10 +33,18 @@ const EVENT_BYTES = 512 * 1024;
 const OVERVIEW_WORKSPACES_BYTES = 128 * 1024;
 const OVERVIEW_CHATS_BYTES = 384 * 1024;
 const OVERVIEW_MODELS_BYTES = 48 * 1024;
+const CHILDREN_BYTES = 256 * 1024;
+const PART_CHARS = 400_000;
+const PART_BYTES = 768 * 1024;
+const APP_ANSWER_BYTES = 768 * 1024;
+const APP_RUNS_KEPT = 8;
 const NAME_CHARS = 200;
 const DETAIL_CHARS = 140;
 const PICTURES_KEPT = 40;
 const FOLLOWED = 32;
+
+/** The id of a session at rest, which has no chat: reading it starts no agent. */
+const SAVED = "saved:";
 
 const GONE = { ok: false, error: "This chat is no longer open." } as const;
 const REMOVED = { ok: false, error: "This device is no longer paired." } as const;
@@ -41,16 +52,45 @@ const DONE = { ok: true, value: {} } as const;
 
 type Params = Record<string, unknown>;
 
+const record = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+
+export interface PhoneAppCalls {
+  callTool(chatId: string, visualId: string, name: string, args: Record<string, unknown>, approved: boolean): Promise<unknown>;
+  readResource(chatId: string, visualId: string, uri: string): Promise<unknown>;
+  setContext(chatId: string, visualId: string, update: Record<string, unknown>): Promise<unknown>;
+}
+
 export interface PhoneChatsDeps {
   backend: ComputerBackend;
   /** Until then the backend knows no workspace. */
   ready(): Promise<void>;
   workspaces(): readonly Workspace[];
+  /** The branch this folder is on now, when its files say it. */
+  branch(cwd: string): Promise<string | null>;
+  /** As the rail last read it: the branch a merged worktree is in, "" when unknown. */
+  mergedInto(workspaceId: string): string | undefined;
+  /** The folders they are in, and the order of the rail. */
+  organization(): Promise<Pick<PhoneChatOverview, "groups" | "railOrder">>;
   /** What a new chat of these agents can start with. */
   agents(runtimes: ChatEngineRuntime[]): Promise<PhoneChatAgent[]>;
   /** Makes a worktree of this workspace's repository, and answers with its workspace. */
   worktree(workspaceId: string): Promise<ChatResult<string>>;
   close(key: string, force: boolean): Promise<ChatResult>;
+  /** What the user settled in the Agents view, by the key of the chat. */
+  settled(): readonly string[];
+  /** False: Studio has no window that keeps it. */
+  settle(key: string, settled: boolean): Promise<boolean>;
+  sessions: PhoneSessions;
+  /** A visual as one page, in the phone's colours. Null: it is not kept, or only the computer can show it. */
+  page(visualId: string, theme: unknown): Promise<string | null>;
+  /** A picture of a message as a data URL, small or to look at closely. Null: a phone cannot show it. */
+  shrink(url: string, full: boolean): Promise<string | null>;
+  limits(): Promise<PhoneAccountLimits[]>;
+  /** New chats of its agent use this account from now on, as when it is picked in Studio. */
+  useAccount(accountId: string): Promise<ChatResult<unknown>>;
+  /** What an MCP App the phone shows asks of its own server. */
+  app: PhoneAppCalls;
   events(listener: (envelope: ChatEventEnvelope) => void): () => void;
 }
 
@@ -79,6 +119,9 @@ export class PhoneChats {
   /** One object per pairing: a start outlives its connection, but not this. */
   private readonly pairings = new Map<string, object>();
 
+  /** The answers of approved app tools, by the device and the id it gave. */
+  private readonly runs = new Map<string, Map<string, { answer: Promise<ChatResult<unknown>>; done: boolean }>>();
+
   constructor(readonly deps: PhoneChatsDeps) {
     this.once = new Once(deps.backend);
   }
@@ -91,9 +134,27 @@ export class PhoneChats {
   /** The device is no longer paired. */
   forget(device: string): void {
     this.once.forget(device);
+    this.runs.delete(device);
     this.pictures.delete(device);
     this.pairings.delete(device);
     for (const id of this.worktrees.keys()) if (id.startsWith(`${device} `)) this.worktrees.delete(id);
+  }
+
+  /** One that still runs is never forgotten, or its repeat would be a second run. */
+  runOnce(device: string, once: string, run: () => Promise<ChatResult<unknown>>): Promise<ChatResult<unknown>> {
+    const runs = this.runs.get(device) ?? new Map<string, { answer: Promise<ChatResult<unknown>>; done: boolean }>();
+    this.runs.set(device, runs);
+    const known = runs.get(once);
+    if (known) return known.answer;
+    if (runs.size >= APP_RUNS_KEPT) {
+      const oldest = [...runs].find(([, { done }]) => done);
+      if (!oldest) return Promise.resolve({ ok: false, error: "Too many tools are running. Wait for one to finish." });
+      runs.delete(oldest[0]);
+    }
+    const entry = { answer: run(), done: false };
+    runs.set(once, entry);
+    void entry.answer.finally(() => { entry.done = true; }).catch(() => undefined);
+    return entry.answer;
   }
 
   /** Studio's events are only listened to while a phone follows a chat. */
@@ -168,18 +229,55 @@ export class PhoneChats {
     return { ok: true, value: undefined };
   }
 
+  /** Any running chat a phone may follow. */
+  find(id: string): OpenChat | null {
+    return this.deps.backend.chat(id) ?? this.deps.sessions.chat(id);
+  }
+
+  async open(key: string, wake: boolean): Promise<ChatResult<{ chatId: string }>> {
+    const { backend, sessions } = this.deps;
+    const running = this.find(key);
+    if (running) return { ok: true, value: { chatId: running.id } };
+    // One the user gave a tab keeps its id, and wakes like every other tab.
+    const inTab = !isSessionPane(key) || (await backend.overview()).chats.some((chat) => chat.key === key);
+    const opened = await (inTab ? backend.open(key) : wake ? sessions.wake(key) : sessions.saved(key));
+    return opened.ok ? { ok: true, value: { chatId: opened.value.id } } : opened;
+  }
+
+  async children(chat: Pick<ChatSnapshot, "paneId" | "runtime" | "nativeSessionId">): Promise<PhoneChatChild[]> {
+    const children = await this.deps.sessions.children(chat);
+    return thatFit([...children].sort((a, b) => b.startedAt - a.startedAt).map((child): PhoneChatChild => {
+      const detail = (child.status === "working" ? child.activity : child.detail)?.replace(/\s+/g, " ").trim().slice(0, DETAIL_CHARS);
+      return {
+        id: child.id, runtime: child.runtime, title: child.title.slice(0, NAME_CHARS), status: child.status, startedAt: child.startedAt,
+        ...(child.model ? { model: child.model } : {}), ...(child.effort ? { effort: child.effort } : {}), ...(detail ? { detail } : {}),
+        ...(child.endedAt ? { endedAt: child.endedAt } : {}), ...(child.stopped ? { stopped: true } : {}),
+      };
+    }), CHILDREN_BYTES);
+  }
+
   async overview(): Promise<PhoneChatOverview> {
     const { workspaces, chats, agents } = await this.deps.backend.overview();
     const all = this.deps.workspaces();
-    const startable = await this.deps.agents(agents.map(({ runtime }) => runtime));
+    const [startable, { groups, railOrder }] = await Promise.all([this.deps.agents(agents.map(({ runtime }) => runtime)), this.deps.organization()]);
+    const { parentOf } = buildRailTree(all, railOrder, RAIL_TREE_OPTIONS);
+    const branches = new Map(await Promise.all(all.map(async ({ id, cwd, copyBranch }) =>
+      [id, (await this.deps.branch(cwd)) ?? copyBranch?.branch] as const)));
     return {
       workspaces: thatFit(workspaces.map(({ id, name }) => {
-        const copy = all.find((workspace) => workspace.id === id)?.copyBranch;
-        const parent = copy && all.find((workspace) => !workspace.copyBranch && workspace.cwd === copy.repoCwd);
-        return { id, name: name.slice(0, NAME_CHARS), ...(copy ? { branch: copy.branch } : {}), ...(parent ? { parentId: parent.id } : {}) };
+        const own = all.find((workspace) => workspace.id === id);
+        const [branch, parentId] = [branches.get(id), parentOf.get(id)];
+        const merged = own?.copyBranch && this.deps.mergedInto(id);
+        return {
+          id, name: name.slice(0, NAME_CHARS), ...(branch ? { branch: branch.slice(0, NAME_CHARS) } : {}), ...(parentId ? { parentId } : {}),
+          ...(own?.color ? { color: own.color } : {}), ...(own?.icon ? { icon: own.icon } : {}),
+          ...(own?.groupId ? { groupId: own.groupId } : {}), ...(merged === undefined ? {} : { mergedInto: merged }),
+        };
       }), OVERVIEW_WORKSPACES_BYTES),
+      groups: groups.map((group) => ({ ...group, name: group.name.slice(0, NAME_CHARS) })), railOrder,
       // The ones that run come first.
       chats: thatFit(chats.map((about) => summaryOf(about, this.deps.backend.chat(about.key))), OVERVIEW_CHATS_BYTES),
+      settled: this.deps.settled().filter((key) => chats.some((chat) => chat.key === key)),
       agents: agents.map(({ runtime, problem }) => {
         const about: Omit<PhoneChatAgent, "runtime"> = startable.find((agent) => agent.runtime === runtime)
           ?? { models: [], favourites: [], permissionModes: [], defaults: {} };
@@ -197,6 +295,8 @@ class Session implements PhoneChatSession {
   private readonly followed = new Set<string>();
   /** Chats with events that were left out while the network was behind. */
   private readonly behind = new Set<string>();
+  /** The page or picture it is fetching, until it has the last part. */
+  private page: { about: string; text: string; version: string } | null = null;
   private closed = false;
 
   constructor(private readonly chats: PhoneChats, private readonly device: string, private readonly connection: PhoneConnection) {}
@@ -207,7 +307,23 @@ class Session implements PhoneChatSession {
     this.closed = true;
     this.followed.clear();
     this.behind.clear();
+    this.page = null;
     this.chats.follows(this, false);
+  }
+
+  private async part(of: unknown[], at: number, make: () => Promise<string | null>): Promise<PhoneVisualPart | null> {
+    const about = JSON.stringify(of);
+    // The first part reads it anew; the others belong to what that one read.
+    let read = at > 0 && this.page?.about === about ? this.page : null;
+    if (!read) {
+      const text = await make();
+      if (text === null) return null;
+      read = { about, text, version: createHash("sha256").update(text).digest("base64url").slice(0, 16) };
+    }
+    let text = read.text.slice(at, at + PART_CHARS);
+    while (bytes(text) > PART_BYTES) text = text.slice(0, text.length >> 1);
+    this.page = this.closed || at + text.length >= read.text.length ? null : read;
+    return { text, size: read.text.length, version: read.version };
   }
 
   async run(method: PhoneChatMethod, params: Params): Promise<ChatResult<unknown>> {
@@ -217,13 +333,28 @@ class Session implements PhoneChatSession {
     // It may have been taken off the list meanwhile.
     if (this.closed) return GONE;
     switch (method) {
+      case "chats.limits":
+        return deps.limits().then((accounts) => ({ ok: true, value: { accounts } }), () => ({ ok: false, error: "The limits could not be read." }));
+      case "chats.useAccount": {
+        const accountId = parseId(params.accountId, "account");
+        // The text of an error can hold a path.
+        return deps.useAccount(accountId).then(empty, () => ({ ok: false, error: "The account could not be changed." }));
+      }
       case "chats.overview": return { ok: true, value: await this.chats.overview() };
       case "chats.start": return this.chats.start(this.device, params);
       case "chats.trust": return empty(await this.chats.trust(parseId(params.workspaceId, "workspace")));
       case "chats.close": return empty(await deps.close(parseId(params.key), params.force === true));
-      case "chats.open": {
-        const opened = await backend.open(parseId(params.key));
-        return opened.ok ? { ok: true, value: { chatId: opened.value.id } } : opened;
+      case "chats.settle": {
+        const key = parseId(params.key);
+        if (typeof params.settled !== "boolean") throw new ChatInputError("Invalid settled.");
+        if (!(await backend.overview()).chats.some((each) => each.key === key)) return GONE;
+        return (await deps.settle(key, params.settled)) ? DONE : { ok: false, error: "Open Codara Studio's window on the computer first." };
+      }
+      case "chats.open": return this.chats.open(parseId(params.key), params.wake === true);
+      case "chats.visual": {
+        const visualId = parseId(params.visualId, "visual");
+        const part = await this.part([visualId, params.theme ?? null], startOf(params), () => deps.page(visualId, params.theme));
+        return part ? { ok: true, value: part } : { ok: false, error: "This is no longer saved, or it is too large to send." };
       }
       case "chats.unfollow":
         this.followed.delete(parseId(params.chatId));
@@ -231,10 +362,16 @@ class Session implements PhoneChatSession {
         return DONE;
     }
 
-    const chat = backend.chat(parseId(params.chatId));
-    if (!chat) return GONE;
+    const chatId = parseId(params.chatId);
+    const session = chatId.startsWith(SAVED) ? chatId.slice(SAVED.length) : null;
+    // One at rest may have been given more work meanwhile.
+    const chat = this.chats.find(session ?? chatId);
+    if (!chat) return session === null ? GONE : this.atRest(method, session, params);
     const { id } = chat;
     switch (method) {
+      case "chats.children": return { ok: true, value: { children: await this.chats.children(chat) } };
+      case "chats.picture": return this.pictureIn(chat.id, chat.pictureUrl(...pictureOf(params)), params);
+      case "chats.app": return this.app(chat, params);
       case "chats.follow":
         // Nothing may come between the two, or an event could be missed.
         this.followed.delete(id);
@@ -281,17 +418,67 @@ class Session implements PhoneChatSession {
       return;
     }
     // Too large: the gap makes the phone follow it again, which cuts it.
-    this.connection.event(eventForPhone(envelope, this.chats.deps.backend.chat(id)) ?? catchUpEvent(id, seq + 1));
+    this.connection.event(eventForPhone(envelope, this.chats.find(id)) ?? catchUpEvent(id, seq + 1));
+  }
+
+  private async pictureIn(chatId: string, url: string | undefined, params: Params): Promise<ChatResult<unknown>> {
+    const full = params.full === true;
+    const part = url === undefined ? null
+      : await this.part([chatId, ...pictureOf(params), full], startOf(params), () => this.chats.deps.shrink(url, full));
+    return part ? { ok: true, value: part } : { ok: false, error: "This picture is not kept on the computer." };
+  }
+
+  private async app(chat: OpenChat, { visualId, tool, args, approved, once, uri, context }: Params): Promise<ChatResult<unknown>> {
+    const { app } = this.chats.deps;
+    const visual = parseId(visualId, "visual");
+    const runs = typeof tool === "string" && approved === true;
+    const ask = typeof tool === "string" ? () => app.callTool(chat.id, visual, tool, record(args), runs)
+      : typeof uri === "string" ? () => app.readResource(chat.id, visual, uri)
+      : typeof context === "object" && context !== null && !Array.isArray(context) ? () => app.setContext(chat.id, visual, record(context))
+      : null;
+    if (!ask) throw new ChatInputError("An app asks for a tool, a uri or a context.");
+    const answer = async (): Promise<ChatResult<unknown>> => {
+      try {
+        if (!chat.hasVisual(visual)) return { ok: false, error: "This app is not in this chat." };
+        const value = await ask() ?? null;
+        if (bytes(value) <= APP_ANSWER_BYTES) return { ok: true, value: { value } };
+        return { ok: false, error: runs ? "It ran, but its answer is too large to send." : "The answer is too large to send." };
+      } catch (error) {
+        // The app shows it, as on the computer.
+        return { ok: false, error: error instanceof Error && error.message ? error.message : "Request failed." };
+      }
+    };
+    // The user approved one run: a repeat after a lost answer must not be another.
+    return runs ? this.chats.runOnce(this.device, parseId(once, "request"), answer) : answer();
+  }
+
+  /** What can be read of an agent that an agent started, without starting it. */
+  private async atRest(method: PhoneChatMethod, session: string, params: Params): Promise<ChatResult<unknown>> {
+    if (method !== "chats.follow" && method !== "chats.earlier" && method !== "chats.children" && method !== "chats.picture") return GONE;
+    const saved = await this.chats.deps.sessions.saved(session);
+    // It was given more work while this waited.
+    if (this.chats.find(session)) return this.run(method, params);
+    if (!saved.ok) return saved;
+    if (method === "chats.follow") return { ok: true, value: snapshotForPhone(saved.value) };
+    if (method === "chats.children") return { ok: true, value: { children: await this.chats.children(saved.value) } };
+    const { items } = saved.value;
+    if (method === "chats.picture") return this.pictureIn(`${SAVED}${session}`, pictureUrlIn(items, ...pictureOf(params)), params);
+    const older = newestThatFit(items.slice(0, Math.max(0, indexOfItem(items, parseId(params.itemId, "message")))));
+    return { ok: true, value: { items: older.items, earlier: older.cut } };
   }
 
   drained(): void {
     for (const id of this.behind) {
-      const chat = this.chats.deps.backend.chat(id);
+      const chat = this.chats.find(id);
       if (chat) this.connection.event(catchUpEvent(id, chat.current.seq));
     }
     this.behind.clear();
   }
 }
+
+const startOf = ({ at }: Params): number => (typeof at === "number" && Number.isSafeInteger(at) && at > 0 ? at : 0);
+
+const pictureOf = ({ itemId, imageId }: Params): [string, string] => [parseId(itemId, "message"), parseId(imageId, "picture")];
 
 const empty = (result: ChatResult<unknown>): ChatResult<unknown> => (result.ok ? DONE : result);
 

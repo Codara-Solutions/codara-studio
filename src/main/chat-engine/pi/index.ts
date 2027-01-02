@@ -11,6 +11,7 @@ import {
 import { argumentText, completeApproval, lines, mcpCallText, otherArguments, REPLACES_FILE } from "../approval";
 import { DeliveryUncertainError, type ChatDriver, type ChatDriverContext, type ChatDriverSession } from "../driver";
 import { drawsPage } from "../drawing";
+import { limitFromText } from "../limit-text";
 import { agentCommand, agentOutput, AgentProcess, versionAtLeast } from "../acp/agent-process";
 import { answered } from "../acp/forms";
 import { filled, number, record, records, text, type Json } from "../acp/values";
@@ -500,7 +501,8 @@ class PiSession implements ChatDriverSession {
   private nextBlockId(): string { return `${this.users.at(-1)?.itemId ?? "u"}.${this.blocks++}`; }
 
   private notice(level: "info" | "warning" | "error", said: string, canRetry = false): void {
-    this.emitItem({ id: `notice:${randomUUID()}`, type: "notice", turnId: this.turn?.id ?? null, at: Date.now(), level, text: said, ...(canRetry ? { canRetry } : {}) });
+    const limit = level === "error" ? limitFromText(said) : null;
+    this.emitItem({ id: `notice:${randomUUID()}`, type: "notice", turnId: this.turn?.id ?? null, at: Date.now(), level, text: said, ...(canRetry ? { canRetry } : {}), ...(limit ? { limit } : {}) });
   }
 
   private write(event: Json): void {

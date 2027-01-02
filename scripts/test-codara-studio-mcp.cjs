@@ -85,6 +85,7 @@ const TERMINAL_STUDIO_TOOLS = [
   ...TERMINAL_TOOLS,
   "codara_notify_user",
   "codara_present",
+  "codara_request_secret",
   "codara_html_preview",
   "codara_html_render",
   "codara_home_widget",
@@ -97,6 +98,7 @@ const TERMINAL_STUDIO_TOOLS = [
   "codara_session_inbox",
   "codara_session_relay",
   "codara_session_search",
+  "codara_watch_pull_request",
   "codara_catch_up_read",
   "codara_catch_up_pin",
   "codara_open_file",
@@ -144,7 +146,10 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // One-shot sessions, owner controls, model hints and verbose fields add 2,600 to studio and execute.
 // The two HTML visual tools add 2,250 to studio, 1,650 of it beyond the room codara_present left: their page and theme rules are what makes a page fit the chat.
 // The home widget tool adds 800 to studio: its guide comes with action list instead.
-const LIST_BUDGET = { studio: 48_300, chat: 48_300, run: 39_000, execute: 76_300 };
+// Shorter descriptions took about 3,800 off studio. The budgets sit just above the lists, so text cannot grow back unnoticed.
+// codara_request_secret adds about 620 to studio, so an agent never has to ask for a key in the chat.
+// codara_device adds 720 to every list: simulators and emulators in one tool.
+const LIST_BUDGET = { studio: 46_240, chat: 46_240, run: 26_720, execute: 66_220 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",
@@ -340,6 +345,11 @@ function sortedEqual(actual, expected, label) {
     // Where the session runs decides how readily it draws.
     const chatStudio = await listTools(undefined, { SPARK_IN_CHAT: "1" });
     sortedEqual(chatStudio.tools, TERMINAL_STUDIO_TOOLS, "Chat has the terminal's tools");
+    // Only Claude wakes by itself, so only there can a turn end to wait.
+    const claudeChat = await listTools(undefined, { SPARK_IN_CHAT: "1" }, { clientInfo: { name: "claude-code", version: "1" } });
+    sortedEqual(claudeChat.tools, [...TERMINAL_STUDIO_TOOLS, "codara_wait"], "Claude in Chat can say it waits");
+    assert.match(claudeChat.init.instructions, /codara_wait/);
+    assert.ok(!(await listTools(undefined, {}, { clientInfo: { name: "claude-code", version: "1" } })).tools.includes("codara_wait"));
     const drawing = (roster) => roster.definitions.find((tool) => tool.name === "codara_html_render").description;
     assert.match(drawing(chatStudio), /in this conversation.*Draw unasked/, "for agents that read no instructions");
     assert.match(drawing(studio), /over the terminal's output.*Draw only when the user asks/);
@@ -457,16 +467,7 @@ function sortedEqual(actual, expected, label) {
       ["paneId"],
       "codara_terminal_close required fields mismatch",
     );
-    assert.match(
-      terminalClose.description,
-      /idempotent/,
-      "codara_terminal_close must document retry safety",
-    );
-    assert.match(
-      terminalClose.description,
-      /another run's terminal/,
-      "codara_terminal_close must document run ownership",
-    );
+    assert.strictEqual(terminalClose.annotations.idempotentHint, true, "codara_terminal_close is safe to retry");
 
     // codara_remember: the two axes a manager has to get right are which file it
     // writes to and whether it is appending or rewriting, so both are required
@@ -586,9 +587,8 @@ function sortedEqual(actual, expected, label) {
     assert.equal(byName(studio, "codara_session_run").inputSchema.properties.autoClose.default, true);
     assert.equal(delegate.inputSchema.properties.userRequestedHarness.type, "boolean");
     assert.match(delegate.inputSchema.properties.launchReason.description, /tab-ok/);
-    assert.match(delegate.inputSchema.properties.brief.description, /Lead with the task/);
     assert.match(delegate.description, /parent’s subagent list/);
-    assert.match(delegate.inputSchema.properties.workspace.description, /inherit the current agent’s folder/);
+    assert.match(delegate.inputSchema.properties.workspace.description, /approval/);
     assert.deepEqual(delegate.inputSchema.properties.runtime.enum,
       ["claude", "codex", "grok", "pi", "omp", "antigravity"]);
     assert.strictEqual(byName(studio, "codara_terminal_read").annotations.readOnlyHint, true);
@@ -642,6 +642,11 @@ function sortedEqual(actual, expected, label) {
     const cleanupTimeout = /const WORKTREE_CLEANUP_TIMEOUT_MS = (.+);/.exec(serverSource)[1];
     assert.equal(eval(cleanupTimeout.replace(/_/g, "")) < 660_000, true, "under Codex's tool limit");
     assert.match(serverSource, /rpc === "worktree\.cleanup"\) return WORKTREE_CLEANUP_TIMEOUT_MS/);
+    // The secret card waits for the user inside the client's own deadline.
+    const product = (source, name) => eval(new RegExp(`const ${name} = (.+);`).exec(source)[1].replace(/_/g, ""));
+    const secretTimeout = product(serverSource, "SECRET_TIMEOUT_MS");
+    const secretAsk = product(fs.readFileSync(path.join(__dirname, "../src/main/secret-request/requests.ts"), "utf8"), "SECRET_ASK_TIMEOUT_MS");
+    assert.ok(secretAsk < secretTimeout && secretTimeout < 660_000, "under Codex's tool limit");
     // terminal.create with a worktree: the approval card (40 s), the worktree
     // (WORKTREE_TIMEOUT_MS), the terminal (55 s), and on failure the setup
     // stop (10 s) and the rollback's removal (WORKTREE_TIMEOUT_MS), so the
@@ -677,7 +682,7 @@ function sortedEqual(actual, expected, label) {
     }
     assert.strictEqual(byName(execute, "codara_spawn_terminals").annotations.destructiveHint, true);
     assert.deepStrictEqual(byName(studio, "codara_terminal_read").inputSchema.properties.mode.enum, ["text", "screen"]);
-    assert.match(byName(studio, "codara_terminal_read").inputSchema.properties.lines.description, /default 200/);
+    assert.match(byName(studio, "codara_terminal_read").inputSchema.properties.lines.description, /default 200/i);
     assert.ok(
       byName(studio, "codara_preview_wait_for").inputSchema.properties.timeoutMs.maximum < 60_000,
       "a browser wait must end before the 60 s client timeout",

@@ -156,7 +156,10 @@ async function ipc() {
     // What Studio does with these events is test-chat-studio.cjs.
     // It asks every CLI and account on this computer.
     "./agent-choice": "export const agentsToContinueWith = async () => ['codex'];",
-    "./studio-events": "export class StudioChats { opened() {} event() {} }",
+    "./studio-events": "export class StudioChats { opened() {} event() {} cutOff() { return []; } }",
+    "../terminal-agent-notify": "export const terminalPanePlacement = () => null;",
+    "../preferences-store": "export const getPreferenceCached = () => undefined; export const onPreferenceChange = () => () => {};",
+    "../agent-session-store": "export const agentSessions = () => ({ startedBy: () => [] });",
     "../agent-hibernation": "export const chatAwaits = (...args) => { globalThis.__chat.asked = args; return globalThis.__chat.awaits ?? null; };",
     "../agent-board-signal": "export const signalAgentBoardChanged = () => {};",
     "../terminal-bridge": "export const requestTerminalOp = async () => ({ refused: null });",

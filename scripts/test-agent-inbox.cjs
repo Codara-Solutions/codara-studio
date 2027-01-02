@@ -213,6 +213,32 @@ function testDoneWorkspaceGroups(I) {
   check("empty sections have no workspace headings", I.groupInboxByWorkspace([]).length === 0);
 }
 
+function testOnlyOpenAgents(I) {
+  console.log("only open agents");
+  const asleep = { sleeping: true, status: "Sleeping", tone: "muted" };
+  const prefs = I.settleAgent(I.emptyAgentInboxPrefs(), "pane:settled", NOW);
+  const view = I.buildAgentInbox(
+    model([
+      card("pane:open"),
+      card("pane:asleep", asleep),
+      card("pane:settled", asleep),
+      card("pane:parent", asleep),
+      card("kid:asks", { source: "background", parentKey: "pane:parent", bucket: "needs-you", tone: "warn" }),
+      card("kid:asleep", { parentKey: "pane:parent", ...asleep }),
+      card("pane:quiet-parent", asleep),
+      card("kid:works", { source: "background", parentKey: "pane:quiet-parent", bucket: "working", tone: "info" }),
+      card("worktree:left", { source: "background", status: "Draft" }),
+      card("worktree:orphan", { source: "background", parentKey: "pane:gone", bucket: "working", tone: "info" }),
+    ]),
+    prefs,
+    { now: NOW, pullRequests: {} },
+  );
+  check("no sleeping agent and no worktree without a session is in a section, settled or not",
+    JSON.stringify(SECTIONS.flatMap((section) => keys(view[section])).sort()) === JSON.stringify(["pane:open", "pane:parent"]), view);
+  check("a sleeping parent shows while a subagent waits for the user", JSON.stringify(keys(view.needs.find((row) => row.card.key === "pane:parent").subagents)) === JSON.stringify(["kid:asks"]));
+  check("only sleeping agents leave the list empty", I.buildAgentInbox(model([card("pane:asleep", asleep)]), I.emptyAgentInboxPrefs(), { now: NOW, pullRequests: {} }).total === 0);
+}
+
 function testShelvesOverTime(I) {
   console.log("sections over time");
   const empty = { now: NOW, pullRequests: {} };
@@ -530,18 +556,18 @@ function testSubagents(I) {
   const rowOf = (key) => SECTIONS.flatMap((section) => view[section]).find((entry) => entry.key === key);
   const placed = SECTIONS.flatMap((section) => keys(view[section]));
   check("a subagent with its parent on the board is not a row", !placed.includes("worktree:a") && !placed.includes("worktree:b"), placed);
-  check("an orphan subagent (parent closed) stays a row", keys(view.working).includes("worktree:orphan"), keys(view.working));
+  check("a subagent whose parent is closed is not a row", !placed.includes("worktree:orphan"), placed);
   check("a parent with no subagents has none", rowOf("pane:alone").subagents.length === 0);
   check("a parent with one subagent carries it", JSON.stringify(keys(rowOf("pane:one").subagents)) === JSON.stringify(["worktree:a"]));
   check("a parent with three carries all three, in board order", JSON.stringify(keys(rowOf("pane:three").subagents)) === JSON.stringify(["worktree:c", "worktree:b", "worktree:d"]), keys(rowOf("pane:three").subagents));
   const a = rowOf("pane:one").subagents[0];
   check("a subagent row has its title, time and branch", a.title === "title worktree:a" && a.time === "4m" && a.branch === "feat/zoom-viewers", a);
-  check("Working counts main agents only", view.working.length === 3, keys(view.working));
+  check("Working counts main agents only", view.working.length === 2, keys(view.working));
   check("a subagent waiting on the user lifts its finished parent into Needs you", JSON.stringify(keys(view.needs)) === JSON.stringify(["pane:three"]), keys(view.needs));
   check("the badge counts that parent once", view.needsYou === 1, view.needsYou);
   check("the lifted parent keeps its own status word", rowOf("pane:three").status === "age", rowOf("pane:three").status);
   check("Done no longer holds it", view.done.length === 0, keys(view.done));
-  check("total counts main agents only", view.total === 4, view.total);
+  check("total counts main agents only", view.total === 3, view.total);
 
   check("no chip without subagents", I.agentInboxSubagentChip([]) === null);
   const one = I.agentInboxSubagentChip(rowOf("pane:one").subagents);
@@ -586,7 +612,7 @@ function testSubagents(I) {
   );
   const all = SECTIONS.flatMap((section) => chained[section]);
   const listed = [...keys(all), ...all.flatMap((entry) => keys(entry.subagents))].sort();
-  check("no card is lost: one under a subagent, or under itself, stays a row", JSON.stringify(listed) === JSON.stringify(["pane:p", "worktree:self", "worktree:x", "worktree:y"]), listed);
+  check("one under a subagent, or under itself, is not a row either", JSON.stringify(listed) === JSON.stringify(["pane:p", "worktree:x"]), listed);
 }
 
 async function loadPins() {
@@ -719,13 +745,15 @@ function testFoldedRows(I) {
   const SLEEP = "Stopped to save memory. Opening it resumes the conversation.";
   const cards = [
     card("pane:sleeper", { sleeping: true, status: "Sleeping", tone: "muted", message: SLEEP, says: { kind: "said", text: "Parser fixed, 14 tests pass." }, since: NOW - 2 * HOUR }),
+    // Its waiting subagent keeps the sleeper in the list.
+    card("kid:open", { parentKey: "pane:sleeper", bucket: "needs-you" }),
     card("pane:noted", { message: null, says: { kind: "said", text: "Wrote the rail note." } }),
     card("run:quiet", { source: "cora", runtime: "cora", message: null, detail: "Paused", says: null, workspaceId: "ws-c" }),
     card("pane:seen", { since: NOW - 3 * HOUR, message: "Done.", says: { kind: "said", text: "Done." } }),
   ];
   const context = { now: NOW, pullRequests: {}, branches: { "ws-a": "fix/zebra", "ws-c": null } };
   const view = I.buildAgentInbox(model(cards), I.emptyAgentInboxPrefs(), context);
-  const by = Object.fromEntries(view.done.map((row) => [row.key, row]));
+  const by = Object.fromEntries([...view.needs, ...view.done].map((row) => [row.key, row]));
   const sleeperTip = I.agentInboxRowTip(by["pane:sleeper"], true);
   check("a sleeping row's tooltip leads with its last report", sleeperTip.startsWith("Parser fixed, 14 tests pass."), sleeperTip);
   check("a sleeping row's tooltip keeps its own message and the branch", sleeperTip.includes(SLEEP) && sleeperTip.endsWith("Branch: fix/zebra"), sleeperTip);
@@ -801,6 +829,7 @@ async function main() {
   const I = await load();
   testGrouping(I);
   testDoneWorkspaceGroups(I);
+  testOnlyOpenAgents(I);
   testShelvesOverTime(I);
   testNoSnooze(I);
   testAutoSettle(I);

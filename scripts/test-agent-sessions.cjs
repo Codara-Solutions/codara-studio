@@ -302,6 +302,9 @@ function tempDir() {
   assert.match(await sessions.sessionModelRefusal(parsed("example", "pi"), async () => ["one/example", "two/example"]),
     /Unknown pi model/);
   assert.match(await sessions.sessionModelRefusal(parsed("Example", "pi"), discovered), /Unknown pi model/);
+  const bareGemini = { ...parsed("gemini-4-neon", "antigravity"), effort: "xhigh" };
+  assert.equal(await sessions.sessionModelRefusal(bareGemini, async () => ["gemini-4-neon-high", "gemini-4-neon-xhigh"]), null);
+  assert.equal(bareGemini.model, "gemini-4-neon-xhigh");
   assert.match(await sessions.sessionModelRefusal(parsed("claude-typo"), async () => []), /Valid IDs include .*claude-opus-5-5/);
   assert.match(await sessions.sessionModelRefusal(parsed("gpt-6.1-sol", "claude"), async () => []), /Unknown claude model/);
   assert.match(await sessions.sessionModelRefusal(parsed("unknown", "omp"), async () => { throw new Error("private"); }),

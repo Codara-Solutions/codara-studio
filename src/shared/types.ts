@@ -1239,44 +1239,26 @@ export type PiSubscriptionAuthEvent =
 // extend this interface — additive only, every key has a default.
 export type ThemeMode = "dark" | "light";
 
-// Curated set: five dark workbench palettes plus four light ones. Dark first,
-// then light, so the settings picker reads as two clean groups. Every id maps
-// to a `:root[data-theme="…"]` block in styles.css and a swatch in
-// SettingsDialog's APP_THEME_META.
-export type ThemePref =
-  | "codara-classic"
-  | "catppuccin-mocha"
-  | "dracula"
-  | "one-dark"
-  | "graphite"
-  | "codara-daylight"
-  | "github-light"
-  | "rose-pine-dawn"
-  | "catppuccin-latte";
-
-export const APP_THEME_IDS: readonly ThemePref[] = [
-  "codara-classic",
-  "catppuccin-mocha",
-  "dracula",
-  "one-dark",
-  "graphite",
-  "codara-daylight",
-  "github-light",
-  "rose-pine-dawn",
-  "catppuccin-latte",
-] as const;
+// One dark theme and its white opposite. Colours are in styles.css, picked by
+// the mode.
+export const APP_THEME_IDS = ["graphite", "graphite-light"] as const;
+export type ThemePref = (typeof APP_THEME_IDS)[number];
 
 export const APP_THEME_MODE: Readonly<Record<ThemePref, ThemeMode>> = {
-  "codara-classic": "dark",
-  "catppuccin-mocha": "dark",
-  dracula: "dark",
-  "one-dark": "dark",
   graphite: "dark",
-  "codara-daylight": "light",
-  "github-light": "light",
-  "rose-pine-dawn": "light",
-  "catppuccin-latte": "light",
+  "graphite-light": "light",
 };
+
+// Light themes of earlier versions, which settings files still name.
+const OLD_LIGHT_THEMES = new Set([
+  "light", "codara-daylight", "github-light", "rose-pine-dawn", "catppuccin-latte", "spark-light", "spark-daylight",
+  "cora-daylight", "paper-lantern", "frosted-glass", "sage-terminal", "solar-flare",
+]);
+
+/** The theme a saved value means. A removed one keeps its light or dark side. */
+export function normalizeTheme(value: unknown): ThemePref {
+  return value === "graphite-light" || OLD_LIGHT_THEMES.has(value as string) ? "graphite-light" : "graphite";
+}
 
 // CodeMirror 6 editor theme ids exposed in the editor settings dropdown.
 // Each id maps to an Extension in src/renderer/src/components/editor-cm/themes.ts.
@@ -1405,6 +1387,12 @@ export interface AppPreferences {
   // Codara does not make each open session ask which account to use. Never
   // set on the person's own Claude login or home.
   claudeSkipAccountPrompt?: boolean;
+  // When true (default), long chats are compacted by themselves, from 300k
+  // tokens at a quiet moment (src/main/chat-engine/auto-compact.ts).
+  compactLongChats?: boolean;
+  // When true (default), a chat stopped by a usage limit goes on by itself a
+  // little after the limit resets (src/main/chat-engine/limit-waits.ts).
+  continueAfterLimit?: boolean;
   // Keep the computer out of idle sleep (src/main/keep-awake/): "agents"
   // (default) only while a terminal agent, Cora run or worker is working, "always" while Codara is open, "off" never. The display may
   // still sleep in every mode unless keepAwakeScreenOn is on.
@@ -1665,7 +1653,7 @@ export const DEFAULT_NOTIFICATION_CHANNELS: NotificationChannelsPref = {
 export const DEFAULT_COPY_BRANCH_SETUP_COMMAND = "";
 
 export const DEFAULT_PREFERENCES: AppPreferences = {
-  theme: "codara-classic",
+  theme: "graphite",
   vimMode: false,
   editorWordWrap: "auto",
   editorTheme: "github-dark",
@@ -1684,6 +1672,8 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   browserCpuHintDismissed: false,
   claudeFollowsActiveAccount: true,
   claudeSkipAccountPrompt: true,
+  compactLongChats: true,
+  continueAfterLimit: true,
   keepAwakeMode: "agents",
   keepAwakeScreenOn: false,
   keepAwakeLidClosed: false,
@@ -1977,7 +1967,7 @@ export interface SystemResourceSnapshot {
   /** 1, 5 and 15 minute load averages; null where the OS has none (Windows). */
   loadAverage: [number, number, number] | null;
   cpuTemperatureC: number | null;
-  /** The busiest GPU. */
+  /** The load of the main graphics card; see mainGpuPercent. */
   gpuPercent: number | null;
   gpus: SystemGpuSnapshot[];
   /** Why no GPU figures are shown, when none are. */

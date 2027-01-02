@@ -67,7 +67,7 @@ async function prepare() {
       ],
     }),
   );
-  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "dracula" }));
+  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ gitAutoFetchEnabled: false, theme: "graphite" }));
   return {
     root,
     env: {
@@ -120,7 +120,7 @@ test("a lane shows its lines of code and opens the split on hover and on focus",
       if (dir) {
         const panel = page.getByRole("tablist", { name: "Source Control views" }).locator("..");
         const clip = await panel.boundingBox();
-        await page.screenshot({ path: join(dir, "lane-size-dracula.png"), clip: { x: clip!.x, y: clip!.y, width: clip!.width, height: 260 } });
+        await page.screenshot({ path: join(dir, "lane-size-graphite.png"), clip: { x: clip!.x, y: clip!.y, width: clip!.width, height: 260 } });
       }
       await page.mouse.move(0, 0);
       await expect(box).toHaveCount(0);

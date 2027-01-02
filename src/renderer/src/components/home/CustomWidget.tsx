@@ -112,7 +112,7 @@ function WidgetPage({ widget, live }: { widget: Saved; live: boolean }) {
   return <div ref={box} className="home-custom visual-frame">
     {question && <FrameQuestionBox question={question} />}
     {failed ? <Quiet retry={reload}>{failed}</Quiet>
-      : url && <iframe key={url} ref={frame} src={url} title={name} {...FRAME_ATTRIBUTES} style={{ colorScheme: theme.appearance, height, opacity: shown ? 1 : 0 }}
+      : !url ? <div style={{ height }} /> : <iframe key={url} ref={frame} src={url} title={name} {...FRAME_ATTRIBUTES} style={{ colorScheme: theme.appearance, height, opacity: shown ? 1 : 0 }}
         onLoad={() => setShown(true)} />}
   </div>;
 }

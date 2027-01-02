@@ -143,7 +143,7 @@ test("theme switches keep secondary text and workspace labels readable on raised
 
     // Include the return from a light theme to the startup palette. A folder
     // used to keep the previous theme's foreground until its color changed.
-    for (const theme of [...APP_THEME_IDS, "codara-classic"] as const) {
+    for (const theme of [...APP_THEME_IDS, "graphite"] as const) {
       await page.evaluate((id) => window.spark.preferences.set("theme", id), theme);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       const colors = await folder.evaluate(async (label) => {
@@ -378,7 +378,7 @@ async function prepareFixture(root: string) {
   );
   await writeFile(
     join(userDataDir, "spark-preferences.json"),
-    JSON.stringify({ theme: "codara-classic", glassEffects: true }),
+    JSON.stringify({ theme: "graphite", glassEffects: true }),
     "utf8",
   );
   return { userDataDir, workspaceDir };

@@ -192,7 +192,11 @@ button.ce-row:not(:disabled):hover { color: var(--ink); }
 .ce-root .chat-diff button:hover { background: var(--hover); color: var(--ink); }
 
 .ce-waiting-label { flex: none; }
+.ce-waiting-label.is-after { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.is-after + .ce-waiting-names { flex: none; }
 .ce-waiting-names { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .7; }
+.ce-root .ce-waiting-open { display: flex; align-items: center; gap: 6px; min-width: 0; border-radius: 6px; }
+.ce-root .ce-waiting-open:hover { color: var(--ink); }
 .ce-waiting > .ce-inline { margin-left: 8px; }
 /* Both marks run for as long as the agent works, and a smooth one redraws at
    the display's full rate. The steps hold them to about 30 a second. */

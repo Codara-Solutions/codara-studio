@@ -30,8 +30,8 @@ test("the glass branch picker covers translucent folder icons", async () => {
     await openChanges(page);
     const icons = page.getByTestId("change-folder").locator("img");
     await expect(icons).toHaveCount(8);
-    await page.evaluate(() => window.spark.preferences.set("theme", "dracula"));
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "dracula");
+    await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "graphite");
     const trigger = page.locator(".scm-branch-trigger");
     const panel = page.getByRole("tablist", { name: "Source Control views" }).locator("..");
     const proof = process.env.CODARA_PROOF_DIR;

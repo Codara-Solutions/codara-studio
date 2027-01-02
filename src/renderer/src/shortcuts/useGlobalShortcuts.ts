@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { findBinding, type BindingTable } from "./bindings";
 import type { CommandId } from "./commands";
+import { releaseSecretField } from "../lib/secretHold";
 import { noteCommandRan } from "../components/feature-tips/feature-usage";
 
 // Global, capture-phase keyboard dispatcher. Registers on `window` with
@@ -44,6 +45,7 @@ export function useGlobalShortcuts(
       if (!h) return;
       e.preventDefault();
       e.stopImmediatePropagation();
+      if (e.isTrusted) releaseSecretField();
       h(e);
       noteCommandRan(id);
     };

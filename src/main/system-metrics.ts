@@ -9,6 +9,7 @@ import type {
 import { runMetricCommand, TypeperfStream, typeperfNumber, type TypeperfRow } from "./system-metrics-commands";
 import {
   LinuxGpuSampler,
+  mainGpuPercent,
   MacGpuSampler,
   NoGpuSampler,
   parseWindowsGpuAdapters,
@@ -752,9 +753,7 @@ export class SystemResourceMonitor {
       const ramUsedBytes = Math.max(0, totalBytes - availableBytes);
       const load = this.platform === "win32" ? null : this.loadAverage();
       const gpus = gpuSample.gpus;
-      const busiest = gpus
-        .map((entry) => entry.utilizationPercent)
-        .filter((value): value is number => value !== null);
+      const gpuPercent = mainGpuPercent(gpus);
       if (this.cpuModel === null) this.cpuModel = cpus()[0]?.model?.trim() || "";
       this.cost.noteChildren(
         [...this.gpuSampler.childPids(), ...this.processSampler.childPids()],
@@ -771,7 +770,7 @@ export class SystemResourceMonitor {
         loadAverage:
           load && load.length >= 3 ? [load[0], load[1], load[2]].map((value) => Math.round(value * 100) / 100) as [number, number, number] : null,
         cpuTemperatureC,
-        gpuPercent: busiest.length > 0 ? roundedPercent(Math.max(...busiest)) : null,
+        gpuPercent: gpuPercent === null ? null : roundedPercent(gpuPercent),
         gpus,
         gpuUnavailableReason: gpus.length > 0 ? null : gpuSample.unavailableReason,
         ramPercent: totalBytes > 0 ? roundedPercent((ramUsedBytes / totalBytes) * 100) : 0,

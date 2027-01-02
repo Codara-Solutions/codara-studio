@@ -46,6 +46,8 @@ export class SessionChatError extends Error {
 export interface SessionChatsDeps {
   sessions: AgentSessions;
   open(request: ChatOpenRequest): Promise<ChatResult<ChatSnapshot>>;
+  /** Compacts the chat first when it has grown too long. */
+  makeRoom?(chat: OpenChat): Promise<void>;
   /** The session's chat was moved to a tab, which now decides when it closes. */
   inTab(paneId: string): boolean;
   /** The messages of a conversation whose process ended before this Studio started. */
@@ -105,7 +107,8 @@ export class SessionChats {
     id: string; runtime: AgentSessionRuntime; cwd: string; workspaceId: string; model: string | null; effort: string | null; brief: string;
     limit(): Promise<PermissionLimit | null>;
   }): Promise<{ chat: AgentSessionChat; nativeSessionId?: string }> {
-    const { id, runtime, model, effort } = input;
+    const { id, runtime } = input;
+    const { model, effort } = chatModel(input);
     const permissionMode = sessionChatMode(runtime, await input.limit());
     if (permissionMode === null) throw new SessionChatError("This agent has no mode as strict as your chat's.", true);
     const opened = await this.deps.open({
@@ -149,9 +152,32 @@ export class SessionChats {
     if (!chat) return "Its agent stopped while it was starting. Try again.";
     if (exceedsLimit(chatLimit(chat.current), allowed)) return MORE_ACCESS;
     if (!chatIsFree(chat)) return chat.current.queue.length ? "The user has messages waiting in it." : "The user is talking with it now. Try again when that turn ends.";
+    await this.deps.makeRoom?.(chat);
     // Before it goes out: the turn it starts answers this message.
     this.deps.sessions.notePrompt(record.id, text);
     return sendToChat(chat, text, "agent");
+  }
+
+  /** A message from the agent that started it, into the turn it works on. Null when it went in. */
+  async steer(record: AgentSessionRecord, text: string, limit: () => Promise<PermissionLimit | null>): Promise<string | null> {
+    const allowed = await limit();
+    const chat = chatInPane(record.id);
+    if (!chat?.current.capabilities.steer) return "It takes no message while it works. Wait for its turn to end, or stop it.";
+    if (exceedsLimit(chatLimit(chat.current), allowed)) return MORE_ACCESS;
+    const refused = await sendToChat(chat, text, "agent", true);
+    // Its turn ended first, so the message began another, which answers it.
+    if (!refused && record.turnEndedAt !== null && chat.working) this.deps.sessions.notePrompt(record.id, text);
+    return refused;
+  }
+
+  /** Opens a resting session so it can go on after its usage limit. */
+  async wake(id: string): Promise<{ refused?: string; gone?: boolean }> {
+    const record = this.deps.sessions.get(id);
+    if (!record || record.closedAt !== null) return { gone: true };
+    const request = this.opening(record);
+    if (typeof request === "string") return { refused: request };
+    const opened = await this.deps.open(request);
+    return opened.ok ? {} : { refused: opened.error };
   }
 
   async stop(record: AgentSessionRecord): Promise<string | null> {
@@ -275,6 +301,12 @@ export class SessionChats {
       paneId, at, resumed, failed: status === "error", message: status === "stopped" ? null : message, stopped: status === "stopped",
     });
   }
+}
+
+/** `agy models` and its --model put the level in the name; over ACP Antigravity has it as a setting of its own. */
+function chatModel({ runtime, model, effort }: { runtime: AgentSessionRuntime; model: string | null; effort: string | null }) {
+  const named = runtime === "antigravity" ? /^(.+)-(low|medium|high|xhigh)$/.exec(model ?? "") : null;
+  return named ? { model: named[1], effort: effort ?? named[2] } : { model, effort };
 }
 
 // An agent keeps its own model when it does not know the one asked for, and

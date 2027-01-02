@@ -163,6 +163,19 @@ test("what the user types keeps the answer, and the agent waits for that turn", 
   assert.equal(world.fake.running(), 0);
 });
 
+test("the agent can write to its session while it works, and the turn still gives one answer", async () => {
+  const it = await child();
+  it.agent.turn("t1");
+  await clock.advance(10);
+  assert.equal(await settle(chats.steer(it.record, "The bar is higher now", async () => null)), null);
+  const [steered] = it.agent.named("steer");
+  assert.match(JSON.stringify(steered), /The bar is higher now/);
+  assert.equal(it.agent.named("send").length, 1);
+  assert.equal(it.record.chat.userAt, undefined);
+  await it.turn("t1", "Done to the new bar");
+  assert.deepEqual(it.answers, ["Done to the new bar"]);
+});
+
 test("an approval reads as needs_you with its question, and goes on after the answer", async () => {
   const it = await child({ limit: "asks" });
   assert.equal(it.agent.context.request.settings.permissionMode, "auto");
@@ -184,6 +197,12 @@ test("a child never starts or goes on with more than its parent may do", async (
   assert.match(await it.follow("More", "asks"), /more without asking/);
   assert.equal(it.agent.named("send").length, 1);
   assert.equal(it.view().finalMessage, "One");
+});
+
+test("an Antigravity model named with its level starts as that model at that level", async () => {
+  const it = await child({ runtime: "antigravity", model: "gemini-4-neon-high" });
+  const { model, effort } = it.agent.context.request.settings;
+  assert.deepEqual([model, effort], ["gemini-4-neon", "high"]);
 });
 
 test("a model the agent does not take is refused, and nothing keeps running", async () => {
@@ -303,6 +322,18 @@ test("after a restart mid-turn it says so, and a message continues it", async ()
   await it.turn("t2", "Finished after all");
   assert.equal(it.view().finalMessage, "Finished after all");
   chats.deps.sessions = sessions = old;
+});
+
+test("one stopped by a usage limit is opened again to go on, unless it was closed", async () => {
+  const it = await child();
+  it.agent.turn("t1");
+  it.agent.end("t1", "error");
+  await clock.advance(IDLE_MS + 1);
+  assert.equal(it.chat, null);
+  assert.deepEqual(await settle(chats.wake(it.id)), {});
+  assert.equal(it.chat.phase, "live");
+  assert.equal(await settle(chats.close(it.record)), null);
+  assert.deepEqual(await settle(chats.wake(it.id)), { gone: true });
 });
 
 test("a closed session leaves the list, stays readable and can be continued", async () => {

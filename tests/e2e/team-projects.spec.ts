@@ -17,7 +17,7 @@ test("team projects are optional, searchable and reuse an existing workspace", a
     activeWorkspaceId: "ws-existing",
     workspaces: [{ id: "ws-existing", name: "Existing", cwd: existing, extraFolders: [docs, notes], color: "#7FB3FF", workers: [] }],
   }));
-  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ theme: "dracula" }));
+  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ theme: "graphite" }));
   await writeFile(join(docs, "Design brief.md"), "# Draft");
   const app = await electron.launch({ args: ["."], env: {
     ...process.env, HOME: home, USERPROFILE: home, SPARK_USER_DATA_DIR: home, CODARA_HOME_DIR: home, SPARK_HOME_DIR: home,

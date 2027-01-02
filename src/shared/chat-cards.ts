@@ -16,7 +16,7 @@ const TABLE_ROWS = 200;
 const TABLE_COLUMNS = 12;
 const DIAGRAM_CHARS = 20_000;
 
-class CardError extends Error {}
+export class CardError extends Error {}
 
 function refuse(message: string): never {
   throw new CardError(message);
@@ -24,7 +24,7 @@ function refuse(message: string): never {
 
 // Cells and prompts may hold line breaks and tabs, never other control
 // characters or bidi overrides that could disguise what is shown.
-function text(value: unknown, limit: number, name: string, blank = false): string {
+export function text(value: unknown, limit: number, name: string, blank = false): string {
   if (typeof value !== "string" || value.length > limit || !blank && !value.trim() ||
       /[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(value)) {
     refuse(`${name} must be ${blank ? "" : "non-empty "}plain text up to ${limit} characters.`);

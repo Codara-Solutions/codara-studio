@@ -148,6 +148,8 @@ export type ChatItem = ItemBase & (
       /** For `mcp`: which server and tool, so an MCP App can be matched. */
       mcp?: { server: string; tool: string; arguments?: unknown; result?: unknown; resourceUri?: string };
       background?: boolean;
+      /** The agent's own name for background work, as codara_wait gives it back. */
+      taskId?: string;
       /** For `subagent`: when it was last told to go on after it had ended. */
       resumedAt?: number;
       /** For `subagent`: who does the work, when the agent says so. */
