@@ -35,6 +35,7 @@ import { inputPreviewTools } from "./input";
 import { openFileTools } from "./open-file";
 import { insightPreviewTools } from "./insight";
 import { pointPreviewTools } from "./point";
+import { pullRequestTools } from "./pull-request";
 import { secretTools } from "./secret";
 import { serverTools } from "./servers";
 import { sessionSearchTools } from "./session-search";
@@ -57,6 +58,7 @@ const TABLES: readonly PreviewToolTable[] = [
   workspaceStatusTools,
   cosTaskTools,
   sessionSearchTools,
+  pullRequestTools,
   catchUpTools,
   tabTools,
   openFileTools,
