@@ -36,10 +36,10 @@ export interface VisualColors {
 
 const COLORS: Record<VisualAppearance, VisualColors> = {
   dark: {
-    background: "#000000", panel: "#18191b", panel2: "#232428", panel3: "#303135",
-    ink: "#f5f5f7", inkDim: "#c6c7cd", muted: "#a6a7af", rule: "#2d2e33", ruleStrong: "#595a62",
-    accent: "#8f99ff", onAccent: "#10100e",
-    danger: "#ff8f86", ok: "#6fdcae", info: "#8ab8ff", warn: "#ffb86b",
+    background: "#181818", panel: "#131313", panel2: "#242424", panel3: "#303030",
+    ink: "#f0f0f0", inkDim: "#bdbdbd", muted: "#ababab", rule: "#303030", ruleStrong: "#444444",
+    accent: "#818cf0", onAccent: "#10100e",
+    danger: "#ed8585", ok: "#74be99", info: "#85b7e5", warn: "#dcaf70",
   },
   light: {
     background: "#ffffff", panel: "#f4f4f6", panel2: "#e9e9ed", panel3: "#dcdde3",

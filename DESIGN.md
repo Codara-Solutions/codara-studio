@@ -20,11 +20,11 @@ writes is always reviewed, so it has a note and no control.
 
 ## Two themes (2027-01)
 
-**Chosen:** only the phone app's two themes, Graphite on true black and
-Graphite Light on white, with one fixed accent each. The owner asked for the
-same look on both. The seven other themes are gone; a saved one opens as
+**Chosen:** Graphite, in the charcoal it already had, and Graphite Light, in the
+phone app's white, with one fixed accent each. The phone's true black was tried
+here and turned down: it looks better on the phone than on a large screen. The seven other themes are gone; a saved one opens as
 Graphite or Graphite Light, whichever matches its dark or light side. The two
-quietest greys are a little stronger than on the phone, because the desktop
+quietest greys of the light one are a little stronger than on the phone, because the desktop
 also writes them on selected rows. The editor keeps its own syntax colours.
 
 ## Workspace menu and delegated tabs

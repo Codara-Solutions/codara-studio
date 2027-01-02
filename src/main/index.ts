@@ -1006,7 +1006,7 @@ function createWindow(): void {
     minHeight: 480,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: "#000000",
+    backgroundColor: "#181818",
     title: "Codara Studio",
     icon: windowIcon,
     // WindowChrome draws the Linux and Windows controls in the tab row so

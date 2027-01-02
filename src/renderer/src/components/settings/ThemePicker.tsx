@@ -16,7 +16,7 @@ const APP_THEME_META: Readonly<
   graphite: {
     label: "Graphite",
     mode: "dark",
-    swatches: ["#000000", "#18191b", "#8f99ff", "#f5f5f7"],
+    swatches: ["#181818", "#131313", "#818cf0", "#f0f0f0"],
   },
   "graphite-light": {
     label: "Graphite Light",

@@ -7,25 +7,25 @@
 
 :root {
   color-scheme: dark;
-  --theme-accent: #8f99ff;
+  --theme-accent: #818cf0;
 
-  --bg: #000000;
-  --terminal-bg: var(--bg);
-  --panel: #18191b;
-  --panel-2: #232428;
-  --panel-3: #303135;
+  --bg: #181818;
+  --terminal-bg: #1c1d20;
+  --panel: #131313;
+  --panel-2: #242424;
+  --panel-3: #303030;
 
   /* Even the quietest text needs 4.5:1 on the raised face (--panel-3).
      Keep these and the panel colors in hex for workspace accent resolution. */
-  --ink: #f5f5f7;
-  --ink-dim: #c6c7cd;
-  --muted: #a6a7af;
-  --muted-2: #9a9ca6;
+  --ink: #f0f0f0;
+  --ink-dim: #bdbdbd;
+  --muted: #ababab;
+  --muted-2: #a4a4a4;
 
   /* Rules */
-  --rule: #2d2e33;
-  --rule-strong: #595a62;
-  --rule-soft: #26272b;
+  --rule: #303030;
+  --rule-strong: #444444;
+  --rule-soft: #292929;
 
   /* Workspace accent — the exact selected hex at runtime. `--accent-text` is
      the same identity adjusted only when a small foreground needs contrast;
@@ -54,13 +54,13 @@
   --agent-tab-accent: oklch(0.78 0.15 65);
 
   /* Status */
-  --danger: #ff8f86;
+  --danger: #ed8585;
   --danger-soft: color-mix(in oklch, var(--danger) 16%, transparent);
-  --ok: #6fdcae;
+  --ok: #74be99;
   --ok-soft: color-mix(in oklch, var(--ok) 14%, transparent);
-  --info: #8ab8ff;
+  --info: #85b7e5;
   --info-soft: color-mix(in oklch, var(--info) 14%, transparent);
-  --warn: #ffb86b;
+  --warn: #dcaf70;
   /* The violet of the "In review" workspace status, distinct from every tone
      and from the workspace --accent. Named dark themes inherit this value; the
      light palettes re-tint it darker below, as they do the tone tokens. */
@@ -137,8 +137,8 @@
      same for a neutral mixed with transparent). Cartesian OKLab keeps neutral
      elevation neutral. Semantic hue-led blends below still use OKLCH so
      workspace/status accents retain their intended chroma. */
-  --hover: color-mix(in oklab, var(--ink) 5%, transparent);
-  --hover-strong: color-mix(in oklab, var(--ink) 9%, transparent);
+  --hover: color-mix(in oklab, var(--ink) 4%, transparent);
+  --hover-strong: color-mix(in oklab, var(--ink) 7%, transparent);
   --focus-ring: 0 0 0 1px var(--accent-text),
                 0 0 0 3px color-mix(in oklab, var(--accent-text) 14%, transparent);
   --shadow-1: 0 3px 8px rgb(0 0 0 / 0.13);
@@ -364,17 +364,18 @@
   --tab-group-orange: #b3530a;
 }
 
-/* The two themes, Graphite on true black and its white opposite, use the phone
-   app's colours (src/theme/colors.ts there). :root holds the dark one, and this
-   what only it needs: workspace folders a step up from the navigation, and the
+/* The two themes, charcoal Graphite and its white opposite, Graphite Light, in
+   the phone app's white. :root holds the dark one, and this what only it needs:
+   workspace folders a step up from the navigation, the message field and the
    controls over a terminal. */
 :root:not([data-theme-mode="light"]) {
-  --workspace-folder: #232428;
-  --pane-badge: #232428;
-  --pane-badge-edge: #45464d;
-  --pane-tools: #303135;
-  --pane-tools-edge: #595a62;
-  --pane-badge-hover: #3a3b40;
+  --workspace-folder: #1e1e1e;
+  --chat-field: #353535;
+  --pane-badge: #292a2e;
+  --pane-badge-edge: #404147;
+  --pane-tools: #33343a;
+  --pane-tools-edge: #4c4e55;
+  --pane-badge-hover: #37383e;
 }
 /* Keep the permanent controls on the same surface as the sidebars. */
 .spark-segmented.rail-view-switch__track {

@@ -1239,7 +1239,7 @@ export type PiSubscriptionAuthEvent =
 // extend this interface — additive only, every key has a default.
 export type ThemeMode = "dark" | "light";
 
-// The same two themes as the phone app. Colours are in styles.css, picked by
+// One dark theme and its white opposite. Colours are in styles.css, picked by
 // the mode.
 export const APP_THEME_IDS = ["graphite", "graphite-light"] as const;
 export type ThemePref = (typeof APP_THEME_IDS)[number];

@@ -383,18 +383,18 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     let settings = await openAppearance(page);
     await settings.getByRole("button", { name: "Use Graphite theme" }).click();
     await expect.poll(async () => (await rootTokens(page)).theme).toBe("graphite");
-    await expect.poll(async () => (await rootTokens(page)).accent).toBe("#8f99ff");
+    await expect.poll(async () => (await rootTokens(page)).accent).toBe("#818cf0");
     await expect(settings.getByRole("button", { name: "Use Graphite theme" })).toHaveAttribute("aria-pressed", "true");
     await closeSettings(page);
-    await expect(page.locator(".xterm-host:visible").first()).toHaveCSS("background-color", "rgb(0, 0, 0)");
+    await expect(page.locator(".xterm-host:visible").first()).toHaveCSS("background-color", "rgb(28, 29, 32)");
     const start = page.locator(".spark-tabbar-session:visible").first();
-    await expect(start).toHaveCSS("background-color", "rgb(35, 36, 40)");
+    await expect(start).toHaveCSS("background-color", "rgb(36, 36, 36)");
     await start.hover();
-    await expect(start).toHaveCSS("background-color", "rgb(48, 49, 53)");
+    await expect(start).toHaveCSS("background-color", "rgb(48, 48, 48)");
     const clients = page.locator('[data-workspace-group-id="group-clients"]');
-    await expect(clients).toHaveCSS("background-color", "rgb(35, 36, 40)");
+    await expect(clients).toHaveCSS("background-color", "rgb(30, 30, 30)");
     await expect(page.locator(".spark-workspace-folder-label").first()).toHaveCSS("text-transform", "none");
-    await expect(page.locator('[data-workspace-id="wt-billing"][data-active]')).toHaveCSS("background-color", "rgb(48, 49, 53)");
+    await expect(page.locator('[data-workspace-id="wt-billing"][data-active]')).toHaveCSS("background-color", "rgb(48, 48, 48)");
     await expect(page.locator('[data-workspace-id="ws-orbit"] .spark-workspace-tile'))
       .toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     const selectedIcon = '[data-workspace-id="ws-orbit"] .spark-workspace-tile';
@@ -409,7 +409,7 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     await toggle.click();
     await expect(toggle).toBeChecked();
     await closeSettings(page);
-    await expect(page.locator(coloredIcon)).toHaveCSS("color", "rgb(166, 167, 175)");
+    await expect(page.locator(coloredIcon)).toHaveCSS("color", "rgb(171, 171, 171)");
     expect(await iconColor()).not.toBe(tinted);
     await expect(page.locator(selectedIcon)).toHaveCSS("color", selectedColor);
     expect(await iconColor()).not.toBe(selectedColor);
@@ -424,10 +424,10 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     app = null;
     ({ app, page } = await launch(fixture));
     await expect.poll(async () => (await rootTokens(page)).theme).toBe("graphite");
-    await expect.poll(async () => (await rootTokens(page)).accent).toBe("#8f99ff");
-    expect((await rootTokens(page)).bg).toBe("#000000");
+    await expect.poll(async () => (await rootTokens(page)).accent).toBe("#818cf0");
+    expect((await rootTokens(page)).bg).toBe("#181818");
 
-    await expect(page.locator(coloredIcon)).toHaveCSS("color", "rgb(166, 167, 175)");
+    await expect(page.locator(coloredIcon)).toHaveCSS("color", "rgb(171, 171, 171)");
     settings = await openAppearance(page);
     const restored = settings.getByRole("switch", { name: label });
     await expect(restored).toBeChecked();
