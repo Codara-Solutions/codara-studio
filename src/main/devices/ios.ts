@@ -8,7 +8,7 @@ import { getConnection, getConnectionStatus, shQuote, type ExecOptions, type Exe
 import { listHosts } from "../remote/ssh-hosts";
 import { HELPER_SCRIPT, installScript } from "./ios-helper";
 import { messageReader } from "./scrcpy";
-import { DeviceError, inTurn, type DeviceBackend } from "./service";
+import { DeviceError, inTurn, NOT_CONNECTED, type DeviceBackend } from "./service";
 
 // iPhone simulators on a Mac reached over SSH. The helper there listens on
 // the Mac's loopback only and wants a token; this side reaches it through the
@@ -285,8 +285,6 @@ const studioHosts: Hosts = {
   connected: (id) => getConnectionStatus(id).state === "connected",
   get: getConnection,
 };
-
-export const NOT_CONNECTED = "Machines not asked because they are not connected: ";
 
 export function iosBackend(hosts: Hosts = studioHosts, tools?: string, answerMs?: number): DeviceBackend {
   const simulators = async (hostId: string): Promise<Device[]> => {

@@ -5,8 +5,8 @@ import { getTrustedMainWindow } from "../main-window-trust";
 import { getConnectionStatus } from "../remote/connections";
 import { listHosts } from "../remote/ssh-hosts";
 import { deviceService } from "./index";
-import { NOT_CONNECTED } from "./ios";
 import { PANEL_KEY, SimulatorPanel } from "./panel";
+import { NOT_CONNECTED } from "./service";
 
 // window.spark.simulator in main (src/preload/areas/simulator.ts).
 

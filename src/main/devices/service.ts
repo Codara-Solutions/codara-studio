@@ -11,6 +11,8 @@ const SWIPE_STEPS = 15;
 
 export class DeviceError extends Error {}
 
+export const NOT_CONNECTED = "Machines not asked because they are not connected: ";
+
 export interface DeviceBackend {
   platform: DevicePlatform;
   /** `machine` also connects that SSH machine; without it only connected ones answer. */
