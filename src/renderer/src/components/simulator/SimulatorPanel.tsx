@@ -36,7 +36,7 @@ function emptyText({ list, connecting, device, phase, problem }: SimulatorState)
   if (phase === "ended") return { text: problem ?? `${device?.name} is no longer running.`, action: "again" };
   if (!list) return { text: "Looking for phones…" };
   if (list.devices.length || list.machines.length) return { text: list.devices.length ? "Pick a phone to see it here." : "Pick a Mac to see its iPhones.", action: "pick" };
-  return { text: "An iPhone needs a Mac added under Machines. An Android phone needs Android Studio on this computer.", action: "machines" };
+  return { text: "An iPhone needs a Mac added under Machines.", action: "machines" };
 }
 
 async function upright(picture: Uint8Array): Promise<Uint8Array> {

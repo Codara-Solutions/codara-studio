@@ -27,9 +27,10 @@ function point(params: Record<string, unknown>, xKey: string, yKey: string): Dev
   return { x, y };
 }
 
-async function ownerAlive(key: string, host: PreviewToolHost): Promise<boolean> {
+/** `agentSeen`: an agent Codara recognizes ran in the pane, so its exit counts. Any other keeps the device as long as its pane. */
+async function ownerAlive(key: string, host: PreviewToolHost, agentSeen: boolean): Promise<boolean> {
   const [, kind, id] = /^(run|pane|pid):(.+)$/.exec(key) ?? [];
-  if (kind === "pane") return host.paneRuns?.(id) ?? true;
+  if (kind === "pane") return (agentSeen ? host.paneAgentRuns?.(id) : host.paneRuns?.(id)) ?? true;
   if (kind === "run") {
     const run = (await host.getRun(id)) as { status?: string } | null;
     return run !== null && !ENDED_RUN.has(run.status ?? "");
@@ -65,7 +66,8 @@ async function act(params: Record<string, unknown>, host: PreviewToolHost): Prom
   if (!id) throw new PreviewToolParamsError("id is missing. List the devices for their ids.");
   const { key } = params.driver as { key: string };
   if (action === "open") {
-    const { device, startedHere } = await service.open(id, { key, alive: () => ownerAlive(key, host) });
+    const agentSeen = host.paneAgentRuns?.(key.replace(/^pane:/, "")) ?? false;
+    const { device, startedHere } = await service.open(id, { key, alive: () => ownerAlive(key, host, agentSeen) });
     service.acted({ id, action });
     return { ...device, shutsDownOnClose: startedHere };
   }

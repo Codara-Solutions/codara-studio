@@ -3357,6 +3357,9 @@ const PREVIEW_TOOL_HOST: PreviewToolHost = {
   agentRunningIn: (paneId) =>
     terminalAgentStateSnapshot().some((entry) => entry.paneId === paneId && entry.state !== "done" && entry.state !== "error"),
   paneRuns,
+  // "error" is a failed turn: that agent is back at its prompt.
+  paneAgentRuns: (paneId) =>
+    chatInPane(paneId) !== null || terminalAgentStateSnapshot(undefined, paneId).some((entry) => entry.state !== "done"),
   devices: deviceService,
   paneRuntime: paneAgentRuntime,
 };
