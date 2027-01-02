@@ -25,5 +25,5 @@ export type ChatCard =
   | { type: "gallery"; images: { path: string; caption?: string }[] }
   | { type: "compare"; before: { path: string; label?: string }; after: { path: string; label?: string } }
   | { type: "choices"; prompt: string; options: { id: string; label: string; description?: string }[] }
-  /** A secret an agent waits for (codara_request_secret). What the user types is never part of it. `file` has every link followed. */
-  | { type: "secret"; name: string; reason: string; file: string; outside: boolean; link?: string; outcome?: "saved" | "skipped" | "expired" };
+  /** A secret an agent waits for (codara_request_secret). What the user types is never part of it. `file` has every link followed; `shown` is its short form. */
+  | { type: "secret"; name: string; reason: string; file: string; shown: string; outside: boolean; link?: string; outcome?: "saved" | "skipped" | "expired" };

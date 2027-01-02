@@ -31,7 +31,7 @@ async function loadPreviewTools(stubs) {
         build.onResolve({ filter: /^@shared\// }, (args) => ({
           path: path.join(ROOT, "src", "shared", `${args.path.slice("@shared/".length)}.ts`),
         }));
-        for (const [name, contents] of Object.entries(stubs)) {
+        for (const [name, contents] of Object.entries({ connections: "", ...stubs })) {
           build.onResolve({ filter: new RegExp(`(^|/)${name}$`) }, () => ({ path: name, namespace: "stub" }));
           build.onLoad({ filter: new RegExp(`^${name}$`), namespace: "stub" }, () => ({ contents, loader: "js" }));
         }
@@ -210,7 +210,7 @@ async function loadPreviewTools(stubs) {
   // pull-request gate refuses it without an edit there.
   assert.deepEqual(
     tools.previewToolMethods().filter((method) => tools.previewToolRefusesUntrustedRuns(method)),
-    ["terminal.servers", "workspace.status", "task.add", "task.update", "task.list", "inbox.add", "session.search", "catchUp.pin", "tab.action", "file.open", "feedback.send", "feedback.admin_status", "feedback.list", "feedback.update", "feedback.delete", "browser.use"],
+    ["terminal.servers", "workspace.status", "task.add", "task.update", "task.list", "inbox.add", "session.search", "catchUp.pin", "tab.action", "file.open", "feedback.send", "feedback.admin_status", "feedback.list", "feedback.update", "feedback.delete", "secret.request", "browser.use"],
     "trusted handlers include writes to the rail, including Catch-up pins, past session access, external actions and command execution",
   );
   const flagged = await loadPreviewTools({

@@ -23,8 +23,8 @@ const SANDBOXED = {
 const LIGHT_PAGE = '<!doctype html><html><head><title>Local</title><style>body{background:#fafafa;color:#222}</style></head><body><h1>A light local page</h1></body></html>';
 
 const LOOKS = [
-  { theme: "codara-classic", look: "dark" },
-  { theme: "codara-daylight", look: "light" },
+  { theme: "graphite", look: "dark" },
+  { theme: "graphite-light", look: "light" },
 ] as const;
 
 async function openTab(page: Page, url: string): Promise<string> {

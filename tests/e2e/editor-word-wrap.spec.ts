@@ -101,7 +101,7 @@ const isWrapped = (page: Page) => async () => {
 // new tab, a second file after the first, a saved choice from another file.
 test("word wrap: a file opened after another gets the right wrap, in both orders", async () => {
   test.setTimeout(120_000);
-  const { app, page } = await launch("codara-classic");
+  const { app, page } = await launch("graphite");
   try {
     await openFile(page, "long-code", "code0");
     await expect.poll(isWrapped(page)).toBe(false);
@@ -117,7 +117,7 @@ test("word wrap: a file opened after another gets the right wrap, in both orders
 
 test("word wrap: a saved choice applies to files opened later", async () => {
   test.setTimeout(120_000);
-  const { app, page } = await launch("codara-classic");
+  const { app, page } = await launch("graphite");
   try {
     await openFile(page, "long-code", "code0");
     await page.locator(".cm-line").first().click();
@@ -137,7 +137,7 @@ for (const [saved, firstFile, expectWrapped] of [
 ] as const) {
   test(`word wrap: with "${saved}" saved before launch, a new tab opens ${expectWrapped ? "wrapped" : "unwrapped"}`, async () => {
     test.setTimeout(120_000);
-    const { app, page } = await launch("codara-classic", { editorWordWrap: saved });
+    const { app, page } = await launch("graphite", { editorWordWrap: saved });
     try {
       await openFile(page, firstFile, firstFile === "long-code" ? "code0" : "word0");
       await expectWrap(page, expectWrapped);
@@ -148,10 +148,10 @@ for (const [saved, firstFile, expectWrapped] of [
   });
 }
 
-for (const theme of ["codara-classic", "codara-daylight"]) {
+for (const theme of ["graphite", "graphite-light"]) {
 test(`word wrap: default by file type, Alt+Z, and sideways scroll when off (${theme})`, async () => {
   test.setTimeout(120_000);
-  proofPrefix = theme === "codara-classic" ? "" : "light-";
+  proofPrefix = theme === "graphite" ? "" : "light-";
   const { app, page } = await launch(theme);
   try {
     await openFile(page, "long-notes", "word0");

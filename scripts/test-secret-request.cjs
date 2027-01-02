@@ -129,13 +129,16 @@ async function main() {
 
     // Saved: the value is in the file, and the agent waited for it.
     const saved = await ask({ file: env, link: "https://example.com/keys" });
-    assert.equal(saved.visual.card.file, env);
+    assert.deepEqual([saved.visual.card.file, saved.visual.card.shown], [env, ".env"]);
+    const open = () => handlers.get("chatVisuals:openSecrets")({});
+    assert.deepEqual(await open(), [saved.visual.id]);
     assert.deepEqual(await answer(saved.visual.id, "FAKE_sk_canary\nB=2"), { ok: false, error: "Only a value on one line can be saved here." });
     assert.deepEqual(await answer(saved.visual.id, VALUE), { ok: true });
     assert.equal((await saved.result).saved, true);
     assert.equal(fs.readFileSync(env, "utf8"), `A=1\nAPI_KEY='${VALUE}'\n`);
     if (process.platform !== "win32") assert.equal(fs.statSync(env).mode & 0o777, 0o600);
     assert.equal((await answer(saved.visual.id, VALUE)).gone, true, "a second answer writes nothing");
+    assert.deepEqual(await open(), []);
 
     // A write that fails answers without the value, and the card stays open.
     if (process.platform !== "win32" && process.getuid() !== 0) {
@@ -178,7 +181,7 @@ async function main() {
       await refused({ file: link }, /link to nothing/);
       fs.writeFileSync(shared, "");
       const linked = await ask({ file: link });
-      assert.deepEqual([linked.visual.card.file, linked.visual.card.outside], [shared, true]);
+      assert.deepEqual([linked.visual.card.file, linked.visual.card.shown, linked.visual.card.outside], [shared, shared, true]);
       // Turned around after the card was shown.
       fs.unlinkSync(link);
       fs.symlinkSync(env, link);

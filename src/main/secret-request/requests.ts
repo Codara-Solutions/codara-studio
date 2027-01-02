@@ -35,6 +35,9 @@ interface Pending {
 
 const pending = new Map<string, Pending>();
 
+/** The ids an agent still waits for. One saved before a restart is not among them. */
+export const openSecrets = (): string[] => [...pending.keys()];
+
 function readRequest(params: Record<string, unknown>): { name: string; reason: string; file: string; link?: string } {
   const name = params.name;
   if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(name)) {
@@ -58,7 +61,7 @@ function readRequest(params: Record<string, unknown>): { name: string; reason: s
 export async function requestSecret(params: Record<string, unknown>, deps: SecretRequestDeps): Promise<Record<string, unknown>> {
   const { name, reason, file, link } = readRequest(params);
   const target = await resolveSecretFile(file, deps.workspace);
-  const card: SecretCard = { type: "secret", name, reason, file: target.path, outside: target.outside, ...(link ? { link } : {}) };
+  const card: SecretCard = { type: "secret", name, reason, file: target.path, shown: target.shown, outside: target.outside, ...(link ? { link } : {}) };
   const visual: ChatVisual = { id: randomUUID(), title: `Secret: ${name}`, at: Date.now(), kind: "card", card };
   const outcome = await new Promise<Outcome>((resolve, reject) => {
     const end = () => {

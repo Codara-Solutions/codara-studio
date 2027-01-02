@@ -14,7 +14,7 @@ type Tool = { id: string; installed: boolean; version: string | null; notStartin
 type Install = { tool: string; state: string; message: string; output: string } | null;
 type Fake = { checks: unknown[]; tools: Tool[]; install: Install; asked: unknown[]; google: string; finish: ((value: Install) => void) | null };
 
-for (const theme of ["codara-daylight", "codara-classic"] as const) {
+for (const theme of ["graphite-light", "graphite"] as const) {
   test(`agents install with a review, progress and a next step (${theme})`, async ({}, testInfo) => {
     test.setTimeout(120_000);
     const root = await mkdtemp(join(tmpdir(), "codara-agent-install-"));

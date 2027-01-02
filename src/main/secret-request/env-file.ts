@@ -17,6 +17,8 @@ export class SecretFileError extends Error {}
 export interface SecretFile {
   /** With every link followed. */
   path: string;
+  /** From the workspace, or whole when outside it. */
+  shown: string;
   outside: boolean;
 }
 
@@ -68,7 +70,9 @@ export async function resolveSecretFile(requested: string, workspace: string): P
   }
   if (isProtectedCliPath(real)) throw new SecretFileError(`Codara does not write inside another tool's home: ${real}`);
   await gitFolder(real);
-  return { path: real, outside: !isInside(real, await fs.realpath(workspace).catch(() => workspace)) };
+  const root = await fs.realpath(workspace).catch(() => workspace);
+  const outside = !isInside(real, root);
+  return { path: real, shown: outside ? real : path.relative(root, real), outside };
 }
 
 // Two cards for one file must not each write back what the other replaced.

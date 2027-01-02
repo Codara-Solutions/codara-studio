@@ -153,7 +153,7 @@ test("the Firefox extension pairs, shares a tab with agents, and reads, acts on 
     await mkdir(userDataDir);
     await mkdir(workspaceDir);
     // The app's theme follows CODARA_E2E_COLOR_SCHEME too, for the notice's screenshot.
-    await writeFile(join(userDataDir, "spark-preferences.json"), JSON.stringify({ theme: process.env.CODARA_E2E_COLOR_SCHEME === "dark" ? "codara-classic" : "codara-daylight" }));
+    await writeFile(join(userDataDir, "spark-preferences.json"), JSON.stringify({ theme: process.env.CODARA_E2E_COLOR_SCHEME === "dark" ? "graphite" : "graphite-light" }));
     await writeFile(join(userDataDir, "spark-state.json"), JSON.stringify({
       activeWorkspaceId: "ws-firefox",
       workspaces: [{ id: "ws-firefox", name: "Firefox link", cwd: workspaceDir, color: "#42D6C7", workers: [] }],

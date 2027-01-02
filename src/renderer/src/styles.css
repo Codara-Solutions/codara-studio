@@ -7,25 +7,25 @@
 
 :root {
   color-scheme: dark;
+  --theme-accent: #818cf0;
 
-  /* Surfaces — warm-tinted neutrals (h ≈ 85, very low chroma) */
-  --bg: #0e0d0b;
-  --terminal-bg: var(--bg);
-  --panel: #171513;
-  --panel-2: #201e1b;
-  --panel-3: #292724;
+  --bg: #181818;
+  --terminal-bg: #1c1d20;
+  --panel: #131313;
+  --panel-2: #242424;
+  --panel-3: #303030;
 
   /* Even the quietest text needs 4.5:1 on the raised face (--panel-3).
      Keep these and the panel colors in hex for workspace accent resolution. */
-  --ink: #f4f3f1;
-  --ink-dim: #bdbcb8;
-  --muted: #9e9c95;
-  --muted-2: #908e88;
+  --ink: #f0f0f0;
+  --ink-dim: #bdbdbd;
+  --muted: #ababab;
+  --muted-2: #a4a4a4;
 
   /* Rules */
-  --rule: #34332f;
-  --rule-strong: #5a5853;
-  --rule-soft: #242320;
+  --rule: #303030;
+  --rule-strong: #444444;
+  --rule-soft: #292929;
 
   /* Workspace accent — the exact selected hex at runtime. `--accent-text` is
      the same identity adjusted only when a small foreground needs contrast;
@@ -54,13 +54,13 @@
   --agent-tab-accent: oklch(0.78 0.15 65);
 
   /* Status */
-  --danger: oklch(0.70 0.20 25);
+  --danger: #ed8585;
   --danger-soft: color-mix(in oklch, var(--danger) 16%, transparent);
-  --ok: oklch(0.78 0.16 145);
+  --ok: #74be99;
   --ok-soft: color-mix(in oklch, var(--ok) 14%, transparent);
-  --info: oklch(0.78 0.13 235);
+  --info: #85b7e5;
   --info-soft: color-mix(in oklch, var(--info) 14%, transparent);
-  --warn: oklch(0.80 0.16 80);
+  --warn: #dcaf70;
   /* The violet of the "In review" workspace status, distinct from every tone
      and from the workspace --accent. Named dark themes inherit this value; the
      light palettes re-tint it darker below, as they do the tone tokens. */
@@ -131,33 +131,26 @@
   --motion-lift: 275ms;
   --ease-lift: cubic-bezier(0.25, 1.3, 0.35, 1);
 
-  /* Surface treatments. Neutral-led blends use OKLab, not OKLCH. Dracula's
-     low-chroma purple panels and warm near-white ink sit on opposite sides of
+  /* Surface treatments. Neutral-led blends use OKLab, not OKLCH.
+     Low-chroma panels and a near-white ink can sit on opposite sides of
      the OKLCH hue seam; Chromium interpolates them through red (and does the
      same for a neutral mixed with transparent). Cartesian OKLab keeps neutral
      elevation neutral. Semantic hue-led blends below still use OKLCH so
      workspace/status accents retain their intended chroma. */
-  --hover: color-mix(in oklab, var(--ink) 5%, transparent);
-  --hover-strong: color-mix(in oklab, var(--ink) 9%, transparent);
+  --hover: color-mix(in oklab, var(--ink) 4%, transparent);
+  --hover-strong: color-mix(in oklab, var(--ink) 7%, transparent);
   --focus-ring: 0 0 0 1px var(--accent-text),
                 0 0 0 3px color-mix(in oklab, var(--accent-text) 14%, transparent);
-  --shadow-1: 0 1px 0 oklch(1 0 0 / 0.02), 0 8px 22px rgba(0, 0, 0, 0.28);
-  --shadow-2: 0 1px 0 oklch(1 0 0 / 0.03), 0 18px 44px rgba(0, 0, 0, 0.36);
+  --shadow-1: 0 3px 8px rgb(0 0 0 / 0.13);
+  --shadow-2: 0 18px 44px rgb(0 0 0 / 0.6);
   --shadow-glow: 0 0 0 1px var(--accent-edge),
                  0 0 28px var(--accent-glow);
 
-  /* Depth — the two inline-baked literals captured as tokens so components
-     stop hardcoding white/black (which smudge on light themes).
-       --lift-hi : the 1px top inset highlight that lifts a raised band; use as
-                   a box-shadow value, e.g. box-shadow: var(--lift-hi).
-       --well    : the soft recessed cast under a header / inside a well; use as
-                   a box-shadow value, e.g. box-shadow: var(--well).
-     Dark default mirrors the existing inset 0 1px 0 rgba(255,255,255,0.03)
-     highlight and a black-tinted inner recess. Each light theme re-tints both
-     (a 3% white highlight vanishes on bright paper; black wells read as soot),
-     exactly as --shadow-1/-2 are re-tinted per light palette. */
-  --lift-hi: inset 0 1px 0 oklch(1 0 0 / 0.05);
-  --well: inset 0 1px 2px oklch(0 0 0 / 0.22);
+  /* Depth. Graphite is flat, so the highlight (--lift-hi), the recess (--well)
+     and the soft drops below are empty. They stay tokens that can be joined in
+     a single comma-separated box-shadow value. */
+  --lift-hi: inset 0 0 transparent;
+  --well: inset 0 0 transparent;
 
   /* Shape stays constant when the palette changes. */
   --radius-control: 6px;
@@ -187,12 +180,12 @@
                          ends, inset from the edge and from the top and
                          bottom, so it never bends around a rounded corner.
                          The current row of a list is a tint, not a bar. */
-  --group-surface: color-mix(in oklab, var(--ink) 4%, var(--panel));
-  --group-shadow: inset 0 1px 0 rgb(255 255 255 / 0.035), 0 1px 4px rgb(0 0 0 / 0.18);
+  --group-surface: var(--panel);
+  --group-shadow: 0 0 transparent;
   --group-hair: color-mix(in oklab, var(--ink) 9%, transparent);
   --group-veil: color-mix(in oklab, var(--ink) 4%, transparent);
-  --raise-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
-  --pane-focus-edge: color-mix(in oklab, var(--accent-text) 45%, transparent);
+  --raise-shadow: 0 0 transparent;
+  --pane-focus-edge: var(--rule-strong);
   --segment-track: color-mix(in oklab, var(--bg) 88%, #000);
   --segment-face: var(--panel-3);
   --mark-width: 3px;
@@ -328,15 +321,11 @@
   --glass-bg-panel: color-mix(in oklab, var(--panel) 64%, transparent);
 }
 
-/* Soft depth on paper: a group is a lighter paper card with an ink-tinted
-   drop, never a black-tinted one, which reads as soot on a bright surface. */
+/* On white a group is a lighter card than the panel it sits on. */
 :root[data-theme-mode="light"] {
-  --group-surface: color-mix(in oklab, var(--panel) 55%, #fff);
   --group-veil: oklch(1 0 0 / 0.5);
-  --group-shadow: var(--lift-hi), 0 1px 3px color-mix(in oklab, var(--ink) 10%, transparent);
-  --raise-shadow: 0 1px 4px color-mix(in oklab, var(--ink) 14%, transparent);
   --segment-track: var(--panel-2);
-  --segment-face: var(--group-surface);
+  --segment-face: #fff;
 }
 
 /* On a dark palette a group is a step lighter than the panel, so the
@@ -375,106 +364,11 @@
   --tab-group-orange: #b3530a;
 }
 
-:root[data-theme="codara-classic"] {
-  color-scheme: dark;
-}
-
-:root[data-theme="catppuccin-mocha"] {
-  color-scheme: dark;
-
-  --bg: #1e1e2e;
-  --panel: #242437;
-  --panel-2: #313244;
-  --panel-3: #3d3f53;
-
-  --ink: #dbe2fb;
-  --ink-dim: #c1c9e6;
-  --muted: #b1b8d2;
-  --muted-2: #a7aec8;
-
-  --rule: #45475a;
-  --rule-strong: #585b70;
-  --rule-soft: #313244;
-
-  --danger: #f38ba8;
-  --ok: #a6e3a1;
-  --info: #89b4fa;
-  --warn: #f9e2af;
-}
-
-:root[data-theme="dracula"] {
-  color-scheme: dark;
-
-  --bg: #242635;
-  --panel: #161821;
-  --panel-2: #35394e;
-  --panel-3: #424860;
-
-  --ink: #f6f7fc;
-  --ink-dim: #cdd3e7;
-  --muted: #b9c0da;
-  --muted-2: #b0b8d3;
-
-  --rule: #41465d;
-  --rule-strong: #656e91;
-  --rule-soft: #303447;
-
-  --danger: #ff7988;
-  --ok: #60d8a0;
-  --info: #8ebeff;
-  --warn: #e5ca78;
-}
-
-:root[data-theme="one-dark"] {
-  color-scheme: dark;
-
-  --bg: #282c34;
-  --panel: #21252b;
-  --panel-2: #2c313a;
-  --panel-3: #353b45;
-
-  --ink: #d6dae2;
-  --ink-dim: #bcc3ce;
-  --muted: #abb3c0;
-  --muted-2: #9ea6b4;
-
-  --rule: #3e4451;
-  --rule-strong: #5c6370;
-  --rule-soft: #2c313a;
-
-  --danger: #eb7f88;
-  --ok: #98c379;
-  --info: #61afef;
-  --warn: #e5c07b;
-}
-
-/* Graphite reserves the stepped rail surface for workspace folders.
-   The rest of the navigation sits directly on its panel. */
-:root[data-theme="graphite"] {
-  color-scheme: dark;
-  --theme-accent: #818cf0;
-
-  --bg: #181818;
-  --terminal-bg: #1c1d20;
-  --panel: #131313;
-  --panel-2: #242424;
-  --panel-3: #303030;
-  --ink: #f0f0f0;
-  --ink-dim: #bdbdbd;
-  --muted: #ababab;
-  --muted-2: #a4a4a4;
-  --ok: #74be99;
-  --danger: #ed8585;
-  --info: #85b7e5;
-  --warn: #dcaf70;
-
-  --rule: #303030;
-  --rule-strong: #444444;
-  --rule-soft: #292929;
-  --hover: color-mix(in oklab, var(--ink) 4%, transparent);
-  --hover-strong: color-mix(in oklab, var(--ink) 7%, transparent);
-
-  --group-surface: var(--panel);
+/* The two themes, charcoal Graphite and its white opposite, Graphite Light, in
+   the phone app's white. :root holds the dark one, and this what only it needs:
+   workspace folders a step up from the navigation, the message field and the
+   controls over a terminal. */
+:root:not([data-theme-mode="light"]) {
   --workspace-folder: #1e1e1e;
   --chat-field: #353535;
   --pane-badge: #292a2e;
@@ -482,16 +376,7 @@
   --pane-tools: #33343a;
   --pane-tools-edge: #4c4e55;
   --pane-badge-hover: #37383e;
-  --pane-focus-edge: var(--rule-strong);
-  --shadow-1: 0 3px 8px rgb(0 0 0 / 0.13);
-  --shadow-2: 0 18px 44px rgb(0 0 0 / 0.6);
-  /* These can be joined in a single comma-separated box-shadow value. */
-  --lift-hi: inset 0 0 transparent;
-  --well: inset 0 0 transparent;
-  --raise-shadow: 0 0 transparent;
-  --group-shadow: 0 0 transparent;
 }
-
 /* Keep the permanent controls on the same surface as the sidebars. */
 .spark-segmented.rail-view-switch__track {
   border-color: transparent;
@@ -529,163 +414,41 @@
 :root .spark-pane-controls :is(.pane-subagents summary:hover, .pane-subagents[open] summary) {
   background: var(--pane-badge-hover, var(--panel-3));
 }
-:root[data-theme="graphite"] :is(.settings-dialog-surface, .agent-capabilities-surface, .st-acct-picker, .st-acct-menu) {
+:root:not([data-theme-mode="light"]) :is(.settings-dialog-surface, .agent-capabilities-surface, .st-acct-picker, .st-acct-menu) {
   --st-faint: var(--muted);
 }
 
-/* ── Light palettes ─────────────────────────────────────────────────────────
-   Each light theme re-tints --hover and rebuilds the shadow tokens: the dark
-   defaults bake in white inner highlights + heavy black drop shadows that read
-   as smudges on a bright surface. Drop shadows are tinted with the theme's own
-   ink so elevation stays in-key. --accent rides on top as the workspace color
-   (set at runtime), exactly as in the dark palettes. */
-
-:root[data-theme="codara-daylight"] {
+/* Graphite Light. Drop shadows are tinted with its own ink, and the violet, the
+   amber and the agents' colours are darker to stay readable on white. */
+:root[data-theme-mode="light"] {
   color-scheme: light;
+  --theme-accent: #4f5bd5;
 
-  /* Warm paper-white — the daylight sibling of Codara Classic (h ≈ 85). */
-  --bg: #faf9f5;
-  --panel: #f3f0e9;
-  --panel-2: #eae7dd;
-  --panel-3: #ddd9cc;
-
-  --ink: #211f1a;
-  --ink-dim: #4a473f;
-  --muted: #58554a;
-  --muted-2: #635f54;
-
-  --rule: #dcd7c9;
-  --rule-strong: #c2bcab;
-  --rule-soft: #ece9e0;
-
-  --danger: #c0392b;
-  --ok: #3e7330;
-  --info: #2e6f9e;
-  --warn: #925c07;
-
-  --hover: color-mix(in oklab, var(--ink) 5%, transparent);
-  --hover-strong: color-mix(in oklab, var(--ink) 9%, transparent);
-  --shadow-1: 0 1px 0 rgba(255, 255, 255, 0.7), 0 8px 24px rgba(33, 31, 26, 0.1);
-  --shadow-2: 0 1px 0 rgba(255, 255, 255, 0.8), 0 18px 48px rgba(33, 31, 26, 0.16);
-  --lift-hi: inset 0 1px 0 oklch(1 0 0 / 0.7);
-  --well: inset 0 1px 2px color-mix(in oklab, var(--ink) 12%, transparent);
-  /* Re-tint the seam + press on bright paper: a 6% ink inset vanishes here,
-     so lean a touch stronger (as --lift-hi flips white→ink). */
-  --tab-active-hi: inset 0 1px 0 color-mix(in oklab, var(--ink) 9%, transparent);
-  --press: color-mix(in oklab, var(--ink) 10%, transparent);
-}
-
-:root[data-theme="github-light"] {
-  color-scheme: light;
-
-  /* Crisp neutral white — GitHub Primer light tokens. */
   --bg: #ffffff;
-  --panel: #f6f8fa;
-  --panel-2: #eaeef2;
-  --panel-3: #dae0e6;
+  --panel: #f4f4f6;
+  --panel-2: #e9e9ed;
+  --panel-3: #dcdde3;
 
-  --ink: #1f2328;
-  --ink-dim: #424a53;
-  --muted: #505863;
-  --muted-2: #59626c;
+  --ink: #111214;
+  --ink-dim: #3e4046;
+  --muted: #575961;
+  --muted-2: #5d5f67;
 
-  --rule: #d1d9e0;
-  --rule-strong: #afb8c1;
-  --rule-soft: #eaeef2;
+  --rule: #dedfe4;
+  --rule-strong: #a3a5ae;
+  --rule-soft: #e4e5e9;
 
-  --danger: #cf222e;
-  --ok: #1a7f37;
-  --info: #0969da;
-  --warn: #9a6700;
+  --danger: #c22f2b;
+  --ok: #0f7a50;
+  --info: #1f5fc4;
+  --warn: #ab5a00;
 
-  --hover: color-mix(in oklab, var(--ink) 5%, transparent);
   --hover-strong: color-mix(in oklab, var(--ink) 8%, transparent);
-  --shadow-1: 0 1px 0 rgba(255, 255, 255, 0.9), 0 8px 24px rgba(31, 35, 40, 0.08);
-  --shadow-2: 0 1px 0 rgba(255, 255, 255, 0.95), 0 18px 48px rgba(31, 35, 40, 0.12);
-  --lift-hi: inset 0 1px 0 oklch(1 0 0 / 0.85);
-  --well: inset 0 1px 2px color-mix(in oklab, var(--ink) 10%, transparent);
-  --tab-active-hi: inset 0 1px 0 color-mix(in oklab, var(--ink) 9%, transparent);
-  --press: color-mix(in oklab, var(--ink) 9%, transparent);
-}
-
-:root[data-theme="rose-pine-dawn"] {
-  color-scheme: light;
-
-  /* Warm rose paper — Rosé Pine Dawn. No true green: foam carries "ok". */
-  --bg: #faf4ed;
-  --panel: #f4ece2;
-  --panel-2: #f2e9e1;
-  --panel-3: #e4ddd5;
-
-  --ink: #403b5f;
-  --ink-dim: #514d69;
-  --muted: #5b5771;
-  --muted-2: #605c74;
-
-  --rule: #dfdad9;
-  --rule-strong: #cecacd;
-  --rule-soft: #f4ede8;
-
-  --danger: #9c4864;
-  --ok: #336c77;
-  --info: #286983;
-  --warn: #945812;
-
-  --hover: color-mix(in oklab, var(--ink) 6%, transparent);
-  --hover-strong: color-mix(in oklab, var(--ink) 10%, transparent);
-  --shadow-1: 0 1px 0 rgba(255, 255, 255, 0.7), 0 8px 24px rgba(87, 82, 121, 0.1);
-  --shadow-2: 0 1px 0 rgba(255, 255, 255, 0.8), 0 18px 48px rgba(87, 82, 121, 0.16);
-  --lift-hi: inset 0 1px 0 oklch(1 0 0 / 0.7);
-  --well: inset 0 1px 2px color-mix(in oklab, var(--ink) 11%, transparent);
-  --tab-active-hi: inset 0 1px 0 color-mix(in oklab, var(--ink) 9%, transparent);
   --press: color-mix(in oklab, var(--ink) 10%, transparent);
-}
+  --shadow-1: 0 8px 24px rgb(17 18 20 / 0.08);
+  --shadow-2: 0 18px 48px rgb(17 18 20 / 0.12);
 
-:root[data-theme="catppuccin-latte"] {
-  color-scheme: light;
-
-  /* Cool pastel — Catppuccin Latte, the light sibling of Mocha. Base nudged
-     a touch brighter than canonical so panels read with more depth. */
-  --bg: #f3f5f8;
-  --panel: #e9ecf1;
-  --panel-2: #dce0e8;
-  --panel-3: #d2d7e1;
-
-  --ink: #353951;
-  --ink-dim: #454964;
-  --muted: #50546e;
-  --muted-2: #585c72;
-
-  --rule: #bcc0cc;
-  --rule-strong: #acb0be;
-  --rule-soft: #e6e9ef;
-
-  --danger: #d20f39;
-  --ok: #307321;
-  --info: #1e66f5;
-  --warn: #915608;
-
-  --hover: color-mix(in oklab, var(--ink) 6%, transparent);
-  --hover-strong: color-mix(in oklab, var(--ink) 10%, transparent);
-  --shadow-1: 0 1px 0 rgba(255, 255, 255, 0.78), 0 8px 24px rgba(76, 79, 105, 0.12);
-  --shadow-2: 0 1px 0 rgba(255, 255, 255, 0.88), 0 18px 48px rgba(76, 79, 105, 0.18);
-  --lift-hi: inset 0 1px 0 oklch(1 0 0 / 0.78);
-  --well: inset 0 1px 2px color-mix(in oklab, var(--ink) 11%, transparent);
-  --tab-active-hi: inset 0 1px 0 color-mix(in oklab, var(--ink) 9%, transparent);
-  --press: color-mix(in oklab, var(--ink) 10%, transparent);
-}
-
-/* Light palettes need a darker violet so the status glyph keeps its
-   contrast on bright paper (the base 0.72 violet is tuned for dark
-   backgrounds). One rule for all four; :root[data-theme] outranks the base
-   :root by specificity, so source order is irrelevant. */
-:root[data-theme="codara-daylight"],
-:root[data-theme="github-light"],
-:root[data-theme="rose-pine-dawn"],
-:root[data-theme="catppuccin-latte"] {
   --automation: oklch(0.55 0.20 300);
-  /* Bright paper needs a darker amber so the agent-tab edge + glyph keep
-     contrast (the base 0.78 amber is tuned for dark backgrounds). */
   --agent-tab-accent: oklch(0.62 0.16 60);
   --agent-claude: oklch(0.58 0.17 50);
   --agent-codex: oklch(0.50 0.13 175);

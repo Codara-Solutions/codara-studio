@@ -36,7 +36,7 @@ const CLAUDE: Record<number, [number, number][]> = {
 };
 const CODEX: Record<number, [number, number][]> = { 0: [[9, 2], [10, 5], [14, 3]], 1: [[10, 3], [16, 5]], 4: [[11, 2]] };
 
-for (const theme of ["codara-classic", "codara-daylight"] as const) {
+for (const theme of ["graphite", "graphite-light"] as const) {
   test(`a day by the hour, and what was used elsewhere (${theme})`, async ({}, testInfo) => {
     test.setTimeout(120_000);
     const root = await mkdtemp(join(tmpdir(), "codara-usage-day-"));

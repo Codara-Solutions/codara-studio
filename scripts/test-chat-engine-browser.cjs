@@ -39,6 +39,40 @@ async function main() {
     assert.equal((await calls(page, "send"))[0][2].text, "Hello\nthere");
   });
 
+  test("a secret takes the message box and gives it back with its draft", async page => {
+    const visual = (id, name, outcome) => ({ id, type: "visual", turnId: "t", at: 2, visual: { id, title: "Secret: " + name, at: 2, kind: "card",
+      card: { type: "secret", name, reason: "To send a test email.", file: "/work/atlas/.env.local", shown: ".env.local", outside: false, ...(outcome ? { outcome } : {}) } } });
+    await page.evaluate(() => { window.engine.openSecrets = ["s1", "s2"]; });
+    // One that outlived its agent keeps its line and never takes the box.
+    await start(page, { state: "working", turnId: "t", items: [user("u"), visual("old", "OLD_KEY")] });
+    await box(page).fill("half a mess");
+    await page.evaluate(item => window.engine.emit({ type: "item", item }), visual("s1", "MAIL_API_KEY"));
+    const field = page.getByLabel("MAIL_API_KEY", { exact: true });
+    await expectSoon(field).toBeVisible();
+    await expectSoon(box(page)).toBeHidden();
+    await page.keyboard.type("age");
+    await expectSoon(field).toHaveValue("");
+    await field.fill("FAKE_typed_canary");
+    await field.press("Escape");
+    assert.equal((await calls(page, "answerSecret")).length, 0, "Escape neither skips nor saves");
+    assert.equal((await calls(page, "stop")).length, 0);
+    await field.press("Enter");
+    await expect.poll(() => calls(page, "answerSecret")).toEqual([["answerSecret", "s1", "FAKE_typed_canary"]]);
+    await page.evaluate(item => window.engine.emit({ type: "item", item }), visual("s1", "MAIL_API_KEY", "saved"));
+    await expectSoon(page.getByText("MAIL_API_KEY saved in .env.local")).toBeVisible();
+    await expectSoon(box(page)).toBeFocused();
+    await expectSoon(box(page)).toHaveValue("half a mess");
+
+    // With nothing half typed the focus follows at once.
+    await box(page).fill("");
+    await page.evaluate(item => window.engine.emit({ type: "item", item }), visual("s2", "OTHER_KEY"));
+    await expectSoon(page.getByLabel("OTHER_KEY", { exact: true })).toBeFocused();
+    await page.getByRole("button", { name: "Skip" }).click();
+    await expect.poll(async () => (await calls(page, "answerSecret"))[1]).toEqual(["answerSecret", "s2", null]);
+    assert.equal((await calls(page, "send")).length, 0);
+    assert.ok(!(await page.content()).includes("FAKE_typed_canary"), "the value never enters the page's markup");
+  });
+
   test("a failed send returns text and image, and a remount keeps them", async page => {
     await page.evaluate(() => { window.engine.replies.send = { ok: false, error: "The agent did not take it." }; });
     await start(page);

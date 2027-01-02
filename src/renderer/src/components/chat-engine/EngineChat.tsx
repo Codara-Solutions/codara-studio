@@ -27,6 +27,7 @@ import { collapseMentions } from "./draftMentions";
 import { chosenAgent, rememberAgent, rememberChosenSettings } from "./agentMemory";
 import { takeFirstMessage } from "./firstMessage";
 import { Icon, Spinner } from "./icons";
+import { asSecret, useOpenSecret } from "../chat-visuals/SecretPrompt";
 import { publishChat } from "./openChats";
 import { QuoteButton } from "./QuoteButton";
 import { inTimeline, RequestPanel, requestTitle } from "./Requests";
@@ -259,6 +260,8 @@ export default function EngineChat(props: EngineChatProps) {
   const turns = useMemo(() => derive({
     items, active: working && !!snapshot?.turnId, turns: snapshot?.turns,
   }), [derive, items, snapshot?.turnId, snapshot?.turns, working]);
+  const secrets = useMemo(() => (snapshot?.items ?? []).flatMap(item => item.type === "visual" ? asSecret(item.visual) ?? [] : []), [snapshot?.items]);
+  const [secret, dropSecret] = useOpenSecret(secrets);
   const { away, unseen, jump, unpin } = useStickToBottom(scroller, content, visible, snapshot?.items);
   const [finding, setFinding] = useState(false);
   const findingNow = useRef(finding);
@@ -610,7 +613,7 @@ export default function EngineChat(props: EngineChatProps) {
         {request && !inTimeline(request) && panel}
         <Composer ref={composer} draftKey={draftKey} cwd={opening.cwd} label={label} runtime={opening.runtime} history={history} decline={decline} snapshot={snapshot} settings={settings}
           working={working} stopping={stopping} compacting={compacting} visible={visible} paneControls={props.paneControls}
-          submit={submit} stop={stop} configure={configure} compact={compact} openInTerminal={props.onOpenInTerminal} report={setError} remote={!!props.remote}
+          secret={secret} onSecretGone={(id, message) => { dropSecret(id); setError(message); }} submit={submit} stop={stop} configure={configure} compact={compact} openInTerminal={props.onOpenInTerminal} report={setError} remote={!!props.remote}
           agentChange={agentChange} hold={next && !next.untrusted ? `Wait until ${AGENT_CLI_LABELS[next.runtime]} has started, then send.` : null}
           subagents={parent && <SubagentMenu rows={agentRows} className="ce-strip-btn" icon={<Icon name="subagent" size={14} />}
             open={row => openAgentRow(parent, row)} stop={stopRow} />} />

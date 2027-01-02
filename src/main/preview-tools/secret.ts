@@ -40,7 +40,7 @@ async function runRequest(params: Record<string, unknown>, _method: string, host
           sourceKey: paneSourceKey(paneId),
           tone: "warning",
           title: `${located.by.label} needs you`,
-          body: `${visual.title}. Type it in the card, not in the chat.`,
+          body: `${visual.title}. Type it in the box for it, not in a message.`,
           soundKind: "needs-you",
           target: { type: "terminal", workspaceId: placement.workspaceId, tabId: placement.tabId, paneId },
         });

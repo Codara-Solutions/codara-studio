@@ -342,7 +342,7 @@ test("A chart and a mockup fit the chat, follow the theme and fill the screen", 
   await keep("chart-dark");
   const ink = () => frame.evaluate(() => getComputedStyle(document.documentElement).color);
   const dark = await ink();
-  await page.evaluate(() => { document.documentElement.dataset.theme = "codara-daylight"; document.documentElement.dataset.themeMode = "light"; });
+  await page.evaluate(() => { document.documentElement.dataset.theme = "graphite-light"; document.documentElement.dataset.themeMode = "light"; });
   await expect.poll(ink).not.toBe(dark);
   await keep("chart-light");
 
@@ -350,7 +350,7 @@ test("A chart and a mockup fit the chat, follow the theme and fill the screen", 
   const form = await visualFrame("Billing");
   await expect(page.locator(".visual-frame-page")).not.toHaveAttribute("aria-busy", "true");
   await keep("mockup-light");
-  await page.evaluate(() => { document.documentElement.dataset.theme = "codara-classic"; document.documentElement.dataset.themeMode = "dark"; });
+  await page.evaluate(() => { document.documentElement.dataset.theme = "graphite"; document.documentElement.dataset.themeMode = "dark"; });
   await page.waitForTimeout(100);
   await keep("mockup-dark");
   // Full screen keeps the page as it was, and Escape leaves it from inside the frame too.
@@ -453,7 +453,7 @@ test("An MCP App gets its call, and asks before it changes, sends or opens anyth
   expect(await frame.evaluate(() => fetch("https://public.test/undeclared").then(() => "reached", () => "refused"))).toBe("refused");
   expect(servers.hits).toEqual([]);
 
-  await page.evaluate(() => { document.documentElement.dataset.theme = "codara-daylight"; document.documentElement.dataset.themeMode = "light"; });
+  await page.evaluate(() => { document.documentElement.dataset.theme = "graphite-light"; document.documentElement.dataset.themeMode = "light"; });
   await expect(frame.locator("html")).toHaveAttribute("data-theme", "light");
   await keep("mcp-app-light");
 

@@ -132,7 +132,7 @@ const PAGE = `
     servers: { launchArgs: { get: async () => ({ args: {} }), check: async () => ({ ok: true, argv: [] }) } },
     workerModels: { catalog: async () => ({ models: [] }) },
     agentCliUpdates: { installed: async () => engine.installed ?? ["claude", "codex"] },
-    chatVisuals: { image: async () => ({ ok: false, error: "No picture here." }) },
+    chatVisuals: { openSecrets: async () => engine.openSecrets ?? [], answerSecret: call("answerSecret", async () => ({ ok: true })), image: async () => ({ ok: false, error: "No picture here." }) },
     clipboard: { writeText: async text => { engine.copied = text; } },
     openExternal: async url => { engine.calls.push(["openExternal", url]); },
     preferences: { load: async () => ({}), onChanged: () => () => {} },

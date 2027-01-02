@@ -3586,7 +3586,7 @@ export function registerIpc(): void {
     async (e, theme: { color?: unknown; symbolColor?: unknown }): Promise<void> => {
       const win = BrowserWindow.fromWebContents(e.sender);
       if (!win) return;
-      const color = typeof theme?.color === "string" && theme.color ? theme.color : "#171513";
+      const color = typeof theme?.color === "string" && theme.color ? theme.color : "#131313";
       try {
         // All platforms: keep the window's own background in key with the
         // active theme so resize exposes theme-colored (not hardcoded-dark)

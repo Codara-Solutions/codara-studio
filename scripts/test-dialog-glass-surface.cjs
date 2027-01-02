@@ -400,8 +400,8 @@ async function main() {
     if (shots) fs.mkdirSync(shots, { recursive: true });
 
     for (const theme of [
-      { id: "codara-classic", mode: "dark" },
-      { id: "codara-daylight", mode: "light" },
+      { id: "graphite", mode: "dark" },
+      { id: "graphite-light", mode: "light" },
     ]) {
       // Glass off is checked once per theme: the clean-up dialogs must be
       // solid whichever way the setting is.
