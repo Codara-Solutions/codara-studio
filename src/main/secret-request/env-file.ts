@@ -12,7 +12,7 @@ import { isEnvFileName, setEnvValue } from "./env-text";
 const MAX_FILE_BYTES = 1024 * 1024;
 
 /** Characters that are not seen, or turn the text around them. */
-export const HIDDEN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+export const HIDDEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]/u;
 
 /** A reason for the user and the agent. Holds paths, never a value. */
 export class SecretFileError extends Error {}

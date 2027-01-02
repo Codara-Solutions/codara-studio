@@ -12,6 +12,7 @@
 
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
+const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -40,6 +41,7 @@ async function build() {
     stdin: { resolveDir: SRC, loader: "ts", contents: `
       export { secretTools } from "./main/preview-tools/secret";
       export { requestSecret } from "./main/secret-request/requests";
+      export { keepKeysFromFrames, setSecretHeld } from "./main/secret-request/open";
       export { setEnvValue, secretValueProblem } from "./main/secret-request/env-text";
       export { registerChatVisualsIpc } from "./main/chat-visuals/ipc";
       export { listVisuals } from "./main/chat-visuals/store";
@@ -79,7 +81,7 @@ function envText({ setEnvValue, secretValueProblem }) {
   assert.equal(setEnvValue("# API_KEY=x\nA=1", "API_KEY", "FAKE_1"), "# API_KEY=x\nA=1\nAPI_KEY=FAKE_1\n");
   assert.equal(setEnvValue("API_KEY=\nB=2\n", "API_KEY", "FAKE_$&$1"), "API_KEY='FAKE_$&$1'\nB=2\n");
 
-  for (const [before, after] of [["K= # c", "K=FAKE_1 # c"], ["K='a'#c", "K=FAKE_1 #c"], ["K=\"a\" # c", "K=FAKE_1 # c"]]) {
+  for (const [before, after] of [["K= # c", "K=FAKE_1 # c"], ["K='a'#c", "K=FAKE_1 #c"], ["K=\"a\" # c", "K=FAKE_1 # c"], ["K=#c", "K=FAKE_1 #c"]]) {
     assert.equal(setEnvValue(`${before}\nB=2\n`, "K", "FAKE_1"), `${after}\nB=2\n`, "the comment stays a comment");
   }
 
@@ -90,6 +92,27 @@ function envText({ setEnvValue, secretValueProblem }) {
     assert.equal(execFileSync("sh", ["-c", `${line}printf %s "$K"`], { encoding: "utf8" }), value, "a shell reads back the same value");
   }
   for (const value of ["", "  ", "FAKE_a\nB=1", "FAKE_\0", "FAKE_'$x", "FAKE_end\\", 7]) assert.ok(secretValueProblem(value), String(value));
+}
+
+// A frame learns nothing even before the window has handled the click on the box.
+function frameKeys({ keepKeysFromFrames, setSecretHeld }) {
+  const contents = Object.assign(new EventEmitter(), { focusedFrame: { parent: {} } });
+  keepKeysFromFrames(contents);
+  const kept = () => {
+    let prevented = false;
+    contents.emit("before-input-event", { preventDefault: () => { prevented = true; } });
+    return prevented;
+  };
+  assert.equal(kept(), false, "a page gets its keys while no secret is asked for");
+  for (const held of ["shown", "typed"]) {
+    setSecretHeld(held);
+    assert.equal(kept(), true, held);
+  }
+  contents.focusedFrame = { parent: null };
+  assert.equal(kept(), false, "Studio itself gets its keys");
+  contents.focusedFrame = { parent: {} };
+  contents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  assert.equal(kept(), false, "a reloaded window has no box");
 }
 
 async function main() {
@@ -108,6 +131,7 @@ async function main() {
   try {
     const main = await build();
     envText(main);
+    frameKeys(main);
 
     const handlers = new Map();
     main.registerChatVisualsIpc((channel, listener) => handlers.set(channel, listener));
@@ -168,7 +192,7 @@ async function main() {
     await answer(skipped.visual.id, null);
     assert.equal((await skipped.result).reason, "skipped");
     const stop = new AbortController();
-    const left = await ask({ file: env, reason: "To test \u{1f469}\u200d\u{1f4bb}\u2764\ufe0f." }, stop.signal);
+    const left = await ask({ file: env, reason: "To test \u{1f469}\u200d\u{1f4bb}\u2764\ufe0f \u845b\u{e0100}." }, stop.signal);
     stop.abort();
     assert.equal((await left.result).reason, "no_answer");
     assert.equal((await answer(left.visual.id, VALUE)).gone, true);
@@ -183,6 +207,11 @@ async function main() {
     await refused({ file: path.join(workspace, "none", ".env") }, /does not exist/);
     await refused({ file: env, reason: "To send\u200e mail." }, /cannot be seen/);
     await refused({ file: path.join(workspace, "\u200b.env") }, /hide what it is/);
+    for (const mark of ["\u3164", "\u2800", "\ufe0f", "\u{e0100}"]) {
+      await refused({ file: path.join(workspace, `a${mark}.env`) }, /hide what it is/);
+      await refused({ file: env, link: `https://example.com/${mark}` }, /https/);
+    }
+    await refused({ file: env, reason: "To send\u3164 mail." }, /cannot be seen/);
     await refused({ file: env, name: "A=B" }, /variable name/);
     await refused({ file: env, link: "file:///etc/passwd" }, /https/);
 

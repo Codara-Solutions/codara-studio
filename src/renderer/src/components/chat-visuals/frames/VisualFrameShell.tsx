@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { terminalLinkActions, type TerminalLinkActionId } from "../../Terminal/terminalLinks";
 import { runTerminalLinkAction } from "../../Terminal/terminalActions";
+import { useSecretHeld } from "./useVisualFrame";
 import "./visual-frames.css";
 
 const PATHS = {
@@ -102,6 +103,7 @@ export function VisualFrameShell({ boxRef, title, height, full, onFull, onReload
   bordered?: boolean;
   children?: ReactNode;
 }) {
+  const held = useSecretHeld();
   const layerRef = useRef<HTMLDivElement>(null);
   const exitRef = useRef<HTMLButtonElement>(null);
   const onFullRef = useRef(onFull);
@@ -143,7 +145,7 @@ export function VisualFrameShell({ boxRef, title, height, full, onFull, onReload
         {notice.retry && <button type="button" onClick={onReload}>{notice.retry}</button>}
       </div> : <div className="visual-frame-page" aria-busy={busy || undefined}>
         {children}
-        {busy && <p className="visual-frame-loading" role="status">Loading…</p>}
+        {(held || busy) && <p className="visual-frame-loading" role="status">{held ? "Hidden while you type a secret." : "Loading…"}</p>}
         {!full && <div className="visual-frame-tools">
           <FrameButton icon="reload" label="Reload" onClick={onReload} />
           <FrameButton icon="expand" label="Open full screen" onClick={() => onFull(true)} />

@@ -3,7 +3,7 @@
 import { ipcRenderer } from "electron";
 
 import type { ChatVisual } from "@shared/chat-visuals";
-import type { SecretAnswer } from "@shared/secret-request";
+import type { SecretAnswer, SecretHeld } from "@shared/secret-request";
 
 export const chatVisualsApi = {
   /** What a pane's conversation showed, oldest first. */
@@ -14,7 +14,7 @@ export const chatVisualsApi = {
   openSecrets: (): Promise<string[]> => ipcRenderer.invoke("chatVisuals:openSecrets"),
   /** Writes what the user typed to the card's file; null skips. */
   answerSecret: (id: string, value: string | null): Promise<SecretAnswer> => ipcRenderer.invoke("chatVisuals:answerSecret", id, value),
-  /** Whether the user is typing a secret: no page may take the keyboard then. */
-  holdSecret: (held: boolean): Promise<void> => ipcRenderer.invoke("chatVisuals:holdSecret", held),
+  /** Whether the user sees or types a secret's box: no page may take the keyboard then. */
+  holdSecret: (held: SecretHeld): Promise<void> => ipcRenderer.invoke("chatVisuals:holdSecret", held),
   remove: (id: string): Promise<void> => ipcRenderer.invoke("chatVisuals:remove", id),
 };

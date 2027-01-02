@@ -4,9 +4,13 @@
 // user acts (a click elsewhere, Tab, Escape, a shortcut, Save or Skip):
 // - focus that moves by itself goes back to the field, or nowhere when the
 //   field is out of sight, and keys typed then are dropped;
-// - agents' tab switches are refused (terminalRpc.ts).
+// - agents' tab switches are refused (terminalRpc.ts);
+// - pages agents drew are unloaded (useVisualFrame.ts): one that takes focus
+//   again and again would get most of the keys, whatever is done here after it.
 // A box that ends or vanishes under the user's hands keeps this up only until
 // they pause.
+
+import type { SecretHeld } from "@shared/secret-request";
 
 const PAUSE_MS = 5_000;
 const TYPED = ["keydown", "keypress", "beforeinput", "paste"] as const;
@@ -16,15 +20,38 @@ export const SECRET_HELD = "The user is typing a secret, so nothing may move the
 let field: HTMLInputElement | null = null;
 let pause: number | undefined;
 let reclaiming = false;
+const listeners = new Set<() => void>();
+const boxes = new Set<Element>();
+let told: SecretHeld = null;
 
 export const secretFieldHeld = (): boolean => field !== null;
+
+export function onSecretHold(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+/** A box that takes a secret came on screen, or left it. */
+export function secretBoxShown(box: Element, shown: boolean): void {
+  if (shown) boxes.add(box);
+  else boxes.delete(box);
+  tellMain();
+}
+
+function tellMain(): void {
+  const held = field ? "typed" : boxes.size ? "shown" : null;
+  if (held === told) return;
+  told = held;
+  void window.spark?.chatVisuals?.holdSecret?.(held);
+}
 
 export function holdSecretField(input: HTMLInputElement): void {
   window.clearTimeout(pause);
   pause = undefined;
   if (field === input) return;
-  if (!field) listen(true);
+  const first = !field;
   field = input;
+  if (first) listen(true);
 }
 
 /** The user did something else, or answered. */
@@ -55,7 +82,8 @@ function listen(on: boolean): void {
   window[change]("blur", onFocusLeft, true);
   // A click on a page inside a frame never reaches this one: it has to, to count (styles.css).
   document.documentElement.toggleAttribute("data-secret-held", on);
-  void window.spark?.chatVisuals?.holdSecret?.(on);
+  tellMain();
+  for (const listener of listeners) listener();
 }
 
 function onPointer(event: Event): void {

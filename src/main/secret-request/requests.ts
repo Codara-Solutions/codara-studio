@@ -44,7 +44,7 @@ function readRequest(params: Record<string, unknown>): { name: string; reason: s
   const reason = text(params.reason, 300, "reason");
   const file = text(params.file, 1024, "file");
   // Emoji are joined with some of them, and a reason may have lines.
-  if (HIDDEN.test(reason.replace(/[\n\t\u200c\u200d\u{e0020}-\u{e007f}]/gu, ""))) throw new SecretFileError("reason has characters that cannot be seen.");
+  if (HIDDEN.test(reason.replace(/[\n\t\u200c\u200d\ufe0f\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, ""))) throw new SecretFileError("reason has characters that cannot be seen.");
   if (HIDDEN.test(file)) throw new SecretFileError("file must be one line without characters that hide what it is.");
   if (params.link === undefined) return { name, reason, file };
   let url: URL | null = null;

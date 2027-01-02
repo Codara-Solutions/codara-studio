@@ -31,10 +31,11 @@ function quoted(value: string): string | null {
 }
 
 // As dotenv reads a file: a quoted value may span lines, so a line inside one
-// is never taken for an assignment. A "#" starts a comment only after a space.
+// is never taken for an assignment. A "#" starts a comment only
+// after the "=" or a space.
 // The bare form goes word by word, so a long run of spaces is read once.
 const ASSIGNMENT =
-  /^([ \t]*(?:export[ \t]+)?([\w.-]+)[ \t]*=[ \t]*)((?<=[ \t])(?=#)|'(?:\\'|[^'])*'(?=[ \t]*(?:#.*)?$)|"(?:\\"|[^"])*"(?=[ \t]*(?:#.*)?$)|`(?:\\`|[^`])*`(?=[ \t]*(?:#.*)?$)|[^ \t\r\n\u2028\u2029]*(?:[ \t]+[^ \t#\r\n\u2028\u2029][^ \t\r\n\u2028\u2029]*)*)/gm;
+  /^([ \t]*(?:export[ \t]+)?([\w.-]+)[ \t]*=[ \t]*)((?=#)|'(?:\\'|[^'])*'(?=[ \t]*(?:#.*)?$)|"(?:\\"|[^"])*"(?=[ \t]*(?:#.*)?$)|`(?:\\`|[^`])*`(?=[ \t]*(?:#.*)?$)|[^ \t\r\n\u2028\u2029]*(?:[ \t]+[^ \t#\r\n\u2028\u2029][^ \t\r\n\u2028\u2029]*)*)/gm;
 
 /**
  * The text with NAME set. Every line that sets NAME gets the value: readers

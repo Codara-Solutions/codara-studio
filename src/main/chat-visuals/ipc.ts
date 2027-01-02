@@ -16,7 +16,7 @@ export function registerChatVisualsIpc(handle: IpcHandle): void {
     return (await import("./images")).readCardImage(visual.card, index, assertAllowedReadPathResolved, await readVisualContent(visual.id));
   });
   handle("chatVisuals:openSecrets", async (): Promise<string[]> => [...openSecretIds]);
-  handle("chatVisuals:holdSecret", async (_event, held: unknown): Promise<void> => setSecretHeld(held === true));
+  handle("chatVisuals:holdSecret", async (_event, held: unknown): Promise<void> => setSecretHeld(held));
   // What the user typed for a secret, or null to skip. Never logged, and never in the answer.
   handle("chatVisuals:answerSecret", async (_event, id: unknown, value: unknown): Promise<SecretAnswer> =>
     (await import("../secret-request/requests")).answerSecret(id, value));

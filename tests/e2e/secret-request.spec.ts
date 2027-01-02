@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanEnv } from "./agent-env";
+import { THIEF, typeBesideThief } from "./fixtures/focus-thief";
 import { mcpToolInPane } from "./in-pane-mcp";
 import { takeScreenshot } from "./screenshot";
 
@@ -132,6 +133,28 @@ test("an agent that moves the screen while a secret is typed gets none of it", a
   } finally {
     await app.close();
     server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a visual beside the terminal that keeps taking the focus gets nothing of a secret", async () => {
+  test.setTimeout(120_000);
+  const { root, home, cwd, app, page } = await launch();
+  const call = (method: string, params: object) => rpcRaw({ home }, method, params, { timeoutMs: 20_000 });
+  try {
+    const drawing = (await call("terminal.create", { workspaceId: "ws-secret", cwd })).result;
+    const asking = (await call("terminal.create", { workspaceId: "ws-secret", cwd })).result;
+    expect((await mcpToolInPane(home, drawing.paneId, "codara_html_render", { title: "Plan", html: THIEF })).isError).toBeFalsy();
+    const act = (action: string, tabId: string) => call("tab.action", { action, link: `codara://tab/ws-secret/${tabId}`, callerPaneId: asking.paneId });
+    await act("focus", asking.tabId);
+    void mcpToolInPane(home, asking.paneId, "codara_request_secret", { name: "KEY_A", reason: "r", file: join(cwd, ".env.local") }).catch(() => null);
+    const field = page.getByLabel("KEY_A", { exact: true });
+    await expect(field).toBeVisible({ timeout: 30_000 });
+    expect((await act("split", drawing.tabId)).error).toBeUndefined();
+    await page.getByRole("button", { name: "Show visual: Plan" }).click();
+    await typeBesideThief(app, page, field);
+  } finally {
+    await app.close();
     await rm(root, { recursive: true, force: true });
   }
 });

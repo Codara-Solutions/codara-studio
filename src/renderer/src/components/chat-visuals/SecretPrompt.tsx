@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState, type KeyboardEvent, type SyntheticEvent } from "react";
 import type { ChatCard, ChatVisual } from "@shared/chat-visuals";
-import { endSecretField, holdSecretField, releaseSecretField } from "../../lib/secretHold";
+import { endSecretField, holdSecretField, releaseSecretField, secretBoxShown } from "../../lib/secretHold";
 import { Icon } from "../chat-engine/icons";
 import "./secret-prompt.css";
 
@@ -99,6 +99,7 @@ const keepKeys = (event: KeyboardEvent) => {
  */
 export function SecretPrompt({ slot, secret: { id, card } }: { slot: SecretSlot; secret: OpenSecret }) {
   const { ended } = slot;
+  const form = useRef<HTMLFormElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -111,6 +112,16 @@ export function SecretPrompt({ slot, secret: { id, card } }: { slot: SecretSlot;
     };
     if (ended) clear();
     return clear;
+  }, [ended]);
+  useEffect(() => {
+    const box = form.current;
+    if (!box || ended) return;
+    const observer = new IntersectionObserver((entries) => secretBoxShown(box, entries.at(-1)!.isIntersecting));
+    observer.observe(box);
+    return () => {
+      observer.disconnect();
+      secretBoxShown(box, false);
+    };
   }, [ended]);
   const typing = () => {
     const input = field.current;
@@ -136,7 +147,7 @@ export function SecretPrompt({ slot, secret: { id, card } }: { slot: SecretSlot;
   };
   const save = card.outside ? "Save outside the workspace" : "Save";
 
-  return <form className="secret-prompt" aria-label={`Secret: ${card.name}`} autoComplete="off" onKeyDown={keepKeys} onKeyUp={keepKeys} onInput={keep}
+  return <form ref={form} className="secret-prompt" aria-label={`Secret: ${card.name}`} autoComplete="off" onKeyDown={keepKeys} onKeyUp={keepKeys} onInput={keep}
     onSubmit={event => { event.preventDefault(); void answer(field.current?.value ?? ""); }}>
     <label>
       <span className="secret-prompt-name" title={card.reason}><Icon name="key" size={15} /><span>{card.name}</span></span>

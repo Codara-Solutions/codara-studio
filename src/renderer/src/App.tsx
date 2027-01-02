@@ -545,6 +545,12 @@ function hasAlternateScreenTerminal(tabs: Tab[]): boolean {
   return false;
 }
 
+/** The user's own command from outside the window, which a secret being typed holds back. */
+function toastSecretHeld(): false {
+  emitLocalToast("You are typing a secret", "Save or skip it first, then try again.", "warning");
+  return false;
+}
+
 export default function App() {
   const { resolvedTheme } = useTheme();
   const [bootError, setBootError] = useState<string | null>(null);
@@ -5143,7 +5149,11 @@ export default function App() {
   useEffect(
     () =>
       window.spark.windowControls.onDesktopOpenPath?.(async (request) => {
-        if (visibleModalDialog() || secretFieldHeld()) return "ignored";
+        if (secretFieldHeld()) {
+          toastSecretHeld();
+          return "ignored";
+        }
+        if (visibleModalDialog()) return "ignored";
         if (request.kind === "folder") {
           await openFolderAsWorkspace(request.path);
           return "opened";
@@ -6070,7 +6080,7 @@ export default function App() {
   // this can run against one that predates it, and a throw here takes the
   // whole window down.
   useEffect(
-    () => window.spark.windowControls.onDesktopNewTerminal?.(() => !secretFieldHeld() && runShortcutCommand("tab.newTerminal")),
+    () => window.spark.windowControls.onDesktopNewTerminal?.(() => (secretFieldHeld() ? toastSecretHeld() : runShortcutCommand("tab.newTerminal"))),
     [runShortcutCommand],
   );
 

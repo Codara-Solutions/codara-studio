@@ -161,12 +161,12 @@ async function main() {
   console.log("ok 4 a popup window's own links follow the same rules");
 
   let quiet = 0;
-  setSecretHeld(true);
+  setSecretHeld("typed");
   const typed = guest.handler({ url: "about:blank", disposition: "new-window", features: "width=300" });
   assert.equal(typed.overrideBrowserWindowOptions.show, false);
   guest.emit("did-create-window", { webContents: popupContents, showInactive: () => { quiet += 1; } });
   assert.equal(quiet, 1, "a popup opened while the user types a secret comes up without the keyboard");
-  setSecretHeld(false);
+  setSecretHeld(null);
   assert.ok(!("show" in guest.handler({ url: "about:blank", disposition: "new-window", features: "width=300" }).overrideBrowserWindowOptions));
   console.log("ok 5 new tabs name the browser tab they came from");
 }
