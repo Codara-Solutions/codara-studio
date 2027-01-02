@@ -1,4 +1,3 @@
-import { isRemotePath } from "@shared/remote";
 import { rememberSessionChoice } from "./session-list-shared";
 
 const KEY = "codara.sessions.launchView";
@@ -9,9 +8,7 @@ export type LaunchView = "chat" | "terminal";
 let current: LaunchView | undefined;
 const listeners = new Set<() => void>();
 
-export function launchView(cwd?: string | null): LaunchView {
-  // Chat runs its agents on this computer.
-  if (isRemotePath(cwd)) return "terminal";
+export function launchView(): LaunchView {
   if (!current) {
     try {
       current = window.localStorage.getItem(KEY) === "terminal" ? "terminal" : "chat";

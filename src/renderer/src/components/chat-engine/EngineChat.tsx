@@ -8,6 +8,7 @@ import type {
 import { limitStop } from "@shared/chat-limit";
 import { withoutImageMarks } from "@shared/image-marks";
 import { plainMentions } from "@shared/tab-links";
+import { isRemotePath } from "@shared/remote";
 import { MarkdownWorkspaceContext } from "../chat/Markdown";
 import { DocumentFindContext } from "../find/useFindSession";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
@@ -249,7 +250,7 @@ export default function EngineChat(props: EngineChatProps) {
     return () => clearTimeout(timer);
   }, [stopping]);
 
-  useEffect(() => { if (snapshot && snapshot.state !== "closed" && !latest.current.remote) rememberAgent(snapshot); },
+  useEffect(() => { if (snapshot && snapshot.state !== "closed" && !latest.current.remote && !isRemotePath(snapshot.cwd)) rememberAgent(snapshot); },
     [snapshot?.models, snapshot?.capabilities, snapshot?.commands]);
 
   const { paneId } = opening;

@@ -114,7 +114,10 @@ you start there takes the tab's place.
   has run in Chat.
 - **Past sessions** (or `/`) lists what you did before. Enter opens a session
   the way you last used it; each row also has **Chat** and **Terminal**.
-- In an SSH workspace agents open in Terminal, so there is no message box.
+- In an SSH workspace there is no message box here: pick an agent and its chat
+  opens. The agent runs on that machine, with its own install, sign-in and
+  settings. It stops when Studio closes or the connection drops, and the chat
+  continues from its saved conversation. Antigravity opens in Terminal there.
 
 Below are widgets: your activity, the limits of each connected account with the
 past week, tokens and cost. **Edit widgets** adds more, and removes, resizes and

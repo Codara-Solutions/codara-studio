@@ -113,7 +113,7 @@ export class CodexSession implements ChatDriverSession {
 
   private constructor(private readonly context: ChatDriverContext) {
     this.rpc = new CodexRpc({
-      binary: context.binary, args: ["app-server", ...context.launchArgs], cwd: context.request.cwd, env: context.env,
+      binary: context.binary, args: ["app-server", ...context.launchArgs], cwd: context.request.cwd, env: context.env, machine: context.machine,
     }, {
       notification: (method, params) => this.whenReady(() => this.notified({ method, params: (params ?? {}) as Notification["params"] })),
       request: (id, method, params) => this.whenReady(() => this.requested(id, method, params)),

@@ -3,6 +3,7 @@ import type {
   ChatSnapshot,
 } from "@shared/chat-engine";
 import type { AgentSessionRuntime } from "@shared/agent-sessions";
+import { isRemotePath } from "@shared/remote";
 import type { ChatHandoffApi, TerminalReleaseRisk } from "@shared/chat-handoff";
 import {
   chatOpenRequest, chatPermission, chatWorker, leafInChat, savedChatLeaf, sessionAccount, sessionPointer, showsEngineChat,
@@ -602,7 +603,8 @@ export class EngineChatPanes {
   private async moveToTerminal(paneId: string): Promise<void> {
     const pane = this.pane(paneId);
     const started = this.leaf(paneId).engineChat;
-    if (!started || started.handoff) return;
+    // Studio cannot see there whether the terminal took the session over.
+    if (!started || started.handoff || isRemotePath(started.cwd)) return;
     const name = NAMES[started.runtime];
     const api = this.host.chat();
     let chat = started;

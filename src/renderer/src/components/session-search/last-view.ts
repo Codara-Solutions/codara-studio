@@ -29,7 +29,7 @@ function load(): Map<string, LaunchView> {
 const keyOf = (agent: AgentSessionRuntime, sessionId: string) => `${agent}:${sessionId}`;
 
 export function lastSessionView(agent: AgentSessionRuntime, sessionId: string, cwd: string | null): LaunchView {
-  return isRemotePath(cwd) ? "terminal" : load().get(keyOf(agent, sessionId)) ?? launchView(cwd);
+  return isRemotePath(cwd) ? "terminal" : load().get(keyOf(agent, sessionId)) ?? launchView();
 }
 
 export function rememberSessionViews(tabs: readonly Tab[]): void {

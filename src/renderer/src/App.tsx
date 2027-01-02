@@ -2414,7 +2414,8 @@ export default function App() {
         if (tab.kind !== "terminal") continue;
         const workersTab = tab.scope?.kind === "workers";
         forEachTerminalLeaf(tab.root, (leaf) => {
-          const remote = isRemotePath(workspace?.cwd) || isRemotePath(leaf.cwd);
+          // A chat is Studio's own, wherever its agent runs.
+          const remote = !showsEngineChat(leaf) && (isRemotePath(workspace?.cwd) || isRemotePath(leaf.cwd));
           panes.push({
             paneId: leaf.paneId,
             tabId: tab.id,
@@ -3709,7 +3710,7 @@ export default function App() {
     if (!runtime || !activeWorkspace) return;
     tabsRef.current.newTerminalTab(activeWorkspace.cwd, command, {
       manualAgentRuntime: runtime,
-      view: chatDraft ? "chat" : launchView(activeWorkspace.cwd),
+      view: chatDraft ? "chat" : launchView(),
       chatDraft,
       color: workerTabBrandColor(runtime),
       title: runtime === "antigravity" ? "Antigravity" : AGENT_CLI_LABELS[runtime],
@@ -4519,7 +4520,7 @@ export default function App() {
         const seedCwd = options?.cwd ?? activeWorkspace?.cwd ?? undefined;
         tabs.newTerminalTab(seedCwd, launchCommand, {
           agentSession: makeSession(seedCwd),
-          view: launchView(seedCwd),
+          view: launchView(),
           manualAgentRuntime: launchRuntime ?? undefined,
           color: workerTabBrandColor(launchRuntime, launchCommand),
         });
@@ -4555,7 +4556,7 @@ export default function App() {
         // the pointer after the CLI starts.
         const injectCwd = options?.cwd ?? currentCwd;
         const injectSession = makeSession(injectCwd);
-        const inChat = launchRuntime && launchView(injectCwd) === "chat" ? engineChatLaunch({
+        const inChat = launchRuntime && launchView() === "chat" ? engineChatLaunch({
           ...activeLeaf,
           cwd: injectCwd,
           autorun: launchCommand,
@@ -4591,7 +4592,7 @@ export default function App() {
         cwd,
         autorun: launchCommand,
         agentSession: makeSession(cwd),
-        view: launchView(cwd),
+        view: launchView(),
         worker: launchRuntime
           ? createManualAgentLaunchWorker(launchRuntime, paneId)
           : undefined,
@@ -4604,7 +4605,7 @@ export default function App() {
 
       tabs.newTerminalTab(cwd, launchCommand, {
         agentSession: makeSession(cwd),
-        view: launchView(cwd),
+        view: launchView(),
         manualAgentRuntime: launchRuntime ?? undefined,
         color: workerTabBrandColor(launchRuntime, launchCommand),
       });
@@ -4699,7 +4700,7 @@ export default function App() {
     const title = request.title ?? (request.runtime === "antigravity" ? "Antigravity" : AGENT_CLI_LABELS[request.runtime]);
     tabsRef.current.newTerminalTab(request.cwd, launch.command, {
       agentSession: launch.pointer,
-      view: isRemotePath(request.cwd) ? "terminal" : request.view ?? launchView(request.cwd),
+      view: isRemotePath(request.cwd) ? "terminal" : request.view ?? launchView(),
       replaceTab: homeTabToReplace(),
       manualAgentRuntime: request.runtime,
       color: workerTabBrandColor(request.runtime),

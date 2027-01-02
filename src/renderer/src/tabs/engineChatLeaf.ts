@@ -25,9 +25,10 @@ export function showsEngineChat(leaf: Pick<TerminalLeaf, "engineChat">): boolean
  * agent that ended in its terminal has none.
  */
 export function restingAgent(leaf: TerminalLeaf): { runtime: AgentSessionRuntime; sessionId: string } | null {
-  if (isRemotePath(leaf.cwd) || leaf.engineChat?.handoff) return null;
+  if (leaf.engineChat?.handoff) return null;
   const { engineChat, agentSession } = leaf;
   if (engineChat) return engineChat.nativeSessionId ? { runtime: engineChat.runtime, sessionId: engineChat.nativeSessionId } : null;
+  if (isRemotePath(leaf.cwd)) return null;
   return agentSession?.sessionId && (leaf.hibernation || leaf.bootResume === true)
     ? { runtime: agentSession.runtime, sessionId: agentSession.sessionId } : null;
 }
@@ -53,7 +54,7 @@ function validSettings(value: unknown): ChatSettings | undefined {
 export function savedEngineChat(value: unknown): TerminalLeafEngineChat | null {
   if (!value || typeof value !== "object") return null;
   const chat = value as Partial<TerminalLeafEngineChat>;
-  if (!AGENT_SESSION_RUNTIMES.includes(chat.runtime!) || !text(chat.cwd, 8192) || isRemotePath(chat.cwd)) return null;
+  if (!AGENT_SESSION_RUNTIMES.includes(chat.runtime!) || !text(chat.cwd, 8192)) return null;
   if (chat.nativeSessionId != null && !(text(chat.nativeSessionId, 256) && isSafeSessionId(chat.nativeSessionId))) return null;
   if (chat.accountProfileId !== undefined && !ACCOUNT_ID.test(String(chat.accountProfileId))) return null;
   const settings = validSettings(chat.settings);
@@ -153,7 +154,11 @@ export function leafInChat(leaf: TerminalLeaf, chat: TerminalLeafEngineChat, wor
  * driven through their terminal, so they stay there.
  */
 export function mayOpenInChat(leaf: TerminalLeaf): boolean {
-  return !leaf.engineChat && !leaf.content && !isRemotePath(leaf.cwd) &&
+  return mayStartInChat(leaf) && !isRemotePath(leaf.cwd);
+}
+
+function mayStartInChat(leaf: TerminalLeaf): boolean {
+  return !leaf.engineChat && !leaf.content &&
     !leaf.machineAttachment && !leaf.guestSession && !leaf.origin && !leaf.openedBy && !leaf.agentOwner &&
     !leaf.delegated && leaf.worker?.source !== "spark";
 }
@@ -183,11 +188,11 @@ export function savedChatLeaf(leaf: TerminalLeaf, session: TerminalAgentSession 
  * command with its own flags means something only the CLI can do.
  */
 export function engineChatLaunch(leaf: TerminalLeaf): TerminalLeaf {
-  if (!mayOpenInChat(leaf)) return leaf;
+  if (!mayStartInChat(leaf)) return leaf;
   const worker = leaf.worker;
   const runtime = worker?.source === "manual" ? worker.runtime : undefined;
   const cwd = leaf.agentSession?.cwd ?? leaf.cwd;
-  if (!worker || !runtime || !cwd || isRemotePath(cwd)) return leaf;
+  if (!worker || !runtime || !cwd || (runtime === "antigravity" && isRemotePath(cwd))) return leaf;
   const session = leaf.agentSession?.sessionId ? leaf.agentSession : null;
   if (session && (session.runtime !== runtime || session.sessionId === ANTIGRAVITY_CONTINUE_SESSION_ID)) return leaf;
   if (leaf.autorun?.trim() !== (session ? buildAgentResumeCommand(session) : agentLaunchCommand(runtime))) return leaf;

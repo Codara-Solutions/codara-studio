@@ -13,6 +13,7 @@ import type {
   RemoteHostConfig,
 } from "@shared/remote";
 import { writeFileAtomic } from "../fs-atomic";
+import { shQuote } from "./sh-quote";
 import { codaraHome } from "../codara-home";
 import { getHost, knownHostsSettings, type KnownHostsSettings } from "./ssh-hosts";
 import { openProxySocket, resolveProxyInvocation, type ProxySocket } from "./proxy-command";
@@ -1228,6 +1229,20 @@ class RemoteConnection {
     });
   }
 
+  /** A command that is spoken to while it runs (Chat's agents, agent-machine.ts). */
+  async command(command: string, opened: (channel: ClientChannel) => void): Promise<void> {
+    const client = this.client;
+    if (!client) throw new Error(`SSH connection to ${this.host.id} is not open.`);
+    return new Promise((resolve, reject) => {
+      client.exec(command, (err, stream) => {
+        if (err) return reject(err);
+        // At once: a short command's exit can be in the same packet as its start.
+        opened(stream);
+        resolve();
+      });
+    });
+  }
+
   /** Interactive PTY shell channel (remote terminals). */
   async shell(opts: { cols: number; rows: number; term?: string; quiet?: boolean }): Promise<ClientChannel> {
     const client = await this.ensure({ quiet: opts.quiet });
@@ -1333,10 +1348,6 @@ export function disposeAllConnections(): void {
   connections.clear();
 }
 
-/** POSIX single-quote shell escaping for remote command lines. */
-export function shQuote(value: string): string {
-  return `'${value.replace(/'/g, "'\\''")}'`;
-}
 
 function isAuthFailure(err: Error): boolean {
   return /authentication|All configured authentication methods failed/i.test(err.message);
@@ -1362,3 +1373,5 @@ function disposeClient(client: Client): void {
 }
 
 export type { RemoteConnection };
+
+export { shQuote };

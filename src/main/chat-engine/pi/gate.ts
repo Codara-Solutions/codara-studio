@@ -1,6 +1,7 @@
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { machineTempFile, type AgentMachine } from "../machine";
 
 /** Marks the gate's own question among those of the user's extensions. */
 export const APPROVAL_TITLE = "codara-studio-approval:";
@@ -28,7 +29,8 @@ const SOURCE = `export default function codaraStudioGate(pi) {
 export interface Gate { file: string; remove(): Promise<void> }
 
 /** Kept in a folder of its own for as long as Pi runs: Pi reads it again when it changes session. */
-export async function writeGate(): Promise<Gate> {
+export async function writeGate(machine?: AgentMachine): Promise<Gate> {
+  if (machine) return machineTempFile(machine, "gate.mjs", SOURCE);
   const dir = await mkdtemp(join(tmpdir(), "codara-pi-chat-"));
   await chmod(dir, 0o700);
   const file = join(dir, "gate.mjs");

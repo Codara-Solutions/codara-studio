@@ -2926,7 +2926,7 @@ const AddPaneMenu = React.forwardRef<
                 ))}
               </div>
               {!agents.length && <div className="pane-agent-note" role="status">{loadingAgents ? "Loading agents…" : unread ? "Couldn’t check agents on this machine." : "No agents available here."}</div>}
-              {!remote && agents.length > 0 && <LaunchViewSwitch />}
+              {agents.length > 0 && <LaunchViewSwitch />}
               {!remote && !isRemotePath(paneCwd) && <TmuxMenuItems onPick={(session) => onPick(session.command)} />}
             </>;
           }}

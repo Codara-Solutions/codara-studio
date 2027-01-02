@@ -1,3 +1,5 @@
+import { makeRemotePath, parseRemotePath } from "@shared/remote";
+
 // How a link or code span in Cora's markdown is opened. Pure so the rules can
 // be tested without a DOM.
 
@@ -79,7 +81,8 @@ export function isAbsoluteChatPath(path: string): boolean {
  * cwd keeps its prefix), because the editor opens exactly the string it gets.
  */
 export function resolveChatPath(cwd: string, path: string): string {
-  if (isAbsoluteChatPath(path)) return path;
+  const host = parseRemotePath(cwd)?.hostId;
+  if (isAbsoluteChatPath(path)) return host && path.startsWith("/") ? makeRemotePath(host, path) : path;
   const sep = cwd.includes("\\") && !cwd.includes("/") ? "\\" : "/";
   const base = cwd.replace(/[\\/]+$/, "");
   const parts = base.split(/[\\/]/);

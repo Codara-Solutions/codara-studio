@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import { delimiter, dirname } from "node:path";
 import type { ChatOpenRequest } from "@shared/chat-engine";
-import { isRemotePath } from "@shared/remote";
+import { isRemotePath, parseRemotePath } from "@shared/remote";
 import type { Workspace } from "@shared/types";
 import { beginToolLaunch } from "../agent-cli-updates/launch-guard";
 import {
@@ -28,7 +28,8 @@ import { loadState } from "../storage";
 import { COMPACT_NOW } from "./auto-compact";
 import { AGENT_COMMANDS, AGENT_NAMES, ChatEngineError, type ChatMcpServer } from "./driver";
 import type { ChatLaunch } from "./engine";
-import { isOwnFolder, requireAntigravityTrust, requireClaudeTrust, requireOwnFolder } from "./launch-trust";
+import { isOwnFolder, requireAntigravityTrust, requireClaudeTrust, requireMachineFolder, requireOwnFolder } from "./launch-trust";
+import { machineOutput, type AgentMachine } from "./machine";
 
 interface Account {
   env: NodeJS.ProcessEnv;
@@ -44,7 +45,7 @@ interface Account {
  */
 export async function prepareChatLaunch(request: ChatOpenRequest, chatId: string): Promise<ChatLaunch> {
   const { runtime, cwd } = request;
-  if (isRemotePath(cwd)) throw new ChatEngineError("Chat runs on this computer only. Open this session in Terminal.");
+  if (isRemotePath(cwd)) return prepareMachineLaunch(request);
   if (!(await fs.stat(cwd).catch(() => null))?.isDirectory()) {
     throw new ChatEngineError("This chat's folder no longer exists.");
   }
@@ -90,6 +91,34 @@ export async function prepareChatLaunch(request: ChatOpenRequest, chatId: string
     release();
     throw error;
   }
+}
+
+/** An agent on an SSH machine uses its own install, sign-in and settings, as in a terminal there. Studio's accounts and tools are not on it. */
+async function prepareMachineLaunch({ runtime, cwd }: ChatOpenRequest): Promise<ChatLaunch> {
+  const there = parseRemotePath(cwd);
+  const { workspaces } = await loadState();
+  if (!there) throw new ChatEngineError("This chat's folder no longer exists.");
+  // It signs in and keeps its conversations in ways only this computer can be asked about.
+  if (runtime === "antigravity") throw new ChatEngineError("Antigravity runs in Chat on this computer only. Open it in Terminal instead.");
+  assertManualAgentLaunchAllowed(await workspaceProjectPolicyModeForTerminalCwd(cwd, workspaces));
+  await requireMachineFolder(runtime, cwd, workspaces);
+  const [{ getConnection }, { SshMachine }] = await Promise.all([import("../remote/connections"), import("../remote/agent-machine")]);
+  let machine: AgentMachine;
+  try {
+    const connection = await getConnection(there.hostId);
+    // Only here: nothing a chat does later, its clean-up least of all, may connect again by itself.
+    await connection.ensure();
+    machine = new SshMachine(there.hostId, connection);
+    await machine.run("exit 0");
+  } catch {
+    throw new ChatEngineError(`Could not connect to ${there.hostId}. Check the machine in Settings, Machines, then try again.`);
+  }
+  if (!(await machine.run('[ -d "$1" ]', [there.path]).then(() => true, () => false))) throw new ChatEngineError(`This chat's folder no longer exists on ${there.hostId}.`);
+  const binary = AGENT_COMMANDS[runtime];
+  if (await machineOutput(machine, { file: "sh", args: ["-c", 'command -v "$1"', "sh", binary] }, {}) === null) {
+    throw new ChatEngineError(`${AGENT_NAMES[runtime]} (${binary}) is not installed on ${there.hostId}. Install it there, then open the chat again.`);
+  }
+  return { binary, env: {}, launchArgs: [], machine, cwd: there.path, release() {} };
 }
 
 async function accountFor(
