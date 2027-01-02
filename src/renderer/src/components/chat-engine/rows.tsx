@@ -20,6 +20,7 @@ import { agentEngine } from "./agentMemory";
 import { useChatRows } from "./chatContext";
 import { canContinue } from "./continueAgents";
 import { AgentMark, Icon, Spinner, type IconName } from "./icons";
+import { asSecret, SecretLine } from "../chat-visuals/SecretPrompt";
 import { MoreMenu } from "./MoreMenu";
 import { Lightbox, useBytesUrl } from "./pictures";
 import {
@@ -732,9 +733,14 @@ export const BlockView = React.memo(function BlockView({ block }: { block: Block
     case "notice": return <Notice item={item} />;
     case "compact": return <Compaction item={item} />;
     case "agent-switch": return <p className="ce-agent-changed"><AgentMark runtime={item.to} size={14} /><span>Continued with {AGENT_CLI_LABELS[item.to]}</span></p>;
-    case "visual": return <div className="ce-visual"><Suspense fallback={<div className="ce-visual-wait" role="status"><Spinner />Loading {item.visual.title}</div>}>
+    case "visual": {
+      // Typed at the message box: the conversation keeps one line.
+      const secret = asSecret(item.visual);
+      if (secret) return <SecretLine secret={secret} />;
+      return <div className="ce-visual"><Suspense fallback={<div className="ce-visual-wait" role="status"><Spinner />Loading {item.visual.title}</div>}>
       <ChatVisualView visual={item.visual} chatId={chatId} draft={item.draft} onReply={actions.reply} onDraft={actions.draft} />
     </Suspense></div>;
+    }
   }
 });
 

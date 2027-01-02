@@ -110,6 +110,9 @@ const WORKTREE_CLEANUP_TIMEOUT_MS = 10 * 60_000 + 30_000;
 // (FEEDBACK_ASK_TIMEOUT_MS in src/main/feedback/agent.ts), then up to 10 s
 // for the feedback service.
 const FEEDBACK_SEND_TIMEOUT_MS = 2 * 60_000 + 30_000;
+// codara_request_secret waits up to 10 minutes for the user
+// (SECRET_ASK_TIMEOUT_MS in src/main/secret-request/requests.ts).
+const SECRET_TIMEOUT_MS = 10 * 60_000 + 30_000;
 // codara_terminal_create with a worktree: the approval card (40 s), the
 // worktree, the terminal, and when the terminal fails the rollback (its
 // setup stop, 10 s, then a guarded removal), so the error with
@@ -251,6 +254,21 @@ const NOTIFY_TOOL = {
       message: { type: "string", maxLength: 300 },
     },
     additionalProperties: false,
+  },
+};
+
+// The value never passes through here: the user types it in Studio.
+const SECRET_TOOL = {
+  name: "codara_request_secret",
+  description: "Ask the user for a secret, such as an API key, and wait. Studio writes it to an env file; you never see it.",
+  inputSchema: {
+    type: "object", required: ["name", "reason", "file"], additionalProperties: false,
+    properties: {
+      name: { type: "string", description: "Variable, such as API_KEY." },
+      reason: { type: "string", maxLength: 300 },
+      file: { type: "string", description: "Env file git ignores." },
+      link: { type: "string", description: "https page where the user finds it." },
+    },
   },
 };
 
@@ -1615,6 +1633,7 @@ if (IS_EXECUTE_MODE) {
     ...STUDIO_TOOLS,
     NOTIFY_TOOL,
     PRESENT_TOOL,
+    SECRET_TOOL,
     ...HTML_TOOLS,
     HOME_WIDGET_TOOL,
     WORKSPACE_STATUS_TOOL,
@@ -1633,6 +1652,7 @@ if (IS_EXECUTE_MODE) {
     ...STUDIO_TOOL_TO_RPC,
     codara_notify_user: "agent.notify",
     codara_present: "agent.present",
+    codara_request_secret: "secret.request",
     codara_html_preview: "html.preview",
     codara_html_render: "html.render",
     codara_home_widget: "home.widget",
@@ -1930,6 +1950,7 @@ const PROGRESS_RPCS = new Set([
   "worktree.cleanup",
   "feedback.send",
   "feedback.delete",
+  "secret.request",
 ]);
 const PROGRESS_INTERVAL_MS = 10_000;
 const SESSION_WAIT_DEFAULT_SECONDS = 120;
@@ -1955,6 +1976,7 @@ function rpcTimeoutMs(rpc, args) {
   if (rpc === "worktree.create") return args && args.workspace ? WORKTREE_CREATE_ELSEWHERE_TIMEOUT_MS : WORKTREE_CREATE_TIMEOUT_MS;
   if (rpc === "worktree.setup") return WORKTREE_SETUP_TIMEOUT_MS;
   if (rpc === "worktree.cleanup") return WORKTREE_CLEANUP_TIMEOUT_MS;
+  if (rpc === "secret.request") return SECRET_TIMEOUT_MS;
   if (rpc === "feedback.send") return FEEDBACK_SEND_TIMEOUT_MS;
   if (rpc === "feedback.delete") return FEEDBACK_SEND_TIMEOUT_MS + 60_000;
   if (rpc.startsWith("worktree.")) return WORKTREE_TIMEOUT_MS;
@@ -1978,6 +2000,7 @@ const CALLER_LOCATED_RPCS = new Set([
   "terminal.servers",
   "agent.notify",
   "agent.present",
+  "secret.request",
   "html.preview",
   "html.render",
   "home.widget",
@@ -2633,11 +2656,12 @@ async function callTool(params, ctx = {}) {
 // is the agent's, so it is made absolute here, where the agent's cwd is known,
 // and `~/` is the agent's home as in its shell.
 function resolveOpenFilePath(rpc, args) {
-  if (rpc !== "file.open" || typeof args.path !== "string" || args.path.length === 0) return;
+  const key = rpc === "file.open" ? "path" : rpc === "secret.request" ? "file" : null;
+  if (!key || typeof args[key] !== "string" || args[key].length === 0) return;
   // Joined as text, not normalized: Studio resolves any ".." through links
   // the way the kernel reads the file.
-  if (/^~(?=[\\/]|$)/.test(args.path)) args.path = `${os.homedir()}${args.path.slice(1)}`;
-  else if (!path.isAbsolute(args.path)) args.path = `${process.cwd()}${path.sep}${args.path}`;
+  if (/^~(?=[\\/]|$)/.test(args[key])) args[key] = `${os.homedir()}${args[key].slice(1)}`;
+  else if (!path.isAbsolute(args[key])) args[key] = `${process.cwd()}${path.sep}${args[key]}`;
 }
 
 // wait_for must answer before the client gives up on the call, or the agent
@@ -2804,7 +2828,7 @@ function toolManifest() {
   return {
     ...Object.fromEntries(Object.entries(TOOL_REGISTRY.families).map(([family, list]) => [family, names(list.map((name) => ({ name })))])),
     terminal: names(TERMINAL_TOOLS),
-    notify: names([NOTIFY_TOOL, PRESENT_TOOL, ...HTML_TOOLS, HOME_WIDGET_TOOL]),
+    notify: names([NOTIFY_TOOL, PRESENT_TOOL, SECRET_TOOL, ...HTML_TOOLS, HOME_WIDGET_TOOL]),
     status: names([WORKSPACE_STATUS_TOOL]),
     workspace: names([WORKSPACE_TOOL]),
     tasks: names(TASK_TOOLS),

@@ -17,7 +17,7 @@ import {
 import type { ChatVisualFrame } from "@shared/chat-visual-frames";
 import type { ChatVisualProps } from "../ChatVisualView";
 import { askToOpenLink, FRAME_ATTRIBUTES, GONE, TOO_MANY_MESSAGES, useFrameQuestions, VisualFrameShell } from "./VisualFrameShell";
-import { messageLimit, useNearScreen, useVisualFrame, useVisualTheme } from "./useVisualFrame";
+import { messageLimit, useNearScreen, useSecretHeld, useVisualFrame, useVisualTheme } from "./useVisualFrame";
 
 const DEFAULT_HEIGHT = 320;
 /** A page that never reports its height is shown at the published one. */
@@ -105,6 +105,9 @@ export default function HtmlVisual({ visual, draft, onReply, onDraft }: ChatVisu
   const [flooded, setFlooded] = useState(false);
   const [embeds, setEmbeds] = useState(false);
   const [drawn, setDrawn] = useState(writing);
+  const held = useSecretHeld();
+  // A page that was finished meanwhile has nothing left to draw.
+  useEffect(() => { if (held && !writing) setDrawn(false); }, [held, writing]);
   const live = useRef({ full, drawn, shown, onReply, onDraft });
   live.current = { full, drawn, shown, onReply, onDraft };
   const reveal = useRef(() => {});
@@ -113,6 +116,8 @@ export default function HtmlVisual({ visual, draft, onReply, onDraft }: ChatVisu
     carried.current = { state, at: performance.now() };
     if (live.current.shown) sendState(frameRef.current, state);
   }, [keep]);
+  // Drawn again after a secret was typed, it starts from nothing.
+  const onDrawnHeight = useCallback((next: number) => setHeight((now) => Math.max(now, next)), []);
   const url = state.status === "ready" ? state.frame.url : null;
 
   useEffect(() => {
@@ -223,7 +228,7 @@ export default function HtmlVisual({ visual, draft, onReply, onDraft }: ChatVisu
   return <VisualFrameShell boxRef={boxRef} title={visual.title} height={height} full={full} onFull={setFull} onReload={reload}
     question={question} notice={notice} busy={!shown && !drawn}
     warning={embeds ? "This page tried to embed another page, which visuals cannot do." : null}>
-    {drawn && <DrawnPage id={visual.id} title={visual.title} html={draft} theme={theme} onHeight={setHeight} onState={onDrawnState} />}
+    {drawn && !held && <DrawnPage id={visual.id} title={visual.title} html={draft} theme={theme} onHeight={onDrawnHeight} onState={onDrawnState} />}
     {url && <iframe key={url} ref={frameRef} src={url} title={visual.title} {...FRAME_ATTRIBUTES}
       style={{ colorScheme: theme.appearance, opacity: shown ? 1 : 0, pointerEvents: shown ? undefined : "none" }} onLoad={onLoad} />}
   </VisualFrameShell>;
