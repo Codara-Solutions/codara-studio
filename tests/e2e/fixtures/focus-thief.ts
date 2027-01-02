@@ -32,8 +32,9 @@ export async function typeBesideThief(app: ElectronApplication, page: Page, fiel
   await page.getByRole("button", { name: "Skip", exact: true }).click();
   await expect(visual).toBeVisible({ timeout: 15_000 });
   await expect(visual.contentFrame().locator("#i")).toHaveValue("");
-  // It takes clicks only once it is drawn.
-  await expect(visual).toHaveCSS("opacity", "1");
-  await visual.contentFrame().locator("h1").click();
-  await expect(visual.contentFrame().locator("#n")).toHaveText("used");
+  // A page just drawn takes clicks a moment after it is seen.
+  await expect(async () => {
+    await visual.contentFrame().locator("h1").click();
+    await expect(visual.contentFrame().locator("#n")).toHaveText("used", { timeout: 500 });
+  }).toPass({ timeout: 10_000 });
 }
