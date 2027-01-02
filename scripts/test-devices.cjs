@@ -57,8 +57,8 @@ function fakeBackend(platform, startedHere = true) {
       return {
         device: { id, name: "Fake", platform, machine: null, running: true }, startedHere,
         touch: say("touch"), type: say("type"), enter: say("enter"), home: say("home"), rotate: say("rotate"),
-        screenshot: async () => ({ data: Buffer.from("png"), mimeType: "image/png" }),
-        elements: async () => [{ role: "button", label: "OK", value: "on", x: 0.5, y: 0.25 }],
+        async screenshot() { log.push("screenshot"); return { data: Buffer.from("png"), mimeType: "image/png" }; },
+        async elements() { await new Promise(setImmediate); log.push("elements"); return [{ role: "button", label: "OK", value: "on", x: 0.5, y: 0.25 }]; },
         onGone: (listener) => gone.push(listener),
         close: say("close"),
       };
@@ -283,7 +283,7 @@ exec sleep 60`);
     await run({ action: "type", text: "hi\n" });
     assert.deepEqual(await run({ action: "look" }), { dataUrl: `data:image/jpeg;base64,${Buffer.from("small 1280").toString("base64")}`, elements: ['button "OK"="on" 0.500,0.250'] });
     await run({ action: "close" });
-    assert.deepEqual(backend.log, ["open android:x", "touch down 0.50,0.25", "touch up 0.50,0.25", "type hi", "enter", "close"]);
+    assert.deepEqual(backend.log, ["open android:x", "touch down 0.50,0.25", "touch up 0.50,0.25", "type hi", "enter", "elements", "screenshot", "close"], "the picture is taken once the screen has settled");
   },
 };
 

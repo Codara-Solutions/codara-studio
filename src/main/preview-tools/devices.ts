@@ -48,10 +48,9 @@ function elementLine({ role, label, value, x, y }: DeviceElement): string {
 }
 
 async function look(session: DeviceSession): Promise<unknown> {
-  const [shot, elements] = await Promise.all([
-    session.screenshot(),
-    session.elements().then((found) => found.map(elementLine), (error: unknown) => (error instanceof Error ? error.message : String(error))),
-  ]);
+  // Reading the elements waits for the screen to settle, so the picture comes second and shows the same screen.
+  const elements = await session.elements().then((found) => found.map(elementLine), (error: unknown) => (error instanceof Error ? error.message : String(error)));
+  const shot = await session.screenshot();
   const picture = nativeImage.createFromBuffer(Buffer.from(shot.data));
   const small = picture.getSize().height > PICTURE_HEIGHT ? picture.resize({ height: PICTURE_HEIGHT, quality: "good" }) : picture;
   return { dataUrl: `data:image/jpeg;base64,${small.toJPEG(75).toString("base64")}`, elements };
