@@ -30,13 +30,19 @@ const USAGES: Record<DeviceKey, number> = { enter: 0x28, backspace: 0x2a, right:
 const USAGE_COMMAND = 0xe3;
 const USAGE_SHIFT = 0xe1;
 
-/** The keys for a short typed text, or null for one with a character that keyboards put in different places. */
-export function typedKeys(text: string): { usage: number; shift: boolean }[] | null {
-  if (!/^[a-z0-9 ]{1,40}$/i.test(text)) return null;
-  return [...text].map((letter) => ({
-    usage: letter === " " ? 0x2c : letter === "0" ? 0x27 : letter < "A" ? 0x1e + Number(letter) - 1 : 0x04 + letter.toLowerCase().charCodeAt(0) - 97,
-    shift: letter >= "A" && letter <= "Z",
-  }));
+// Where the US keyboard has its symbols: from usage 0x1e on, without and with shift.
+const US_PLAIN = "1234567890\0\0\0\0-=[]\\\0;'`,./";
+const US_SHIFTED = "!@#$%^&*()\0\0\0\0_+{}|\0:\"~<>?";
+
+/** The keys for a short typed text. Null when it needs a paste: a character without a key, or a symbol when the keyboard is not the US one. */
+export function typedKeys(text: string, us = false): { usage: number; shift: boolean }[] | null {
+  if (!(us ? /^[ -~]{1,40}$/ : /^[a-z0-9 ]{1,40}$/i).test(text)) return null;
+  return [...text].map((letter) => {
+    if (letter === " ") return { usage: 0x2c, shift: false };
+    if (/[a-z]/i.test(letter)) return { usage: 0x04 + letter.toLowerCase().charCodeAt(0) - 97, shift: letter < "a" };
+    const plain = US_PLAIN.indexOf(letter);
+    return { usage: 0x1e + (plain < 0 ? US_SHIFTED.indexOf(letter) : plain), shift: plain < 0 };
+  });
 }
 const START_CODE = Buffer.from([0, 0, 0, 1]);
 
@@ -207,6 +213,12 @@ async function attach(mac: Mac, udid: string, device: Device, tools?: string, an
   const press = async (name: DeviceKey): Promise<void> => {
     await Promise.all([key("down", USAGES[name]), key("up", USAGES[name])]);
   };
+  // Asked each time: the keyboard can be switched on the phone.
+  const hasUsKeyboard = async (): Promise<boolean> => {
+    const settings = `"$HOME/Library/Developer/CoreSimulator/Devices/${udid}/data/Library/Preferences/com.apple.keyboard.preferences.plist"`;
+    const { stdout } = await mac.exec(`plutil -extract KeyboardsCurrentAndNext.0 raw -o - ${settings} 2>/dev/null`, { quiet: true });
+    return /^en_US@.*\bhw=(Automatic|US)\s*$/.test(stdout);
+  };
   let sideways = false;
 
   return {
@@ -221,9 +233,9 @@ async function attach(mac: Mac, udid: string, device: Device, tools?: string, an
     },
     touch: (phase, at) => send(TOUCH, { type: phase === "down" ? "begin" : phase === "up" ? "end" : "move", x: at.x, y: at.y }),
     type: inTurn(async (text: string, byKeys?: boolean) => {
-      const keys = byKeys ? typedKeys(text) : null;
+      // Not pasted where it can be helped: iOS puts a space between a word and what is pasted after it.
+      const keys = byKeys ? typedKeys(text) ?? (typedKeys(text, true) && await hasUsKeyboard() ? typedKeys(text, true) : null) : null;
       if (keys) {
-        // iOS puts a space between two words pasted one after the other.
         await Promise.all(keys.flatMap(({ usage, shift }) => [
           ...(shift ? [key("down", USAGE_SHIFT)] : []), key("down", usage), key("up", usage), ...(shift ? [key("up", USAGE_SHIFT)] : []),
         ]));
