@@ -614,6 +614,13 @@ function tempDir() {
     children.notePaneClosed(late.paneId);
     bindings.clear();
   }
+  const tabbed = record({ id: "as-tabbed", paneId: "as-tabbed", parent: undefined, callerWorkspaceId: null });
+  await children.add(tabbed);
+  children.keepWithoutTab(tabbed.id);
+  children.notePaneRemoved(tabbed.paneId);
+  assert.equal(tabbed.closedAt, null, "a session taken out of its tab goes on");
+  children.notePaneRemoved(tabbed.paneId);
+  assert.notEqual(tabbed.closedAt, null, "a closed tab ends its session");
   const delegate = (id, over = {}) => children.add(record({
     id: "as-" + id, paneId: id, tabId: "tab-" + id, parent, workspaceId: "ws-caller", ...over,
   }));

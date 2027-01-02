@@ -251,7 +251,7 @@ export function useTabDrag(strip: RefObject<HTMLElement | null>, options: Option
         .filter((node) => {
           const other = tabs.find((tab) => tab.id === node.dataset.tabId);
           if (!other || other === self) return false;
-          return other.kind === "terminal" ? canDockTab(self) : canSplitDrop(tabs, { tabId: id }, other.id);
+          return other.kind === "terminal" && canDockTab(self) || canSplitDrop(tabs, { tabId: id }, other.id);
         })
         .sort((a, b) => away(a) - away(b));
       if (!nearest) return;

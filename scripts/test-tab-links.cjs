@@ -89,7 +89,7 @@ async function main() {
   assert.equal(t.planTabSplit([...tabs, workers], "term-a", "term-w").kind, "refused", "worker views stay put");
   console.log("split plans dock, merge or pair beside the tab on screen");
 
-  const merge = t.mergeTerminalTabInto(tabs, "term-b", "term-a", "pa", "down", "ws");
+  const merge = t.mergeTerminalTabInto(tabs, "term-b", "term-a", "pa", t.splitPlacement("down"), "ws");
   assert.ok(merge);
   assert.deepEqual(merge.tabs.map((tab) => tab.id), ["term-a", "preview-1", "editor-1"], "the moved tab leaves the strip");
   const host = merge.tabs[0];
@@ -102,7 +102,9 @@ async function main() {
   const after = [{ workspaceId: "ws", tabs: merge.tabs, loaded: true }];
   const alias = t.resolveTabLink(after, { kind: "tab", workspaceId: "ws", id: "term-b" }, aliases);
   assert.deepEqual(alias.tabs, [{ tabId: "term-b", kind: "terminal", title: "term-b", paneIds: ["pb1", "pb2"], mergedInto: "term-a" }], "the old link still finds its panes");
-  assert.equal(t.mergeTerminalTabInto(tabs, "term-a", "term-a", "pa", "right", "ws"), null);
+  assert.equal(t.mergeTerminalTabInto(tabs, "term-a", "term-a", "pa", t.splitPlacement("right"), "ws"), null);
+  const edge = t.mergeTerminalTabInto(tabs, "term-a", "term-b", null, { direction: "horizontal", position: "before" }, "ws").tabs[0].root;
+  assert.deepEqual([edge.a, edge.b], [shell.root, other.root], "a tab dropped at an edge lies beside all the panes there");
   console.log("a terminal tab merges into the grid on screen and its link follows");
 
   assert.deepEqual(t.planTabUnsplit(merge.tabs, "term-b", aliases), { kind: "unsplit", undock: [], extract: ["term-b"] });

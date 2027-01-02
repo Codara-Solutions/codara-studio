@@ -42,6 +42,8 @@ export interface AgentBoardSources {
   adoptPaneSession?: (paneId: string, session: TerminalAgentSession) => void;
   openMachineTab?: (cwd: string, command?: string, session?: import("@shared/machines").MachineAttachment) => void;
   /** Opens a chat as a tab. With `paneId` the tab takes over the chat that runs under that id. */
+  /** Takes a subagent's chat out of its tab, back into the panel beside the chat that started it. */
+  returnToParent?: (tabId: string, paneId: string) => void;
   openChatTab?: (chat: import("@shared/chat-engine").ChatOpenRequest, title: string, paneId?: string) => void;
   /** Each copy-branch workspace's merge state and last commit, as the rail reads them. */
   worktreeStates: Readonly<Record<string, WorktreeRailState>>;

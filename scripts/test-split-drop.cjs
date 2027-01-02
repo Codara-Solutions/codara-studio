@@ -11,7 +11,7 @@ async function main() {
     entryPoints: [path.resolve(__dirname, "../src/renderer/src/tabs/splitDrop.ts")],
     bundle: true, platform: "node", format: "cjs", outfile, logLevel: "silent",
   });
-  const { applySplitDrop } = require(outfile);
+  const { applySplitDrop, canSplitDrop } = require(outfile);
   const p1 = { kind: "leaf", paneId: "p1", cwd: "C:/project", agentSession: { sessionId: "keep" } };
   const p2 = { kind: "leaf", paneId: "p2" };
   const term = { id: "term", kind: "terminal", title: "terminals", root: p1, activePaneId: "p1" };
@@ -60,6 +60,11 @@ async function main() {
   const docked = { ...term, root: { kind: "leaf", paneId: "dock-editor", content: { type: "tab", tabId: editor.id, tabKind: "editor" } } };
   const movedDock = drop([docked, editor, browser], { tabId: term.id, paneId: "dock-editor" });
   assert.equal(movedDock.tabs[0].root.b, docked.root);
+
+  const chat = { ...term, id: "chat", root: { kind: "leaf", paneId: "p3", engineChat: { runtime: "claude" } }, activePaneId: "p3" };
+  assert.equal(canSplitDrop([term, chat], { tabId: "chat" }, "term"), true, "a chat's tab can land beside another");
+  assert.equal(canSplitDrop([term, chat], { tabId: "chat", paneId: "p3" }, "term"), false, "a single pane is placed by the grid");
+  assert.equal(canSplitDrop([{ ...term, scope: { kind: "workers", runId: "run" } }, chat], { tabId: "chat" }, "term"), false);
 
   assert.equal(drop([term, browser], { tabId: browser.id }), null, "self drops rejected");
   assert.equal(drop([term, browser], { tabId: "closed" }), null);

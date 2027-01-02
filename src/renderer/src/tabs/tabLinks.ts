@@ -13,7 +13,7 @@
 import type { TabLinkRef } from "@shared/tab-links";
 import { buildDockIndex, canDockTab, collectDockLeaves, collectTerminalLeaves } from "./dock";
 import { collectLeaves, findLeaf, removeLeaf } from "./paneTree";
-import { canSplitDrop } from "./splitDrop";
+import { canSplitDrop, type SplitDropPlacement } from "./splitDrop";
 import { isRunOwnedTab, type PaneNode, type Tab, type TabGroup, type TabId, type TerminalLeaf, type TerminalTab } from "./types";
 
 export interface WorkspaceTabsSnapshot {
@@ -151,35 +151,38 @@ export function planTabSplit(tabs: readonly Tab[], activeId: TabId | null, tabId
   return { kind: "refused", reason: "Codara cannot put these two tabs side by side. Unsplit the tab first, or show a terminal or browser tab." };
 }
 
+function besideNode(node: PaneNode, { direction, position }: SplitDropPlacement, moving: PaneNode): PaneNode {
+  const [a, b] = position === "before" ? [moving, node] : [node, moving];
+  return { kind: "split", direction, ratio: 0.5, a, b };
+}
+
 function insertNodeAtLeaf(
   node: PaneNode,
   paneId: string,
-  direction: "horizontal" | "vertical",
+  placement: SplitDropPlacement,
   moving: PaneNode,
 ): PaneNode {
-  if (node.kind === "leaf") {
-    return node.paneId === paneId ? { kind: "split", direction, ratio: 0.5, a: node, b: moving } : node;
-  }
-  const a = insertNodeAtLeaf(node.a, paneId, direction, moving);
-  const b = a === node.a ? insertNodeAtLeaf(node.b, paneId, direction, moving) : node.b;
+  if (node.kind === "leaf") return node.paneId === paneId ? besideNode(node, placement, moving) : node;
+  const a = insertNodeAtLeaf(node.a, paneId, placement, moving);
+  const b = a === node.a ? insertNodeAtLeaf(node.b, paneId, placement, moving) : node.b;
   return a === node.a && b === node.b ? node : { ...node, a, b };
 }
 
 // Moves every pane of terminal tab `sourceId` beside `paneId` in terminal tab
-// `hostTabId`. The panes keep their ids, so their sessions keep running.
+// `hostTabId`, or beside all of its panes without a `paneId`. The panes keep their ids, so their sessions keep running.
 export function mergeTerminalTabInto(
   tabs: readonly Tab[],
   sourceId: TabId,
   hostTabId: TabId,
-  paneId: string,
-  direction: SplitDirection,
+  paneId: string | null,
+  placement: SplitDropPlacement,
   workspaceId: string,
 ): { tabs: Tab[]; merged: MergedTab } | null {
   const source = tabs.find((tab): tab is TerminalTab => tab.id === sourceId && tab.kind === "terminal");
   const host = tabs.find((tab): tab is TerminalTab => tab.id === hostTabId && tab.kind === "terminal");
   if (!source || !host || source.id === host.id || isRunOwnedTab(source) || isRunOwnedTab(host)) return null;
-  if (!findLeaf(host.root, paneId)) return null;
-  const root = insertNodeAtLeaf(host.root, paneId, splitPlacement(direction).direction, source.root);
+  if (paneId && !findLeaf(host.root, paneId)) return null;
+  const root = paneId ? insertNodeAtLeaf(host.root, paneId, placement, source.root) : besideNode(host.root, placement, source.root);
   const first = collectLeaves(source.root)[0];
   const next: Tab[] = [];
   for (const tab of tabs) {

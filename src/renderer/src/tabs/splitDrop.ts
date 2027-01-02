@@ -16,8 +16,11 @@ export function canSplitDrop(tabs: Tab[], source: SplitDropSource, targetId: str
   const target = tabs.find((tab) => tab.id === targetId);
   const from = tabs.find((tab) => tab.id === source.tabId);
   const docked = buildDockIndex(tabs);
-  if (!target || !canDockTab(target) || docked.has(targetId)) return false;
+  if (!target || docked.has(targetId)) return false;
   if (!from || from.id === targetId || isRunOwnedTab(from)) return false;
+  // Two grids become one (mergeTerminalTabInto). A single pane lands beside another in the grid itself.
+  if (target.kind === "terminal") return from.kind === "terminal" && !source.paneId && !isRunOwnedTab(target);
+  if (!canDockTab(target)) return false;
   if (source.paneId) {
     if (from.kind !== "terminal") return false;
     const pane = findLeaf(from.root, source.paneId);
@@ -45,6 +48,7 @@ export function applySplitDrop(
 ): { tabs: Tab[]; activeId: string } | null {
   if (!canSplitDrop(tabs, source, targetId)) return null;
   const target = tabs.find((tab) => tab.id === targetId)!;
+  if (target.kind === "terminal") return null;
   const from = tabs.find((tab) => tab.id === source.tabId)!;
   const targetCell = dockLeaf(ids.targetCell, target.id, target.kind as DockableTabKind);
   let moving: PaneNode;

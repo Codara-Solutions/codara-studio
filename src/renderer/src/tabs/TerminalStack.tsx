@@ -22,6 +22,7 @@ import type {
   ShellInfo,
   TerminalAgentForegroundState,
 } from "@shared/types";
+import { isSessionPane } from "@shared/agent-sessions";
 import type { SparkOpenInput } from "../components/Terminal/useTerminalSession";
 import { copyTerminalContext } from "../components/Terminal/terminalActions";
 import { TerminalContextGlyph } from "../components/Terminal/TerminalGlyphs";
@@ -87,6 +88,7 @@ const WhereLaunch = React.lazy(() => import("../components/machines/WhereLaunch"
 // Only a sleeping pane shows it, so it stays out of the startup bundle.
 const SleepingPaneCard = React.lazy(() => import("../components/Terminal/SleepingPaneCard"));
 const MoreMenu = React.lazy(() => import("../components/chat-engine/MoreMenu").then((module) => ({ default: module.MoreMenu })));
+const ReturnToParent = React.lazy(() => import("../components/chat-engine/ReturnToParent"));
 
 // TerminalStack hosts every terminal tab in the workspace. Each tab carries a
 // recursive PaneNode tree — leaves are PTY-backed panes, splits are
@@ -2685,6 +2687,8 @@ function ChatPaneMenu({ source, paneCwd, visible, onSmartAdd, onSplitRight, onSp
   return (
     <React.Suspense fallback={null}>
       {worker && <PaneAgentStatus worker={worker} paneId={source.paneId} announceOnly />}
+      {isSessionPane(source.paneId) && <ReturnToParent tabId={source.tabId} paneId={source.paneId} />}
+      <PaneDragHandle payload={source} />
       <MoreMenu label="More pane actions" buttonRef={button} actions={[
         { id: "add", label: "Add pane…", run: () => setAdding(true) },
         { id: "split-right", label: "Split right", run: onSplitRight },

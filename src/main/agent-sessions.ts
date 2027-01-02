@@ -155,6 +155,8 @@ function preview(value: string | null | undefined, limit: number): string {
 
 export class AgentSessions {
   private readonly records = new Map<string, AgentSessionRecord>();
+  /** Sessions whose tab is going while they go on. */
+  private readonly leavingTab = new Set<string>();
   private readonly replies = new WeakMap<AgentSessionRecord, TranscriptReply>();
   private readonly recipients = new WeakMap<AgentSessionRecord, (record: AgentSessionRecord) => void>();
   private readonly delayed = new WeakMap<AgentSessionRecord, () => Promise<boolean>>();
@@ -490,6 +492,15 @@ export class AgentSessions {
       await this.persist();
     }).catch(() => undefined).finally(() => { request.pending = undefined; });
     return request.pending;
+  }
+
+  /** The user takes it out of its tab: the tab going does not close it. */
+  keepWithoutTab(id: string): void {
+    this.leavingTab.add(id);
+  }
+
+  notePaneRemoved(paneId: string): void {
+    if (!this.leavingTab.delete(paneId)) this.notePaneClosed(paneId);
   }
 
   notePaneClosed(paneId: string): void {

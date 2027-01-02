@@ -78,9 +78,14 @@ export default function SubagentPanel({ paneId, view, visible, width, min, max, 
     });
     return () => { over = true; };
   }, [sessionId]);
-  // Its tab shows it now, wherever it was opened from.
-  const moved = !!child?.place;
-  useEffect(() => { if (moved) showSubagent(paneId, undefined); }, [moved, paneId]);
+  // Its tab shows it now, wherever it was opened from. One that just came back
+  // from its tab is still placed there for a moment.
+  const placed = child && !!child.place;
+  const untabbed = useRef<string | null>(null);
+  useEffect(() => {
+    if (placed === false) untabbed.current = sessionId;
+    else if (placed && untabbed.current === sessionId) showSubagent(paneId, undefined);
+  }, [placed, sessionId, paneId]);
 
   const openInside = useCallback((next: ToolItem) => {
     if (next.session?.place) getAgentBoardSources().navigate?.({ type: "terminal", ...next.session.place });

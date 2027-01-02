@@ -1653,7 +1653,7 @@ export interface UseTabsApi {
   closeTerminalPane: (
     tabId: TabId,
     paneId: string,
-    opts?: { allowEmptyWorkspace?: boolean },
+    opts?: { allowEmptyWorkspace?: boolean; keepRunning?: boolean },
   ) => void;
   // closeTerminalPane for a pane living in either the active workspace or an
   // inactive retained layout (worker_attempt.finished / failed agent creates
@@ -3047,7 +3047,19 @@ export function useTabs(
     [],
   );
 
+  // A merged tab is remembered so its link and Unsplit still work.
+  const mergeTab = useCallback((tabId: TabId, hostTabId: TabId, paneId: string | null, placement: SplitDropPlacement): boolean => {
+    const workspace = tabsWorkspaceIdRef.current;
+    const result = workspace ? mergeTerminalTabInto(tabsRef.current, tabId, hostTabId, paneId, placement, workspace) : null;
+    if (!result) return false;
+    mergedTabs.set(tabId, result.merged);
+    setTabs(() => normalizeTerminalTitles(result.tabs));
+    setActiveId(hostTabId);
+    return true;
+  }, []);
+
   const splitDrop = useCallback((source: SplitDropSource, targetId: TabId, placement: SplitDropPlacement) => {
+    if (!source.paneId && mergeTab(source.tabId, targetId, null, placement)) return;
     const ids = { host: makeId("term"), targetCell: makeId("dock"), sourceCell: makeId("dock") };
     setTabs((curr) => {
       const result = applySplitDrop(curr, source, targetId, placement, ids);
@@ -3055,7 +3067,7 @@ export function useTabs(
       setActiveId(result.activeId);
       return normalizeTerminalTitles(result.tabs);
     });
-  }, []);
+  }, [mergeTab]);
 
   // Lend a tab's content a cell in a terminal tab's split grid. The tab keeps
   // living in the tabs array and stays mounted by its own Stack; only its rect
@@ -3252,8 +3264,7 @@ export function useTabs(
   }, []);
 
   // "Split right" / "Split down": `tabId` beside the tab on screen (see
-  // planTabSplit). A merged terminal tab is remembered so its link and
-  // Unsplit still work.
+  // planTabSplit).
   const splitTabBeside = useCallback(
     (tabId: TabId, direction: SplitDirection): TabLayoutChange => {
       const plan = planTabSplit(tabsRef.current, activeIdRef.current, tabId);
@@ -3272,17 +3283,10 @@ export function useTabs(
         splitDrop({ tabId }, plan.targetId, placement);
         return { ok: true, hostTabId: tabId };
       }
-      const workspace = tabsWorkspaceIdRef.current;
-      const result = workspace
-        ? mergeTerminalTabInto(tabsRef.current, tabId, plan.hostTabId, plan.paneId, direction, workspace)
-        : null;
-      if (!result) return { ok: false, reason: "Codara could not split that tab." };
-      mergedTabs.set(tabId, result.merged);
-      setTabs(() => normalizeTerminalTitles(result.tabs));
-      setActiveId(plan.hostTabId);
-      return { ok: true, hostTabId: plan.hostTabId };
+      return mergeTab(tabId, plan.hostTabId, plan.paneId, placement)
+        ? { ok: true, hostTabId: plan.hostTabId } : { ok: false, reason: "Codara could not split that tab." };
     },
-    [dockTabInTerminal, splitDrop],
+    [dockTabInTerminal, mergeTab, splitDrop],
   );
 
   const unsplitTab = useCallback(
@@ -3301,7 +3305,7 @@ export function useTabs(
   );
 
   const closeTerminalPane = useCallback(
-    (tabId: TabId, paneId: string, opts?: { allowEmptyWorkspace?: boolean }) => {
+    (tabId: TabId, paneId: string, opts?: { allowEmptyWorkspace?: boolean; keepRunning?: boolean }) => {
       // A dock cell has no PTY and its content outlives the grid: Ctrl+W on one
       // returns the tab to the strip instead of destroying it. The destructive
       // variant is the × on the cell's chrome, which closes the tab itself.
@@ -3322,7 +3326,8 @@ export function useTabs(
       const owner = tabsRef.current.find(
         (t): t is TerminalTab => t.id === committedTabId && t.kind === "terminal",
       );
-      releaseTerminalPanePty(owner ? findLeaf(owner.root, paneId) : null, paneId);
+      // keepRunning: what runs in it goes on elsewhere.
+      if (!opts?.keepRunning) releaseTerminalPanePty(owner ? findLeaf(owner.root, paneId) : null, paneId);
       setTabs((curr) => {
         // Resolve again inside the updater. If a move and teardown were queued
         // in the same React batch, `curr` already contains the moved pane even

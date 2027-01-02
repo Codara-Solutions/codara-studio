@@ -112,6 +112,7 @@ import { pathIsInside, tabFilePaths } from "./tabs/tabsShowingPath";
 import { deliverablePanes } from "./routing/agent-destinations";
 import { forgetTerminalSessionMemory, wakePaneInBackground } from "./components/Terminal/useTerminalSession";
 import { closeEngineChat, engineChatPanes } from "./lib/engineChatPanes";
+import { showSubagent } from "./lib/subagentPanels";
 import { useEngineChatPanes } from "./lib/useEngineChatPanes";
 import { engineChatLaunch, mayOpenInChat, restingAgent, showsEngineChat } from "./tabs/engineChatLeaf";
 import type { AgentSessionRuntime } from "@shared/agent-sessions";
@@ -2874,6 +2875,16 @@ export default function App() {
           color: workerTabBrandColor(runtime),
           title,
         });
+      },
+      returnToParent: async (tabId, paneId) => {
+        const stays = (why: string) => emitLocalToast("This chat stays in its tab", why, "warning");
+        if (engineChatPanes()?.mayRelease(paneId) === false) return stays("It is still opening. Try again in a moment.");
+        const found = await window.spark.chatStudio.returnSession(paneId).catch(() => "Studio could not find the chat that started it.");
+        if (typeof found === "string") return stays(found);
+        engineChatPanes()?.release(paneId);
+        tabsRef.current.closeTerminalPane(tabId, paneId, { keepRunning: true, allowEmptyWorkspace: true });
+        navigateToNotifyTarget({ type: "terminal", ...found.place });
+        showSubagent(found.place.paneId, { parent: found.parent, id: paneId });
       },
       worktreeStates: worktreeByWorkspaceId,
     });
