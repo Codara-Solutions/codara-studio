@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { dragTab } from "./drag";
 
 // Subagents of a structured chat with the installed Claude and Codex: one
 // starts the other through Studio's own MCP server and gets its answer, and
@@ -321,8 +322,32 @@ test("a Claude chat starts Codex and gets its answer, next to a subagent of its 
     await expect(lab.panel).toHaveCount(0);
     await expect.poll(() => lab.tabs()).toBe(3);
     await expect(lab.page.locator('[data-terminal-pane-id^="as-"] .ce-root')).toContainText("The parser drops comments", { timeout: 60_000 });
-    expect((await lab.children("claude"))[0].place).toBeTruthy();
-    await lab.page.locator('[data-tab-id="tab-claude"]').click();
+    await expect.poll(async () => (await lab.children("claude"))[0].place).toBeTruthy();
+    await lab.shot("subagent-tab");
+
+    // Back beside its parent, its process untouched.
+    const running = lab.started("codex").length;
+    await lab.page.getByRole("button", { name: "Back to parent" }).click();
+    await expect(lab.panel.getByText("The parser drops comments").first()).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => lab.tabs()).toBe(2);
+    await expect.poll(async () => (await lab.children("claude"))[0].place).toBeFalsy();
+    expect((await lab.children("claude"))[0].status).toBe("finished");
+    await expect(lab.panel).toBeVisible();
+    expect(lab.started("codex")).toHaveLength(running);
+    await lab.shot("subagent-back");
+    await lab.panel.press("Escape");
+
+    // A chat's tab dropped at the edge of another chat lies beside it.
+    await dragTab(lab.page, '[data-tab-id="tab-codex"]', { selector: '[data-terminal-pane-id="claude"]', fx: 0.9 }, { hold: true });
+    await expect(lab.page.locator("[data-split-drop-preview]")).toHaveAttribute("data-split-drop-preview", "horizontal-after");
+    await lab.shot("drag-chat");
+    await lab.page.mouse.up();
+    await expect.poll(() => lab.tabs()).toBe(1);
+    await expect(lab.chat("claude").root).toBeVisible();
+    await expect(lab.chat("codex").root).toBeVisible({ timeout: 30_000 });
+    await lab.shot("chats-side-by-side");
+
+    await expect(lab.page.locator('[data-terminal-pane-id="codex"]').getByRole("button", { name: "Drag pane" })).toBeVisible();
     await expect(again.root).toHaveAttribute("data-chat-state", "idle", { timeout: 30_000 });
   });
 });

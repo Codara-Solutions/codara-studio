@@ -39,7 +39,7 @@ function stores(): { sessions: AgentSessions; chats: SessionChats } {
     onTerminalAgentTurnStarted((...turn) => store.noteTurnStart(...turn));
     // A session's chat moved to a tab is still told by its engine.
     onTerminalAgentTurnEnded((event) => { if (!isSessionPane(event.paneId)) store.noteTurnEnd(event); });
-    onTerminalPaneRemoved((paneId) => store.notePaneClosed(paneId));
+    onTerminalPaneRemoved((paneId) => store.notePaneRemoved(paneId));
     // A dev server started inside a session must not open it to other agents.
     agentTerminals.keepOwnerOf((paneId) => store.holdsPane(paneId));
     current = { sessions: store, chats };

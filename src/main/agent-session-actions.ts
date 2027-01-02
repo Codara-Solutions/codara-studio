@@ -1,4 +1,4 @@
-import { agentSessionLive, sessionEngine, type AgentSessionRecord, type ChatChild, type ChatParent, type SessionChatOpening } from "@shared/agent-sessions";
+import { agentSessionLive, sessionEngine, type AgentSessionRecord, type ChatChild, type ChatParent, type SessionChatOpening, type SessionReturn } from "@shared/agent-sessions";
 import type { PermissionLimit } from "@shared/agent-permission";
 import { agentSessions, sessionChats } from "./agent-session-store";
 import { sessionBusy, sessionCapMessage, sessionControlRefusal } from "./agent-sessions";
@@ -40,6 +40,24 @@ export async function openSessionForUser(sessionId: string): Promise<SessionChat
   if (typeof opening === "string") return opening;
   const saved = await sessionChats().saved(record);
   return { title: record.title, opening, ...(saved ? { saved } : {}) };
+}
+
+/** The user puts a session's tab back beside the chat that started it. */
+export async function returnSessionForUser(sessionId: string): Promise<SessionReturn | string> {
+  const sessions = agentSessions();
+  await sessions.load();
+  const record = sessions.get(sessionId);
+  if (!record?.chat || !record.parent) return "Studio does not know which chat started it.";
+  // A parent without a tab is itself shown beside the one that started it.
+  const passed = new Set<string>();
+  for (let up: ChatParent | undefined = record.parent; up && !passed.has(up.paneId); up = sessions.get(up.paneId)?.parent) {
+    passed.add(up.paneId);
+    const place = terminalPanePlacement(up.paneId);
+    if (!place) continue;
+    if (terminalPanePlacement(sessionId)) sessions.keepWithoutTab(sessionId);
+    return { parent: record.parent, place: { workspaceId: place.workspaceId, tabId: place.tabId, paneId: up.paneId } };
+  }
+  return "The chat that started it is closed.";
 }
 
 const CONTINUE = "The user stopped you by accident. Continue your task from the work you already did.";

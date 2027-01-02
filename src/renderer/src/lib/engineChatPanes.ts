@@ -260,6 +260,21 @@ export class EngineChatPanes {
     return this.runSwitch(paneId, "chat", () => this.moveToChat(paneId, chat));
   }
 
+  /** Whether its chat can go on outside the pane: not while it opens or moves. */
+  mayRelease(paneId: string): boolean {
+    const pane = this.panes.get(paneId);
+    return !pane || !pane.switching && (!pane.view.mounted || !!pane.live);
+  }
+
+  /** The pane closes and its chat goes on without it. */
+  release(paneId: string): void {
+    const pane = this.panes.get(paneId);
+    if (!pane) return;
+    this.panes.delete(paneId);
+    if (pane.live) this.paneOfChat.delete(pane.live.id);
+    this.emit();
+  }
+
   /** The pane closed. Its chat has no other owner to go to, so it ends too. */
   close(paneId: string): void {
     const pane = this.panes.get(paneId);

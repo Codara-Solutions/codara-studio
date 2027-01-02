@@ -2,7 +2,7 @@
 // (src/main/agent-delivery-live.ts).
 
 import { ipcRenderer } from "electron";
-import type { ChatChild, ChatParent, SessionChatOpening } from "@shared/agent-sessions";
+import type { ChatChild, ChatParent, SessionChatOpening, SessionReturn } from "@shared/agent-sessions";
 import { subscribe } from "../subscribe";
 
 export interface ChatDraftDelivery {
@@ -19,6 +19,8 @@ export const chatStudioApi = {
   continueChild: (parent: ChatParent, sessionId: string): Promise<string | null> => ipcRenderer.invoke("chatStudio:continueChild", parent, sessionId),
   /** What shows a session that has no tab, or why it cannot be shown. */
   openSession: (sessionId: string): Promise<SessionChatOpening | string> => ipcRenderer.invoke("chatStudio:openSession", sessionId),
+  /** Its tab is about to go and the session goes on: where the chat that started it is, or why it must stay. */
+  returnSession: (sessionId: string): Promise<SessionReturn | string> => ipcRenderer.invoke("chatStudio:returnSession", sessionId),
   /** Ends such a session and takes it off the list. Resolves to why not, or null. */
   /** Text for the composer that the user has not sent yet. */
   onDraft: subscribe<ChatDraftDelivery>("chatEngine:draft"),

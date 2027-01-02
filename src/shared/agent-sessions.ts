@@ -161,6 +161,12 @@ export interface ChatParent {
   sessionId: string | null;
 }
 
+/** Where a session goes when it leaves its tab: the chat that started it, and the pane that shows that chat. */
+export interface SessionReturn {
+  parent: ChatParent;
+  place: { workspaceId: string; tabId: string; paneId: string };
+}
+
 /** What the pane's notifier knows now; null while no watcher holds the pane. */
 export interface AgentSessionLive {
   runtime: string | null;

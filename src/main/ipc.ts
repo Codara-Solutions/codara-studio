@@ -2851,6 +2851,7 @@ export function registerIpc(): void {
   handle("chatStudio:continueChild", async (_e, parent: ChatParent, sessionId: string) =>
     (await import("./agent-session-actions")).continueSessionForUser(parent, sessionId));
   handle("chatStudio:openSession", async (_e, sessionId: string) => (await import("./agent-session-actions")).openSessionForUser(sessionId));
+  handle("chatStudio:returnSession", async (_e, sessionId: string) => (await import("./agent-session-actions")).returnSessionForUser(sessionId));
   handle("paneAgent:reply", async (_e, target: PaneAgentTarget, text: string) =>
     (await paneAgent()).replyToPaneAgent(target, text));
   handle("paneAgent:give", async (_e, paneId: unknown, text: unknown) =>
