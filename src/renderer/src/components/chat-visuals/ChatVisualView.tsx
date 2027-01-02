@@ -4,6 +4,7 @@ import { cardTable, delimited } from "@shared/chat-cards";
 import type { ChatCard, ChatVisual } from "@shared/chat-visuals";
 import NumbersCard, { type NumbersState } from "./NumbersCard";
 import ChoicesCard from "./ChoicesCard";
+import SecretCard from "./SecretCard";
 import TableCard from "./TableCard";
 import { ActionButton } from "./controls";
 import "./chat-visuals.css";
@@ -60,6 +61,7 @@ function CardFrame({ visual, card, onReply, actions }: ChatVisualProps & { card:
     switch (card.type) {
       case "numbers": return <NumbersCard answer={card.answer} state={numbers} onState={setNumbers} />;
       case "choices": return <ChoicesCard id={visual.id} title={visual.title} card={card} onReply={onReply} />;
+      case "secret": return <SecretCard id={visual.id} card={card} />;
       case "table": return <TableCard title={visual.title} table={card} />;
       case "chart": return asTable ? <TableCard title={visual.title} table={data!} /> : <ChartCard card={card} title={visual.title} full={large} />;
       case "diagram": return <DiagramCard source={card.mermaid} title={visual.title} full={large} onOpen={() => setFull(true)} />;
@@ -81,7 +83,7 @@ function CardFrame({ visual, card, onReply, actions }: ChatVisualProps & { card:
       <strong>{visual.title}</strong>
       <div className="chat-visual-actions">
         {tools}
-        {card.type !== "choices" && <ActionButton icon="expand" label="Open full size" onClick={() => setFull(true)} />}
+        {card.type !== "choices" && card.type !== "secret" && <ActionButton icon="expand" label="Open full size" onClick={() => setFull(true)} />}
         {actions}
       </div>
     </header>

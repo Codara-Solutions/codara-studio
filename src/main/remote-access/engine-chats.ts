@@ -186,6 +186,12 @@ export function forPhone(item: ChatItem): ChatItem & { clipped?: true } {
       }
       case "visual": {
         const { visual, draft, ...others } = item;
+        // Typed on the computer only, so the phone just says one is wanted there.
+        if (visual.kind === "card" && visual.card.type === "secret") {
+          const { name, outcome } = visual.card;
+          return { ...others, type: "notice", level: "info", text: !outcome ? `${name} is needed. Type it on your computer.`
+            : outcome === "saved" ? `${name} was saved on your computer.` : `${name} was not saved.` };
+        }
         // The phone only learns that the page is still being written.
         const rest = { ...others, ...(draft === undefined ? {} : { draft: "" }) };
         // A card is data the phone can draw; a page lives on the computer.

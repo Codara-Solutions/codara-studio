@@ -24,4 +24,6 @@ export type ChatCard =
   /** Paths inside the workspace, checked in main before they are shown. */
   | { type: "gallery"; images: { path: string; caption?: string }[] }
   | { type: "compare"; before: { path: string; label?: string }; after: { path: string; label?: string } }
-  | { type: "choices"; prompt: string; options: { id: string; label: string; description?: string }[] };
+  | { type: "choices"; prompt: string; options: { id: string; label: string; description?: string }[] }
+  /** A secret an agent waits for (codara_request_secret). What the user types is never part of it. `file` has every link followed. */
+  | { type: "secret"; name: string; reason: string; file: string; outside: boolean; link?: string; outcome?: "saved" | "skipped" | "expired" };

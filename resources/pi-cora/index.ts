@@ -64,11 +64,13 @@ const requireFromExtension = createRequire(import.meta.url);
 // instead of replacing one stuck in a long wait. Every other Studio call may
 // already be changing the run, so it finishes. codara_feedback_send waits on
 // the user's card: Stop withdraws the card, so nothing is sent after it.
+// codara_request_secret waits the same way.
 const ABANDONABLE_BRIDGE_TOOLS = new Set([
   "codara_wait_for_workers",
   "codara_session_run",
   "codara_session_wait",
   "codara_feedback_send",
+  "codara_request_secret",
 ]);
 const UNTRUSTED_PULL_REQUEST_POLICY = "untrusted-pull-request";
 const UNTRUSTED_MANAGER_BRIDGE_TOOLS = new Set([

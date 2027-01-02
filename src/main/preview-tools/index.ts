@@ -35,6 +35,7 @@ import { inputPreviewTools } from "./input";
 import { openFileTools } from "./open-file";
 import { insightPreviewTools } from "./insight";
 import { pointPreviewTools } from "./point";
+import { secretTools } from "./secret";
 import { serverTools } from "./servers";
 import { sessionSearchTools } from "./session-search";
 import { tabTools } from "./tabs";
@@ -61,6 +62,7 @@ const TABLES: readonly PreviewToolTable[] = [
   openFileTools,
   chromeLinkTools,
   feedbackTools,
+  secretTools,
   // A snippet's browser calls go through runPreviewTool like any socket call.
   codePreviewTools((method, params, host) => runPreviewTool(method, params, host)),
 ];

@@ -76,6 +76,11 @@ const CARDS = {
   compare: ["Sidebar spacing", { type: "compare", before: { path: "/w/a.png" }, after: { path: "/w/b.png", label: "New spacing" } }],
   choices: ["Storage", { type: "choices", prompt: "Where should drafts be kept?", options: [
     { id: "1", label: "SQLite", description: "One file, survives a crash, needs a migration." }, { id: "2", label: "JSON files", description: "Easy to read, one file for each chat." }, { id: "3", label: "Memory only" }] }],
+  secret: ["Secret: PAYMENTS_API_KEY", { type: "secret", name: "PAYMENTS_API_KEY", reason: "To create test payments while I build the checkout page.",
+    file: "/home/sam/shop/.env.local", outside: false, link: "https://dashboard.example.com/keys" }],
+  "secret-outside": ["Secret: PAYMENTS_API_KEY", { type: "secret", name: "PAYMENTS_API_KEY", reason: "To create test payments while I build the checkout page.",
+    file: "/home/sam/shared/payments.env", outside: true }],
+  "secret-saved": ["Secret: PAYMENTS_API_KEY", { type: "secret", name: "PAYMENTS_API_KEY", reason: "x", file: "/home/sam/shop/.env.local", outside: false, outcome: "saved" }],
 };
 
 async function main() {
@@ -99,9 +104,11 @@ async function main() {
     await page.evaluate(images => {
       window.copied = [];
       window.asked = [];
+      window.answers = [];
+      window.secretAnswer = { ok: false, error: "The file could not be written." };
       window.spark = {
         clipboard: { writeText: async text => { window.copied.push(text); } },
-        chatVisuals: { image: async (id, index) => { window.asked.push([id, index]); return images[index]; } },
+        chatVisuals: { answerSecret: async (id, value) => { window.answers.push([id, value]); return window.secretAnswer; }, image: async (id, index) => { window.asked.push([id, index]); return images[index]; } },
       };
     }, [png(320, 200, [70, 110, 190], [226, 230, 238]), png(320, 200, [190, 90, 70], [238, 232, 224]), null]);
     await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith(".css")).text });
@@ -198,6 +205,25 @@ async function main() {
     assert.deepEqual(await page.evaluate(() => window.replies), ["Storage: SQLite"], "one answer, once");
     await show("choices");
     assert.equal(await sqlite.getAttribute("aria-pressed"), "true", "the answer survives a remount");
+
+    await show("secret");
+    const secret = card.getByLabel("PAYMENTS_API_KEY", { exact: true });
+    await secret.evaluate(node => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "FAKE_line1\nFAKE_line2");
+      node.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    });
+    await card.getByText(/several lines/).waitFor();
+    await secret.fill("FAKE_typed_canary");
+    await secret.press("Enter");
+    await card.getByText("The file could not be written.").waitFor();
+    assert.equal(await secret.inputValue(), "FAKE_typed_canary", "a failed save can be tried again");
+    await page.evaluate(() => { window.secretAnswer = { ok: false, gone: true, error: "Nobody waits." }; });
+    await card.getByRole("button", { name: "Save" }).click();
+    await secret.waitFor({ state: "detached" });
+    assert.deepEqual(await page.evaluate(() => window.answers), [["secret", "FAKE_typed_canary"], ["secret", "FAKE_typed_canary"]]);
+    assert.deepEqual(await page.evaluate(() => window.replies), [], "nothing goes to the agent as a reply");
+    assert.ok(!(await page.content()).includes("FAKE_typed_canary"), "the value never enters the page's markup");
 
     await page.evaluate(value => window.show(value), { ...visual("diagram"), card: { type: "diagram", mermaid: "flowchart LR\n  A -->" } });
     await card.getByText(/This diagram has an error/).waitFor();
