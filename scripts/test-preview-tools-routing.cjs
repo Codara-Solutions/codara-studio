@@ -210,7 +210,7 @@ async function loadPreviewTools(stubs) {
   // pull-request gate refuses it without an edit there.
   assert.deepEqual(
     tools.previewToolMethods().filter((method) => tools.previewToolRefusesUntrustedRuns(method)),
-    ["terminal.servers", "workspace.status", "task.add", "task.update", "task.list", "inbox.add", "session.search", "catchUp.pin", "tab.action", "device.action", "file.open", "feedback.send", "feedback.admin_status", "feedback.list", "feedback.update", "feedback.delete", "browser.use"],
+    ["terminal.servers", "workspace.status", "task.add", "task.update", "task.list", "inbox.add", "session.search", "pullRequest.watch", "catchUp.pin", "tab.action", "device.action", "file.open", "feedback.send", "feedback.admin_status", "feedback.list", "feedback.update", "feedback.delete", "browser.use"],
     "trusted handlers include writes to the rail, including Catch-up pins, past session access, external actions and command execution",
   );
   const flagged = await loadPreviewTools({

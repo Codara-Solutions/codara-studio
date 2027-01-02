@@ -97,6 +97,7 @@ const TERMINAL_STUDIO_TOOLS = [
   "codara_session_inbox",
   "codara_session_relay",
   "codara_session_search",
+  "codara_watch_pull_request",
   "codara_catch_up_read",
   "codara_catch_up_pin",
   "codara_open_file",
@@ -146,7 +147,7 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // The home widget tool adds 800 to studio: its guide comes with action list instead.
 // Shorter descriptions took about 3,800 off studio. The budgets sit just above the lists, so text cannot grow back unnoticed.
 // codara_device adds 720 to every list: simulators and emulators in one tool.
-const LIST_BUDGET = { studio: 45_120, chat: 45_120, run: 26_720, execute: 66_220 };
+const LIST_BUDGET = { studio: 45_620, chat: 45_620, run: 26_720, execute: 66_220 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",
