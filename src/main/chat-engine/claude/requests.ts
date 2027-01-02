@@ -5,7 +5,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ChatQuestion, ChatRequest, ChatResponse } from "@shared/chat-engine";
 import { argumentText, completeApproval, lines, mcpCallText, otherArguments, type Approval } from "../approval";
-import { describeTool, DECLINED, isRecord, proposedChanges, text, type McpServer } from "./tools";
+import { describeTool, DECLINED, isRecord, proposedChanges, text, type FileBefore, type McpServer } from "./tools";
 
 type AskOptions = Parameters<CanUseTool>[2];
 type Option = Approval["options"][number];
@@ -48,10 +48,10 @@ function approvalKind(name: string): Approval["kind"] {
   return /^(Edit|MultiEdit|Write|NotebookEdit)$/.test(name) ? "edit" : "tool";
 }
 
-export function approval(name: string, input: Record<string, unknown>, asked: AskOptions, header: Header, cwd: string, servers: McpServer[]): Pending<PermissionResult> {
+export function approval(name: string, input: Record<string, unknown>, asked: AskOptions, header: Header, cwd: string, servers: McpServer[], before?: FileBefore): Pending<PermissionResult> {
   const kind = approvalKind(name);
   const shown = describeTool(name, input, servers);
-  const changes = kind === "edit" ? proposedChanges(name, input, cwd) : undefined;
+  const changes = kind === "edit" ? proposedChanges(name, input, cwd, before) : undefined;
   const always = asked.suppressAlwaysAllowRule ? [] : (asked.suggestions ?? []).flatMap((update, index) => {
     const label = suggestionLabel(update);
     return label ? [{ option: { id: `always:${index}`, label, role: "allow-always" } satisfies Option, update }] : [];

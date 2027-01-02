@@ -8,7 +8,7 @@ export type ToolItem = Extract<ChatItem, { type: "tool" }>;
 type Input = Record<string, unknown>;
 
 const MAX_OUTPUT_CHARS = 256 * 1024;
-const MAX_DIFFED_FILE = 16 * 1024 * 1024;
+export const MAX_DIFFED_FILE = 16 * 1024 * 1024;
 const CONTEXT_LINES = 3;
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -115,14 +115,17 @@ function hunk(before: string[], after: string[]): string[] {
 
 const sourceLines = (source: unknown): string[] => toLines(Array.isArray(source) ? source.map(text).join("") : text(source));
 
-function notebookChange(input: Input, cwd: string): ChatFileChange[] | undefined {
+/** The file as the agent has it, already read: on another machine it is not on this disk. */
+export interface FileBefore { text: string | null | undefined }
+
+function notebookChange(input: Input, cwd: string, file?: FileBefore): ChatFileChange[] | undefined {
   const path = text(input.notebook_path);
   if (!path) return undefined;
   const after = input.edit_mode === "delete" ? [] : sourceLines(input.new_source);
   let before: string[] = [];
   if (input.edit_mode !== "insert") {
     try {
-      const { cells } = JSON.parse(readFileSync(path, "utf8")) as { cells: Record<string, unknown>[] };
+      const { cells } = JSON.parse(file ? file.text ?? "" : readFileSync(path, "utf8")) as { cells: Record<string, unknown>[] };
       const id = text(input.cell_id);
       // Older notebooks name no cells; Claude counts those.
       const cell = cells.find((entry) => entry.id === id) ?? cells[Number(/^cell-(\d+)$/.exec(id)?.[1])];
@@ -136,13 +139,16 @@ function notebookChange(input: Input, cwd: string): ChatFileChange[] | undefined
 }
 
 /** What an edit that has not run yet would do to the file on disk. Undefined: only its arguments can tell. */
-export function proposedChanges(name: string, input: Input, cwd: string): ChatFileChange[] | undefined {
-  if (name === "NotebookEdit") return notebookChange(input, cwd);
+export function proposedChanges(name: string, input: Input, cwd: string, file?: FileBefore): ChatFileChange[] | undefined {
+  if (name === "NotebookEdit") return notebookChange(input, cwd, file);
   const path = text(input.file_path);
   if (!path || (name !== "Edit" && name !== "Write")) return undefined;
   let before: string | null = null;
   let isNew = false;
-  try {
+  if (file) {
+    before = file.text ?? null;
+    isNew = file.text === undefined;
+  } else try {
     if (statSync(path).size <= MAX_DIFFED_FILE) before = readFileSync(path, "utf8");
   } catch (error) {
     isNew = (error as NodeJS.ErrnoException).code === "ENOENT";

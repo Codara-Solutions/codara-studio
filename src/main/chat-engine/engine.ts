@@ -7,6 +7,8 @@ import {
 } from "@shared/chat-engine";
 import type { ChatVisual } from "@shared/chat-visuals";
 import { visibleRequest } from "./approval";
+import { parseRemotePath } from "@shared/remote";
+import type { AgentMachine } from "./machine";
 import { AGENT_NAMES, ChatEngineError, FolderTrustError, DeliveryUncertainError, type ChatDriver, type ChatDriverSession, type ChatMcpHost, type ChatMcpServer } from "./driver";
 import { AgentChildren } from "./engine-children";
 import { DeltaCoalescer } from "./engine-deltas";
@@ -21,6 +23,9 @@ export interface ChatLaunch {
   env: NodeJS.ProcessEnv;
   launchArgs: string[];
   mcpServer?: ChatMcpServer;
+  /** The agent runs on this machine, in `cwd` there. */
+  machine?: AgentMachine;
+  cwd?: string;
   /** The account the agent really runs on. */
   accountProfileId?: string;
   /** Lets go of the account and the pane's access. Called once, after the process is gone. */
@@ -270,7 +275,7 @@ export class OpenChat {
     this.launch = await this.deps.prepare(this.request, this.id);
     this.accountId = this.launch.accountProfileId ?? this.accountId;
     this.stillWanted();
-    const refusal = await this.driver.unsupported(this.launch.binary, this.launch.env);
+    const refusal = await this.driver.unsupported(this.launch.binary, this.launch.env, this.launch.machine);
     if (refusal) throw new ChatEngineError(refusal);
     const saved = this.request.nativeSessionId
       ? await this.deps.store.load(this.runtime, this.request.nativeSessionId).catch(() => null)
@@ -286,15 +291,17 @@ export class OpenChat {
     this.stillWanted();
 
     const opening = this.driver.open({
-      request: { ...this.request, accountProfileId: this.accountId },
+      request: { ...this.request, cwd: this.launch.cwd ?? this.request.cwd, accountProfileId: this.accountId },
       binary: this.launch.binary,
       env: this.launch.env,
       launchArgs: this.launch.launchArgs,
       ...(this.launch.mcpServer ? { mcpServer: this.launch.mcpServer } : {}),
+      ...(this.launch.machine ? { machine: this.launch.machine } : {}),
       signal: this.abort.signal,
       emit: (event) => this.receive(event),
       historyRead: () => this.showPreview(),
-      exited: (info) => this.exited(info),
+      exited: (info) => this.exited(this.launch?.machine?.lost && !info.expected
+        ? { expected: false, message: `The connection to ${this.launch.machine.name} was lost, and ${this.agent} stopped. Reopen the chat to continue.` } : info),
       log: (message) => this.deps.log(`${this.runtime}: ${message}`),
     });
     // An agent that exits while starting may leave its driver waiting for a reply.
@@ -779,7 +786,15 @@ export class OpenChat {
     const { images, files } = this.view.capabilities;
     if (input.images?.length && !images) return `${this.agent} does not take pictures in Chat.`;
     if (input.files?.length && !files) return `${this.agent} does not take attached files in Chat.`;
-    return null;
+    const elsewhere = input.files?.find((file) => this.pathThere(file) === null);
+    return elsewhere ? `“${elsewhere.split(/[\\/]/).pop()}” is on another computer than ${this.agent}.` : null;
+  }
+
+  /** The file as the agent's own machine names it, null when it is on another one. */
+  private pathThere(file: string): string | null {
+    const host = parseRemotePath(this.request.cwd)?.hostId;
+    const there = parseRemotePath(file);
+    return there?.hostId === host ? there?.path ?? file : null;
   }
 
   private async sendNow(message: StoredMessage): Promise<SendResult> {
@@ -833,7 +848,8 @@ export class OpenChat {
     const appContext = await this.deps.appContext?.(this.id).catch(() => undefined);
     const note = how === "send" ? this.noteFor(message.input) : null;
     const notes = [...(note ? [note] : []), ...(appContext ?? [])];
-    const input = notes.length ? { ...message.input, appContext: notes } : message.input;
+    const files = message.input.files?.flatMap((file) => this.pathThere(file) ?? []);
+    const input = { ...message.input, ...(files ? { files } : {}), ...(notes.length ? { appContext: notes } : {}) };
     const session = this.session;
     if (this.phase !== "live" || this.gone || !session) throw new ChatEngineError(this.notReady() ?? `${this.agent} stopped.`);
     const turnsBefore = this.turnsSeen;

@@ -32,7 +32,7 @@ export function catchUpRoutes(tabs: readonly Tab[] | undefined, workspaceId: str
       const session = catchUpAttachment(leaf);
       if (session === null) continue;
       const key = session ? catchUpSessionKey({ workspaceId, ...session }) : null;
-      const remote = isRemotePath(leaf.cwd) && leaf.worker?.agentRunning !== false && leaf.worker?.runtime;
+      const remote = !leaf.engineChat && isRemotePath(leaf.cwd) && leaf.worker?.agentRunning !== false && leaf.worker?.runtime;
       routes.set(leaf.paneId, { key, title: tab.title, tabId: tab.id,
         cwd: leaf.agentSession?.cwd ?? leaf.cwd ?? null,
         ...(remote && remote !== "antigravity" ? { remote } : {}) });

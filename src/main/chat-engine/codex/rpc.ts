@@ -3,6 +3,7 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { endsThere, type AgentMachine } from "../machine";
 import type { RequestId } from "./protocol";
 
 /** Codex answered, and refused. What was asked did not happen. */
@@ -113,9 +114,9 @@ export class CodexRpc {
   private owned: ProcessEntry[] = [];
   private reaped: Promise<void> = Promise.resolve();
 
-  constructor(options: { binary: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv }, private readonly handlers: CodexRpcHandlers) {
+  constructor(options: { binary: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; machine?: AgentMachine }, private readonly handlers: CodexRpcHandlers) {
     const command = codexCommand(options.binary, options.args);
-    this.child = spawn(command.file, command.args, {
+    this.child = options.machine ? options.machine.spawn(command, options) : spawn(command.file, command.args, {
       cwd: options.cwd, env: options.env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
       // Its own group, so a crash can be followed by a kill of what it left.
       detached: process.platform !== "win32",
@@ -188,6 +189,11 @@ export class CodexRpc {
   }
 
   private async end(): Promise<void> {
+    const endThere = endsThere(this.child);
+    if (endThere) {
+      await endThere(() => this.child.stdin.end());
+      return this.exited;
+    }
     const pid = this.child.pid;
     if (pid === undefined) return this.exited;
     if (process.platform === "win32") {

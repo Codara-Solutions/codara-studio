@@ -2,6 +2,7 @@ import type {
   ChatCapabilities, ChatEngineRuntime, ChatEvent, ChatHandoff, ChatInput, ChatItem, ChatOpenRequest,
   ChatResponse, ChatSettings,
 } from "@shared/chat-engine";
+import type { AgentMachine } from "./machine";
 
 /** What the engine resolved for a driver before it starts a process. */
 export interface ChatMcpServer { name: string; command: string; args: string[]; env: Record<string, string> }
@@ -14,6 +15,8 @@ export interface ChatDriverContext {
   env: NodeJS.ProcessEnv;
   /** Flags Studio adds for its MCP server and hooks. */
   launchArgs: string[];
+  /** Where the agent runs, when not here. `binary`, `env` and the request's folder are then of that machine. */
+  machine?: AgentMachine;
   /** Studio's MCP server, for an agent that takes servers from its client and not from a flag. */
   mcpServer?: ChatMcpServer;
   /** Aborted when the chat closes before open() settles: end the process, then reject. */
@@ -75,7 +78,7 @@ export interface ChatDriverSession {
 export interface ChatDriver {
   readonly runtime: ChatEngineRuntime;
   /** Why this CLI cannot run structured chat, or null. For example too old. */
-  unsupported(binary: string, env: NodeJS.ProcessEnv): Promise<string | null>;
+  unsupported(binary: string, env: NodeJS.ProcessEnv, machine?: AgentMachine): Promise<string | null>;
   /** Emits the history, models and settings before it resolves. */
   open(context: ChatDriverContext): Promise<ChatDriverSession>;
 }

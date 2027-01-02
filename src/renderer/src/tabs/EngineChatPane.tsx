@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import type { ChatEngineRuntime, ChatOpenRequest, ChatSettings, ChatSnapshot } from "@shared/chat-engine";
+import { isRemotePath } from "@shared/remote";
 import { engineChatPanes, type SwitchView } from "../lib/engineChatPanes";
 import { chatOpenRequest, showsEngineChat } from "./engineChatLeaf";
 import type { TerminalLeaf } from "./types";
@@ -109,7 +110,7 @@ export default function EngineChatPane({ leaf, workspaceId, visible, active, pan
                 active={active}
                 paneControls={paneControls}
                 onOpened={onOpened}
-                onOpenInTerminal={onOpenInTerminal}
+                onOpenInTerminal={isRemotePath(opening.cwd) ? undefined : onOpenInTerminal}
                 onForked={forked}
                 onContinueWith={onContinueWith}
                 draftKey={paneId}

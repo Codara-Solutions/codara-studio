@@ -1228,6 +1228,17 @@ class RemoteConnection {
     });
   }
 
+  /** A command that is spoken to while it runs (Chat's agents, agent-machine.ts). */
+  async command(command: string): Promise<ClientChannel> {
+    const client = await this.ensure();
+    return new Promise((resolve, reject) => {
+      client.exec(command, (err, stream) => {
+        if (err) reject(err);
+        else resolve(stream);
+      });
+    });
+  }
+
   /** Interactive PTY shell channel (remote terminals). */
   async shell(opts: { cols: number; rows: number; term?: string; quiet?: boolean }): Promise<ClientChannel> {
     const client = await this.ensure({ quiet: opts.quiet });

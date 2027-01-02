@@ -105,7 +105,7 @@ export default function HomePage({ workspace, hints, onStart, onGuestResume, onS
     if (hostId) setHistory(true);
     else requestSessionSearch("", cwd ? "workspace" : "all", true);
   };
-  const start = (command: string) => onStart({ command, view: cwd ? launchView(cwd) : "terminal", settings: {} });
+  const start = (command: string) => onStart({ command, view: workspace ? launchView() : "terminal", settings: {} });
 
   function keys(event: KeyboardEvent<HTMLElement>) {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -146,7 +146,6 @@ export default function HomePage({ workspace, hints, onStart, onGuestResume, onS
       <div className="home-column">
         <section className="home-top" aria-label="Start a session">
           <h1>{workspace ? <>What should we build in <b>{workspace.name}</b>?</> : "What should we build?"}</h1>
-          {hostId && <p className="home-under">Remote agents open in Terminal.</p>}
           {cwd && agents.length > 0 && <HomeComposer agents={agents} cwd={cwd} workspaceId={workspace!.id} place={place}
             onSend={([, command], settings, message) => onStart({ command, view: "chat", settings, message, newWorktree: newWorktree && git })}
             onTerminal={([, command]) => onStart({ command, view: "terminal", settings: {} })} />}
@@ -163,7 +162,7 @@ export default function HomePage({ workspace, hints, onStart, onGuestResume, onS
                 style={{ "--choice-tint": agentBrandColor(agent) } as CSSProperties} onClick={() => start(command)}>
                 <SessionAgentMark agent={agent} size={15} /><span>{LABELS[agent]}</span></button>)}
             </div>
-            {cwd && agents.length > 0 && <LaunchViewSwitch launcher />}
+            {agents.length > 0 && <LaunchViewSwitch launcher />}
           </div>
           {adding && cwd && <div className="home-install">
             <AgentInstallList group="agent" next={(id) => {

@@ -3035,7 +3035,7 @@ export function useTabs(
             direction,
             // Inherit cwd from the source pane so a split reflects the user's
             // current shell directory rather than dropping back to project root.
-            launchView(inheritedCwd) === "chat" ? engineChatLaunch(newLeaf) : newLeaf,
+            launchView() === "chat" ? engineChatLaunch(newLeaf) : newLeaf,
           );
           // Splitting a zoomed pane unzooms (the other panes need to be
           // visible again so the new split is meaningful).

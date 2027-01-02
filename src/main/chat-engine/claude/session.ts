@@ -17,8 +17,10 @@ import { ClaudeProcess, claudeExecutable, type SpawnClaude } from "./process";
 import { approval, elicitation, plan, question, type Pending } from "./requests";
 import { isPermissionMode, limitUsage, modelId, permissionModes, planLimits, reachedLimit, toCommands, toModels, type Limits } from "./settings";
 import { Timeline, readHistory, toChatInput, withFiles, withSubagents } from "./timeline";
-import { contentText, isRecord, text } from "./tools";
+import { MAX_DIFFED_FILE, contentText, isRecord, text } from "./tools";
 import { branchTranscript, readSubagent, readTranscript, subagentEffort, subagentTranscripts, transcriptPath, type Transcript } from "./transcript";
+import { machineText } from "../machine";
+import { MachineTranscripts } from "./machine-transcripts";
 
 type Content = SDKUserMessage["message"]["content"];
 type Frame = SDKMessage & Record<string, unknown>;
@@ -82,6 +84,10 @@ function splitLaunchArgs(launchArgs: string[]): { args: string[]; append: string
   return { args, append: append.filter(Boolean).join("\n\n") };
 }
 
+/** What the SDK tells Claude itself. This computer's other variables mean nothing on another one. */
+const claudeOwn = (env: Record<string, string | undefined>) =>
+  Object.fromEntries(Object.entries(env).filter(([name]) => /^CLAUDE_(CODE|AGENT)_/.test(name)));
+
 export class ClaudeSession implements ChatDriverSession {
   private process!: ClaudeProcess;
   private query!: Query;
@@ -127,10 +133,13 @@ export class ClaudeSession implements ChatDriverSession {
   private closing: Promise<{ nativeSessionId: string | null; settings: ChatSettings }> | null = null;
   private rewinding: Promise<unknown> | null = null;
 
+  private readonly elsewhere: MachineTranscripts | null;
+
   constructor(private readonly context: ChatDriverContext, private readonly spawn: SpawnClaude) {
     this.sessionId = context.request.nativeSessionId ?? randomUUID();
     this.settings = { ...context.request.settings };
     this.timeline = new Timeline(context.request.cwd, (event) => context.emit(event), true);
+    this.elsewhere = context.machine ? new MachineTranscripts(context.machine) : null;
   }
 
   // ---- Opening -----------------------------------------------------------
@@ -178,13 +187,14 @@ export class ClaudeSession implements ChatDriverSession {
   }
 
   private transcript(sessionId = this.sessionId): Promise<string | null> {
+    if (this.elsewhere) return this.elsewhere.fetch(sessionId);
     return transcriptPath(this.context.env, this.context.request.cwd, sessionId);
   }
 
   private async start({ resume, at }: Start): Promise<void> {
     const { query } = await import("@anthropic-ai/claude-agent-sdk");
     this.stillOpen();
-    const { cwd } = this.context.request;
+    const { machine, request: { cwd } } = this.context;
     const { args, append } = splitLaunchArgs(this.context.launchArgs);
     const executable = claudeExecutable(this.context.binary);
     if (!executable) throw new Error("Chat could not find the Claude Code program behind its npm command. Install Claude Code with its own installer, then try again.");
@@ -217,7 +227,9 @@ export class ClaudeSession implements ChatDriverSession {
         return {};
       }] }] },
       spawnClaudeCodeProcess: ({ command, args: given, env }) => {
-        this.process = new ClaudeProcess(this.spawn(command, [...given, ...args], { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true }));
+        const all = [...given, ...args];
+        this.process = new ClaudeProcess(machine ? machine.spawn({ file: command, args: all }, { cwd, env: claudeOwn(env) })
+          : this.spawn(command, all, { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true }));
         return this.process.child as ReturnType<NonNullable<Options["spawnClaudeCodeProcess"]>>;
       },
     };
@@ -507,12 +519,21 @@ export class ClaudeSession implements ChatDriverSession {
     const gone: PermissionResult = { behavior: "deny", message: "The request was withdrawn." };
     if (name === "AskUserQuestion") return this.ask(question(input, header), asked.signal, gone);
     if (name === "ExitPlanMode") {
-      const words = text(input.plan) || await readFile(text(input.planFilePath), "utf8").catch(() => "");
+      const words = text(input.plan) || (await this.textOf(text(input.planFilePath)) ?? "");
       if (words) this.timeline.plan(asked.toolUseID, words, "proposed");
       return this.ask(plan(words || "Claude is ready to start but did not write the plan down.", input, { ...header, itemId: `plan:${asked.toolUseID}` }, this.modesAfterPlan()), asked.signal, gone);
     }
-    return this.ask(approval(name, input, asked, header, this.context.request.cwd, this.timeline.servers), asked.signal, gone);
+    const edited = text(input.file_path) || text(input.notebook_path);
+    const before = this.context.machine && edited ? { text: await this.textOf(edited) } : undefined;
+    return this.ask(approval(name, input, asked, header, this.context.request.cwd, this.timeline.servers, before), asked.signal, gone);
   };
+
+  /** Undefined when there is no such file, null when it is too large to show. */
+  private async textOf(path: string): Promise<string | null | undefined> {
+    const { machine } = this.context;
+    if (!path) return undefined;
+    return machine ? machineText(machine, path, MAX_DIFFED_FILE) : readFile(path, "utf8").catch(() => undefined);
+  }
 
   private modesAfterPlan(): { id: PermissionMode; label: string }[] {
     const usual = [{ id: "acceptEdits" as const, label: "Approve and accept edits" }, { id: "default" as const, label: "Approve and ask before edits" }];
@@ -626,7 +647,8 @@ export class ClaudeSession implements ChatDriverSession {
     if (this.effortsRead.has(callId)) return void this.effortsAgain.add(callId);
     this.effortsRead.add(callId);
     this.effortsAgain.delete(callId);
-    const path = await this.transcript().catch(() => null);
+    // Not worth a copy of the whole conversation for each subagent.
+    const path = this.elsewhere ? null : await this.transcript().catch(() => null);
     const effort = path ? await subagentEffort(path, id) : undefined;
     if (effort !== undefined) return this.timeline.workerEffort(callId, effort);
     this.effortsRead.delete(callId);
@@ -957,10 +979,12 @@ export class ClaudeSession implements ChatDriverSession {
     return { nativeSessionId: await this.branch(path, transcript, last) };
   }
 
-  private branch(path: string, { entries }: Transcript, last?: string, sameIds = false): Promise<string> {
+  private async branch(path: string, { entries }: Transcript, last?: string, sameIds = false): Promise<string> {
     // The copy has to end on a message; a rewind may point at a note after it.
     const upTo = last ? entries.slice(0, entries.findIndex((entry) => entry.uuid === last) + 1).reverse().find((entry) => entry.message)?.uuid : undefined;
-    return branchTranscript(path, this.sessionId, upTo, sameIds);
+    const id = await branchTranscript(path, this.sessionId, upTo, sameIds);
+    await this.elsewhere?.store(path, id);
+    return id;
   }
 
   // ---- Ending ------------------------------------------------------------
@@ -1029,7 +1053,12 @@ export class ClaudeSession implements ChatDriverSession {
   private async finish(): Promise<{ nativeSessionId: string | null; settings: ChatSettings }> {
     await this.endProcess();
     await this.rewinding;
-    const nativeSessionId = await this.resumable();
+    // A machine that is gone keeps the conversation: it opens again once it is back.
+    const nativeSessionId = await this.resumable().catch((error) => {
+      if (!this.context.machine) throw error;
+      return this.sessionId;
+    });
+    await this.elsewhere?.remove();
     if (!this.failed) this.context.exited({ expected: true });
     return { nativeSessionId, settings: { ...this.settings } };
   }

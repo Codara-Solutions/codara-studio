@@ -118,8 +118,8 @@ class OmpSession extends AcpSession {
 
 export const ompDriver: ChatDriver = {
   runtime: "omp",
-  async unsupported(binary, env) {
-    const version = await agentOutput(await agentCommand(binary, ["--version"]), env);
+  async unsupported(binary, env, machine) {
+    const version = await agentOutput(await agentCommand(binary, ["--version"]), env, machine);
     if (version === null) return "Studio could not start Oh My Pi.";
     return versionAtLeast(version, MINIMUM_VERSION) ? null : "This version of Oh My Pi is too old for Chat. Update it, then try again.";
   },

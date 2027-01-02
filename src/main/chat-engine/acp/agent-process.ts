@@ -1,10 +1,11 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import {
   aliveProcesses, captureOwnedProcessTree, type OwnedProcessIdentity,
 } from "../../owned-process-tree";
+import { endsThere, machineOutput, type AgentMachine } from "../machine";
 
 export interface AgentCommand { file: string; args: string[] }
 
@@ -38,6 +39,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * is the program behind it, below the shim's node_modules.
  */
 export async function agentCommand(binary: string, args: string[], npmScript?: string): Promise<AgentCommand> {
+  // Of another machine, where its own PATH finds it.
+  if (!isAbsolute(binary)) return { file: binary, args };
   const dir = dirname(binary);
   if (process.platform === "win32") {
     if (!/\.(cmd|bat|ps1)$/i.test(binary)) return { file: binary, args };
@@ -59,7 +62,8 @@ export async function agentCommand(binary: string, args: string[], npmScript?: s
 }
 
 /** The output of a short informational run, or null when it could not run. */
-export function agentOutput(command: AgentCommand, env: NodeJS.ProcessEnv): Promise<string | null> {
+export function agentOutput(command: AgentCommand, env: NodeJS.ProcessEnv, machine?: AgentMachine): Promise<string | null> {
+  if (machine) return machineOutput(machine, command, env);
   return new Promise((resolve) => {
     const child = execFile(command.file, command.args, { env, timeout: 30_000, maxBuffer: 1024 * 1024, windowsHide: true },
       (error, stdout, stderr) => resolve(error ? null : `${stdout}\n${stderr}`));
@@ -94,8 +98,8 @@ export class AgentProcess {
   private gone = false;
   private closing: Promise<void> | null = null;
 
-  constructor(command: AgentCommand, options: { cwd: string; env: NodeJS.ProcessEnv }, private readonly handlers: AgentProcessHandlers) {
-    this.child = spawn(command.file, command.args, {
+  constructor(command: AgentCommand, options: { cwd: string; env: NodeJS.ProcessEnv; machine?: AgentMachine }, private readonly handlers: AgentProcessHandlers) {
+    this.child = options.machine ? options.machine.spawn(command, options) : spawn(command.file, command.args, {
       cwd: options.cwd, env: options.env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
       // Its own group, so a crash can be followed by a kill of what it left.
       detached: process.platform !== "win32",
@@ -189,6 +193,11 @@ export class AgentProcess {
   }
 
   private async end(): Promise<void> {
+    const endThere = endsThere(this.child);
+    if (endThere) {
+      await endThere(() => this.child.stdin.end());
+      return this.exited;
+    }
     if (this.gone || !this.child.pid) return this.exited;
     // Taken first: once the parent is gone nothing ties its children to it.
     let members: readonly OwnedProcessIdentity[] = captureOwnedProcessTree(this.child.pid)?.members ?? [];

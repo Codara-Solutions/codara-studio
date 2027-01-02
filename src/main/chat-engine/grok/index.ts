@@ -373,8 +373,8 @@ class GrokSession extends AcpSession {
 
 export const grokDriver: ChatDriver = {
   runtime: "grok",
-  async unsupported(binary, env) {
-    const help = await agentOutput(await agentCommand(binary, ["agent", "--help"]), env);
+  async unsupported(binary, env, machine) {
+    const help = await agentOutput(await agentCommand(binary, ["agent", "--help"]), env, machine);
     if (help === null) return "Studio could not start Grok.";
     return /^\s+stdio\b/m.test(help) && help.includes("--no-leader") ? null : "This version of Grok is too old for Chat. Update Grok, then try again.";
   },

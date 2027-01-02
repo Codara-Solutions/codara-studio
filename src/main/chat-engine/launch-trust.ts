@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { ChatEngineRuntime } from "@shared/chat-engine";
+import { isRemotePath } from "@shared/remote";
 import type { Workspace } from "@shared/types";
 import {
   claudeProjectKey, claudeTrustKeyForCwd, claudeTrustRoot, isClaudeFolderTrusted, isTooBroadToTrust, pretrustClaudeFolder,
@@ -42,6 +43,7 @@ async function trustedFolders(): Promise<string[]> {
 // A repository is trusted as a whole. The home folder, or one above it, only
 // as itself: it holds folders nobody was asked about.
 async function trustKey(cwd: string): Promise<string | null> {
+  if (isRemotePath(cwd)) return cwd.replace(/\/+$/, "");
   const root = await claudeTrustRoot(cwd);
   if (!root) return null;
   return claudeProjectKey(await isTooBroadToTrust(root, homedir()) ? await fs.realpath(cwd) : root);
@@ -70,6 +72,13 @@ async function isTrustedInChat(cwd: string): Promise<boolean> {
 /** A workspace of the user's, or a worktree made from one: never pull request code, a nested repository or the home folder. */
 export async function isOwnFolder(cwd: string, workspaces: readonly Workspace[]): Promise<boolean> {
   return (await claudeTrustKeyForCwd(cwd, workspaces)) !== null;
+}
+
+/** On another machine: the workspace itself, as the user added it. Anything below it or beside it is asked about. */
+export async function requireMachineFolder(runtime: ChatEngineRuntime, cwd: string, workspaces: readonly Workspace[]): Promise<void> {
+  const folder = cwd.replace(/\/+$/, "");
+  if (workspaces.some((workspace) => workspace.cwd.replace(/\/+$/, "") === folder) || await isTrustedInChat(cwd)) return;
+  throw untrusted(runtime);
 }
 
 export async function requireClaudeTrust(cwd: string, env: Record<string, string | undefined>): Promise<void> {

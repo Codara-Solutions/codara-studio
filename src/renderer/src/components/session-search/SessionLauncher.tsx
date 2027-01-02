@@ -78,8 +78,7 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
     : offline ? `${hostId} is not connected.`
     : state ? `Couldn’t check agents on ${hostId}.` : `Checking agents on ${hostId}…`;
   const heading = draft ? "Choose an agent" : "Start a session";
-  const hint = !cwd ? "Remote agents open in Terminal."
-    : draft ? "Review the draft in Chat before sending it." : null;
+  const hint = draft ? "Review the draft in Chat before sending it." : null;
   const dialog = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLButtonElement>(null);
   const choices = useRef<HTMLDivElement>(null);
@@ -125,7 +124,7 @@ export default function SessionLauncher({ cwd, guest, draft, hints, onStart, onG
     <section className={`session-launcher${expanded ? " is-searching" : ""}`} aria-label={heading} onKeyDown={navigate}>
       <header className="session-heading">
         <h1>{heading}</h1>
-        {!draft && cwd && <LaunchViewSwitch launcher />}
+        {!draft && <LaunchViewSwitch launcher />}
         <button type="button" className="session-link session-close" aria-label="Close" onClick={onClose}>
           <CloseIcon />
         </button>

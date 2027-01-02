@@ -2,6 +2,7 @@ import { spawn as nodeSpawn, execFile, type ChildProcess, type SpawnOptions } fr
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { captureOwnedProcessTree, isOwnedProcessTreeAlive, signalOwnedProcessTree, type OwnedProcessTree } from "../../owned-process-tree";
+import { endsThere } from "../machine";
 
 export type SpawnClaude = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 
@@ -64,6 +65,8 @@ export class ClaudeProcess {
    * once it and every process it started are gone; rejects if one survives.
    */
   async end(letGo: () => void): Promise<void> {
+    const endThere = endsThere(this.child);
+    if (endThere) return endThere(letGo);
     const pid = this.child.pid;
     // Its children lose their parent when it exits, so they are named first.
     const tree: OwnedProcessTree | null = pid && !this.gone ? captureOwnedProcessTree(pid) : null;

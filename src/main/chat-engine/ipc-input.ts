@@ -1,7 +1,7 @@
 import { isAbsolute } from "node:path";
 import { AGENT_SESSION_RUNTIMES } from "@shared/agent-sessions";
 import { isPastId, type ChatInput, type ChatOpenRequest, type ChatResponse, type ChatSettings } from "@shared/chat-engine";
-import { isRemotePath } from "@shared/remote";
+import { isRemotePath, parseRemotePath } from "@shared/remote";
 
 // Everything the renderer sends, rebuilt from the fields the contract names.
 // Anything else in the message is dropped, so nothing unchecked reaches a driver.
@@ -45,8 +45,8 @@ export function parseIds(value: unknown): string[] {
 
 export function absolutePath(value: unknown, what: string): string {
   const path = string(value, what, INPUT_LIMITS.path);
-  if (isRemotePath(path)) fail("Chat runs on this computer only. Open this session in Terminal.");
-  if (!isAbsolute(path)) fail(`Invalid ${what}.`);
+  // ssh://host/path, whose host launch.ts looks up in the user's own workspaces.
+  if (isRemotePath(path) ? !parseRemotePath(path) : !isAbsolute(path)) fail(`Invalid ${what}.`);
   return path;
 }
 

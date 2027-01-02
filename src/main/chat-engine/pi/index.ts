@@ -15,6 +15,7 @@ import { limitFromText } from "../limit-text";
 import { agentCommand, agentOutput, AgentProcess, versionAtLeast } from "../acp/agent-process";
 import { answered } from "../acp/forms";
 import { filled, number, record, records, text, type Json } from "../acp/values";
+import { machineHas } from "../machine";
 import { ALLOW, APPROVAL_TITLE, writeGate, type Gate } from "./gate";
 import { activeBranch, compactTokens, messageText, piAgents, piTool } from "./items";
 
@@ -74,17 +75,17 @@ class PiSession implements ChatDriverSession {
   // ---- Opening -----------------------------------------------------------
 
   async start(): Promise<this> {
-    const { binary, env, launchArgs, request, signal } = this.context;
+    const { binary, env, launchArgs, request, signal, machine } = this.context;
     const abort = () => { void this.end(); };
     try {
       signal?.throwIfAborted();
-      this.gate = await writeGate();
+      this.gate = await writeGate(machine);
       const command = await agentCommand(binary, [
         "--mode", "rpc", ...launchArgs, "--extension", this.gate.file,
         ...(request.nativeSessionId ? ["--session", request.nativeSessionId] : []),
       ], PROGRAM);
       signal?.throwIfAborted();
-      this.process = new AgentProcess(command, { cwd: request.cwd, env }, {
+      this.process = new AgentProcess(command, { cwd: request.cwd, env, machine }, {
         message: (message) => this.receive(message),
         exit: ({ code }) => this.processExited(code),
         log: (message) => this.context.log(message),
@@ -747,7 +748,7 @@ class PiSession implements ChatDriverSession {
 
   async fork(itemId?: string): Promise<{ nativeSessionId: string }> {
     const own = this.sessionFile;
-    if (!own || !existsSync(own)) throw new Error("There is nothing to branch from yet.");
+    if (!own || !(await this.isSaved())) throw new Error("There is nothing to branch from yet.");
     const from = itemId === undefined ? -1 : this.userOf(itemId);
     const next = from < 0 ? -1 : this.users.findIndex((user, index) => index > from && !user.steered);
     const answer = await this.request(next < 0 ? { type: "clone" } : { type: "fork", entryId: await this.entryOf(next) });
@@ -778,18 +779,23 @@ class PiSession implements ChatDriverSession {
     await this.gate?.remove().catch(() => undefined);
   }
 
+  private async isSaved(): Promise<boolean> {
+    const { sessionFile, context: { machine } } = this;
+    return sessionFile !== "" && (machine ? await machineHas(machine, sessionFile) : existsSync(sessionFile));
+  }
+
   async close(): Promise<{ nativeSessionId: string | null; settings: ChatSettings }> {
     if (this.process?.running) await this.interrupt(CLOSE_STOP_MS).catch(() => false);
     await this.end();
     // Pi writes the file with its first answer; before that there is nothing to resume.
-    return { nativeSessionId: this.sessionFile && existsSync(this.sessionFile) ? this.sessionId : null, settings: this.settings };
+    return { nativeSessionId: await this.isSaved() ? this.sessionId : null, settings: this.settings };
   }
 }
 
 export const piDriver: ChatDriver = {
   runtime: "pi",
-  async unsupported(binary, env) {
-    const version = await agentOutput(await agentCommand(binary, ["--version"], PROGRAM), env);
+  async unsupported(binary, env, machine) {
+    const version = await agentOutput(await agentCommand(binary, ["--version"], PROGRAM), env, machine);
     if (version === null) return "Studio could not start Pi.";
     return versionAtLeast(version, MINIMUM_VERSION) ? null : "This version of Pi is too old for Chat. Update Pi, then try again.";
   },

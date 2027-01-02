@@ -165,7 +165,7 @@ export abstract class AcpSession implements ChatDriverSession {
       signal?.throwIfAborted();
       const command = await this.command();
       signal?.throwIfAborted();
-      this.client = new AcpClient(command, { cwd: request.cwd, env: this.context.env }, {
+      this.client = new AcpClient(command, { cwd: request.cwd, env: this.context.env, machine: this.context.machine }, {
         notification: (method, params) => this.notification(method, params),
         request: (id, method, params) => this.agentAsks(id, method, params),
         exit: (info) => this.processExited(info.code),
@@ -376,7 +376,7 @@ export abstract class AcpSession implements ChatDriverSession {
       });
     }
     if (bytes > MAX_PROMPT_BYTES) throw new Error("These pictures are too large to send together. Send fewer or smaller ones.");
-    for (const file of input.files ?? []) blocks.push({ type: "resource_link", uri: pathToFileURL(file).href, name: basename(file) });
+    for (const file of input.files ?? []) blocks.push({ type: "resource_link", uri: this.context.machine ? `file://${encodeURI(file)}` : pathToFileURL(file).href, name: basename(file) });
     if (blocks.length === 0) throw new Error("There is nothing to send.");
     return blocks;
   }

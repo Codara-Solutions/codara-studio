@@ -1,3 +1,4 @@
+import type { AgentMachine } from "../machine";
 import { AgentNotRunningError, AgentProcess, type AgentCommand } from "./agent-process";
 
 /** The agent answered, and refused. What was asked did not happen. */
@@ -38,7 +39,7 @@ export class AcpClient {
   private readonly pending = new Map<AcpRequestId, Pending>();
   private nextId = 1;
 
-  constructor(command: AgentCommand, options: { cwd: string; env: NodeJS.ProcessEnv }, private readonly handlers: AcpHandlers) {
+  constructor(command: AgentCommand, options: { cwd: string; env: NodeJS.ProcessEnv; machine?: AgentMachine }, private readonly handlers: AcpHandlers) {
     this.process = new AgentProcess(command, options, {
       message: (value) => this.receive(value),
       exit: (info) => {
