@@ -212,10 +212,12 @@ export function readLiveAntigravityConversations(
   try {
     const present = new Set(db.prepare("PRAGMA table_info(conversation_summaries)").all().map((row) => row.name));
     if (!present.has("not_fully_idle") || !present.has("nesting_depth")) return [];
+    // Older databases do not have the parent column, so only filter on it when present.
+    const topLevel = present.has("parent_conversation_id") ? " AND (parent_conversation_id IS NULL OR parent_conversation_id = '')" : "";
     return db
       .prepare(
         `SELECT conversation_id FROM conversation_summaries
-         WHERE nesting_depth = 0 AND not_fully_idle IN (1, 'true', 'TRUE') LIMIT ?`,
+         WHERE nesting_depth = 0${topLevel} AND not_fully_idle IN (1, 'true', 'TRUE') LIMIT ?`,
       )
       .all(MAX_CONVERSATIONS)
       .map((row) => row.conversation_id)
