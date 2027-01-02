@@ -124,11 +124,11 @@ test("an agent that moves the screen while a secret is typed gets none of it", a
     await expect.poll(activeTab).toBe(other.tabId);
     await page.keyboard.type("LOST_TAIL");
     await page.keyboard.press("Enter");
-    expect(JSON.stringify(await call("terminal.read", { paneId: other.paneId }))).not.toContain("LOST_TAIL");
     await page.locator(`[data-tab-id="${other.tabId}"]`).click();
     await page.locator(`[data-terminal-pane-id="${other.paneId}"]`).click();
     await page.keyboard.type("echo usable");
     await expect.poll(async () => JSON.stringify(await call("terminal.read", { paneId: other.paneId }))).toContain("echo usable");
+    expect(JSON.stringify(await call("terminal.read", { paneId: other.paneId }))).not.toContain("LOST_TAIL");
   } finally {
     await app.close();
     server.close();
