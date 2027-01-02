@@ -63,6 +63,9 @@ export interface PhoneMcpApp {
   hostVersion: string;
 }
 
+/** A secret an agent waits for. What the user types goes to chats.secret and is never part of a chat. */
+export interface PhoneSecret { id: string; name: string; reason: string; /** Where it goes. */ file: string; outside: boolean; link?: string }
+
 /** A piece of a visual's page. `version` is another one once the page changed. */
 export interface PhoneVisualPart { text: string; size: number; version: string }
 

@@ -1,4 +1,4 @@
-import { makeRemotePath, parseRemotePath } from "@shared/remote";
+import { mentionedFiles } from "@shared/file-mentions";
 import type { ChatInput } from "@shared/chat-engine";
 import { withoutImageMarks } from "@shared/image-marks";
 import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSAGE } from "@shared/chat-images";
@@ -140,29 +140,6 @@ export function mergeDraft(returned: ComposerDraft, current: ComposerDraft): Com
     files: [...new Set([...returned.files, ...current.files])],
     ...(skill ? { skill } : {}),
   };
-}
-
-/** Workspace files named with @ in the text, as absolute paths. */
-export function mentionedFiles(text: string, cwd: string): string[] {
-  const separator = cwd.includes("\\") && !cwd.includes("/") ? "\\" : "/";
-  const host = parseRemotePath(cwd)?.hostId;
-  const files: string[] = [];
-  for (const match of text.matchAll(/(?:^|\s)@("(?:[^"\\]|\\.)*"|[^\s"@]+)/gu)) {
-    let path = match[1];
-    if (path[0] === '"') {
-      try {
-        path = JSON.parse(path) as string;
-      } catch {
-        continue;
-      }
-    }
-    // Only what the file picker inserts: "@someone" is not a path.
-    if (!/[\\/.]/.test(path) || /^\.+$/.test(path)) continue;
-    path = path.replace(/[.,;:!?)]+$/, "");
-    const absolute = /^(?:[\\/]|[A-Za-z]:[\\/])/.test(path);
-    files.push(absolute ? host && path.startsWith("/") ? makeRemotePath(host, path) : path : cwd.replace(/[\\/]+$/, "") + separator + path.replace(/^\.[\\/]/, ""));
-  }
-  return [...new Set(files)];
 }
 
 export async function draftInput(draft: ComposerDraft, cwd: string, takesFiles: boolean): Promise<ChatInput> {

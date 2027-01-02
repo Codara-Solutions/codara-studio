@@ -11,7 +11,7 @@ import LazyFileNodeIcon from "../file-icons/LazyFileNodeIcon";
 import { editText, heldMarks } from "./imageMarks";
 import { useDraftMarks } from "./useDraftMarks";
 import { pasteDraftImages } from "./pasteImages";
-import { completeMention, enterFolder } from "./fileMentions";
+import { completeMention, enterFolder } from "@shared/file-mentions";
 import { composerPlaceholder, findTrigger, menuItems, reportPrompt, scopeLabel, skillName, type MenuItem, type StudioAction, type Trigger } from "./commandMenu";
 import {
   EMPTY_DRAFT, isEmptyDraft, readDraft, stepHistory, subscribeDraft, writeDraft, type ComposerDraft, type HistoryPosition,

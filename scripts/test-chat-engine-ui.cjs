@@ -16,7 +16,7 @@ globalThis.localStorage = {
 async function load() {
   const { outputFiles } = await esbuild.build({
     stdin: { resolveDir: path.join(root, "src/renderer/src/components/chat-engine"), loader: "ts", contents: `
-      export * from "./chatClient"; export * from "./turns"; export * from "./sessions"; export * from "./continueAgents"; export * from "./composerDraft";
+      export * from "./chatClient"; export * from "./turns"; export * from "./sessions"; export * from "./continueAgents"; export * from "./composerDraft"; export { mentionedFiles } from "@shared/file-mentions";
       export * from "./commandMenu"; export * from "./draftMentions"; export * from "./formSchema"; export * from "./openedPhone"; export { agentAtWork, endedAgents, sessionRow } from "@shared/pane-agent"; export { nextPinned } from "./useStickToBottom";` },
     bundle: true, write: false, platform: "node", format: "cjs", alias: { "@shared": path.join(root, "src/shared") }, external: ["react"],
   });

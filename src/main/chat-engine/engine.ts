@@ -768,7 +768,7 @@ export class OpenChat {
     const refusal = this.notReady() ?? (this.leaving ? "This chat is changing agents." : this.unsupportedInput(message.input));
     if (refusal) return refuse(refusal);
     if (!this.busy && !this.drainTimer) return this.sendNow(message);
-    if (steer && this.view.turnId && this.view.capabilities.steer && this.session?.steer) {
+    if (steer && !this.onlyCompacts && this.view.turnId && this.view.capabilities.steer && this.session?.steer) {
       try {
         return ok({ delivery: await this.deliver(message, "steer") });
       } catch {
@@ -780,6 +780,16 @@ export class OpenChat {
       }
     }
     return this.enqueue(message, false);
+  }
+
+  /** Nothing works that a message could join: the user, or Studio, asked for the summary alone. */
+  private get onlyCompacts(): boolean {
+    if (this.exclusive) return true;
+    const items = this.all();
+    let last = items.length - 1;
+    while (items[last]?.type === "compact" || items[last]?.type === "notice") last--;
+    const asked = items[last];
+    return this.view.capabilities.compact && asked?.type === "user" && /^\s*\/compact(?:\s|$)/.test(asked.text);
   }
 
   private unsupportedInput(input: ChatInput): string | null {

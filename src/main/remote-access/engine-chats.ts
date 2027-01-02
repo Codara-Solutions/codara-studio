@@ -1,6 +1,7 @@
 import type { ChatItem, ChatRequest, ChatResponse, ChatSnapshot } from "@shared/chat-engine";
 import type { OpenChat } from "../chat-engine/engine";
 import { announceChatStopped } from "../chat-engine/studio-panes";
+import type { PhoneSecret } from "@shared/phone-chats";
 import { openSecretIds } from "../secret-request/open";
 
 // Agents open in Chat (src/main/chat-engine), as a paired phone reads and
@@ -149,19 +150,21 @@ export function requestsThatFit(requests: readonly ChatRequest[]): ChatRequest[]
   });
 }
 
+export type PhoneItem = ChatItem & { clipped?: true; /** A box for a secret the agent waits for; `text` says it to an older app. */ secret?: PhoneSecret };
+
 /** What is still too large after its long texts were cut: many files, steps or diffs. */
 const shortest = (item: ChatItem): ChatItem => JSON.parse(JSON.stringify(item, (_key, value: unknown) =>
   typeof value === "string" ? value.slice(0, 500) : Array.isArray(value) ? value.slice(0, 40) : value)) as ChatItem;
 
 /** At most ITEM_BYTES. */
-export function forPhone(item: ChatItem): ChatItem & { clipped?: true } {
+export function forPhone(item: ChatItem): PhoneItem {
   let clipped = false;
   const clip = (text: string, max = TEXT_CHARS): string => {
     if (text.length <= max) return text;
     clipped = true;
     return text.slice(0, max);
   };
-  const shown = ((): ChatItem => {
+  const shown = ((): PhoneItem => {
     switch (item.type) {
       case "user": {
         const images = item.images?.map(({ id, name, mime }) => ({ id, name, mime }));
@@ -187,12 +190,13 @@ export function forPhone(item: ChatItem): ChatItem & { clipped?: true } {
       }
       case "visual": {
         const { visual, draft, ...others } = item;
-        // Typed on the computer only, so the phone just says one is wanted there.
         if (visual.kind === "card" && visual.card.type === "secret") {
-          const { name } = visual.card;
+          const { name, reason, shown, file, outside, link } = visual.card;
           const outcome = visual.card.outcome ?? (openSecretIds.has(visual.id) ? undefined : "expired");
-          return { ...others, type: "notice", level: "info", text: !outcome ? `${name} is needed. Type it on your computer.`
-            : outcome === "saved" ? `${name} was saved on your computer.` : `${name} was not saved.` };
+          const text = !outcome ? `${name} is needed. Type it on your computer.`
+            : outcome === "saved" ? `${name} was saved on your computer.` : `${name} was not saved.`;
+          return { ...others, type: "notice", level: "info", text,
+            ...(outcome ? {} : { secret: { id: visual.id, name, reason, file: outside ? file : shown, outside, ...(link ? { link } : {}) } }) };
         }
         // The phone only learns that the page is still being written.
         const rest = { ...others, ...(draft === undefined ? {} : { draft: "" }) };

@@ -3,7 +3,7 @@ const path = require("node:path");
 const esbuild = require("esbuild");
 
 const { outputFiles } = esbuild.buildSync({
-  entryPoints: [path.join(__dirname, "../src/renderer/src/components/chat-engine/fileMentions.ts")],
+  entryPoints: [path.join(__dirname, "../src/shared/file-mentions.ts")],
   write: false, platform: "node", format: "cjs", bundle: true,
 });
 const compiled = { exports: {} };

@@ -894,6 +894,28 @@ test("steer joins the running turn, and queues where it cannot", async () => {
   assert.equal(ok(await world.registry.send(world.chat.id, text("also"), { steer: true })).delivery, "queued");
 });
 
+test("a message sent while the chat is only compacted waits, and is no steer", async () => {
+  for (const typed of [true, false]) {
+    const world = setup({ auto: ["open", "close", "send", "steer"] });
+    const { registry } = world;
+    const chat = await world.open();
+    const process = world.fake.last;
+    const compacting = typed ? registry.send(chat.id, text("/compact"), { clientId: "c1" }) : registry.compact(chat.id);
+    await tick();
+    process.turn("t1");
+    process.emit({ type: "item", item: { id: "k", turnId: "t1", at: 1, type: "compact", status: "running" } });
+    assert.equal(ok(await registry.send(chat.id, text("do X"), { steer: true, clientId: "c2" })).delivery, "queued");
+    process.emit({ type: "item", item: { id: "k", turnId: "t1", at: 1, type: "compact", status: "done" } });
+    process.end("t1");
+    if (!typed) process.pending("compact").resolve();
+    ok(await compacting);
+    await tick();
+    const { items } = await world.snap(chat.id);
+    assert.equal(process.named("steer").length, 0);
+    assert.deepEqual([items.at(-1).text, items.at(-1).steered], ["do X", undefined]);
+  }
+});
+
 test("a steer the turn outran is sent as its own message, once", async () => {
   const world = await working();
   const { registry, chat, process } = world;
