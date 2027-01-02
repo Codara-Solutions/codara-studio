@@ -5,14 +5,14 @@
 
 module.exports = {
   order: 40,
-  budget: 3105,
+  budget: 2810,
   tools: [
     {
       name: "codara_preview_console",
       rpc: "preview.console",
       annotations: { readOnly: true },
       description:
-        "Read the tab's console messages and uncaught errors since it opened. Filter by level; clear=true resets.",
+        "Read the tab's console messages and uncaught errors since it opened.",
       inputSchema: {
         type: "object",
         properties: {
@@ -29,7 +29,7 @@ module.exports = {
       rpc: "preview.network",
       annotations: { readOnly: true },
       description:
-        "Read the tab's requests since it opened (up to 500). Filter: filter (URL part), type (xhr,fetch), status (404, 4xx, >=400), failed=true (errors, 4xx, 5xx). id=<row id>: headers, timings, initiator, body (body=false skips). har=true saves a HAR 1.2 file. Cookie and authorization values are redacted unless redact=false.",
+        "Read the tab's requests since it opened. filter: URL part. type: xhr,fetch. status: 404, 4xx, >=400. failed: errors, 4xx, 5xx. id=<row id>: its headers, timings, initiator, body. har saves a HAR file. Cookie and authorization values are redacted unless redact=false.",
       inputSchema: {
         type: "object",
         properties: {
@@ -53,7 +53,7 @@ module.exports = {
       rpc: "preview.emulate",
       annotations: { idempotent: true },
       description:
-        "Emulate conditions on the tab until reset; only passed fields change. device: phone, tablet, desktop, iphone-se, iphone-15, pixel-8, ipad-pro, none (size, pixel ratio, touch, mobile UA). network: offline, slow3g, fast3g, 4g, none, or ms/kbps/kbps for latency/down/up. cpu: slowdown factor. reset=true clears all first.",
+        "Emulate conditions on the tab until reset; only passed fields change. device: phone, tablet, desktop, iphone-se, iphone-15, pixel-8, ipad-pro, none. network: offline, slow3g, fast3g, 4g, none, or ms/kbps/kbps for latency/down/up. cpu: slowdown factor.",
       inputSchema: {
         type: "object",
         properties: {
@@ -75,7 +75,7 @@ module.exports = {
       name: "codara_preview_storage",
       rpc: "preview.storage",
       description:
-        "Read or change the tab origin's storage. get (default) lists every area; set writes name=value in area cookies, local or session; clear empties area (default all) or one name. fresh opens url in a new logged-out tab with a temporary session and returns its tabId; discard closes it and wipes its data. Secrets are redacted unless redact=false. chrome: tabs: get; set/clear local, session.",
+        "Read or change the tab origin's storage. get (default) lists every area; set: in area cookies, local or session; clear: area (default all) or one name. fresh opens url in a new logged-out tab; discard closes it and wipes its data. Secrets are redacted unless redact=false. chrome: tabs: get; set/clear local, session.",
       inputSchema: {
         type: "object",
         properties: {
@@ -85,7 +85,7 @@ module.exports = {
           name: { type: "string" },
           value: { type: "string" },
           url: { type: "string" },
-          group: { type: "string", description: "Tab group for the fresh tab." },
+          group: { type: "string" },
           redact: { type: "boolean" },
         },
         additionalProperties: false,
@@ -97,7 +97,7 @@ module.exports = {
       annotations: { idempotent: true },
       step: { order: 120 },
       description:
-        "Resize the viewport to CSS pixels, such as 375x667 for a phone layout.",
+        "Resize the viewport, in CSS pixels.",
       inputSchema: {
         type: "object",
         required: ["width", "height"],
