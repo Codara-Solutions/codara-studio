@@ -736,7 +736,7 @@ export const BlockView = React.memo(function BlockView({ block }: { block: Block
     case "visual": {
       // Typed at the message box: the conversation keeps one line.
       const secret = asSecret(item.visual);
-      if (secret) return <SecretLine card={secret.card} />;
+      if (secret) return <SecretLine secret={secret} />;
       return <div className="ce-visual"><Suspense fallback={<div className="ce-visual-wait" role="status"><Spinner />Loading {item.visual.title}</div>}>
       <ChatVisualView visual={item.visual} chatId={chatId} draft={item.draft} onReply={actions.reply} onDraft={actions.draft} />
     </Suspense></div>;

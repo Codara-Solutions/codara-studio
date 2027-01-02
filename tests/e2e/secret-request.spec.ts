@@ -35,6 +35,9 @@ test("a secret an agent asks for goes from its pane to the env file and nowhere 
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(page.locator('[data-workspace-id="ws-secret"]')).toBeVisible({ timeout: 20_000 });
     const created = await rpcRaw({ home }, "terminal.create", { workspaceId: "ws-secret", cwd }, { timeoutMs: 20_000 });
+    // Naming a pane is not enough: no box for a caller that is not in it.
+    const forged = await rpcRaw({ home }, "secret.request", { callerPaneId: created.result.paneId, name: "K", reason: "r", file: join(cwd, ".env.local") }, { timeoutMs: 10_000 });
+    expect(forged.error?.message).toContain("could not verify");
     const answer = mcpToolInPane(home, created.result.paneId, "codara_request_secret",
       { name: "MAIL_API_KEY", reason: "To send a test email.", file: join(cwd, ".env.local") });
     const field = page.getByLabel("MAIL_API_KEY", { exact: true });

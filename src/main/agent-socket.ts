@@ -3367,6 +3367,10 @@ async function handlePreviewToolRpc(
   if (method === "catchUp.pin" && !(await verifiedToolProcess(params, res))) {
     return errorResponse(id, ERR_FORBIDDEN, "Only the agent in this session can change its Catch-up pin.");
   }
+  // The box must stand in the pane of the agent that gets the answer.
+  if (method === "secret.request" && !(await verifiedToolProcess(params, res))) {
+    return errorResponse(id, ERR_FORBIDDEN, "Studio could not verify which agent asks. Ask the user to add it to the file themselves.");
+  }
   // A handler that waits on the user (codara_tab's card) stops when the
   // caller does: its request timed out or its connection dropped.
   const callerGone = new AbortController();

@@ -64,6 +64,7 @@ const states = {
       secret("s2", { name: "MAIL_API_KEY", link: "https://example.com/keys", ...card })] });
   },
   "secret-outside": ({ make }) => states.secret({ make, card: { file: "/work/shared/mail.env", shown: "/work/shared/mail.env", outside: true } }),
+  "secret-ended": ({ make }) => { states.secret({ make }); window.secretEnds = true; },
   waiting: ({ make }) => {
     const { user, say, tool } = make;
     window.engine.set({ items: [
@@ -298,10 +299,14 @@ async function main() {
     const file = `${name}-${view.mode}-${view.width}`;
     try {
       await page.evaluate(`(() => { ${shared} const make = (${data})(); states[${JSON.stringify(name)}]({ make, DIFF, ANSWER }); if (window.terminalRows) { window.engine.agents = window.terminalRows; window.terminal(); } else window.show(window.engine.chat && window.engine.chat.state === "closed" ? { chatId: "chat-1" } : window.engine.chat ? (window.engine.live = true, {}) : {}); })()`);
-      const plan = await page.evaluate(() => ({ secret: !!window.engine.openSecrets, after: window.after, hold: window.hold, pictures: window.pictures, terminal: !!window.terminalRows, list: window.list, find: window.find, change: window.change, quote: window.quote, click: (window.click ?? []).map(item => item.source) }));
+      const plan = await page.evaluate(() => ({ secret: !!window.engine.openSecrets, ends: window.secretEnds, after: window.after, hold: window.hold, pictures: window.pictures, terminal: !!window.terminalRows, list: window.list, find: window.find, change: window.change, quote: window.quote, click: (window.click ?? []).map(item => item.source) }));
       await page.waitForSelector(plan.terminal ? ".pane-subagents" : plan.secret ? ".secret-prompt" : "textarea");
       await page.waitForTimeout(150);
       if (plan.secret) await page.locator(".secret-prompt input").fill("FAKE_key_for_pictures");
+      if (plan.ends) await page.evaluate(() => {
+        const item = window.engine.chat.items.at(-1);
+        window.engine.emit({ type: "item", item: { ...item, visual: { ...item.visual, card: { ...item.visual.card, outcome: "expired" } } } });
+      });
       if (plan.after) {
         await page.locator("textarea").fill(plan.after);
         await page.locator("textarea").press("End");

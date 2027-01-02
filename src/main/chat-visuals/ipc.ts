@@ -2,6 +2,7 @@ import type { ChatVisual } from "@shared/chat-visuals";
 import { assertAllowedReadPathResolved } from "../fs-sandbox";
 import type { SecretAnswer } from "@shared/secret-request";
 import type { IpcHandle } from "../ipc";
+import { openSecretIds } from "../secret-request/open";
 import { listVisuals, readVisual, readVisualContent, removeVisual } from "./store";
 
 const text = (value: unknown) => typeof value === "string" ? value : null;
@@ -14,7 +15,7 @@ export function registerChatVisualsIpc(handle: IpcHandle): void {
     if (visual?.kind !== "card") return undefined;
     return (await import("./images")).readCardImage(visual.card, index, assertAllowedReadPathResolved, await readVisualContent(visual.id));
   });
-  handle("chatVisuals:openSecrets", async (): Promise<string[]> => (await import("../secret-request/requests")).openSecrets());
+  handle("chatVisuals:openSecrets", async (): Promise<string[]> => [...openSecretIds]);
   // What the user typed for a secret, or null to skip. Never logged, and never in the answer.
   handle("chatVisuals:answerSecret", async (_event, id: unknown, value: unknown): Promise<SecretAnswer> =>
     (await import("../secret-request/requests")).answerSecret(id, value));

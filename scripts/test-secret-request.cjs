@@ -70,6 +70,10 @@ function envText({ setEnvValue, secretValueProblem }) {
   const old = "# keys\r\nexport API_KEY = 'old' # mine\r\nOTHER=1\r\nAPI_KEY_2=x\r\nAPI_KEY=abc#def\r\n";
   assert.equal(setEnvValue(old, "API_KEY", "FAKE_new"),
     "# keys\r\nexport API_KEY = FAKE_new # mine\r\nOTHER=1\r\nAPI_KEY_2=x\r\nAPI_KEY=FAKE_new\r\n", "only NAME changes, all of its old value goes");
+  const spaces = `A=x${" ".repeat(80_000)}y\n`;
+  const began = performance.now();
+  assert.equal(setEnvValue(spaces, "K", "FAKE_1"), `${spaces}K=FAKE_1\n`);
+  assert.ok(performance.now() - began < 1_000, "a long run of spaces does not hold main up");
   const pem = "PEM=\"a\nAPI_KEY=inside\nb\"\n";
   assert.equal(setEnvValue(pem, "API_KEY", "FAKE_1"), `${pem}API_KEY=FAKE_1\n`, "a line inside another value is not an assignment");
   assert.equal(setEnvValue("# API_KEY=x\nA=1", "API_KEY", "FAKE_1"), "# API_KEY=x\nA=1\nAPI_KEY=FAKE_1\n");
@@ -122,6 +126,9 @@ async function main() {
       await assert.rejects(result, message);
     };
 
+    const forged = await ask({ file: path.join(workspace, ".env"), runId: "another" });
+    assert.equal((await forged.result).reason, "not_in_codara", "a run has no pane of its own to ask in");
+    assert.equal(world.sent.length, 0);
     git(workspace, "init", "-q");
     fs.writeFileSync(path.join(workspace, ".gitignore"), ".env\n.env.link\n.env.held\n.env.ours\n");
     const env = path.join(workspace, ".env");
@@ -179,6 +186,10 @@ async function main() {
       const link = path.join(workspace, ".env.link");
       fs.symlinkSync(shared, link);
       await refused({ file: link }, /link to nothing/);
+      const disguised = path.join(root, "\u202efolder");
+      fs.mkdirSync(disguised);
+      fs.symlinkSync(disguised, path.join(workspace, "plain"));
+      await refused({ file: path.join(workspace, "plain", ".env") }, /hide what it is/);
       fs.writeFileSync(shared, "");
       const linked = await ask({ file: link });
       assert.deepEqual([linked.visual.card.file, linked.visual.card.shown, linked.visual.card.outside], [shared, shared, true]);
@@ -194,6 +205,10 @@ async function main() {
       assert.ok(fs.lstatSync(link).isSymbolicLink(), "the link stays a link");
       fs.unlinkSync(shared);
     }
+
+    // A card whose agent is gone after a restart.
+    const dead = { ...saved.visual, id: "before-restart" };
+    assert.match(main.forPhone({ id: "i", turnId: null, at: 1, type: "visual", visual: dead }).text, /was not saved/);
 
     // Everywhere else. The names prove each record was really looked at.
     const visuals = await main.listVisuals({ paneId: "p" });

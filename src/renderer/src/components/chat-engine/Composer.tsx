@@ -20,7 +20,7 @@ import { DraftMarks, type DraftMark } from "./DraftMarks";
 import { addMention, collapseMentions, expandMentions, findMentions, mentionAt } from "./draftMentions";
 import { AgentMark, Icon, Spinner } from "./icons";
 import { DraftPictureView } from "./pictures";
-import { SecretPrompt, type OpenSecret } from "../chat-visuals/SecretPrompt";
+import { SecretPrompt, type SecretSlot } from "../chat-visuals/SecretPrompt";
 import { currentModel, ModelPicker, PermissionPicker, UsageMeter, type AgentChange, type AgentChoice } from "./pickers";
 
 // The composer's layout, its command menu and the choice between queue and
@@ -71,19 +71,19 @@ export const Composer = forwardRef<ComposerHandle, {
   /** Why nothing can be sent for now. */
   hold?: string | null;
   /** A secret an agent waits for. It takes the box until it is answered; the draft stays below it. */
-  secret?: OpenSecret | null;
-  onSecretGone?(id: string, message: string): void;
+  secretSlot?: SecretSlot;
   /** Where the chat will run, at the start of the strip. */
   place?: ReactNode;
 }>(function Composer(props, ref) {
-  const { draftKey, cwd, label, snapshot, settings, working, stopping, visible, configure, report, secret } = props;
+  const { draftKey, cwd, label, snapshot, settings, working, stopping, visible, configure, report, secretSlot } = props;
+  const secret = secretSlot?.secret;
   const draft = useSyncExternalStore(listener => subscribeDraft(draftKey, listener), () => readDraft(draftKey));
   const capabilities = snapshot?.capabilities;
   const model = currentModel(snapshot?.models ?? [], settings);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const secretBox = useRef<HTMLDivElement>(null);
-  const inSecret = useRef(false);
+  const lastSecret = useRef<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const [caret, setCaret] = useState<number | null>(null);
@@ -156,16 +156,16 @@ export const Composer = forwardRef<ComposerHandle, {
     attach: added => attachRef.current(added),
   }), [draftKey]);
 
-  // The focus follows the box. Not in the middle of a message: the rest of it
-  // would be typed into the secret, and its Enter would save that.
-  const secretId = secret?.id;
+  // Only the user's own Save or Skip moves the focus on. After any other change
+  // they may still be typing, and the rest would go to the wrong place.
+  const secretId = secret?.id ?? null;
   useLayoutEffect(() => {
-    const was = inSecret.current;
-    inSecret.current = false;
-    if (secretId ? was || document.activeElement === textarea.current && isEmptyDraft(readDraft(draftKey)) : was) {
+    const last = lastSecret.current;
+    lastSecret.current = secretId;
+    if (last && last !== secretId && secretSlot?.answered(last) && document.activeElement === document.body) {
       (secretBox.current?.querySelector("input") ?? textarea.current)?.focus({ preventScroll: true });
     }
-  }, [secretId, draftKey]);
+  }, [secretId]);
 
   useLayoutEffect(() => {
     const node = textarea.current;
@@ -381,9 +381,7 @@ export const Composer = forwardRef<ComposerHandle, {
     : trigger?.kind === "skill" ? "No skills found. Try / to browse commands." : "No matching command.";
 
   return <div className="ce-dock-inner">
-    {secret && <div ref={secretBox} onFocus={() => { inSecret.current = true; }} onBlur={() => { inSecret.current = false; }}>
-      <SecretPrompt key={secret.id} secret={secret} onGone={message => props.onSecretGone?.(secret.id, message)} />
-    </div>}
+    {secret && <div ref={secretBox}><SecretPrompt key={secret.id} slot={secretSlot} secret={secret} /></div>}
     <div className="ce-composer" hidden={!!secret}>
       {menuOpen && <div ref={menuRef} id={menuId} className="ce-command-menu" role="listbox"
         aria-label={trigger.kind === "file" ? "Agents and files" : trigger.kind === "skill" ? "Skills" : "Commands"}>

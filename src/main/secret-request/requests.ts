@@ -8,6 +8,7 @@ import { text } from "@shared/chat-cards";
 import type { SecretAnswer } from "@shared/secret-request";
 import { resolveSecretFile, saveSecret, SecretFileError } from "./env-file";
 import { secretValueProblem } from "./env-text";
+import { openSecretIds } from "./open";
 
 // The MCP server waits a little longer (SECRET_TIMEOUT_MS in server.js),
 // which stays under Codex's 11-minute tool limit.
@@ -34,9 +35,6 @@ interface Pending {
 }
 
 const pending = new Map<string, Pending>();
-
-/** The ids an agent still waits for. One saved before a restart is not among them. */
-export const openSecrets = (): string[] => [...pending.keys()];
 
 function readRequest(params: Record<string, unknown>): { name: string; reason: string; file: string; link?: string } {
   const name = params.name;
@@ -72,9 +70,11 @@ export async function requestSecret(params: Record<string, unknown>, deps: Secre
     const finish = (value: Outcome) => {
       clearTimeout(timer);
       deps.signal?.removeEventListener("abort", end);
+      openSecretIds.delete(visual.id);
       if (pending.delete(visual.id)) resolve(value);
     };
     const timer = setTimeout(end, deps.timeoutMs ?? SECRET_ASK_TIMEOUT_MS);
+    openSecretIds.add(visual.id);
     pending.set(visual.id, { busy: false, finish, save: (value) => saveSecret(file, deps.workspace, target, name, value) });
     deps.signal?.addEventListener("abort", end, { once: true });
     if (deps.signal?.aborted) return end();

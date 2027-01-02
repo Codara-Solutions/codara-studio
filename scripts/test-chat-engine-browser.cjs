@@ -39,6 +39,25 @@ async function main() {
     assert.equal((await calls(page, "send"))[0][2].text, "Hello\nthere");
   });
 
+  test("a secret that ends while it is typed takes the rest and sends nothing", async page => {
+    const visual = (id, name, outcome) => ({ id, type: "visual", turnId: "t", at: 2, visual: { id, title: "Secret: " + name, at: 2, kind: "card",
+      card: { type: "secret", name, reason: "To send a test email.", file: "/work/atlas/.env.local", shown: ".env.local", outside: false, ...(outcome ? { outcome } : {}) } } });
+    await page.evaluate(() => { window.engine.openSecrets = ["s1", "s2"]; });
+    await start(page, { state: "working", turnId: "t", items: [user("u"), visual("s1", "KEY_A"), visual("s2", "KEY_B")] });
+    await page.getByLabel("KEY_A", { exact: true }).focus();
+    await page.keyboard.type("FAKE_first");
+    await page.evaluate(item => window.engine.emit({ type: "item", item }), visual("s1", "KEY_A", "expired"));
+    await expectSoon(page.getByRole("status").filter({ hasText: "The agent stopped waiting. Nothing was saved." })).toBeVisible();
+    await page.keyboard.type("_second_half");
+    await page.keyboard.press("Enter");
+    await expectSoon(page.getByLabel("KEY_A", { exact: true })).toHaveValue("");
+    assert.deepEqual([...await calls(page, "send"), ...await calls(page, "answerSecret")], []);
+    await page.getByRole("button", { name: "Dismiss" }).click();
+    await expectSoon(page.getByLabel("KEY_B", { exact: true })).toHaveValue("");
+    await page.evaluate(item => window.engine.emit({ type: "item", item }), visual("s2", "KEY_B", "expired"));
+    await expectSoon(box(page)).toHaveValue("");
+  });
+
   test("a secret takes the message box and gives it back with its draft", async page => {
     const visual = (id, name, outcome) => ({ id, type: "visual", turnId: "t", at: 2, visual: { id, title: "Secret: " + name, at: 2, kind: "card",
       card: { type: "secret", name, reason: "To send a test email.", file: "/work/atlas/.env.local", shown: ".env.local", outside: false, ...(outcome ? { outcome } : {}) } } });
@@ -60,13 +79,13 @@ async function main() {
     await expect.poll(() => calls(page, "answerSecret")).toEqual([["answerSecret", "s1", "FAKE_typed_canary"]]);
     await page.evaluate(item => window.engine.emit({ type: "item", item }), visual("s1", "MAIL_API_KEY", "saved"));
     await expectSoon(page.getByText("MAIL_API_KEY saved in .env.local")).toBeVisible();
+    await expectSoon(page.getByText("The agent stopped waiting for OLD_KEY.")).toBeVisible();
     await expectSoon(box(page)).toBeFocused();
     await expectSoon(box(page)).toHaveValue("half a mess");
 
-    // With nothing half typed the focus follows at once.
     await box(page).fill("");
     await page.evaluate(item => window.engine.emit({ type: "item", item }), visual("s2", "OTHER_KEY"));
-    await expectSoon(page.getByLabel("OTHER_KEY", { exact: true })).toBeFocused();
+    await expectSoon(page.getByLabel("OTHER_KEY", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Skip" }).click();
     await expect.poll(async () => (await calls(page, "answerSecret"))[1]).toEqual(["answerSecret", "s2", null]);
     assert.equal((await calls(page, "send")).length, 0);

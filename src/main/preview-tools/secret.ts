@@ -8,7 +8,8 @@ import { PreviewToolParamsError, type PreviewToolHost, type PreviewToolTable } f
 import { callerWorkspace } from "./workspace-status";
 
 async function runRequest(params: Record<string, unknown>, _method: string, host: PreviewToolHost): Promise<unknown> {
-  const located = await callerWorkspace(params, host, "codara_request_secret");
+  // A run names its own workspace, and nothing would check the pane beside it.
+  const located = params.runId ? { refusal: {} } : await callerWorkspace(params, host, "codara_request_secret");
   const paneId = typeof params.callerPaneId === "string" ? params.callerPaneId : null;
   const { getTrustedMainWindow } = await import("../main-window-trust");
   const win = getTrustedMainWindow();

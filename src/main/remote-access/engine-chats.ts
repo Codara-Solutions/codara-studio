@@ -1,6 +1,7 @@
 import type { ChatItem, ChatRequest, ChatResponse, ChatSnapshot } from "@shared/chat-engine";
 import type { OpenChat } from "../chat-engine/engine";
 import { announceChatStopped } from "../chat-engine/studio-panes";
+import { openSecretIds } from "../secret-request/open";
 
 // Agents open in Chat (src/main/chat-engine), as a paired phone reads and
 // steers them: the chats.* methods in rpc.ts. A chat in a pane Studio does not
@@ -188,7 +189,8 @@ export function forPhone(item: ChatItem): ChatItem & { clipped?: true } {
         const { visual, draft, ...others } = item;
         // Typed on the computer only, so the phone just says one is wanted there.
         if (visual.kind === "card" && visual.card.type === "secret") {
-          const { name, outcome } = visual.card;
+          const { name } = visual.card;
+          const outcome = visual.card.outcome ?? (openSecretIds.has(visual.id) ? undefined : "expired");
           return { ...others, type: "notice", level: "info", text: !outcome ? `${name} is needed. Type it on your computer.`
             : outcome === "saved" ? `${name} was saved on your computer.` : `${name} was not saved.` };
         }
