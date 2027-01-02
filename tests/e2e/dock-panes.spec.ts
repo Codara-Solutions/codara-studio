@@ -469,6 +469,32 @@ test("a terminal tab splits an active browser at every edge without restarting e
   }
 });
 
+test("a pane dropped on the tab bar becomes a tab, and nothing stays on the pointer", async () => {
+  test.setTimeout(120_000);
+  const { app, page } = await launch();
+  try {
+    await openTerminalTab(page);
+    const panes = page.locator(".spark-terminal-pane:visible");
+    await page.locator('.spark-terminal-tab[aria-hidden="false"] [title^="Split right ("]').first().dispatchEvent("click");
+    await expect(panes).toHaveCount(2);
+    const tabs = page.locator(".spark-tabbar [data-tab-id]");
+    const before = await tabs.count();
+    const handle = (await page.locator('.spark-terminal-tab[aria-hidden="false"] [aria-label="Drag pane"]').last().boundingBox())!;
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await page.mouse.down();
+    const last = (await tabs.last().boundingBox())!;
+    await page.mouse.move(last.x + last.width + 60, last.y + last.height / 2, { steps: 5 });
+    await expect(page.locator("[data-pane-drag-ghost]")).toBeVisible();
+    await page.mouse.up();
+    await expect(tabs).toHaveCount(before + 1);
+    await expect(panes).toHaveCount(1);
+    await page.mouse.move(handle.x - 200, handle.y + 200, { steps: 5 });
+    await expect(page.locator("[data-pane-drag-ghost]")).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
+
 test("a pane can hover into a browser tab and cancel or complete a split", async () => {
   test.setTimeout(120_000);
   const { app, page, pageUrl } = await launch();

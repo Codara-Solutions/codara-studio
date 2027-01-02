@@ -16,6 +16,7 @@ import { runtimeLabel } from "../routing/agent-destinations";
 import { collectLeaves } from "./paneTree";
 import {
   TERMINAL_PANE_DRAG_MIME,
+  endTerminalPaneDrag,
   parseTerminalPaneDrag,
   peekTerminalPaneDrag,
   subscribeTerminalPaneDrag,
@@ -438,6 +439,8 @@ function TabBar({
       // target set → merge into that terminal tab; otherwise detach into a new
       // tab. onTerminalPaneDrop no-ops safely when the move isn't possible
       // (e.g. detaching the only pane of a single-pane tab).
+      // The move unmounts the grip before it hears the release, so the drag ends here.
+      endTerminalPaneDrag();
       onTerminalPaneDropRef.current(payload, target ?? undefined);
     };
 
