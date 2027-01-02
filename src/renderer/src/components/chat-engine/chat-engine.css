@@ -81,6 +81,7 @@
 @media (hover: none) { .ce-actions { opacity: 1; } }
 .ce-root .ce-ghost { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--ink-dim); flex: none; }
 .ce-root .ce-ghost.has-text { display: inline-flex; width: auto; gap: 5px; padding: 0 7px; font-size: 12px; }
+.ce-root .ce-ghost.has-text .is-back { transform: rotate(180deg); }
 .ce-root .ce-ghost:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .ce-root .ce-link { color: var(--ink-dim); font-size: 12px; font-weight: 500; text-decoration: underline; text-decoration-color: var(--rule-strong); text-underline-offset: 3px; border-radius: 4px; }
 .ce-root .ce-link:hover { color: var(--ink); }
