@@ -28,7 +28,7 @@ const { DeviceService, SimulatorPanel, PANEL_KEY, Finger, Typing, toPicture, toS
 const ID = "android:x";
 const agent = { key: "pane:a", alive: () => true };
 
-function rig() {
+function rig(patience) {
   const log = [];
   const sent = [];
   const streams = [];
@@ -47,7 +47,7 @@ function rig() {
     async close() { log.push("close"); },
   };
   const service = new DeviceService([{ platform: "android", list: async () => ({ devices: [] }), open: async () => session }]);
-  const panel = new SimulatorPanel(service, (event) => sent.push(event));
+  const panel = new SimulatorPanel(service, (event) => sent.push(event), patience);
   return { log, sent, streams, gone, service, panel };
 }
 
@@ -67,6 +67,15 @@ const tests = {
     assert.deepEqual([sent.length, sent.at(-1).key], [31, true]);
     await panel.watch(false);
     assert.equal(streams[1].open, false, "a hidden panel watches nothing");
+    await service.closeAll();
+  },
+
+  async "a stream that never shows anything is said to have stopped"() {
+    const { panel, streams, sent, service } = rig(1);
+    await panel.open(ID);
+    await panel.watch(true);
+    await waitUntil(() => sent.length === 1);
+    assert.deepEqual([sent[0].type, streams[0].open], ["stopped", false]);
     await service.closeAll();
   },
 

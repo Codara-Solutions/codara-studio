@@ -8,6 +8,8 @@ import type { DeviceService } from "./service";
 export const PANEL_KEY = "panel";
 /** About half a second of pictures. */
 const MOST_UNSEEN = 30;
+/** A stream that says nothing at all, such as over a dead network, never ends by itself. */
+const FIRST_PICTURE_MS = 20_000;
 
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -19,8 +21,9 @@ export class SimulatorPanel {
   /** Counts streams, so a late answer of an older one is dropped. */
   private round = 0;
   private stop: (() => void) | null = null;
+  private silent: NodeJS.Timeout | null = null;
 
-  constructor(private readonly service: DeviceService, private readonly send: (event: SimulatorEvent) => void) {
+  constructor(private readonly service: DeviceService, private readonly send: (event: SimulatorEvent) => void, private readonly patience = FIRST_PICTURE_MS) {
     service.onActivity((activity) => {
       if (activity.id !== this.id) return activity.action === "open" ? send({ type: "agent", ...activity }) : undefined;
       void this.session().then((session) => send({ type: "agent", turned: session.turned(), ...activity }), () => undefined);
@@ -123,6 +126,7 @@ export class SimulatorPanel {
 
   private endStream(): void {
     this.round += 1;
+    if (this.silent) clearTimeout(this.silent);
     this.behind = false;
     this.stop?.();
     this.stop = null;
@@ -137,11 +141,13 @@ export class SimulatorPanel {
       this.endStream();
       this.send({ type: "stopped" });
     };
+    this.silent = setTimeout(stopped, this.patience);
     try {
       const session = await this.session();
       if (round !== this.round) return;
       const stop = await session.watch(({ data, key }) => {
         if (round !== this.round) return;
+        if (this.silent) clearTimeout(this.silent);
         if (this.unseen >= MOST_UNSEEN) {
           // A new stream begins with a key frame; the next one of this could be many seconds away.
           this.endStream();
