@@ -31,8 +31,8 @@ const USAGE_COMMAND = 0xe3;
 const USAGE_SHIFT = 0xe1;
 
 // Where the US keyboard has its symbols: from usage 0x1e on, without and with shift.
-const US_PLAIN = "1234567890\0\0\0\0-=[]\\\0;'`,./";
-const US_SHIFTED = "!@#$%^&*()\0\0\0\0_+{}|\0:\"~<>?";
+const US_PLAIN = "1234567890\0\0\0\0\0-=[]\\\0;'`,./";
+const US_SHIFTED = "!@#$%^&*()\0\0\0\0\0_+{}|\0:\"~<>?";
 
 /** The keys for a short typed text. Null when it needs a paste: a character without a key, or a symbol when the keyboard is not the US one. */
 export function typedKeys(text: string, us = false): { usage: number; shift: boolean }[] | null {
