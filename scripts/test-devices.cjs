@@ -3,7 +3,7 @@
 // the adb and SSH sides against fakes, and codara_device's handler.
 
 const assert = require("node:assert/strict");
-const { spawnSync } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const net = require("node:net");
 const os = require("node:os");
@@ -35,11 +35,12 @@ function load(name, source, stubs = {}) {
 
 const electron = `module.exports = { nativeImage: { createFromBuffer: () => ({
   getSize: () => ({ width: 1206, height: 2622 }), resize: ({ height }) => ({ toJPEG: () => Buffer.from("small " + height) }) }) } };`;
-const { service, scrcpy, android, ios, tool } = load("devices", `
+const { service, scrcpy, android, ios, HELPER_SCRIPT, tool } = load("devices", `
   export * as service from "./src/main/devices/service";
   export * as scrcpy from "./src/main/devices/scrcpy";
   export * as android from "./src/main/devices/android";
   export * as ios from "./src/main/devices/ios";
+  export { HELPER_SCRIPT } from "./src/main/devices/ios-helper";
   export * as tool from "./src/main/preview-tools/devices";
 `, { electron });
 
@@ -364,6 +365,67 @@ exec sleep 60`, `case "$*" in *boot_completed*) [ -f "$SDK/up" ] && printf '1\\n
     const late = silent();
     open(late);
     await waitUntil(() => late.destroyed);
+  },
+
+  async "a simulator Codara booted shuts down with its last helper, and one the user booted never"() {
+    if (process.platform === "win32") return;
+    const mac = path.join(out, "mac");
+    const root = path.join(mac, "serve-sim");
+    const state = path.join(mac, "state");
+    fs.mkdirSync(path.join(root, "dist"), { recursive: true });
+    fs.writeFileSync(path.join(root, "package.json"), '{"type":"module"}');
+    fs.writeFileSync(path.join(root, "dist/middleware.js"), "export const simMiddleware = () => () => {}; export const startDeviceInProcess = async () => undefined;");
+    // The file holds the state and the time of the boot, as simctl lists them.
+    fs.writeFileSync(path.join(mac, "xcrun"), `#!/bin/sh
+cd "${mac}"; read -r now at < state
+case "$2" in
+list) printf '{"devices":{"iOS":[{"udid":"U-1","state":"%s","lastBootedAt":"%s"}]}}' "$(echo $now | tr _ ' ')" "$at";;
+boot) echo "boot $now" >> log; [ "$now" = Shutdown ] || exit 1; echo "Booted boot-$(wc -l < log)" > next; mv next state;;
+shutdown) echo shutdown >> log; echo "Shutting_Down $at" > next; mv next state; sleep 0.5; echo "Shutdown $at" > next; mv next state;;
+esac
+`, { mode: 0o755 });
+    const set = (value) => fs.writeFileSync(state, `${value}\n`);
+    const log = () => fs.readFileSync(path.join(mac, "log"), "utf8").trim().split("\n");
+    fs.writeFileSync(path.join(mac, "log"), "");
+    set("Shutdown before");
+    const helpers = [];
+    const start = async () => {
+      const child = spawn(process.execPath, ["--input-type=module", "-e", HELPER_SCRIPT], { env: { ...process.env, PATH: `${mac}:${process.env.PATH}` }, stdio: ["pipe", "pipe", "inherit"] });
+      const helper = { child, exited: new Promise((resolve) => child.once("exit", resolve)) };
+      helpers.push(helper);
+      let output = "";
+      child.stdout.on("data", (chunk) => { output += chunk; });
+      child.stdin.write(`${JSON.stringify({ udid: "U-1", token: "t", root })}\n`);
+      await waitUntil(() => output.includes("\n"));
+      helper.booted = JSON.parse(output).booted;
+      return helper;
+    };
+    const end = async (helper, signal) => { if (signal) helper.child.kill(signal); else helper.child.stdin.end(); await helper.exited; };
+    try {
+      const lost = await start();
+      const next = await start();
+      assert.deepEqual([lost.booted, next.booted], [true, true]);
+      await end(lost);
+      assert.deepEqual(log(), ["boot Shutdown"], "the helper of a lost connection leaves the simulator to the new one");
+
+      next.child.stdin.end();
+      await waitUntil(() => fs.readFileSync(state, "utf8").startsWith("Shutting"));
+      const restarted = await start();
+      assert.equal(restarted.booted, true);
+      assert.deepEqual(log(), ["boot Shutdown", "shutdown", "boot Shutdown"], "it boots once the shutdown is over");
+
+      await end(restarted, "SIGKILL");
+      const after = await start();
+      assert.equal(after.booted, true, "the boot a crash left running is still Codara's");
+      await end(after, "SIGKILL");
+      set("Booted by-the-user");
+      const joined = await start();
+      assert.equal(joined.booted, false);
+      await end(joined);
+      assert.equal(log().length, 3, "a boot of the user is left running, whatever a crash left behind");
+    } finally {
+      for (const { child } of helpers) child.kill("SIGKILL");
+    }
   },
 
   async "codara_device: an agent's exit to the prompt lets its device go, a chat between turns keeps it"() {
