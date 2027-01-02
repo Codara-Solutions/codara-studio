@@ -54,6 +54,16 @@ const states = {
       make.item("todo", { steps: [{ text: "Find the entry point", status: "done" }, { text: "Add the token bucket", status: "running" }, { text: "Cover it with tests", status: "pending" }] }),
     ] });
   },
+  waiting: ({ make }) => {
+    const { user, say, tool } = make;
+    window.engine.set({ items: [
+      user("Fix the GPU meter and merge it when the checks pass"), tool("read", "Read", "src/main/system-metrics.ts"), tool("edit", "Edit", "src/main/system-metrics.ts"),
+      tool("command", "npm test", "Run the tests", { output: "42 passing", exitCode: 0 }),
+      tool("command", "gh pr checks 12 --watch", "Wait for the checks", { status: "running", background: true, taskId: "b1" }),
+      tool("mcp", "codara_wait", "codara-studio", { mcp: { server: "codara-studio", tool: "codara_wait", arguments: { for: "GitHub's checks on #12", taskIds: ["b1"] } } }),
+      say("The meter now follows the graphics card. I merge #12 as soon as GitHub's checks pass."),
+    ] });
+  },
   queue: ({ make }) => { states.streaming({ make }); window.engine.chat.queue = [{ id: "q1", text: "Also log the rejected requests", imageCount: 0, at: 0 }, { id: "q2", text: "Then update the changelog with a short note about the new limits", imageCount: 2, at: 0, images: [{ id: "a", name: "limits.png", mime: "image/svg+xml", url: "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'><rect width='9' height='9' fill='steelblue'/></svg>") }, { id: "b", name: "recording.png", mime: "image/png" }] }]; },
   "queue-held": ({ make }) => {
     window.engine.set({ items: [make.user("Migrate the database"), make.tool("command", "Run", "npm run migrate", { status: "stopped" })], queueHeld: true, queue: [{ id: "q1", text: "Then seed the test accounts", imageCount: 0, at: 0 }] });

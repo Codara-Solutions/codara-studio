@@ -35,6 +35,10 @@ import type { AgentBackgroundSummary } from "@shared/agent-board";
 // such signs, but there the agent itself reports every end: see
 // reportedTaskRuns.
 
+import { isServiceCommand, reportedTaskRuns } from "@shared/background-wait";
+
+export { isServiceCommand, reportedTaskRuns };
+
 export type BackgroundTaskKind = "agent" | "shell" | "workflow" | "monitor" | "other";
 
 export interface BackgroundTask {
@@ -64,17 +68,6 @@ export type BackgroundTaskHint = Pick<BackgroundTask, "id" | "kind" | "label" | 
  */
 export const BACKGROUND_QUIET_MS = 30 * 60_000;
 
-/**
- * The same bound for a shell whose end the agent reports. A long build counts
- * to its end, and a server isServiceCommand does not know stops counting.
- */
-export const REPORTED_SHELL_MS = 3 * 60 * 60_000;
-
-/** Whether work whose end the agent reports still counts as running. */
-export function reportedTaskRuns(task: { shell: boolean; service: boolean; since: number }, now: number): boolean {
-  return !task.shell || (!task.service && now - task.since < REPORTED_SHELL_MS);
-}
-
 // A task that ended stays ended this long even if a list written a moment
 // before its end arrives after it (hook files and the pty are separate
 // channels). A list after that window may name it again (a resumed subagent).
@@ -89,37 +82,6 @@ const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export interface BackgroundSessionPaths {
   subagentsDir: string | null;
   tasksDir: string | null;
-}
-
-// Commands that start something meant to keep running: dev servers, file
-// watchers, log followers, tunnels. Best effort; a miss only means the pane
-// shows background work until the shell goes quiet.
-const SERVICE_COMMAND_RE = new RegExp(
-  [
-    String.raw`\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|preview|watch|storybook)\b`,
-    String.raw`\b(?:next|nuxt|astro|remix|tauri|electron-vite)\s+dev\b`,
-    String.raw`\bnext\s+start\b`,
-    String.raw`\bvite\b(?!\s+build)`,
-    String.raw`\bng\s+serve\b`,
-    String.raw`\bwebpack(?:-dev-server|\s+serve)\b`,
-    String.raw`\b(?:nodemon|uvicorn|gunicorn|jupyter|ngrok|cloudflared|http-server|live-server)\b`,
-    String.raw`\bnpx\s+serve\b`,
-    String.raw`\bhttp\.server\b`,
-    String.raw`\bflask\s+run\b`,
-    String.raw`\brails\s+(?:s|server)\b`,
-    String.raw`\bmanage\.py\s+runserver\b`,
-    String.raw`\bexpo\s+start\b`,
-    String.raw`\bcargo\s+watch\b`,
-    String.raw`(?:^|\s)--watch(?:\s|$)`,
-    String.raw`\btail\b[^|;&]*\s-[a-zA-Z]*[fF]\b`,
-    String.raw`\bdocker(?:\s+compose|-compose)\s+up\b(?![^|;&]*\s(?:-d|--detach)\b)`,
-  ].join("|"),
-  "i",
-);
-
-export function isServiceCommand(command: unknown, description?: unknown): boolean {
-  if (typeof command === "string" && SERVICE_COMMAND_RE.test(command)) return true;
-  return typeof description === "string" && /\b(?:dev server|watch mode|file watcher)\b/i.test(description);
 }
 
 export function backgroundTaskKind(type: unknown): BackgroundTaskKind {
@@ -245,13 +207,15 @@ export class BackgroundWork {
       const launch = this.launched.get(id);
       const kind = launch ? "shell" : backgroundTaskKind(entry.type);
       const label = oneLabel(entry.description) ?? oneLabel(entry.name) ?? launch?.label ?? null;
-      const service = kind === "shell" && (launch?.service || isServiceCommand(entry.command, entry.description));
+      // An agent in Chat can say itself whether it waits for a command.
+      const said = typeof entry.awaited === "boolean" ? !entry.awaited : null;
+      const service = kind === "shell" && (said ?? (launch?.service || isServiceCommand(entry.command, entry.description)));
       const existing = this.tasks.get(id);
       if (existing) {
         existing.kind = kind === "other" ? existing.kind : kind;
         existing.label = label ?? existing.label;
         existing.listed = true;
-        existing.service = existing.kind === "shell" && (service || existing.service);
+        existing.service = existing.kind === "shell" && (said === null ? service || existing.service : service);
       } else if (this.tasks.size < MAX_TASKS) {
         this.tasks.set(id, { id, kind, label, since: launch?.since ?? now, lastSignAt: now, listed: true, reported: false, service, ...(endReported ? { endReported } : {}) });
       }

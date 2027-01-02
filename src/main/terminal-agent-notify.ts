@@ -2126,7 +2126,7 @@ export type EngineAgentEvent =
   | { type: "failed"; message: string }
   | { type: "step"; tool: string | null; step?: string | null }
   /** Work that outlives the turn and wakes the agent, in the shape of a hook's list. */
-  | { type: "background"; tasks: { id: string; type: string; description: string; command?: string }[] };
+  | { type: "background"; tasks: { id: string; type: string; description: string; command?: string; /** Whether the agent said it waits for this one. */ awaited?: boolean | null }[] };
 
 /** The process that would take a message sent to this pane. */
 function agentRuns(w: PaneWatcher): boolean {
