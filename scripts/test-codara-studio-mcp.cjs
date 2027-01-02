@@ -97,6 +97,7 @@ const TERMINAL_STUDIO_TOOLS = [
   "codara_session_inbox",
   "codara_session_relay",
   "codara_session_search",
+  "codara_watch_pull_request",
   "codara_catch_up_read",
   "codara_catch_up_pin",
   "codara_open_file",
@@ -145,7 +146,7 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // The two HTML visual tools add 2,250 to studio, 1,650 of it beyond the room codara_present left: their page and theme rules are what makes a page fit the chat.
 // The home widget tool adds 800 to studio: its guide comes with action list instead.
 // Shorter descriptions took about 3,800 off studio. The budgets sit just above the lists, so text cannot grow back unnoticed.
-const LIST_BUDGET = { studio: 44_400, chat: 44_400, run: 26_000, execute: 65_500 };
+const LIST_BUDGET = { studio: 44_900, chat: 44_900, run: 26_000, execute: 65_500 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",
